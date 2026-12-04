@@ -11,3 +11,6 @@
 几何修改保留旧复原版本，新的裁剪/透视必须重新处理；撤销可复用旧结果。仅可精确变换的 90° 旋转允许同步旋转复原和遮罩。任务启动锁定输入；几何改变、页面删除或当前编辑变化后不得错误自动覆盖。外部 AI 默认从同一几何原图处理；不能确认坐标一致时仅双图对照，不启用滑动/遮罩。比较和局部恢复必须使用同一几何坐标系。
 
 初始实验配置：STRnet2 ONNX FP32、QNN HTP FP16 计算、Gaussian 101/offset 10、tile 512、halo 64 blend、C++ native 融合、threads 4、Session 复用。此为模型配置候选而非全局硬编码；OpenCV 由配置启停。
+
+## 01-4 渲染契约实现
+GeometryRow.transformJson 使用 identity（初始）或 quad-v1（源图归一化四点，按输出左上、右上、右下、左下顺序）；旋转、翻转、裁剪和透视组合成一次源到输出的映射。矩形裁剪继承可信物理比例，旋转交换物理宽高；任意透视及拉正暂清除物理尺寸，需用户重新确认。Mask 使用归一化矩形数组 [left,top,right,bottom]，仅对齐的复原版本可渲染；未对齐结果不静默拉伸。Adjustment JSON 包含 brightness/contrast/sharpen/filter。PageRenderer.render(RenderSnapshot, RenderSpec) 支持指定最大边或原输出像素，超过预算明确失败，不用低清预览代替正式输出。当前 CPU 全图方案为首批实现，后续 Lab 评估分块及大图内存。
