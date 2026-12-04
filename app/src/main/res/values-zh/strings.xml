@@ -1,0 +1,5 @@
+<resources>
+    <string name="app_name">KitsuneScan</string>
+    <string name="empty_documents">暂无文档</string>
+    <string name="foundation_notice">开发版本 · 扫描和导入尚未实现。</string>
+</resources>

@@ -1,0 +1,5 @@
+<resources>
+    <string name="app_name">KitsuneScan</string>
+    <string name="empty_documents">No documents yet</string>
+    <string name="foundation_notice">Development build · scanning and importing are not available yet.</string>
+</resources>

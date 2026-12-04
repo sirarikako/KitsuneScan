@@ -1,1 +1,21 @@
 # KitsuneScan
+
+Android 文档扫描、离线 AI 去手写及精准尺寸打印工具。
+
+当前处于 V0.2 设计基线下的阶段 01 开发，尚未发布可用版本。界面遵循 Google Material Design 3；本地优先，外部 AI 仅在用户主动授权后使用。
+
+## 设计资料
+- [功能需求](docs/REQUIREMENTS.md)
+- [UI 设计](docs/UI_DESIGN.md)
+- [架构](docs/ARCHITECTURE.md)
+- [图像流水线](docs/IMAGE_PIPELINE.md)
+- [数据设计](docs/DATA_DESIGN.md)
+- [打印设计](docs/PRINT_DESIGN.md)
+- [模型管理](docs/MODEL_MANAGEMENT.md)
+- [测试计划](docs/TEST_PLAN.md)
+- [实施进度](docs/IMPLEMENTATION_PROGRESS.md)
+
+## 开发
+JDK 21、Android SDK 37（当前构建使用 37.1 minor platform）、Build Tools 37.0.0。
+运行 `./gradlew :app:assembleDebug :app:testDebugUnitTest :app:lintDebug`。
+当前工程仅提供基础框架及测试契约，扫描、真实 AI、打印等尚未实现。
