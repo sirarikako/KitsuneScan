@@ -114,12 +114,15 @@ class DocumentHomeDetailTest {
         ui.onNodeWithText(selectedText).assertIsDisplayed()
         click("selection-export")
 
-        val title = ui.activity.getString(R.string.output_title)
+        val title = ui.activity.getString(R.string.output_export)
         val expected = ui.activity.getString(R.string.output_scope, 5)
         ui.waitUntil(20_000) {
             ui.onAllNodesWithText(expected).fetchSemanticsNodes().isNotEmpty()
         }
         ui.onNodeWithText(title).assertIsDisplayed()
+        ui.onNodeWithTag("output-save").assertIsDisplayed()
+        ui.onNodeWithTag("output-share").assertIsDisplayed()
+        ui.onNodeWithTag("output-print").assertDoesNotExist()
         ui.onNodeWithText(expected).assertIsDisplayed()
         ui.onNodeWithText(ui.activity.getString(R.string.output_scope, 6)).assertDoesNotExist()
         ui.onNodeWithText(ui.activity.getString(R.string.output_scope, 2)).assertDoesNotExist()
