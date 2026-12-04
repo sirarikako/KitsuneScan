@@ -1,0 +1,167 @@
+package com.kitsunescan.core.data
+
+import androidx.room.withTransaction
+import java.util.UUID
+
+class EditConflictException : IllegalStateException("The page or draft has changed")
+
+/** Immutable revisions; only the head and draft pointers are mutable. */
+class DocumentRepository internal constructor(private val db: ScanDatabase) {
+    private val dao = db.documents()
+    private val assets = db.assets()
+    private fun id() = UUID.randomUUID().toString()
+    private fun now() = System.currentTimeMillis()
+
+    fun observeDocuments() = dao.observeDocuments()
+    fun observePages(documentId: String) = dao.observePages(documentId)
+    fun observeDrafts() = dao.observeDrafts()
+
+    suspend fun createDocument(name: String): DocumentRow {
+        require(name.isNotBlank())
+        val t = now()
+        val row = DocumentRow(id(), name.trim(), t, t)
+        dao.insertDocument(row)
+        return row
+    }
+
+    suspend fun appendPage(
+        documentId: String, sourceAssetId: String, width: Int, height: Int,
+        pdfPageIndex: Int? = null
+    ): PageRow = db.withTransaction {
+        checkNotNull(dao.document(documentId))
+        val asset = requireReady(sourceAssetId)
+        require(width > 0 && height > 0)
+        require((asset.kind == "IMAGE" && pdfPageIndex == null) ||
+            (asset.kind == "PDF" && pdfPageIndex != null && pdfPageIndex >= 0))
+        val page = PageRow(id(), documentId, dao.nextPosition(documentId), sourceAssetId, pdfPageIndex)
+        dao.insertPage(page)
+        val geometry = GeometryRow(id(), page.id, width, height, "{\"type\":\"identity\"}")
+        dao.insertGeometry(geometry)
+        val revision = EditRevisionRow(id(), page.id, geometry.id, createdAt = now())
+        dao.insertRevision(revision)
+        dao.insertHead(PageHeadRow(page.id, revision.id))
+        dao.touch(documentId, now())
+        page
+    }
+
+    suspend fun finishDocument(documentId: String) {
+        check(dao.finishDocument(documentId, now()) == 1)
+    }
+
+    suspend fun current(pageId: String): EditRevisionRow = db.withTransaction {
+        val head = checkNotNull(dao.head(pageId))
+        checkNotNull(dao.revision(head.revisionId))
+    }
+
+    suspend fun addGeometry(row: GeometryRow) = db.withTransaction {
+        checkNotNull(dao.page(row.pageId))
+        require(row.width > 0 && row.height > 0 && row.transformJson.isNotBlank())
+        require((row.physicalWidthMm == null) == (row.physicalHeightMm == null))
+        row.physicalWidthMm?.let { require(it.isFinite() && it > 0) }
+        row.physicalHeightMm?.let { require(it.isFinite() && it > 0) }
+        dao.insertGeometry(row)
+    }
+
+    suspend fun addRestoration(row: RestorationRow) = db.withTransaction {
+        val geometry = checkNotNull(dao.geometry(row.geometryId))
+        requireReady(row.inputAssetId)
+        require(requireReady(row.outputAssetId).kind == "RESTORATION")
+        require(row.width > 0 && row.height > 0)
+        require(!row.aligned || (row.width == geometry.width && row.height == geometry.height))
+        dao.insertRestoration(row)
+    }
+
+    suspend fun addMask(row: MaskRow) = db.withTransaction {
+        checkNotNull(dao.geometry(row.geometryId))
+        dao.insertMask(row)
+    }
+
+    suspend fun addAdjustment(row: AdjustmentRow) = db.withTransaction {
+        checkNotNull(dao.page(row.pageId))
+        dao.insertAdjustment(row)
+    }
+
+    suspend fun beginDraft(pageId: String): EditDraftRow = db.withTransaction {
+        dao.draft(pageId)?.let { return@withTransaction it }
+        val head = checkNotNull(dao.head(pageId))
+        val row = EditDraftRow(pageId, head.revisionId, head.generation, head.revisionId, id(), 0, now())
+        dao.insertDraft(row)
+        row
+    }
+
+    /** Call after debouncing UI edits; generation and token prevent delayed writes. */
+    suspend fun saveDraft(
+        pageId: String, token: String, expectedGeneration: Long,
+        geometryId: String, restorationId: String? = null,
+        maskId: String? = null, adjustmentId: String? = null
+    ): EditDraftRow = db.withTransaction {
+        val draft = requireDraft(pageId, token, expectedGeneration)
+        val head = checkNotNull(dao.head(pageId))
+        if (head.generation != draft.baseGeneration) throw EditConflictException()
+        val revision = EditRevisionRow(id(), pageId, geometryId, restorationId, maskId, adjustmentId, now())
+        validate(revision)
+        dao.insertRevision(revision)
+        if (dao.advanceDraft(pageId, token, expectedGeneration, revision.id, now()) != 1)
+            throw EditConflictException()
+        checkNotNull(dao.draft(pageId))
+    }
+
+    suspend fun commitDraft(pageId: String, token: String, expectedGeneration: Long): EditRevisionRow =
+        db.withTransaction {
+            val draft = requireDraft(pageId, token, expectedGeneration)
+            val head = checkNotNull(dao.head(pageId))
+            if (head.generation != draft.baseGeneration || head.revisionId != draft.baseRevisionId)
+                throw EditConflictException()
+            val revision = checkNotNull(dao.revision(draft.workingRevisionId))
+            validate(revision)
+            if (dao.advanceHead(pageId, draft.baseGeneration, revision.id) != 1) throw EditConflictException()
+            check(dao.deleteDraft(pageId, token, expectedGeneration) == 1)
+            dao.touch(checkNotNull(dao.page(pageId)).documentId, now())
+            revision
+        }
+
+    suspend fun discardDraft(pageId: String, token: String, expectedGeneration: Long) =
+        db.withTransaction {
+            requireDraft(pageId, token, expectedGeneration)
+            check(dao.deleteDraft(pageId, token, expectedGeneration) == 1)
+        }
+
+    /** Restore a retained snapshot without mutating it; reject a stale caller or active draft. */
+    suspend fun selectRevision(pageId: String, revisionId: String, expectedHeadGeneration: Long) =
+        db.withTransaction {
+            if (dao.draft(pageId) != null) throw EditConflictException()
+            val revision = checkNotNull(dao.revision(revisionId))
+            require(revision.pageId == pageId)
+            validate(revision)
+            if (dao.advanceHead(pageId, expectedHeadGeneration, revision.id) != 1) throw EditConflictException()
+            dao.touch(checkNotNull(dao.page(pageId)).documentId, now())
+        }
+
+    suspend fun head(pageId: String): PageHeadRow = checkNotNull(dao.head(pageId))
+
+    private suspend fun requireDraft(page: String, token: String, generation: Long): EditDraftRow {
+        val draft = dao.draft(page) ?: throw EditConflictException()
+        if (draft.token != token || draft.generation != generation) throw EditConflictException()
+        return draft
+    }
+
+    private suspend fun requireReady(id: String): AssetRow =
+        checkNotNull(assets.get(id)).also { check(it.state == "READY") }
+
+    private suspend fun validate(revision: EditRevisionRow) {
+        val page = checkNotNull(dao.page(revision.pageId))
+        requireReady(page.sourceAssetId)
+        val geometry = checkNotNull(dao.geometry(revision.geometryId))
+        require(geometry.pageId == page.id)
+        val restoration = revision.restorationId?.let { checkNotNull(dao.restoration(it)) }
+        if (restoration != null) {
+            require(restoration.geometryId == geometry.id)
+            requireReady(restoration.outputAssetId)
+        }
+        revision.maskId?.let {
+            val mask = checkNotNull(dao.mask(it))
+            require(mask.geometryId == geometry.id && restoration?.aligned == true)
+        }
+        revision.adjustmentId?.let { require(checkNotNull(dao.adjustment(it)).pageId == page.id) }
+    }
+}

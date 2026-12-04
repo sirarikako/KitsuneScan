@@ -1,6 +1,8 @@
 plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.kotlin.compose)
+    alias(libs.plugins.ksp)
+    alias(libs.plugins.room)
 }
 android {
     namespace = "com.kitsunescan"
@@ -12,6 +14,7 @@ android {
         applicationId = "com.kitsunescan"
         minSdk = 36
         targetSdk = 37
+        testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         versionCode = 1
         versionName = "0.1.0-dev"
     }
@@ -24,7 +27,12 @@ android {
 kotlin {
     compilerOptions.jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17)
 }
+room { schemaDirectory("$projectDir/schemas") }
 dependencies {
+    implementation(libs.room.runtime)
+    ksp(libs.room.compiler)
+    androidTestImplementation(libs.android.junit)
+    androidTestImplementation(libs.android.runner)
     implementation(platform(libs.compose.bom))
     implementation(libs.compose.material)
     implementation(libs.compose.ui)
