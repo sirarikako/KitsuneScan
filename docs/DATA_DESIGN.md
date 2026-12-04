@@ -12,4 +12,4 @@ P1 备份：版本化 ZIP + 校验清单，数据库一致性快照和持久化�
 
 单进程唯一 ScanData 持有数据库及 AssetStore，启动恢复后开放 Repository。资产路径由 UUID 生成，不接受外部路径；WRITING/PREPARED/READY/BROKEN 持久化，临时数据写完同步及记录 SHA256 后原子移动，PREPARED 恢复时核对哈希；READY 启动检查长度，读取时校验哈希。未知/损坏正式文件保留，不自动回收。现阶段资产和页面关联分开提交，因此未引用的 READY 资产保留，未来通过导入任务事务或恢复关联；暂不提供删除/GC。文件内容语义验证由后续导入器负责。文件同步不等于断电时目录和数据库的联合事务。
 
-PageHead 独立存储当前快照和 generation；草稿含唯一 token、base generation 和工作版本，自动保存/完成/取消均验证 token 与 generation，防止延迟写入及 ABA 冲突。草稿工作版本不可变，保留历史。当前持久化 API 已实现，UI 防抖/自动提交与 undo/redo 操作栈后续接入。Room schema 生成于 app/schemas，首次 CI 产物需复核并提交；禁止 destructive migration。
+PageHead 独立存储当前快照和 generation；草稿含唯一 token、base generation 和工作版本，自动保存/完成/取消均验证 token 与 generation，防止延迟写入及 ABA 冲突。草稿工作版本不可变，保留历史。当前持久化 API 已实现，UI 防抖/自动提交与 undo/redo 操作栈后续接入。Room schema 生成于 app/schemas，首次 CI 生成的 v1 schema 已复核并提交；禁止 destructive migration。
