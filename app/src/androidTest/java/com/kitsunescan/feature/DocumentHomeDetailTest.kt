@@ -170,4 +170,22 @@ class DocumentHomeDetailTest {
         ui.onNodeWithTag("output-paper-layout").assertIsDisplayed()
         ui.onNodeWithTag("output-filename").assertTextContains("review-output")
     }
+
+    @Test fun calibrationFormValidatesMeasurementAndPaperChoice() {
+        val (doc, _) = seed("Calibration-"+UUID.randomUUID(), 1)
+        click("document-$doc")
+        click("document-print")
+        await("output-calibration-entry")
+        ui.onNodeWithTag("output-calibration-entry").performScrollTo().performClick()
+        await("calibration-printer")
+        ui.onNodeWithTag("calibration-printer").performScrollTo().performTextReplacement("CI printer")
+        ui.onNodeWithTag("calibration-x").performScrollTo().performTextReplacement("98.5")
+        ui.onNodeWithTag("calibration-y").performScrollTo().performTextReplacement("101")
+        ui.onNodeWithTag("calibration-error").performScrollTo().assertTextEquals(
+            ui.activity.getString(R.string.output_calibration_error,-1.5,1.0))
+        ui.onNodeWithTag("calibration-save-record").performScrollTo().assertIsEnabled()
+        ui.onNodeWithTag("calibration-x").performScrollTo().performTextReplacement("0")
+        ui.onNodeWithTag("calibration-save-record").performScrollTo().assertIsNotEnabled()
+        ui.onNodeWithTag("calibration-error").assertDoesNotExist()
+    }
 }
