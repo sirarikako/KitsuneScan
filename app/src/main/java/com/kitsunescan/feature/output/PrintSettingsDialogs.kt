@@ -53,8 +53,7 @@ internal fun PresetDialog(prefs:OutputPreferences,rules:LayoutRules?,close:()->U
                         Text(preset.name,style=MaterialTheme.typography.titleMedium)
                         Text("${preset.rules.paper.width} × ${preset.rules.paper.height} mm")
                         Row(horizontalArrangement=Arrangement.spacedBy(2.dp)){
-                            TextButton(enabled=!busy,onClick={load(preset.rules)}){Text(stringResource(R.string.editor_apply))}
-                            TextButton(enabled=!busy,onClick={name=preset.name;load(preset.rules)}){Text(stringResource(R.string.output_load_edit))}
+                            TextButton(enabled=!busy,onClick={load(preset.rules)}){Text(stringResource(R.string.output_load_edit))}
                         }
                         Row{
                             TextButton(enabled=!busy,onClick={change{prefs.setDefaultPreset(if(default==preset.name)null else preset.name)}}){

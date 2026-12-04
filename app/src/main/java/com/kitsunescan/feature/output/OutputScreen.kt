@@ -93,8 +93,6 @@ fun OutputScreen(activity:Activity,data:ScanData,document:DocumentRow,selected:S
     var showCalibration by rememberSaveable{mutableStateOf(false)}
     var prefsVersion by remember{mutableIntStateOf(0)}
     var stagedPath by rememberSaveable{mutableStateOf<String?>(null)}
-    var stagedType by rememberSaveable{mutableStateOf("PDF")}
-    var stagedName by rememberSaveable{mutableStateOf("")}
     val failed=stringResource(R.string.output_failed)
     val saved=stringResource(R.string.output_saved)
     val cancelled=stringResource(R.string.output_cancelled)
@@ -120,7 +118,7 @@ fun OutputScreen(activity:Activity,data:ScanData,document:DocumentRow,selected:S
     val mock=snapshots.any{it.restoration?.actualBackend=="MOCK"}
     val pages=validRules?.let{r->snapshots.map{OutputPage(it,r)}}.orEmpty()
     val layoutFailure=pages.firstNotNullOfOrNull{p->
-        try{p.placement();null}catch(e:LayoutException){e.problem}
+        try{p.placement();null}catch(e:LayoutException){e.problem}catch(_:IllegalArgumentException){LayoutProblem.UNKNOWN_SIZE}
     }
     val canLayout=!loading&&!working&&pages.isNotEmpty()&&layoutFailure==null&&!mock&&validRules!=null
     var preview by remember{mutableStateOf<Bitmap?>(null)}
@@ -195,7 +193,7 @@ fun OutputScreen(activity:Activity,data:ScanData,document:DocumentRow,selected:S
                     activity.startActivity(Intent.createChooser(intent,null))
                     handedOff=true
                 }else{
-                    stagedPath=target.absolutePath;stagedType=type.name;stagedName=target.name
+                    stagedPath=target.absolutePath
                     when(type){
                         ExportType.PDF->createPdf.launch(target.name)
                         ExportType.PNG->createPng.launch(target.name)

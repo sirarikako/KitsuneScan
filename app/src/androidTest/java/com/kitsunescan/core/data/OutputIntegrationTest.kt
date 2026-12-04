@@ -1,0 +1,128 @@
+package com.kitsunescan.core.data
+
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.graphics.Color
+import android.graphics.pdf.PdfRenderer
+import android.os.ParcelFileDescriptor
+import androidx.room.Room
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.platform.app.InstrumentationRegistry
+import com.kitsunescan.core.storage.AssetStore
+import com.kitsunescan.engine.output.*
+import com.kitsunescan.engine.renderer.*
+import com.kitsunescan.feature.importing.ImportCoordinator
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.runBlocking
+import org.junit.*
+import org.junit.Assert.*
+import org.junit.runner.RunWith
+import java.io.*
+import java.util.UUID
+import java.util.zip.ZipFile
+import kotlin.math.roundToInt
+
+@RunWith(AndroidJUnit4::class)
+class OutputIntegrationTest {
+    private lateinit var db:ScanDatabase
+    private lateinit var root:File
+    private lateinit var store:AssetStore
+    private lateinit var repo:DocumentRepository
+    private lateinit var renderer:PageRenderer
+    private fun png(color:Int=Color.RED):ByteArray{
+        val bmp=Bitmap.createBitmap(200,300,Bitmap.Config.ARGB_8888)
+        bmp.eraseColor(color)
+        return ByteArrayOutputStream().use{bmp.compress(Bitmap.CompressFormat.PNG,100,it);bmp.recycle();it.toByteArray()}
+    }
+    @Before fun setup(){
+        val context=InstrumentationRegistry.getInstrumentation().targetContext
+        db=Room.inMemoryDatabaseBuilder(context,ScanDatabase::class.java).build()
+        root=File(context.cacheDir,"output-"+UUID.randomUUID()).apply{mkdirs()}
+        store=AssetStore(db,root);repo=DocumentRepository(db){MmSize(100.0,150.0)};renderer=PageRenderer(store)
+    }
+    @After fun cleanup(){db.close();root.deleteRecursively()}
+    private suspend fun doc():DocumentRow{
+        val doc=repo.createDocument("print")
+        repeat(2){ImportCoordinator(db,store,repo).import(doc.id,"IMAGE"){ByteArrayInputStream(png())}}
+        return doc
+    }
+    @Test fun physicalMetadataPreservesRestorationAndMaskAndIsUndoable()=runBlocking{
+        val doc=doc();val page=repo.observePages(doc.id).first().first()
+        val initial=repo.renderSnapshot(page.id)
+        assertEquals("USER_DEFAULT",initial.geometry.physicalSource)
+        val out=store.ingest("RESTORATION"){ByteArrayInputStream(png(Color.WHITE))}
+        repo.addRestoration(RestorationRow("restoration",initial.geometry.id,page.sourceAssetId,out.id,"test","1","hash","{}","CPU",200,300,true))
+        repo.addMask(MaskRow("mask",initial.geometry.id,"[[0,0,0.5,0.5]]"))
+        val draft=repo.beginDraft(page.id)
+        val edited=repo.saveDraft(page.id,draft.token,draft.generation,initial.geometry.id,"restoration","mask")
+        val next=repo.savePhysicalSize(edited,MmSize(200.0,300.0))
+        val snap=repo.renderSnapshot(page.id,next.workingRevisionId)
+        assertEquals(200.0,snap.geometry.physicalWidthMm!!,.0001)
+        assertEquals(out.id,snap.restoration?.outputAssetId)
+        assertEquals(initial.geometry.transformJson,snap.geometry.transformJson)
+        assertEquals(snap.geometry.id,snap.mask?.geometryId)
+        assertEquals(100.0,repo.renderSnapshot(page.id).geometry.physicalWidthMm!!,.0001)
+        val undo=repo.selectDraftRevision(next,edited.workingRevisionId)
+        assertEquals(100.0,repo.renderSnapshot(page.id,undo.workingRevisionId).geometry.physicalWidthMm!!,.0001)
+    }
+    @Test fun pdfPagesKeepPhysicalPlacementAndSelectedOrder()=runBlocking{
+        val doc=doc();val snapshots=repo.outputSnapshots(doc.id)
+        val selected=repo.outputSnapshots(doc.id,setOf(snapshots[1].page.id))
+        assertEquals(snapshots[1].page.id,selected.single().page.id)
+        val rules=LayoutRules(mode=PrintMode.ORIGINAL_SIZE)
+        val file=File(root,"pages.pdf")
+        NativePdfExporter(renderer).write(snapshots.map{OutputPage(it,rules)},file)
+        val fd=ParcelFileDescriptor.open(file,ParcelFileDescriptor.MODE_READ_ONLY)
+        PdfRenderer(fd).use{pdf->
+            assertEquals(2,pdf.pageCount)
+            pdf.openPage(0).use{page->
+                assertEquals(PrintLayout.points(210.0).roundToInt(),page.width)
+                assertEquals(PrintLayout.points(297.0).roundToInt(),page.height)
+                val bmp=Bitmap.createBitmap(page.width,page.height,Bitmap.Config.ARGB_8888)
+                try{
+                    bmp.eraseColor(Color.WHITE);page.render(bmp,null,null,PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
+                    assertTrue(Color.red(bmp.getPixel(page.width/2,page.height/2))>200)
+                    assertTrue(Color.green(bmp.getPixel(page.width/2,page.height/2))<50)
+                    assertTrue(Color.green(bmp.getPixel(10,10))>240)
+                    val p=OutputPage(snapshots[0],rules).placement()
+                    val start=PrintLayout.points(p.image.left).roundToInt()
+                    val end=PrintLayout.points(p.image.right).roundToInt()
+                    assertTrue(Color.green(bmp.getPixel(start+2,page.height/2))<50)
+                    assertTrue(Color.green(bmp.getPixel(end+2,page.height/2))>240)
+                }finally{bmp.recycle()}
+            }
+        }
+    }
+    @Test fun pngZipPreservesOriginalOutputPixels()=runBlocking{
+        val doc=doc();val snaps=repo.outputSnapshots(doc.id)
+        val file=File(root,"pages.zip")
+        ImageExporter(renderer).write(snaps,file)
+        ZipFile(file).use{zip->
+            assertEquals(2,zip.size())
+            val bmp=zip.getInputStream(zip.getEntry("page-0001.png")).use{BitmapFactory.decodeStream(it)}
+            try{assertEquals(200,bmp.width);assertEquals(300,bmp.height);assertEquals(Color.RED,bmp.getPixel(50,50))}
+            finally{bmp.recycle()}
+        }
+    }
+    @Test fun calibrationPdfHasSelectedPaperAndOnePage()=runBlocking{
+        val file=File(root,"calibration.pdf")
+        NativePdfExporter(renderer).calibration(LayoutRules(paper=Paper.A4.mm.landscape()),file)
+        PdfRenderer(ParcelFileDescriptor.open(file,ParcelFileDescriptor.MODE_READ_ONLY)).use{pdf->
+            assertEquals(1,pdf.pageCount)
+            pdf.openPage(0).use{page->assertEquals(PrintLayout.points(297.0).roundToInt(),page.width)}
+        }
+    }
+    @Test fun presetsRoundTripAndCalibrationStoredLocally(){
+        val context=InstrumentationRegistry.getInstrumentation().targetContext
+        val prefs=OutputPreferences(context);val key="ci-"+UUID.randomUUID()
+        val rules=LayoutRules(paper=Paper.JIS_B5.mm,mode=PrintMode.CUSTOM_SIZE,custom=MmSize(50.0,75.0),margins=Margins(3.0,4.0,5.0,6.0))
+        assertEquals(rules,OutputPreferences.decode(OutputPreferences.encode(rules)))
+        val prior=prefs.defaultPreset()
+        try{
+            prefs.savePreset(key,rules);prefs.setDefaultPreset(key)
+            assertEquals(rules,prefs.presets().first{it.name==key}.rules)
+            assertEquals(key,prefs.defaultPreset())
+            prefs.deletePreset(key);assertNull(prefs.defaultPreset())
+        }finally{prefs.deletePreset(key);prefs.setDefaultPreset(prior)}
+    }
+}
