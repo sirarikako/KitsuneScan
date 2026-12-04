@@ -15,6 +15,7 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
@@ -52,10 +53,10 @@ fun EditorScreen(pageId:String,session:String,close:()->Unit,vm:EditorViewModel)
         text={Text(stringResource(R.string.editor_exit_message))},
         confirmButton={TextButton(onClick={askExit=false;vm.finish(true)}){Text(stringResource(R.string.save))}},
         dismissButton={TextButton(onClick={askExit=false;vm.finish(false)}){Text(stringResource(R.string.editor_discard))}})
-    if(dialog==1 && image!=null) CornerDialog(image.asImageBitmap(),true,{dialog=0}) { points ->
+    if(dialog==1 && image!=null) CornerDialog(image.asImageBitmap(),snapshot!!.geometry.width.toFloat()/snapshot.geometry.height,true,{dialog=0}) { points ->
         dialog=0; vm.geometry { GeometryEdits.crop(it,points[0],points[1],points[2],points[5]) }
     }
-    if(dialog==2 && image!=null) CornerDialog(image.asImageBitmap(),false,{dialog=0}) { points ->
+    if(dialog==2 && image!=null) CornerDialog(image.asImageBitmap(),snapshot!!.geometry.width.toFloat()/snapshot.geometry.height,false,{dialog=0}) { points ->
         dialog=0; vm.geometry { GeometryEdits.perspective(it,points) }
     }
     if(dialog==3) {
@@ -77,7 +78,7 @@ fun EditorScreen(pageId:String,session:String,close:()->Unit,vm:EditorViewModel)
             if(state.recovered) Text(stringResource(R.string.editor_recovered),modifier=Modifier.padding(8.dp))
             var zoom by remember(snapshot?.geometry?.id){mutableFloatStateOf(1f)}
             var offset by remember(snapshot?.geometry?.id){mutableStateOf(Offset.Zero)}
-            Box(Modifier.weight(1f).fillMaxWidth().background(Color(0xFF383838))
+            Box(Modifier.weight(1f).fillMaxWidth().clipToBounds().background(Color(0xFF383838))
                 .pointerInput(snapshot?.geometry?.id){
                     detectTransformGestures { _,pan,scale,_ ->
                         zoom=(zoom*scale).coerceIn(1f,5f)
@@ -114,9 +115,9 @@ fun EditorScreen(pageId:String,session:String,close:()->Unit,vm:EditorViewModel)
                         }
                         1->{
                             val value=Adjustment.parse(snapshot.adjustment?.parametersJson)
-                            AdjustmentSlider(R.string.editor_brightness,value.brightness,-100..100,enabled){vm.adjustment(value.copy(brightness=it))}
-                            AdjustmentSlider(R.string.editor_contrast,value.contrast,-100..100,enabled){vm.adjustment(value.copy(contrast=it))}
-                            AdjustmentSlider(R.string.editor_sharpen,value.sharpen,0..100,enabled){vm.adjustment(value.copy(sharpen=it))}
+                            AdjustmentSlider(R.string.editor_brightness,value.brightness,-100..100,enabled,{vm.previewAdjustment(value.copy(brightness=it))}){vm.adjustment(value.copy(brightness=it))}
+                            AdjustmentSlider(R.string.editor_contrast,value.contrast,-100..100,enabled,{vm.previewAdjustment(value.copy(contrast=it))}){vm.adjustment(value.copy(contrast=it))}
+                            AdjustmentSlider(R.string.editor_sharpen,value.sharpen,0..100,enabled,{vm.previewAdjustment(value.copy(sharpen=it))}){vm.adjustment(value.copy(sharpen=it))}
                         }
                         2->{
                             val value=Adjustment.parse(snapshot.adjustment?.parametersJson)
@@ -135,24 +136,34 @@ fun EditorScreen(pageId:String,session:String,close:()->Unit,vm:EditorViewModel)
     }
 }
 
-@Composable private fun AdjustmentSlider(label:Int,value:Int,range:IntRange,enabled:Boolean,save:(Int)->Unit){
+@Composable private fun AdjustmentSlider(label:Int,value:Int,range:IntRange,enabled:Boolean,preview:(Int)->Unit,save:(Int)->Unit){
     var current by remember(value){mutableFloatStateOf(value.toFloat())}
     Text(stringResource(label)+"  "+current.toInt(),style=MaterialTheme.typography.labelMedium)
-    Slider(current,{current=it},enabled=enabled,valueRange=range.first.toFloat()..range.last.toFloat(),
+    Slider(current,{current=it;preview(it.toInt())},enabled=enabled,valueRange=range.first.toFloat()..range.last.toFloat(),
         onValueChangeFinished={save(current.toInt())})
 }
 
 /** Drag corners in normalized displayed-image coordinates. Rect mode moves adjacent corners together. */
-@Composable private fun CornerDialog(image:androidx.compose.ui.graphics.ImageBitmap,rect:Boolean,dismiss:()->Unit,apply:(List<Float>)->Unit){
+@Composable private fun CornerDialog(image:androidx.compose.ui.graphics.ImageBitmap,imageAspect:Float,rect:Boolean,dismiss:()->Unit,apply:(List<Float>)->Unit){
     var points by remember{mutableStateOf(Quad.IDENTITY.points)}
+    var ratio by remember{mutableStateOf<Float?>(null)}
+    val presets=listOf(null,1f,3f/4,4f/3,9f/16,16f/9,1f/kotlin.math.sqrt(2f),kotlin.math.sqrt(2f),imageAspect)
     val valid=runCatching{Quad(points)}.isSuccess &&
-        (!rect || (points[2]-points[0]>=.05f && points[5]-points[1]>=.05f))
+        (!rect || (points[2]-points[0]>=.04999f && points[5]-points[1]>=.04999f))
     AlertDialog(onDismissRequest=dismiss,title={Text(stringResource(if(rect)R.string.editor_crop else R.string.editor_perspective))},
         text={Column {
             Text(stringResource(R.string.editor_drag_corners))
-            Box(Modifier.fillMaxWidth().aspectRatio((image.width.toFloat()/image.height).coerceIn(.45f,2.5f))){
+            if(rect)Row(Modifier.horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(6.dp)){
+                val labels=listOf(stringResource(R.string.editor_ratio_free),"1:1","3:4","4:3","9:16","16:9","A/B ↕","A/B ↔",stringResource(R.string.editor_ratio_original))
+                presets.forEachIndexed{i,preset->
+                    val frame=runCatching{CropFrame.centered(imageAspect,preset)}.getOrNull()
+                    FilterChip(selected=ratio==preset,onClick={ratio=preset;points=checkNotNull(frame).points()},
+                        enabled=frame!=null,label={Text(labels[i])})
+                }
+            }
+            Box(Modifier.fillMaxWidth().aspectRatio(imageAspect.coerceIn(.45f,2.5f))){
                 Image(image,null,Modifier.fillMaxSize(),contentScale=ContentScale.FillBounds)
-                Canvas(Modifier.fillMaxSize().pointerInput(rect){
+                Canvas(Modifier.fillMaxSize().pointerInput(rect,ratio,imageAspect){
                     var active=-1
                     detectDragGestures(onDragStart={position->
                         active=(0..3).minBy{i->hypot((position.x-points[2*i]*size.width).toDouble(),(position.y-points[2*i+1]*size.height).toDouble())}
@@ -163,11 +174,7 @@ fun EditorScreen(pageId:String,session:String,close:()->Unit,vm:EditorViewModel)
                             val x=(next[2*active]+delta.x/size.width).coerceIn(0f,1f)
                             val y=(next[2*active+1]+delta.y/size.height).coerceIn(0f,1f)
                             if(rect){
-                                val l=if(active==0||active==3)x.coerceAtMost(next[2]-.05f)else next[0]
-                                val r=if(active==1||active==2)x.coerceAtLeast(next[0]+.05f)else next[2]
-                                val t=if(active<2)y.coerceAtMost(next[5]-.05f)else next[1]
-                                val b=if(active>=2)y.coerceAtLeast(next[1]+.05f)else next[5]
-                                points=listOf(l,t,r,t,r,b,l,b)
+                                points=CropFrame(next[0],next[1],next[2],next[5]).drag(active,x,y,imageAspect,ratio).points()
                             } else {next[2*active]=x;next[2*active+1]=y;points=next}
                         }
                     }

@@ -64,6 +64,7 @@ object GeometryEdits {
     }
     fun crop(row: GeometryRow, left: Float, top: Float, right: Float, bottom: Float): GeometryRow {
         require(left >= 0f && top >= 0f && right <= 1f && bottom <= 1f && right-left >= .04999f && bottom-top >= .04999f)
+        if(left==0f && top==0f && right==1f && bottom==1f)return row
         return row.copy(id = UUID.randomUUID().toString(),
             width = (row.width * (right-left)).roundToInt().coerceAtLeast(1),
             height = (row.height * (bottom-top)).roundToInt().coerceAtLeast(1),
@@ -72,6 +73,7 @@ object GeometryEdits {
             physicalHeightMm = row.physicalHeightMm?.times((bottom-top).toDouble()), physicalMappingJson = null)
     }
     fun perspective(row: GeometryRow, corners: List<Float>): GeometryRow {
+        if(corners==Quad.IDENTITY.points)return row
         val quad = Quad.parse(row.transformJson).fromOutput(corners)
         fun edge(a: Int,b: Int): Double = kotlin.math.hypot(
             ((corners[a*2]-corners[b*2])*row.width).toDouble(),
@@ -85,6 +87,7 @@ object GeometryEdits {
     /** Rotate an inscribed rectangle; no synthetic borders or source overwrite. */
     fun straighten(row: GeometryRow, degrees: Float): GeometryRow {
         require(degrees.isFinite() && abs(degrees) <= 15f)
+        if(degrees==0f)return row
         val angle = Math.toRadians(degrees.toDouble())
         val c = cos(angle); val s = sin(angle)
         val w = row.width.toDouble(); val h = row.height.toDouble()

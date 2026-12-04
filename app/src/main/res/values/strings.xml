@@ -65,4 +65,6 @@
     <string name="editor_ai_unavailable">AI processing is not connected yet.</string>
     <string name="editor_geometry_invalidates_ai">Changing geometry detaches the old AI result. Undo can restore it.</string>
     <string name="editor_drag_corners">Drag the corners to the page boundary.</string>
+    <string name="editor_ratio_free">Free</string>
+    <string name="editor_ratio_original">Original ratio</string>
 </resources>

@@ -119,6 +119,25 @@ class EditorRendererTest {
         assertEquals(initial,reopened.current(page.id))
     }
 
+    @Test fun cropRatioRemainsLockedWhenDraggingEveryCorner() {
+        val imageAspect=.75f
+        for(ratio in listOf(1f,3f/4,4f/3,9f/16,16f/9,1f/kotlin.math.sqrt(2f))) {
+            val original=CropFrame.centered(imageAspect,ratio)
+            for(corner in 0..3) {
+                val result=original.drag(corner,.33f,.66f,imageAspect,ratio)
+                assertEquals(ratio,(result.right-result.left)*imageAspect/(result.bottom-result.top),.0001f)
+                assertTrue(result.points().all{it>=-.00001f && it<=1.00001f})
+            }
+        }
+    }
+
+    @Test fun noOpGeometryKeepsRevisionIdentity() {
+        val row=GeometryRow("g","p",200,400,"{\"type\":\"identity\"}")
+        assertEquals(row,GeometryEdits.crop(row,0f,0f,1f,1f))
+        assertEquals(row,GeometryEdits.perspective(row,Quad.IDENTITY.points))
+        assertEquals(row,GeometryEdits.straighten(row,0f))
+    }
+
     @Test fun physicalSizeFollowsRotationAndCropButPerspectiveInvalidates() {
         val row=GeometryRow("g","p",200,400,"{\"type\":\"identity\"}",100.0,200.0,"PDF")
         val rotated=GeometryEdits.rotateRight(row)

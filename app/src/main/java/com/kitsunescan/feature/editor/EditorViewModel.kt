@@ -7,6 +7,8 @@ import androidx.lifecycle.viewModelScope
 import com.kitsunescan.core.data.*
 import com.kitsunescan.engine.renderer.*
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
@@ -26,10 +28,20 @@ class EditorViewModel(app:Application):AndroidViewModel(app) {
     private var sessionId:String?=null
     private val undo=ArrayDeque<String>()
     private val redo=ArrayDeque<String>()
+    private var previewJob:Job?=null
+    private var stableBitmap:Bitmap?=null
+    private var previewGeneration=0L
+
+    private fun cancelPreview() {
+        previewGeneration++
+        previewJob?.cancel()
+        previewJob=null
+    }
 
     fun open(id:String,session:String) {
         if(sessionId==session) return
         sessionId=session
+        cancelPreview(); stableBitmap=null; draft=null
         undo.clear(); redo.clear()
         _state.value=EditorState()
         viewModelScope.launch {
@@ -52,13 +64,15 @@ class EditorViewModel(app:Application):AndroidViewModel(app) {
         val snapshot=source.documents.renderSnapshot(active.pageId,active.workingRevisionId)
         _state.value=_state.value.copy(snapshot=snapshot,bitmap=null,dirty=active.workingRevisionId!=active.baseRevisionId,
             canUndo=undo.isNotEmpty(),canRedo=redo.isNotEmpty(),error=false)
-        _state.value=_state.value.copy(bitmap=source.renderer.render(snapshot,RenderSpec(maxEdge=1440)))
+        stableBitmap=source.renderer.render(snapshot,RenderSpec(maxEdge=1440))
+        _state.value=_state.value.copy(bitmap=stableBitmap)
     }
 
     private fun operation(action:suspend(ScanData,EditDraftRow)->Unit) {
         val source=data?:return; val active=draft?:return
         if(_state.value.busy || _state.value.closed) return
-        _state.value=_state.value.copy(busy=true,error=false)
+        cancelPreview()
+        _state.value=_state.value.copy(busy=true,error=false,bitmap=stableBitmap)
         viewModelScope.launch {
             try { action(source,active) }
             catch(e:CancellationException) { throw e }
@@ -68,8 +82,35 @@ class EditorViewModel(app:Application):AndroidViewModel(app) {
     }
 
     fun geometry(transform:(GeometryRow)->GeometryRow)=operation { source,active ->
-        val next=source.documents.saveEditorChange(active,transform(checkNotNull(_state.value.snapshot).geometry),null)
+        val original=checkNotNull(_state.value.snapshot).geometry
+        val changed=transform(original)
+        if(changed==original)return@operation
+        val next=source.documents.saveEditorChange(active,changed,null)
         draft=next; undo.addLast(active.workingRevisionId); redo.clear(); refresh()
+    }
+
+    /** Latest-only transient preview, never writes Room revisions. */
+    fun previewAdjustment(value:Adjustment) {
+        val source=data?:return
+        val snapshot=_state.value.snapshot?:return
+        if(_state.value.busy || _state.value.closed)return
+        cancelPreview()
+        val generation=previewGeneration
+        if(Adjustment.parse(snapshot.adjustment?.parametersJson)==value) {
+            _state.value=_state.value.copy(bitmap=stableBitmap)
+            return
+        }
+        previewJob=viewModelScope.launch {
+            try {
+                delay(80)
+                val transient=snapshot.copy(adjustment=AdjustmentRow("preview",snapshot.page.id,value.json()))
+                val bitmap=source.renderer.render(transient,RenderSpec(maxEdge=720))
+                if(generation==previewGeneration && !_state.value.busy)
+                    _state.value=_state.value.copy(bitmap=bitmap)
+                else bitmap.recycle()
+            } catch(e:CancellationException) { throw e }
+            catch(_:Exception) { if(generation==previewGeneration)_state.value=_state.value.copy(bitmap=stableBitmap) }
+        }
     }
 
     fun adjustment(value:Adjustment)=operation { source,active ->
@@ -94,6 +135,6 @@ class EditorViewModel(app:Application):AndroidViewModel(app) {
     fun finish(save:Boolean)=operation { source,active ->
         if(save) source.documents.commitDraft(active.pageId,active.token,active.generation)
         else source.documents.discardDraft(active.pageId,active.token,active.generation)
-        draft=null; _state.value=EditorState(busy=false,closed=true)
+        draft=null; stableBitmap=null; _state.value=EditorState(busy=false,closed=true)
     }
 }
