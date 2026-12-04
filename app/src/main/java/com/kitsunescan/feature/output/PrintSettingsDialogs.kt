@@ -1,6 +1,15 @@
 package com.kitsunescan.feature.output
 
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.Canvas
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
+import com.kitsunescan.core.designsystem.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
@@ -45,32 +54,34 @@ internal fun PresetDialog(prefs:OutputPreferences,rules:LayoutRules?,close:()->U
     pendingDelete?.let{key->ScanDialog(onDismissRequest={pendingDelete=null},title={Text(stringResource(R.string.delete)+" "+key)},
         confirmButton={TextButton(onClick={pendingDelete=null;change{prefs.deletePreset(key)}}){Text(stringResource(R.string.delete))}},
         dismissButton={TextButton(onClick={pendingDelete=null}){Text(stringResource(R.string.cancel))}})}
-    ScanDialog(onDismissRequest={if(!busy)close()},title={Text(stringResource(R.string.output_presets))},
-        text={Column(Modifier.verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(8.dp)){
+    FullOutputPage(stringResource(R.string.output_presets),{if(!busy)close()}){
+        Column(Modifier.fillMaxSize().padding(16.dp).verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(8.dp)){
             if(failed)Text(stringResource(R.string.output_failed),color=MaterialTheme.colorScheme.error)
             presets.forEach{preset->
-                Card(Modifier.fillMaxWidth()){
-                    Column(Modifier.padding(8.dp)){
-                        Text(preset.name,style=MaterialTheme.typography.titleMedium)
-                        Text("${preset.rules.paper.width} × ${preset.rules.paper.height} mm")
-                        Row(horizontalArrangement=Arrangement.spacedBy(2.dp)){
-                            TextButton(enabled=!busy,onClick={load(preset.rules)}){Text(stringResource(R.string.output_load_edit))}
-                        }
-                        Row{
-                            TextButton(enabled=!busy,onClick={change{prefs.setDefaultPreset(if(default==preset.name)null else preset.name)}}){
-                                Text(stringResource(if(default==preset.name)R.string.output_clear_default else R.string.output_make_default))
+                var menu by remember(preset.name){mutableStateOf(false)}
+                ListItem(headlineContent={Text(preset.name)},
+                    supportingContent={Text("${preset.rules.paper.width} × ${preset.rules.paper.height} mm · ${preset.rules.mode.name}" +
+                        if(default==preset.name) " · "+stringResource(R.string.output_default_marker) else "")},
+                    modifier=Modifier.clickable(enabled=!busy){load(preset.rules)},
+                    trailingContent={
+                        Box{
+                            ScanIconButton(ScanIcon.MORE,stringResource(R.string.output_presets),{menu=true},enabled=!busy)
+                            DropdownMenu(menu,{menu=false}){
+                                DropdownMenuItem(text={Text(stringResource(R.string.output_load_edit))},onClick={menu=false;load(preset.rules)})
+                                DropdownMenuItem(text={Text(stringResource(if(default==preset.name)R.string.output_clear_default else R.string.output_make_default))},onClick={menu=false;change{prefs.setDefaultPreset(if(default==preset.name)null else preset.name)}})
+                                DropdownMenuItem(text={Text(stringResource(R.string.delete))},onClick={menu=false;pendingDelete=preset.name})
                             }
-                            TextButton(enabled=!busy,onClick={pendingDelete=preset.name}){Text(stringResource(R.string.delete))}
                         }
-                    }
-                }
+                    })
+                HorizontalDivider()
             }
             OutlinedTextField(name,{name=it},label={Text(stringResource(R.string.output_preset_name))},singleLine=true)
             Text(stringResource(R.string.output_preset_notice),style=MaterialTheme.typography.bodySmall)
             Button(enabled=!busy&&rules!=null&&name.isNotBlank()&&name.length<=80,onClick={
                 if(presets.any{it.name==name.trim()})pendingSave=true else save()
             }){Text(stringResource(R.string.output_save_preset))}
-        }},confirmButton={TextButton(enabled=!busy,onClick=close){Text(stringResource(R.string.close))}})
+        }
+    }
 }
 
 @Composable
@@ -80,13 +91,17 @@ internal fun CalibrationDialog(prefs:OutputPreferences,rules:LayoutRules?,close:
     var x by remember{mutableStateOf("100")}
     var y by remember{mutableStateOf("100")}
     var records by remember{mutableStateOf(prefs.calibrations())}
+    var left by remember{mutableStateOf("")};var right by remember{mutableStateOf("")}
+    var top by remember{mutableStateOf("")};var bottom by remember{mutableStateOf("")}
+    val marginsValid=listOf(left,right,top,bottom).all{it.isBlank()||it.toDoubleOrNull()?.let{v->v.isFinite()&&v in 0.0..1000.0}==true}
     var busy by remember{mutableStateOf(false)}
     var failed by remember{mutableStateOf(false)}
     val actualX=x.toDoubleOrNull();val actualY=y.toDoubleOrNull()
     val canPrint=rules!=null&&rules.paper.width-rules.margins.left-rules.margins.right>=115&&
         rules.paper.height-rules.margins.top-rules.margins.bottom>=115
-    ScanDialog(onDismissRequest={if(!busy)close()},title={Text(stringResource(R.string.output_calibration))},
-        text={Column(Modifier.verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(8.dp)){
+    FullOutputPage(stringResource(R.string.output_calibration),{if(!busy)close()}){
+        Column(Modifier.fillMaxSize().padding(16.dp).verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(8.dp)){
+            rules?.let{r->Text("${r.paper.width} × ${r.paper.height} mm · ${r.mode.name}");CalibrationPreview(r)}
             Text(stringResource(R.string.output_calibration_notice))
             Row{
                 TextButton(enabled=canPrint&&!busy,onClick=export){Text(stringResource(R.string.output_pdf))}
@@ -96,12 +111,21 @@ internal fun CalibrationDialog(prefs:OutputPreferences,rules:LayoutRules?,close:
             OutlinedTextField(printer,{printer=it},label={Text(stringResource(R.string.output_printer))},singleLine=true)
             NumberField(x,{x=it},stringResource(R.string.output_measured_x))
             NumberField(y,{y=it},stringResource(R.string.output_measured_y))
+            Text(stringResource(R.string.output_measured_margins))
+            Row(horizontalArrangement=Arrangement.spacedBy(8.dp)){
+                NumberField(left,{left=it},stringResource(R.string.output_left),Modifier.weight(1f),min=0.0,allowBlank=true)
+                NumberField(right,{right=it},stringResource(R.string.output_right),Modifier.weight(1f),min=0.0,allowBlank=true)
+            }
+            Row(horizontalArrangement=Arrangement.spacedBy(8.dp)){
+                NumberField(top,{top=it},stringResource(R.string.output_top),Modifier.weight(1f),min=0.0,allowBlank=true)
+                NumberField(bottom,{bottom=it},stringResource(R.string.output_bottom),Modifier.weight(1f),min=0.0,allowBlank=true)
+            }
             if(actualX!=null&&actualY!=null)Text(stringResource(R.string.output_calibration_error,
                 actualX-100,actualY-100))
-            Button(enabled=!busy&&rules!=null&&printer.isNotBlank()&&actualX!=null&&actualY!=null&&actualX in 1.0..200.0&&actualY in 1.0..200.0,
+            Button(enabled=!busy&&rules!=null&&printer.isNotBlank()&&marginsValid&&actualX!=null&&actualY!=null&&actualX.isFinite()&&actualY.isFinite()&&actualX>0&&actualY>0,
                 onClick={
                     val r=checkNotNull(rules)
-                    val record=CalibrationRecord(printer.trim(),r.paper,r.mode,checkNotNull(actualX),checkNotNull(actualY),System.currentTimeMillis())
+                    val record=CalibrationRecord(printer.trim(),r.paper,r.mode,checkNotNull(actualX),checkNotNull(actualY),System.currentTimeMillis(),left.toDoubleOrNull(),right.toDoubleOrNull(),top.toDoubleOrNull(),bottom.toDoubleOrNull())
                     busy=true;failed=false
                     scope.launch{
                         try{withContext(Dispatchers.IO){prefs.saveCalibration(record)};records=prefs.calibrations()}
@@ -111,9 +135,45 @@ internal fun CalibrationDialog(prefs:OutputPreferences,rules:LayoutRules?,close:
             if(failed)Text(stringResource(R.string.output_failed),color=MaterialTheme.colorScheme.error)
             records.take(20).forEach{record->
                 HorizontalDivider()
-                Text(record.printer+" · "+java.text.DateFormat.getDateTimeInstance().format(java.util.Date(record.recordedAt)))
-                Text("${record.paper.width} × ${record.paper.height} mm · ${record.mode.name}")
-                Text(stringResource(R.string.output_calibration_error,record.horizontal100-100,record.vertical100-100))
+                ListItem(headlineContent={Text(record.printer)},supportingContent={
+                    Column{
+                        Text(java.text.DateFormat.getDateTimeInstance().format(java.util.Date(record.recordedAt)))
+                        Text("${record.paper.width} × ${record.paper.height} mm · ${record.mode.name}")
+                        Text(stringResource(R.string.output_calibration_error,record.horizontal100-100,record.vertical100-100))
+                        Text(listOf(record.left,record.right,record.top,record.bottom).joinToString(" / "){it?.toString()?:"—"}+" mm")
+                    }
+                })
             }
         }},confirmButton={TextButton(enabled=!busy,onClick=close){Text(stringResource(R.string.close))}})
+}
+
+@Composable
+private fun FullOutputPage(title:String,close:()->Unit,content:@Composable ()->Unit){
+    Dialog(onDismissRequest=close,properties=DialogProperties(usePlatformDefaultWidth=false)){
+        Surface(Modifier.fillMaxSize()){
+            Scaffold(topBar={ScanTopBar(title={Text(title)},navigationIcon={ScanIconButton(ScanIcon.BACK,stringResource(R.string.back),close)})}){padding->
+                Box(Modifier.fillMaxSize().padding(padding)){content()}
+            }
+        }
+    }
+}
+
+@Composable
+private fun CalibrationPreview(rules:LayoutRules){
+    Canvas(Modifier.fillMaxWidth().height(260.dp)){
+        val s=minOf(size.width/rules.paper.width,size.height/rules.paper.height).toFloat()
+        val o=Offset((size.width-rules.paper.width.toFloat()*s)/2,(size.height-rules.paper.height.toFloat()*s)/2)
+        fun point(x:Double,y:Double)=o+Offset(x.toFloat()*s,y.toFloat()*s)
+        drawRect(Color.White,o,Size(rules.paper.width.toFloat()*s,rules.paper.height.toFloat()*s))
+        val x=rules.margins.left+5;val y=rules.margins.top+5
+        if(rules.paper.width-rules.margins.left-rules.margins.right>=115&&rules.paper.height-rules.margins.top-rules.margins.bottom>=115){
+            drawLine(Color.Black,point(x,y),point(x+100,y))
+            drawLine(Color.Black,point(x,y),point(x,y+100))
+            for(i in 0..100 step 5){
+                drawLine(Color.Black,point(x+i,y),point(x+i,y+if(i%10==0)3 else 1.5))
+                drawLine(Color.Black,point(x,y+i),point(x+if(i%10==0)3 else 1.5,y+i))
+            }
+            drawRect(Color.Black,point(x+22,y+22),Size(50*s,50*s),style=Stroke(1f))
+        }
+    }
 }
