@@ -1,0 +1,148 @@
+package com.kitsunescan.engine.renderer
+
+import android.graphics.*
+import android.graphics.pdf.PdfRenderer
+import android.os.ParcelFileDescriptor
+import com.kitsunescan.core.data.RenderSnapshot
+import com.kitsunescan.core.storage.AssetStore
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
+import org.json.JSONArray
+import java.io.File
+import kotlin.coroutines.coroutineContext
+import kotlin.math.roundToInt
+
+data class RenderSpec(val maxEdge: Int? = null, val maxPixels: Long = 16_000_000) {
+    init { require(maxEdge == null || maxEdge > 0); require(maxPixels in 1..40_000_000) }
+    fun size(w: Int,h: Int): Pair<Int,Int> {
+        val scale = maxEdge?.let { minOf(1.0, it.toDouble()/maxOf(w,h)) } ?: 1.0
+        val width = (w*scale).roundToInt().coerceAtLeast(1)
+        val height = (h*scale).roundToInt().coerceAtLeast(1)
+        require(width.toLong()*height <= maxPixels) { "Requested render exceeds pixel budget" }
+        return width to height
+    }
+}
+
+/** Identical layer ordering and coordinates for all output sizes. Caller owns returned bitmap. */
+class PageRenderer internal constructor(private val store: AssetStore) {
+    private val gate = Mutex()
+    suspend fun render(snapshot: RenderSnapshot, spec: RenderSpec): Bitmap = withContext(Dispatchers.IO) {
+        gate.withLock {
+            val g = snapshot.geometry
+            val (w,h) = spec.size(g.width,g.height)
+            val quad = Quad.parse(g.transformJson)
+            // Decode enough source pixels for the crop. Limit working allocation explicitly.
+            val xSpan = quad.points.filterIndexed { i,_ -> i%2==0 }.let { it.max()-it.min() }
+            val ySpan = quad.points.filterIndexed { i,_ -> i%2==1 }.let { it.max()-it.min() }
+            val neededEdge = maxOf(w/xSpan,h/ySpan).toInt().coerceAtLeast(maxOf(w,h))
+            val source = decode(store.verifiedFile(snapshot.page.sourceAssetId),snapshot.page.pdfPageIndex,
+                neededEdge, spec.maxEdge != null, spec.maxPixels)
+            val out = try { Bitmap.createBitmap(w,h,Bitmap.Config.ARGB_8888) } catch (e: Throwable) { source.recycle(); throw e }
+            try {
+                val canvas = Canvas(out)
+                canvas.drawColor(Color.WHITE)
+                val matrix = Matrix().apply {
+                    setScale(1f/source.width,1f/source.height)
+                    postConcat(quad.matrixTo(w.toFloat(),h.toFloat()))
+                }
+                val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
+                canvas.drawBitmap(source,matrix,paint)
+                val restored = snapshot.restoration
+                if (restored != null) {
+                    require(restored.aligned && restored.geometryId == g.id) { "Unaligned restoration is not renderable" }
+                    val bitmap = decode(store.verifiedFile(restored.outputAssetId),null,maxOf(w,h),spec.maxEdge != null,spec.maxPixels)
+                    try {
+                        canvas.drawBitmap(bitmap,null,Rect(0,0,w,h),paint)
+                        snapshot.mask?.let { mask ->
+                            require(mask.geometryId == g.id)
+                            val regions = JSONArray(mask.regionsJson)
+                            for (i in 0 until regions.length()) {
+                                val r = regions.getJSONArray(i)
+                                require(r.length()==4)
+                                val a = FloatArray(4) { r.getDouble(it).toFloat() }
+                                require(a.all { it.isFinite() && it in 0f..1f } && a[0]<a[2] && a[1]<a[3])
+                                canvas.save()
+                                canvas.clipRect(a[0]*w,a[1]*h,a[2]*w,a[3]*h)
+                                canvas.drawColor(Color.WHITE)
+                                canvas.drawBitmap(source,matrix,paint)
+                                canvas.restore()
+                            }
+                        }
+                    } finally { bitmap.recycle() }
+                }
+                adjust(out,Adjustment.parse(snapshot.adjustment?.parametersJson))
+                out
+            } catch (e: Throwable) {
+                out.recycle(); throw e
+            } finally { source.recycle() }
+        }
+    }
+
+    private fun decode(file: File,pdfIndex: Int?,edge: Int,preview: Boolean,budget: Long): Bitmap {
+        if (pdfIndex == null) {
+            return ImageDecoder.decodeBitmap(ImageDecoder.createSource(file)) { decoder, header,_ ->
+                val w=header.size.width; val h=header.size.height
+                val scale = if (preview) minOf(1.0,edge.toDouble()/maxOf(w,h),kotlin.math.sqrt(budget.toDouble()/(w.toDouble()*h))) else 1.0
+                val dw=(w*scale).roundToInt().coerceAtLeast(1); val dh=(h*scale).roundToInt().coerceAtLeast(1)
+                require(dw.toLong()*dh <= budget) { "Source exceeds render budget; tiled output required" }
+                decoder.allocator=ImageDecoder.ALLOCATOR_SOFTWARE
+                decoder.setTargetSize(dw,dh)
+            }
+        }
+        val fd=ParcelFileDescriptor.open(file,ParcelFileDescriptor.MODE_READ_ONLY)
+        val renderer=try { PdfRenderer(fd) } catch(e:Exception) { fd.close(); throw e }
+        return renderer.use { pdf -> pdf.openPage(pdfIndex).use { page ->
+            val scale=minOf(edge.toDouble()/maxOf(page.width,page.height),
+                if(preview) kotlin.math.sqrt(budget.toDouble()/(page.width.toDouble()*page.height)) else Double.MAX_VALUE)
+            val w=(page.width*scale).roundToInt().coerceAtLeast(1); val h=(page.height*scale).roundToInt().coerceAtLeast(1)
+            require(w.toLong()*h<=budget) { "PDF exceeds render budget" }
+            val bitmap=Bitmap.createBitmap(w,h,Bitmap.Config.ARGB_8888)
+            try { bitmap.eraseColor(Color.WHITE); page.render(bitmap,null,null,PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY); bitmap }
+            catch(e:Throwable) { bitmap.recycle(); throw e }
+        } }
+    }
+
+    private suspend fun adjust(bitmap: Bitmap,a: Adjustment) {
+        if(a==Adjustment()) return
+        val w=bitmap.width; val h=bitmap.height
+        val row=IntArray(w)
+        val factor=1.0+a.contrast/100.0+(if(a.filter==PageFilter.ENHANCE) .2 else 0.0)
+        fun channel(v:Int)=((v-128)*factor+128+a.brightness*2.55).roundToInt().coerceIn(0,255)
+        for(y in 0 until h) {
+            coroutineContext.ensureActive()
+            bitmap.getPixels(row,0,w,0,y,w,1)
+            for(x in 0 until w) {
+                val v=row[x]; val r=channel(Color.red(v)); val g=channel(Color.green(v)); val b=channel(Color.blue(v))
+                val l=(r*299+g*587+b*114)/1000
+                row[x]=when(a.filter) {
+                    PageFilter.GRAYSCALE -> Color.rgb(l,l,l)
+                    PageFilter.BLACK_WHITE -> if(l>=128) Color.WHITE else Color.BLACK
+                    else -> Color.rgb(r,g,b)
+                }
+            }
+            bitmap.setPixels(row,0,w,0,y,w,1)
+        }
+        if(a.sharpen>0 && w>2 && h>2) {
+            var prev=IntArray(w); var cur=IntArray(w); var next=IntArray(w); val result=IntArray(w)
+            bitmap.getPixels(prev,0,w,0,0,w,1); bitmap.getPixels(cur,0,w,0,1,w,1)
+            val strength=a.sharpen/200.0
+            for(y in 1 until h-1) {
+                coroutineContext.ensureActive()
+                bitmap.getPixels(next,0,w,0,y+1,w,1)
+                cur.copyInto(result)
+                for(x in 1 until w-1) {
+                    fun sharpen(get:(Int)->Int):Int {
+                        val center=get(cur[x])
+                        return (center+strength*(4*center-get(cur[x-1])-get(cur[x+1])-get(prev[x])-get(next[x]))).roundToInt().coerceIn(0,255)
+                    }
+                    result[x]=Color.rgb(sharpen(Color::red),sharpen(Color::green),sharpen(Color::blue))
+                }
+                bitmap.setPixels(result,0,w,0,y,w,1)
+                val old=prev; prev=cur; cur=next; next=old
+            }
+        }
+    }
+}

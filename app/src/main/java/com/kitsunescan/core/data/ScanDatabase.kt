@@ -67,6 +67,7 @@ internal interface DocumentDao {
     @Query("SELECT * FROM adjustments WHERE id = :id") suspend fun adjustment(id: String): AdjustmentRow?
     @Query("SELECT * FROM edit_revisions WHERE id = :id") suspend fun revision(id: String): EditRevisionRow?
     @Query("SELECT * FROM page_heads WHERE pageId = :id") suspend fun head(id: String): PageHeadRow?
+    @Query("SELECT * FROM page_heads WHERE pageId = :id") fun observeHead(id: String): Flow<PageHeadRow?>
     @Query("SELECT * FROM edit_drafts WHERE pageId = :id") suspend fun draft(id: String): EditDraftRow?
     @Query("SELECT * FROM edit_drafts ORDER BY updatedAt DESC") fun observeDrafts(): Flow<List<EditDraftRow>>
     @Query("UPDATE edit_drafts SET workingRevisionId = :revision, generation = generation + 1, updatedAt = :now WHERE pageId = :page AND token = :token AND generation = :expected")

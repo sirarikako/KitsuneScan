@@ -111,6 +111,44 @@ class DocumentRepository internal constructor(private val db: ScanDatabase) {
         checkNotNull(dao.revision(head.revisionId))
     }
 
+    fun observeHead(pageId: String) = dao.observeHead(pageId)
+
+    suspend fun renderSnapshot(pageId: String, revisionId: String? = null): RenderSnapshot = db.withTransaction {
+        val page = checkNotNull(dao.page(pageId))
+        val revision = checkNotNull(dao.revision(revisionId ?: checkNotNull(dao.head(pageId)).revisionId))
+        require(revision.pageId == pageId)
+        validate(revision)
+        RenderSnapshot(page, revision, checkNotNull(dao.geometry(revision.geometryId)),
+            revision.restorationId?.let { checkNotNull(dao.restoration(it)) },
+            revision.maskId?.let { checkNotNull(dao.mask(it)) },
+            revision.adjustmentId?.let { checkNotNull(dao.adjustment(it)) })
+    }
+
+    /** Persist an immutable edit and its draft pointer in one database transaction. */
+    suspend fun saveEditorChange(draft: EditDraftRow, geometry: GeometryRow?, adjustment: AdjustmentRow?): EditDraftRow =
+        db.withTransaction {
+            val active = requireDraft(draft.pageId, draft.token, draft.generation)
+            val prior = checkNotNull(dao.revision(active.workingRevisionId))
+            geometry?.let { require(it.pageId == draft.pageId); addGeometry(it) }
+            adjustment?.let { require(it.pageId == draft.pageId); addAdjustment(it) }
+            val changedGeometry = geometry != null && geometry.id != prior.geometryId
+            saveDraft(draft.pageId, draft.token, draft.generation, geometry?.id ?: prior.geometryId,
+                if (changedGeometry) null else prior.restorationId,
+                if (changedGeometry) null else prior.maskId,
+                adjustment?.id ?: prior.adjustmentId)
+        }
+
+    suspend fun selectDraftRevision(draft: EditDraftRow, revisionId: String): EditDraftRow = db.withTransaction {
+        val active = requireDraft(draft.pageId, draft.token, draft.generation)
+        if (checkNotNull(dao.head(draft.pageId)).generation != active.baseGeneration) throw EditConflictException()
+        val revision = checkNotNull(dao.revision(revisionId))
+        require(revision.pageId == draft.pageId)
+        validate(revision)
+        if (dao.advanceDraft(draft.pageId, draft.token, draft.generation, revisionId, now()) != 1)
+            throw EditConflictException()
+        checkNotNull(dao.draft(draft.pageId))
+    }
+
     suspend fun addGeometry(row: GeometryRow) = db.withTransaction {
         checkNotNull(dao.page(row.pageId))
         require(row.width > 0 && row.height > 0 && row.transformJson.isNotBlank())
