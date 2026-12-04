@@ -3,6 +3,8 @@ package com.kitsunescan.feature
 import android.graphics.Bitmap
 import android.graphics.Color
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -127,5 +129,45 @@ class DocumentHomeDetailTest {
         ui.onNodeWithText(ui.activity.getString(R.string.output_scope, 6)).assertDoesNotExist()
         ui.onNodeWithText(ui.activity.getString(R.string.output_scope, 2)).assertDoesNotExist()
         ui.onNodeWithText(ui.activity.getString(R.string.output_scope, 3)).assertDoesNotExist()
+    }
+
+    @Test fun outputLayoutRoundTripAndStrictModeValidation() {
+        val (doc, _) = seed("Output-"+UUID.randomUUID(), 1)
+        click("document-$doc")
+        click("document-export")
+        await("output-paper-layout")
+        ui.onNodeWithTag("output-filename").performScrollTo().performTextReplacement("review-output")
+        ui.onNodeWithTag("output-paper-layout").performScrollTo()
+        ui.onNodeWithTag("output-paper-layout").assertIsDisplayed().performClick()
+        await("print-content")
+        ui.onNodeWithText(ui.activity.getString(R.string.output_scope,1)).assertIsDisplayed()
+        ui.onNodeWithTag("output-print").assertIsDisplayed()
+        ui.onNodeWithTag("output-save-pdf").assertIsDisplayed()
+        val original=ui.activity.getString(R.string.output_mode_original)
+        ui.onNodeWithText(original).performScrollTo().performClick()
+        ui.onNodeWithTag("output-print").assertIsNotEnabled()
+        ui.onNodeWithTag("output-save-pdf").assertIsNotEnabled()
+        ui.onNodeWithTag("output-layout-error").performScrollTo()
+            .assertTextEquals(ui.activity.getString(R.string.output_unknown_error))
+        ui.onNodeWithText(ui.activity.getString(R.string.output_mode_custom)).performScrollTo().performClick()
+        // Unlock explicitly to isolate the size limit from an aspect mismatch.
+        ui.onNodeWithTag("output-aspect").performScrollTo()
+        if(ui.onNodeWithTag("output-aspect").fetchSemanticsNode().config[SemanticsProperties.ToggleableState]==ToggleableState.On){
+            ui.onNodeWithTag("output-aspect").performClick()
+        }
+        ui.onNodeWithTag("output-custom-width").performScrollTo().performTextReplacement("1000")
+        ui.onNodeWithTag("output-layout-error").performScrollTo()
+            .assertTextEquals(ui.activity.getString(R.string.output_too_large))
+        ui.onNodeWithTag("output-print").assertIsDisplayed().assertIsNotEnabled()
+        ui.onNodeWithTag("output-guides").performScrollTo()
+        if(ui.onNodeWithTag("output-guides").fetchSemanticsNode().config[SemanticsProperties.ToggleableState]==ToggleableState.On){
+            ui.onNodeWithTag("output-guides").performClick()
+        }
+        ui.onNodeWithTag("output-print").assertIsNotEnabled()
+        ui.onNodeWithTag("output-layout-error").assertTextEquals(ui.activity.getString(R.string.output_too_large))
+        click("output-back")
+        await("export-content")
+        ui.onNodeWithTag("output-paper-layout").assertIsDisplayed()
+        ui.onNodeWithTag("output-filename").assertTextContains("review-output")
     }
 }
