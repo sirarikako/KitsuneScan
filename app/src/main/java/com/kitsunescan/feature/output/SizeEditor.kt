@@ -17,8 +17,9 @@ import com.kitsunescan.engine.output.*
 import kotlin.math.abs
 
 @Composable
-internal fun NumberField(value:String,change:(String)->Unit,label:String,modifier:Modifier=Modifier){
+internal fun NumberField(value:String,change:(String)->Unit,label:String,modifier:Modifier=Modifier,min:Double=1.0,max:Double=2000.0){
     OutlinedTextField(value,change,modifier=modifier,label={Text(label)},singleLine=true,
+        isError=value.toDoubleOrNull()?.let{!it.isFinite()||it !in min..max}?:true,
         keyboardOptions=KeyboardOptions(keyboardType=KeyboardType.Decimal))
 }
 @Composable
@@ -48,14 +49,20 @@ internal fun SizeFields(width:String,height:String,change:(String,String)->Unit,
 fun PhysicalSizeDialog(initial:MmSize?,aspect:Double?,title:String,dismiss:()->Unit,apply:(MmSize?)->Unit){
     var w by remember{mutableStateOf(initial?.width?.toString()?:"")}
     var h by remember{mutableStateOf(initial?.height?.toString()?:"")}
-    var unknown by remember{mutableStateOf(initial==null)}
+    var mode by remember{mutableIntStateOf(if(initial==null)0 else if(Paper.entries.any{it.mm==initial||it.mm.landscape()==initial})1 else 2)}
+    val unknown=mode==0
     val size=runCatching{MmSize(w.toDouble(),h.toDouble())}.getOrNull()
     ScanDialog(onDismissRequest=dismiss,title={Text(title)},text={
         Column(Modifier.verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(8.dp)){
             Text(stringResource(R.string.output_size_notice))
-            FilterChip(selected=unknown,onClick={unknown=!unknown},label={Text(stringResource(R.string.output_unknown))})
+            OutputRadio(stringResource(R.string.output_unknown),mode==0){mode=0}
+            OutputRadio(stringResource(R.string.output_standard_paper),mode==1){mode=1;if(w.isBlank()||h.isBlank()){w="210.0";h="297.0"}}
+            OutputRadio(stringResource(R.string.output_custom_paper),mode==2){mode=2}
             if(!unknown){
-                SizeFields(w,h,{a,b->w=a;h=b},stringResource(R.string.output_original_size),aspect)
+                if(mode==1)PaperFields(w,h,{a,b->w=a;h=b}) else Row(horizontalArrangement=Arrangement.spacedBy(8.dp)){
+                    NumberField(w,{w=it},stringResource(R.string.output_width),Modifier.weight(1f))
+                    NumberField(h,{h=it},stringResource(R.string.output_height),Modifier.weight(1f))
+                }
                 if(size!=null&&aspect!=null&&abs(size.aspect/aspect-1)>.005)
                     Text(stringResource(R.string.output_aspect_warning),color=MaterialTheme.colorScheme.error)
             }
