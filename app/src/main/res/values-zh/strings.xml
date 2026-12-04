@@ -91,7 +91,7 @@
     <string name="output_bad_margins">安全边距没有留下有效打印区域。</string>
     <string name="output_bottom">下边距（mm）</string>
     <string name="output_calibration">打印校准</string>
-    <string name="output_calibration_error">100 mm 标尺误差：横向 %1$.2f mm；纵向 %2$.2f mm</string>
+    <string name="output_calibration_error">相对误差：横向 %1$.2f%%；纵向 %2$.2f%%</string>
     <string name="output_calibration_notice">请按实际尺寸打印，测量横纵两个 100 mm 标尺和 50 mm 方块。记录误差，不自动补偿。</string>
     <string name="output_calibration_small">校准页需要至少 115 × 115 mm 的安全区域。</string>
     <string name="output_cancelled">已取消输出。</string>
@@ -217,4 +217,6 @@
     <string name="output_standard_paper">标准纸张</string>
     <string name="output_portrait">纵向</string>
     <string name="output_landscape">横向</string>
+    <string name="output_default_marker">默认</string>
+    <string name="output_measured_margins">实测不可打印边距（可留空）</string>
 </resources>
