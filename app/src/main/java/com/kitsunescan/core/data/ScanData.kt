@@ -10,7 +10,7 @@ import kotlinx.coroutines.sync.withLock
 import java.io.File
 
 /** Process-wide data owner: startup recovery precedes exposing repositories. */
-class ScanData private constructor(val assets: AssetStore, val documents: DocumentRepository, val importer: ImportCoordinator, val renderer: PageRenderer, val restoration: RestorationCoordinator) {
+class ScanData private constructor(val assets: AssetStore, val documents: DocumentRepository, val importer: ImportCoordinator, val renderer: PageRenderer, val restoration: RestorationCoordinator, val outputPreferences: OutputPreferences) {
     companion object {
         private val lock = Mutex()
         private var instance: ScanData? = null
@@ -21,11 +21,12 @@ class ScanData private constructor(val assets: AssetStore, val documents: Docume
             try {
                 val store = AssetStore(db, File(context.applicationContext.filesDir, "scan-data"))
                 store.recover()
-                val repository = DocumentRepository(db)
+                val outputPreferences = OutputPreferences(context)
+                val repository = DocumentRepository(db, outputPreferences::documentDefault)
                 val importer = ImportCoordinator(db, store, repository)
                 importer.recoverPending()
                 val renderer = PageRenderer(store)
-                ScanData(store, repository, importer, renderer, RestorationCoordinator(repository, renderer)).also { instance = it }
+                ScanData(store, repository, importer, renderer, RestorationCoordinator(repository, renderer), outputPreferences).also { instance = it }
             } catch (error: Throwable) {
                 db.close()
                 throw error

@@ -1,12 +1,13 @@
 package com.kitsunescan.core.data
 
 import androidx.room.withTransaction
+import com.kitsunescan.engine.output.MmSize
 import java.util.UUID
 
 class EditConflictException : IllegalStateException("The page or draft has changed")
 
 /** Immutable revisions; only the head and draft pointers are mutable. */
-class DocumentRepository internal constructor(private val db: ScanDatabase) {
+class DocumentRepository internal constructor(private val db: ScanDatabase, private val defaultSize: (String)->MmSize? = { null }) {
     private val dao = db.documents()
     private val assets = db.assets()
     private fun id() = UUID.randomUUID().toString()
@@ -37,8 +38,10 @@ class DocumentRepository internal constructor(private val db: ScanDatabase) {
             (asset.kind == "PDF" && pdfPageIndex != null && pdfPageIndex >= 0))
         val page = PageRow(id(), documentId, dao.nextPosition(documentId), sourceAssetId, pdfPageIndex)
         dao.insertPage(page)
+        val inherited = if (asset.kind == "IMAGE") defaultSize(documentId) else null
         val geometry = GeometryRow(id(), page.id, width, height, "{\"type\":\"identity\"}",
-            physicalWidthMm, physicalHeightMm, if (physicalWidthMm != null) "PDF" else "UNKNOWN")
+            physicalWidthMm ?: inherited?.width, physicalHeightMm ?: inherited?.height,
+            if (physicalWidthMm != null) "PDF" else if (inherited != null) "USER_DEFAULT" else "UNKNOWN")
         dao.insertGeometry(geometry)
         val revision = EditRevisionRow(id(), page.id, geometry.id, createdAt = now())
         dao.insertRevision(revision)
@@ -123,6 +126,30 @@ class DocumentRepository internal constructor(private val db: ScanDatabase) {
             revision.restorationId?.let { checkNotNull(dao.restoration(it)) },
             revision.maskId?.let { checkNotNull(dao.mask(it)) },
             revision.adjustmentId?.let { checkNotNull(dao.adjustment(it)) })
+    }
+
+    /** Capture only committed revisions, in document order, as one transaction. */
+    suspend fun outputSnapshots(documentId:String,selected:Set<String>?=null):List<RenderSnapshot> = db.withTransaction {
+        checkNotNull(dao.document(documentId))
+        val pages=dao.pages(documentId)
+        require(selected==null || (selected.isNotEmpty() && selected.all{id->pages.any{it.id==id}}))
+        pages.filter{selected==null||it.id in selected}.map{renderSnapshot(it.id)}.also{require(it.isNotEmpty())}
+    }
+
+    /** Physical metadata changes preserve pixel geometry, restoration and mask; new immutable IDs. */
+    suspend fun savePhysicalSize(draft:EditDraftRow,size:MmSize?):EditDraftRow = db.withTransaction {
+        val active=requireDraft(draft.pageId,draft.token,draft.generation)
+        val snap=renderSnapshot(active.pageId,active.workingRevisionId)
+        val g=snap.geometry
+        if(g.physicalWidthMm==size?.width && g.physicalHeightMm==size?.height)return@withTransaction active
+        val next=g.copy(id=id(),physicalWidthMm=size?.width,physicalHeightMm=size?.height,
+            physicalSource=if(size==null)"UNKNOWN" else "USER_CONFIRMED",physicalMappingJson=null)
+        addGeometry(next)
+        val restoration=snap.restoration?.copy(id=id(),geometryId=next.id)
+        restoration?.let{addRestoration(it)}
+        val mask=snap.mask?.copy(id=id(),geometryId=next.id)
+        mask?.let{addMask(it)}
+        saveDraft(active.pageId,active.token,active.generation,next.id,restoration?.id,mask?.id,snap.revision.adjustmentId)
     }
 
     /** Persist an immutable edit and its draft pointer in one database transaction. */
