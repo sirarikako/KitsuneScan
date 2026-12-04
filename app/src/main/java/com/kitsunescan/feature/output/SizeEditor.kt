@@ -17,9 +17,9 @@ import com.kitsunescan.engine.output.*
 import kotlin.math.abs
 
 @Composable
-internal fun NumberField(value:String,change:(String)->Unit,label:String,modifier:Modifier=Modifier,min:Double=1.0,max:Double=2000.0){
+internal fun NumberField(value:String,change:(String)->Unit,label:String,modifier:Modifier=Modifier,min:Double=1.0,max:Double=2000.0,allowBlank:Boolean=false){
     OutlinedTextField(value,change,modifier=modifier,label={Text(label)},singleLine=true,
-        isError=value.toDoubleOrNull()?.let{!it.isFinite()||it !in min..max}?:true,
+        isError=!(allowBlank&&value.isBlank())&&(value.toDoubleOrNull()?.let{!it.isFinite()||it !in min..max}?:true),
         keyboardOptions=KeyboardOptions(keyboardType=KeyboardType.Decimal))
 }
 @Composable
