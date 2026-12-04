@@ -190,4 +190,11 @@
     <string name="action_next">下一页</string>
     <string name="editor_tool_ai">去手写</string>
     <string name="import_sources">导入来源</string>
+    <string name="clear_search">清除搜索</string>
+    <string name="sort_documents">文档排序</string>
+    <string name="mixed_sizes">混合尺寸</string>
+    <string name="document_saved">已保存</string>
+    <string name="more_actions">更多操作</string>
+    <string name="drag_reorder">拖动调整页序</string>
+    <string name="restored_page">已复原页面</string>
 </resources>

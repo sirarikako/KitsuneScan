@@ -49,7 +49,12 @@ enum class ScanIcon(@DrawableRes val drawable: Int) {
     INFO(R.drawable.ic_scan_info),
     SORT(R.drawable.ic_scan_sort),
     GRID(R.drawable.ic_scan_grid),
-    LIST(R.drawable.ic_scan_list);
+    LIST(R.drawable.ic_scan_list),
+    SEARCH(R.drawable.ic_scan_search),
+    MORE(R.drawable.ic_scan_more),
+    CLOSE(R.drawable.ic_scan_close),
+    DELETE(R.drawable.ic_scan_delete),
+    DRAG(R.drawable.ic_scan_drag);
 }
 
 @Composable
