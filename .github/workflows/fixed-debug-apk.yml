@@ -1,50 +1,148 @@
-name: Fixed-signature debug APK
+name: Fixed-signature APKs
 on:
   workflow_dispatch:
 permissions:
   contents: read
 jobs:
-  signed-debug:
-    if: github.ref == 'refs/heads/main'
+  verify:
+    if: github.repository == 'sirarikako/KitsuneScan' && github.ref_type == 'branch'
+    uses: ./.github/workflows/android.yml
+    with:
+      prepare_signing: true
+
+  sign-and-verify:
+    needs: verify
     runs-on: ubuntu-latest
+    # Configure exact allowed branches and required reviewers on this Environment.
+    environment: kitsunescan-fixed-signing
+    env:
+      BUILD_TOOLS: '37.0.0'
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-java@v4
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
-          distribution: temurin
-          java-version: '21'
-      - uses: gradle/actions/setup-gradle@v4
-      - uses: android-actions/setup-android@v3
+          name: kitsunescan-debug-ci
+          path: apk-input
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
-          packages: 'platform-tools platforms;android-37.1 build-tools;37.0.0'
-      - run: ./gradlew :app:assembleDebug :app:testDebugUnitTest :app:lintDebug
-      - name: Sign with persistent private development key
+          name: kitsunescan-signing-inputs-ci
+          path: apk-input
+      - uses: android-actions/setup-android@9fc6c4e9069bf8d3d10b2204b1fb8f6ef7065407 # v3
+        with:
+          packages: 'platform-tools build-tools;37.0.0'
+      - name: Sign and verify all APKs with the approved KitsuneScan certificate
         env:
-          KEYSTORE_B64: ${{ secrets.KITSUNESCAN_DEBUG_KEYSTORE_B64 }}
-          STORE_PASS: ${{ secrets.KITSUNESCAN_DEBUG_STORE_PASSWORD }}
-          KEY_PASS: ${{ secrets.KITSUNESCAN_DEBUG_KEY_PASSWORD }}
-          KEY_ALIAS: ${{ secrets.KITSUNESCAN_DEBUG_KEY_ALIAS }}
+          KEYSTORE_B64: ${{ secrets.KITSUNESCAN_FIXED_KEYSTORE_B64 }}
+          STORE_PASS: ${{ secrets.KITSUNESCAN_FIXED_STORE_PASSWORD }}
+          KEY_PASS: ${{ secrets.KITSUNESCAN_FIXED_KEY_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KITSUNESCAN_FIXED_KEY_ALIAS }}
+          EXPECTED_FINGERPRINT: ${{ vars.KITSUNESCAN_FIXED_CERT_SHA256 }}
         shell: bash
         run: |
           set -euo pipefail
-          for name in KEYSTORE_B64 STORE_PASS KEY_PASS KEY_ALIAS; do
+          for name in KEYSTORE_B64 STORE_PASS KEY_PASS KEY_ALIAS EXPECTED_FINGERPRINT; do
             if [[ -z "${!name}" ]]; then
-              echo "::error::Missing required development signing secret: $name"
+              echo "::error::Missing fixed signing Environment configuration: $name"
               exit 1
             fi
           done
+          EXPECTED_FINGERPRINT="${EXPECTED_FINGERPRINT,,}"
+          EXPECTED_FINGERPRINT="${EXPECTED_FINGERPRINT//:/}"
+          if [[ ! "$EXPECTED_FINGERPRINT" =~ ^[a-f0-9]{64}$ ]]; then
+            echo "::error::Invalid approved certificate SHA-256 fingerprint"
+            exit 1
+          fi
+
           umask 077
-          keystore="$(mktemp)"
-          trap 'rm -f "$keystore"' EXIT
+          keystore="$(mktemp "$RUNNER_TEMP/kitsunescan-keystore.XXXXXX")"
+          trap 'rm -f -- "$keystore"' EXIT
           printf '%s' "$KEYSTORE_B64" | base64 --decode > "$keystore"
-          signer="$ANDROID_HOME/build-tools/37.0.0/apksigner"
-          mkdir -p signed
-          "$signer" sign --ks "$keystore" --ks-key-alias "$KEY_ALIAS" \
-            --ks-pass env:STORE_PASS --key-pass env:KEY_PASS \
-            --out signed/KitsuneScan-debug.apk app/build/outputs/apk/debug/app-debug.apk
-          "$signer" verify --verbose --print-certs signed/KitsuneScan-debug.apk
+          unset KEYSTORE_B64
+          tools="$ANDROID_HOME/build-tools/$BUILD_TOOLS"
+          mkdir -p apk-signed signing-reports
+          sign_apk() {
+            local input="$1" output="$2" certificate_log fingerprint
+            "$tools/zipalign" -f -P 16 4 "$input" apk-signed/aligned.apk
+            "$tools/apksigner" sign --ks "$keystore" --ks-key-alias "$KEY_ALIAS" \
+              --ks-pass env:STORE_PASS --key-pass env:KEY_PASS --v4-signing-enabled false \
+              --in apk-signed/aligned.apk --out "$output"
+            rm apk-signed/aligned.apk
+            certificate_log="$("$tools/apksigner" verify --verbose --print-certs "$output")"
+            fingerprint="$(awk '/ certificate SHA-256 digest: / {print tolower($NF)}' <<< "$certificate_log" | sort -u)"
+            if [[ "$fingerprint" != "$EXPECTED_FINGERPRINT" ]]; then
+              echo "::error::$output does not match the approved KitsuneScan certificate"
+              exit 1
+            fi
+            "$tools/zipalign" -c -P 16 4 "$output"
+            printf '%s signing certificate SHA-256: %s\n' "$output" "$fingerprint"
+          }
+          sign_apk apk-input/app-debug.apk apk-signed/KitsuneScan-debug.apk
+          sign_apk apk-input/release/app-release-unsigned.apk apk-signed/KitsuneScan-release.apk
+          sign_apk apk-input/androidTest/debug/app-debug-androidTest.apk apk-signed/instrumentation.apk
+          rm -f -- "$keystore"
+          unset STORE_PASS KEY_PASS KEY_ALIAS
+
+          for variant in debug release; do
+            badging="$("$tools/aapt2" dump badging "apk-signed/KitsuneScan-$variant.apk")"
+            grep -E "^package: name='com\.kitsunescan' versionCode='[0-9]+' versionName='[^']*'" \
+              <<< "$badging" | sed -E "s/ platformBuildVersion.*$//" > "signing-reports/$variant.package"
+            if [[ "$variant" == debug ]]; then
+              grep -Fxq 'application-debuggable' <<< "$badging"
+            elif grep -Fxq 'application-debuggable' <<< "$badging"; then
+              echo "::error::Release APK is debuggable"
+              exit 1
+            fi
+          done
+          diff -u signing-reports/debug.package signing-reports/release.package
+          printf 'Ref: %s\nCommit: %s\nCertificate SHA-256: %s\n' \
+            "$GITHUB_REF" "$GITHUB_SHA" "$EXPECTED_FINGERPRINT" | tee signing-reports/build.txt
+          sha256sum apk-signed/KitsuneScan-*.apk | tee -a signing-reports/build.txt
+
+      - name: Prepare the emulator and data preservation check
+        shell: bash
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+          cat > "$RUNNER_TEMP/kitsunescan-upgrade.sh" <<'SCRIPT'
+          set -euo pipefail
+          run_check() {
+            local phase="$1" report="$2"
+            adb shell am instrument -w \
+              -e class 'com.kitsunescan.core.data.FixedSignatureUpgradeTest#documentSurvivesReplacement' \
+              -e upgradePhase "$phase" \
+              com.kitsunescan.test/androidx.test.runner.AndroidJUnitRunner | tee "$report"
+            grep -Eq '^[[:space:]]*OK \(1 test\)[[:space:]]*$' "$report"
+          }
+          adb install apk-signed/KitsuneScan-debug.apk
+          adb install -t apk-signed/instrumentation.apk
+          run_check seed signing-reports/01-debug-seed.txt
+          adb install -r apk-signed/KitsuneScan-release.apk
+          run_check verify signing-reports/02-release-upgrade.txt
+          adb install -r apk-signed/KitsuneScan-debug.apk
+          run_check verify signing-reports/03-debug-upgrade.txt
+          SCRIPT
+
+      - name: Verify API 36 Debug → Release → Debug data preservation
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 36
+          arch: x86_64
+          target: google_apis
+          profile: pixel_2
+          disable-animations: true
+          script: bash "$RUNNER_TEMP/kitsunescan-upgrade.sh"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: fixed-signature-upgrade-reports
+          path: signing-reports/
+      - uses: actions/upload-artifact@v4
+        with:
+          name: kitsunescan-release-fixed-signature
+          path: apk-signed/KitsuneScan-release.apk
+          if-no-files-found: error
       - uses: actions/upload-artifact@v4
         with:
           name: kitsunescan-debug-fixed-signature
-          path: signed/KitsuneScan-debug.apk
+          path: apk-signed/KitsuneScan-debug.apk
           if-no-files-found: error

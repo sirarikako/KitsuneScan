@@ -2,9 +2,16 @@ name: Android
 on:
   pull_request:
     branches: [main]
+    paths-ignore: ['**/*.md', 'docs/ui-prototypes/**']
   push:
     branches: [main]
+    paths-ignore: ['**/*.md', 'docs/ui-prototypes/**']
   workflow_dispatch:
+  workflow_call:
+    inputs:
+      prepare_signing:
+        type: boolean
+        default: false
 permissions:
   contents: read
 jobs:
@@ -12,6 +19,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
@@ -25,6 +34,14 @@ jobs:
         with:
           name: kitsunescan-debug-ci
           path: app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        if: inputs.prepare_signing
+        with:
+          name: kitsunescan-signing-inputs-ci
+          path: |
+            app/build/outputs/apk/release/app-release-unsigned.apk
+            app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
           if-no-files-found: error
       - uses: actions/upload-artifact@v4
         if: always()

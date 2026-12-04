@@ -38,17 +38,19 @@
 | A09 | 改动后从系统设置强制停止 App，再启动 | 首页出现恢复入口；恢复或放弃可用；正式版本不被草稿覆盖 |
 | A10 | Debug Mock 正常/失败/取消，分割/单图/并排；确认、撤销 | 测试水印明确，未确认结果不覆盖 |
 | A11 | 12MP图片连续浏览编辑10页，记录耗时及PSS | 无OOM、崩溃或明显持续增长；实测记录，不预设已通过 |
-| A12 | 固定签名构建两次并覆盖安装 | 签名证书 SHA256 一致，旧数据库/文档保留 |
+| A12 | 用已有固定签名安装包写入测试资料，再覆盖安装当前固定签名 APK | 证书指纹一致，旧数据库、原件、既有文档、草稿及处理结果均保留并可读 |
 
 实际扫描、导入、恢复、编辑及模拟处理基本链路通过后才可判定阶段 01 验收完成；阻塞问题先修复。其他体验与后续功能差异保留在进度记录，不宣称全部 V0.2 完成。
 
-## 固定调试签名（首次配置）
+## 固定签名 APK 交付
 
-普通 PR CI APK 使用临时调试签名，不保证跨运行覆盖安装。另设 main-only 手动工作流 Fixed-signature debug APK；缺任一签名 Secret 则明确失败，不回退临时签名。由仓库维护者保管自有开发 keystore（可使用已持有的开发密钥，或本地生成专用密钥；不得用生产发布密钥）。在仓库 Settings → Secrets and variables → Actions 添加：
+[Fixed-signature APKs 工作流](../.github/workflows/fixed-debug-apk.yml)从受授权的同仓分支手动运行。无需签名凭据的构建与完整 API 36 测试通过后，受保护的签名作业才使用 KitsuneScan 现有开发密钥。Debug 和 Release 使用同一既有证书、`com.kitsunescan` 和工程配置里的版本号。Release 不可调试。普通 CI 的 `*-ci` 产物仅供验证。
 
-- KITSUNESCAN_DEBUG_KEYSTORE_B64：keystore 文件的 Base64 内容
-- KITSUNESCAN_DEBUG_STORE_PASSWORD
-- KITSUNESCAN_DEBUG_KEY_PASSWORD
-- KITSUNESCAN_DEBUG_KEY_ALIAS
+**维护者配置。** 在 Settings → Environments 创建 `kitsunescan-fixed-signing`，选用 Selected branches and tags，仅列出经授权的确切分支名（如 `main` 和已审阅的同仓开发分支），不添加 tag 或通配规则。配置必需审核人并禁止自审与管理员跳过；审核部署时核对该次运行分支、完整 SHA、工作流变更和普通测试结果。若仓库方案不支持所需保护，暂不配置签名 Secret。
 
-密钥及密码不发送到聊天或提交 Git。合并后从 Actions 手动运行工作流；下载 kitsunescan-debug-fixed-signature。首次改用固定签名若与已安装 APK 签名不一致，Android 不允许覆盖安装；先保留原数据，不要直接卸载（目前没有完整备份功能）。后续用同一密钥生成的 APK 才可以覆盖升级。CI 输出证书指纹供核对；无实际密钥时本阶段仅完成工作流准备。
+- 在该 Environment 内配置 `KITSUNESCAN_FIXED_KEYSTORE_B64`、`KITSUNESCAN_FIXED_STORE_PASSWORD`、`KITSUNESCAN_FIXED_KEY_PASSWORD`、`KITSUNESCAN_FIXED_KEY_ALIAS`。使用 KitsuneScan 原开发 keystore 及原 alias；迁移前后确认指纹一致。使用仓库管理员权限确认旧 `KITSUNESCAN_DEBUG_*` 仓库级 Secret 已删除，避免旧工作流或分支继续取得密钥。新签名 Secret 只设置在受保护的 Environment，仓库级和组织级均不设置同名值。
+- 在同一 Environment 设置变量 `KITSUNESCAN_FIXED_CERT_SHA256`，以已验证的 KitsuneScan 安装包或原 keystore 的证书为准。可使用 Android SDK Build Tools 的 `apksigner verify --print-certs <APK>` 核对现有安装包。凭据和私钥不进入聊天、Git、日志或产物。未能确认原密钥或指纹时停止交付；已安装其他证书的设备须先保护现场和数据。
+
+**覆盖安装验证。** 工作流对最终 APK 核验固定证书、包名、同一版本和调试属性。用 API 36 模拟器安装固定签名 Debug，写入含原始扫描图、已提交处理结果和未提交编辑草稿的合成文档。依次用 `adb install -r` 覆盖至 Release、再覆盖至 Debug，验证实际 Room 记录、草稿指针、原件及结果文件与渲染输出。每次覆盖之间不卸载、不清数据、不重建样本。该用例验证同次构建的变体互装。涉及 Schema、目标 SDK 或跨分支兼容时，再用前一已验证的固定签名 APK 写入数据，覆盖安装候选版本并记录双方 SHA、版本号、Schema、设备与结果；A12 真机另行记录，不将向前升级结果视为可回退。签名、版本或数据库不兼容时保留数据并暂停安装，当前没有完整备份功能。
+
+**下载与记录。** 通过签名和模拟器覆盖安装后才上传 `kitsunescan-release-fixed-signature`（优先日用）与 `kitsunescan-debug-fixed-signature`（调试）。按实际运行与 Artifact ID 提供 `https://github.com/sirarikako/KitsuneScan/actions/runs/<run_id>/artifacts/<artifact_id>`（GitHub 登录及仓库权限按需），附分支、完整提交 SHA、证书与验证状态。缺少固定签名配置、审核、测试结果或有效产物时报告本次无法交付及实际运行详情；不以 CI 临时包、未签名包或旧 APK 代替。

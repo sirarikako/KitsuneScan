@@ -17,7 +17,8 @@ Android 文档扫描、离线 AI 去手写及精准尺寸打印工具。
 
 ## 开发
 JDK 21、Android SDK 37（当前构建使用 37.1 minor platform）、Build Tools 37.0.0。
-运行 `./gradlew :app:assembleDebug :app:testDebugUnitTest :app:lintDebug`。
+- CI 构建、单测及 lint 对应命令为 `./gradlew :app:assembleDebug :app:assembleRelease :app:testDebugUnitTest :app:lintDebug :app:assembleDebugAndroidTest`。
+- 启动 API 36 模拟器或连接合适的专用测试机后，运行 `./gradlew :app:connectedDebugAndroidTest` 执行普通仪器测试。普通 Debug 使用临时调试证书，避免在存有旧数据的日用设备上安装。
 当前工程具备扫描、图片/PDF 导入、文档浏览、非破坏性编辑及 Debug AI 模拟处理的基础实现，处于阶段 01 验收准备；真实 AI 和打印尚未实现。
 
-[阶段 01 验收清单及固定签名说明](docs/PHASE_01_ACCEPTANCE.md)
+日用优先下载通过固定签名与覆盖安装检查的 Release。如需调试，使用同次运行的固定签名 Debug。配置与交付见[阶段 01 验收](docs/PHASE_01_ACCEPTANCE.md#固定签名-apk-交付)。
