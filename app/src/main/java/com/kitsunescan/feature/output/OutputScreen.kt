@@ -30,6 +30,8 @@ import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntSize
 import androidx.core.content.FileProvider
 import com.kitsunescan.R
 import com.kitsunescan.core.data.*
@@ -332,29 +334,22 @@ private suspend fun copyToUri(activity:Activity,file:File,uri:Uri)=withContext(D
 @Composable private fun LayoutPreview(bitmap:Bitmap?,paper:MmSize,placement:Placement,guide:Boolean){
     val image=bitmap?.asImageBitmap()
     Box(Modifier.fillMaxWidth().height(260.dp).background(Color(0xFF383838)).padding(10.dp),contentAlignment=Alignment.Center){
-        BoxWithConstraints(Modifier.fillMaxSize(),contentAlignment=Alignment.Center){
-            val aspect=(paper.width/paper.height).toFloat()
-            val w=minOf(maxWidth,maxHeight*aspect)
-            val h=w/aspect
-            Box(Modifier.size(w,h).background(Color.White).clipToBounds()){
-                val r=placement.image;val safe=placement.safe
-                if(image!=null){
-                    // The safe area is also the clipping viewport for fill mode.
-                    val sx=if(placement.clip)safe.left else 0.0
-                    val sy=if(placement.clip)safe.top else 0.0
-                    val sw=if(placement.clip)safe.width else paper.width
-                    val sh=if(placement.clip)safe.height else paper.height
-                    Box(Modifier.offset(w*(sx/paper.width).toFloat(),h*(sy/paper.height).toFloat())
-                        .size(w*(sw/paper.width).toFloat(),h*(sh/paper.height).toFloat()).clipToBounds()){
-                        Image(image,null,Modifier.offset(w*((r.left-sx)/paper.width).toFloat(),h*((r.top-sy)/paper.height).toFloat())
-                            .requiredSize(w*(r.width/paper.width).toFloat(),h*(r.height/paper.height).toFloat()),contentScale=ContentScale.FillBounds)
-                    }
-                }
-                if(guide)Canvas(Modifier.fillMaxSize()){
-                    drawRect(Color(0xFF67558D),Offset(size.width*(safe.left/paper.width).toFloat(),size.height*(safe.top/paper.height).toFloat()),
-                        Size(size.width*(safe.width/paper.width).toFloat(),size.height*(safe.height/paper.height).toFloat()),style=Stroke(1.dp.toPx()))
+        Canvas(Modifier.fillMaxSize()){
+            val scale=minOf(size.width/paper.width,size.height/paper.height).toFloat()
+            val origin=Offset((size.width-paper.width.toFloat()*scale)/2,(size.height-paper.height.toFloat()*scale)/2)
+            fun x(mm:Double)=origin.x+mm.toFloat()*scale
+            fun y(mm:Double)=origin.y+mm.toFloat()*scale
+            val safe=placement.safe;val r=placement.image
+            drawRect(Color.White,origin,Size(paper.width.toFloat()*scale,paper.height.toFloat()*scale))
+            if(image!=null){
+                val clip=if(placement.clip)safe else MmRect(0.0,0.0,paper.width,paper.height)
+                clipRect(x(clip.left),y(clip.top),x(clip.right),y(clip.bottom)){
+                    drawImage(image,dstOffset=IntOffset(x(r.left).roundToInt(),y(r.top).roundToInt()),
+                        dstSize=IntSize((r.width*scale).roundToInt().coerceAtLeast(1),(r.height*scale).roundToInt().coerceAtLeast(1)))
                 }
             }
+            if(guide)drawRect(Color(0xFF67558D),Offset(x(safe.left),y(safe.top)),
+                Size(safe.width.toFloat()*scale,safe.height.toFloat()*scale),style=Stroke(1.dp.toPx()))
         }
     }
 }

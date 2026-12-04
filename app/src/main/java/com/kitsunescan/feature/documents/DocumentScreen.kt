@@ -37,6 +37,7 @@ import com.google.mlkit.vision.documentscanner.GmsDocumentScanning
 import com.google.mlkit.vision.documentscanner.GmsDocumentScanningResult
 import com.kitsunescan.R
 import com.kitsunescan.feature.editor.EditorScreen
+import com.kitsunescan.feature.output.OutputScreen
 import com.kitsunescan.engine.renderer.RenderSpec
 import com.kitsunescan.core.data.DocumentRow
 import com.kitsunescan.core.data.PageRow
@@ -204,6 +205,13 @@ fun DocumentScreen(activity: Activity, vm: DocumentsViewModel = viewModel()) {
     var editorSession by rememberSaveable { mutableStateOf("") }
     var showRecovery by rememberSaveable { mutableStateOf(false) }
     val recoverable by remember(source) { source.documents.observeRecoverableDrafts() }.collectAsStateWithLifecycle(emptyList())
+    var outputMode by rememberSaveable { mutableIntStateOf(-1) }
+    var outputSelection by rememberSaveable { mutableStateOf(arrayListOf<String>()) }
+    if (outputMode >= 0 && document != null) {
+        OutputScreen(activity, source, document, outputSelection.toSet().takeIf { it.isNotEmpty() },
+            outputMode == 1) { outputMode = -1 }
+        return
+    }
     val editing = editorPage
     if (editing != null) {
         EditorScreen(editing, editorSession, { editorPage = null }, viewModel(key = "page-editor"))
@@ -271,7 +279,9 @@ fun DocumentScreen(activity: Activity, vm: DocumentsViewModel = viewModel()) {
                 }
             }
             if (document == null) DocumentList(source, documents, blocked, vm::select, vm::deleteDocuments)
-            else PageList(source, document, blocked, vm) { pageId -> editorSession = UUID.randomUUID().toString(); editorPage = pageId }
+            else PageList(source, document, blocked, vm, output = { ids, print ->
+                outputSelection = ArrayList(ids); outputMode = if (print) 1 else 0
+            }) { pageId -> editorSession = UUID.randomUUID().toString(); editorPage = pageId }
         }
     }
 }
@@ -338,7 +348,7 @@ private fun DocumentCard(data: ScanData, doc: DocumentRow, blocked: Boolean, che
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun PageList(data: ScanData, document: DocumentRow, blocked: Boolean, vm: DocumentsViewModel, edit: (String) -> Unit) {
+private fun ColumnScope.PageList(data: ScanData, document: DocumentRow, blocked: Boolean, vm: DocumentsViewModel, output: (Set<String>, Boolean) -> Unit, edit: (String) -> Unit) {
     val pages by remember(data, document.id) { data.documents.observePages(document.id) }.collectAsStateWithLifecycle(emptyList())
     var selection by rememberSaveable(document.id) { mutableStateOf(arrayListOf<String>()) }
     var confirm by rememberSaveable(document.id) { mutableStateOf(false) }
@@ -351,7 +361,7 @@ private fun PageList(data: ScanData, document: DocumentRow, blocked: Boolean, vm
     if (active.isNotEmpty()) SelectionBar(active.size, blocked,
         { selection = arrayListOf() }, { confirm = true })
     Text(stringResource(R.string.page_count, pages.size), modifier = Modifier.padding(vertical = 12.dp))
-    LazyVerticalGrid(columns = GridCells.Adaptive(144.dp), contentPadding = PaddingValues(bottom = 96.dp),
+    LazyVerticalGrid(columns = GridCells.Adaptive(144.dp), modifier = Modifier.weight(1f), contentPadding = PaddingValues(bottom = 96.dp),
         horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         items(pages, key = { it.id }) { page ->
             val index = pages.indexOf(page)
@@ -371,6 +381,13 @@ private fun PageList(data: ScanData, document: DocumentRow, blocked: Boolean, vm
                 }
             }
         }
+    }
+    BottomAppBar {
+        TextButton(enabled = !blocked && pages.isNotEmpty(), onClick = { output(active, false) },
+            modifier = Modifier.weight(1f).testTag("document-export")) { Text(stringResource(R.string.output_export)) }
+        TextButton(enabled = !blocked && pages.isNotEmpty(), onClick = { output(active, true) },
+            modifier = Modifier.weight(1f).testTag("document-print")) { Text(stringResource(R.string.output_print)) }
+        Spacer(Modifier.width(68.dp))
     }
 }
 
