@@ -35,6 +35,8 @@ import com.google.mlkit.vision.documentscanner.GmsDocumentScannerOptions
 import com.google.mlkit.vision.documentscanner.GmsDocumentScanning
 import com.google.mlkit.vision.documentscanner.GmsDocumentScanningResult
 import com.kitsunescan.R
+import com.kitsunescan.feature.editor.EditorScreen
+import com.kitsunescan.engine.renderer.RenderSpec
 import com.kitsunescan.core.data.DocumentRow
 import com.kitsunescan.core.data.PageRow
 import com.kitsunescan.core.data.ScanData
@@ -197,6 +199,13 @@ fun DocumentScreen(activity: Activity, vm: DocumentsViewModel = viewModel()) {
     val document = documents.firstOrNull { it.id == selected }
     val pending by remember(source) { source.importer.observeImports() }.collectAsStateWithLifecycle(emptyList())
     val failedCount = pending.count { it.error != null }
+    var editorPage by rememberSaveable { mutableStateOf<String?>(null) }
+    var editorSession by rememberSaveable { mutableStateOf("") }
+    val editing = editorPage
+    if (editing != null) {
+        EditorScreen(editing, editorSession, { editorPage = null }, viewModel(key = "page-editor"))
+        return
+    }
     var rename by rememberSaveable { mutableStateOf(false) }
     var renameText by rememberSaveable { mutableStateOf("") }
     if (rename && document != null) {
@@ -234,7 +243,7 @@ fun DocumentScreen(activity: Activity, vm: DocumentsViewModel = viewModel()) {
             if (failedCount > 0) Text(stringResource(R.string.failed_imports, failedCount),
                 color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(vertical = 8.dp))
             if (document == null) DocumentList(source, documents, blocked, vm::select, vm::deleteDocuments)
-            else PageList(source, document, blocked, vm)
+            else PageList(source, document, blocked, vm) { pageId -> editorSession = UUID.randomUUID().toString(); editorPage = pageId }
         }
     }
 }
@@ -301,7 +310,7 @@ private fun DocumentCard(data: ScanData, doc: DocumentRow, blocked: Boolean, che
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun PageList(data: ScanData, document: DocumentRow, blocked: Boolean, vm: DocumentsViewModel) {
+private fun PageList(data: ScanData, document: DocumentRow, blocked: Boolean, vm: DocumentsViewModel, edit: (String) -> Unit) {
     val pages by remember(data, document.id) { data.documents.observePages(document.id) }.collectAsStateWithLifecycle(emptyList())
     var preview by rememberSaveable(document.id) { mutableStateOf<String?>(null) }
     var selection by rememberSaveable(document.id) { mutableStateOf(arrayListOf<String>()) }
@@ -328,7 +337,7 @@ private fun PageList(data: ScanData, document: DocumentRow, blocked: Boolean, vm
             val index = pages.indexOf(page)
             Card {
                 Card(modifier = Modifier.combinedClickable(enabled = !blocked,
-                    onClick = { if (active.isEmpty()) preview = page.id else toggle(page.id) },
+                    onClick = { if (active.isEmpty()) edit(page.id) else toggle(page.id) },
                     onLongClick = { toggle(page.id) })) {
                     PageThumbnail(data, page, Modifier.fillMaxWidth().height(160.dp))
                 }
@@ -367,10 +376,12 @@ private fun DeleteConfirmation(count: Int, dismiss: () -> Unit, confirm: () -> U
 
 @Composable
 private fun PageThumbnail(data: ScanData, page: PageRow, modifier: Modifier) {
-    var bitmap by remember(page.id) { mutableStateOf<Bitmap?>(null) }
-    var failed by remember(page.id) { mutableStateOf(false) }
-    LaunchedEffect(data, page.id) {
-        try { bitmap = data.importer.thumbnail(page.sourceAssetId, page.pdfPageIndex) }
+    val head by remember(data,page.id) { data.documents.observeHead(page.id) }.collectAsStateWithLifecycle(null)
+    var bitmap by remember(page.id,head?.revisionId) { mutableStateOf<Bitmap?>(null) }
+    var failed by remember(page.id,head?.revisionId) { mutableStateOf(false) }
+    LaunchedEffect(data,page.id,head?.revisionId) {
+        val revision = head?.revisionId ?: return@LaunchedEffect
+        try { bitmap = data.renderer.render(data.documents.renderSnapshot(page.id,revision),RenderSpec(maxEdge=512)) }
         catch (e: CancellationException) { throw e }
         catch (_: Exception) { failed = true }
     }
