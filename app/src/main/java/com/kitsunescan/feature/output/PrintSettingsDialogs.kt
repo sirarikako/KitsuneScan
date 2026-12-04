@@ -109,8 +109,8 @@ internal fun CalibrationDialog(prefs:OutputPreferences,rules:LayoutRules?,close:
             }
             if(!canPrint)Text(stringResource(R.string.output_calibration_small),color=MaterialTheme.colorScheme.error)
             OutlinedTextField(printer,{printer=it},label={Text(stringResource(R.string.output_printer))},singleLine=true)
-            NumberField(x,{x=it},stringResource(R.string.output_measured_x))
-            NumberField(y,{y=it},stringResource(R.string.output_measured_y))
+            NumberField(x,{x=it},stringResource(R.string.output_measured_x),min=Double.MIN_VALUE,max=Double.MAX_VALUE)
+            NumberField(y,{y=it},stringResource(R.string.output_measured_y),min=Double.MIN_VALUE,max=Double.MAX_VALUE)
             Text(stringResource(R.string.output_measured_margins))
             Row(horizontalArrangement=Arrangement.spacedBy(8.dp)){
                 NumberField(left,{left=it},stringResource(R.string.output_left),Modifier.weight(1f),min=0.0,allowBlank=true)
@@ -170,8 +170,8 @@ private fun CalibrationPreview(rules:LayoutRules){
             drawLine(Color.Black,point(x,y),point(x+100,y))
             drawLine(Color.Black,point(x,y),point(x,y+100))
             for(i in 0..100 step 5){
-                drawLine(Color.Black,point(x+i,y),point(x+i,y+if(i%10==0)3 else 1.5))
-                drawLine(Color.Black,point(x,y+i),point(x+if(i%10==0)3 else 1.5,y+i))
+                drawLine(Color.Black,point(x+i,y),point(x+i,y+(if(i%10==0)3.0 else 1.5)))
+                drawLine(Color.Black,point(x,y+i),point(x+(if(i%10==0)3.0 else 1.5),y+i))
             }
             drawRect(Color.Black,point(x+22,y+22),Size(50*s,50*s),style=Stroke(1f))
         }
