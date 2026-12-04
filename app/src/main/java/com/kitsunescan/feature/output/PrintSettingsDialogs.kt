@@ -165,6 +165,14 @@ private fun CalibrationPreview(rules:LayoutRules){
         val o=Offset((size.width-rules.paper.width.toFloat()*s)/2,(size.height-rules.paper.height.toFloat()*s)/2)
         fun point(x:Double,y:Double)=o+Offset(x.toFloat()*s,y.toFloat()*s)
         drawRect(Color.White,o,Size(rules.paper.width.toFloat()*s,rules.paper.height.toFloat()*s))
+        val w=rules.paper.width;val h=rules.paper.height
+        for(i in 0..20){
+            val d=i.toDouble();val tick=if(i%5==0)4.0 else 2.0
+            drawLine(Color.Black,point(w/2,d),point(w/2+tick,d))
+            drawLine(Color.Black,point(w/2,h-d),point(w/2+tick,h-d))
+            drawLine(Color.Black,point(d,h/2),point(d,h/2+tick))
+            drawLine(Color.Black,point(w-d,h/2),point(w-d,h/2+tick))
+        }
         val x=rules.margins.left+5;val y=rules.margins.top+5
         if(rules.paper.width-rules.margins.left-rules.margins.right>=115&&rules.paper.height-rules.margins.top-rules.margins.bottom>=115){
             drawLine(Color.Black,point(x,y),point(x+100,y))
