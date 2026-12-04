@@ -90,15 +90,20 @@ class NativePdfExporter(private val renderer:PageRenderer):PdfExporter {
                 c.drawRect(rect(safe),p)
                 p.style=Paint.Style.FILL
                 text("50 x 50 mm",x+30,y+48)
-                for(i in 5..(safe.width.toInt()-5) step 5){
-                    val t=if(i%10==0)2.0 else 1.0
-                    line(safe.left+i,safe.top,safe.left+i,safe.top+t)
-                    line(safe.left+i,safe.bottom-t,safe.left+i,safe.bottom)
-                }
-                for(i in 5..(safe.height.toInt()-5) step 5){
-                    val t=if(i%10==0)2.0 else 1.0
-                    line(safe.left,safe.top+i,safe.left+t,safe.top+i)
-                    line(safe.right-t,safe.top+i,safe.right,safe.top+i)
+                // Rulers start at the actual paper edges, not at the configured safe rectangle.
+                val w=rules.paper.width;val h=rules.paper.height
+                for(i in 0..20){
+                    val d=i.toDouble();val tick=if(i%5==0)4.0 else 2.0
+                    line(w/2,d,w/2+tick,d)
+                    line(w/2,h-d,w/2+tick,h-d)
+                    line(d,h/2,d,h/2+tick)
+                    line(w-d,h/2,w-d,h/2+tick)
+                    if(i%5==0){
+                        text("$i",w/2+5,d+1)
+                        text("$i",w/2+5,h-d-1)
+                        text("$i",d,h/2-2)
+                        text("$i",w-d-3,h/2-2)
+                    }
                 }
             }finally{pdf.finishPage(page)}
             FileOutputStream(target).use{pdf.writeTo(it);it.fd.sync()}
