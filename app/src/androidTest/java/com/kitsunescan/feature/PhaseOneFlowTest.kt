@@ -47,8 +47,12 @@ class PhaseOneFlowTest {
     }
 
     private fun awaitEnabled(tag:String) {
-        ui.waitUntil(20_000) {
-            ui.onAllNodes(hasTestTag(tag) and isEnabled()).fetchSemanticsNodes().isNotEmpty()
+        try {
+            ui.waitUntil(20_000) {
+                ui.onAllNodes(hasTestTag(tag) and isEnabled()).fetchSemanticsNodes().isNotEmpty()
+            }
+        } catch (e: ComposeTimeoutException) {
+            throw AssertionError("Timed out waiting for enabled $tag\n" + ui.onRoot().printToString(), e)
         }
     }
     private fun click(tag:String) {
@@ -70,6 +74,7 @@ class PhaseOneFlowTest {
         val page=seedPage()
         open(page)
         click("editor-tab-0")
+        ui.onNodeWithTag("geometry-tools", useUnmergedTree = true).assertExists()
         click("editor-rotate")
         click("geometry-apply")
         awaitEnabled("editor-undo")
@@ -84,6 +89,7 @@ class PhaseOneFlowTest {
         click("page-"+page)
         awaitEnabled("editor-done")
         click("editor-tab-0")
+        ui.onNodeWithTag("geometry-tools", useUnmergedTree = true).assertExists()
         click("editor-rotate")
         click("geometry-apply")
         awaitEnabled("editor-undo")
@@ -117,6 +123,7 @@ class PhaseOneFlowTest {
         open(page)
         ui.onNodeWithTag("editor-previous").assertIsNotEnabled()
         click("editor-tab-0")
+        ui.onNodeWithTag("geometry-tools", useUnmergedTree = true).assertExists()
         click("editor-rotate")
         click("geometry-cancel")
         awaitEnabled("editor-done")
@@ -198,6 +205,7 @@ class PhaseOneFlowTest {
         val page=seedPage()
         open(page)
         click("editor-tab-0")
+        ui.onNodeWithTag("geometry-tools", useUnmergedTree = true).assertExists()
         click("editor-rotate")
         click("geometry-apply")
         awaitEnabled("editor-undo")

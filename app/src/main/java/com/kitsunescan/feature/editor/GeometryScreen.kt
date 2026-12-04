@@ -49,13 +49,21 @@ internal fun GeometryScreen(snapshot: RenderSnapshot, initial: Bitmap, vm: Edito
     fun transform(action: (GeometryRow) -> GeometryRow) {
         runCatching { action(pending()) }.getOrNull()?.let { geometry = it; resetFrame() }
     }
-    val staged by produceState<Bitmap?>(if (geometry == original) initial else null, geometry.id) {
-        value = null
-        try { value = vm.renderGeometry(snapshot, geometry) }
-        catch (e: CancellationException) { throw e }
-        catch (_: Exception) { value = null }
+    // The original editor preview is already valid for an un-restored page.
+    // Key each staged render to its geometry so a previous result cannot enable confirmation.
+    val canReuseInitial = geometry == original && snapshot.restoration == null
+    var preview by remember(geometry.id) { mutableStateOf(if (canReuseInitial) initial else null) }
+    var previewFailed by remember(geometry.id) { mutableStateOf(false) }
+    LaunchedEffect(geometry.id) {
+        if (!canReuseInitial) {
+            try { preview = vm.renderGeometry(snapshot, geometry) }
+            catch (e: CancellationException) { throw e }
+            catch (e: Exception) {
+                android.util.Log.e("GeometryScreen", "Unable to render staged geometry", e)
+                previewFailed = true
+            }
+        }
     }
-    val preview = staged
     val pendingGeometry = remember(geometry, points, perspective, angle, valid) {
         if (valid) runCatching { pending() }.getOrNull() else null
     }
@@ -107,7 +115,7 @@ internal fun GeometryScreen(snapshot: RenderSnapshot, initial: Bitmap, vm: Edito
                     } else Surface { Text(stringResource(R.string.editor_geometry_preview), Modifier.padding(8.dp)) }
                 } else if (preview != null && w > 0.dp && h > 0.dp) {
                     Box(Modifier.size(w, h)) {
-                        Image(preview.asImageBitmap(), stringResource(R.string.preview),
+                        Image(checkNotNull(preview).asImageBitmap(), stringResource(R.string.preview),
                             Modifier.fillMaxSize(), contentScale = ContentScale.Fit)
                         Canvas(Modifier.fillMaxSize().pointerInput(geometry.id, perspective, ratio, aspect) {
                             var active = -1
@@ -148,20 +156,21 @@ internal fun GeometryScreen(snapshot: RenderSnapshot, initial: Bitmap, vm: Edito
                             corners.forEach { drawCircle(color, 7.dp.toPx(), it) }
                         }
                     }
-                } else Surface { Text(stringResource(R.string.editor_geometry_preview), Modifier.padding(8.dp)) }
+                } else Surface { Text(stringResource(if (previewFailed) R.string.preview_failed else R.string.editor_geometry_preview), Modifier.padding(8.dp)) }
             }
-            Column(Modifier.fillMaxWidth().heightIn(max = 220.dp).verticalScroll(rememberScrollState()).padding(horizontal = 8.dp)) {
-                Row(Modifier.fillMaxWidth()) {
+            Column(Modifier.fillMaxWidth().padding(horizontal = 8.dp)) {
+                Row(Modifier.fillMaxWidth().testTag("geometry-tools")) {
                     ScanTool(ScanIcon.ROTATE_LEFT, stringResource(R.string.editor_rotate_left),
                         { transform { row -> GeometryEdits.rotateRight(GeometryEdits.rotateRight(GeometryEdits.rotateRight(row))) } },
-                        Modifier.weight(1f), valid && preview != null)
+                        Modifier.weight(1f), pendingGeometry != null)
                     ScanTool(ScanIcon.ROTATE, stringResource(R.string.action_rotate),
-                        { transform(GeometryEdits::rotateRight) }, Modifier.weight(1f).testTag("editor-rotate"), valid && preview != null)
+                        { transform(GeometryEdits::rotateRight) }, Modifier.weight(1f).testTag("editor-rotate"), pendingGeometry != null)
                     ScanTool(ScanIcon.FLIP, stringResource(R.string.editor_flip_h),
-                        { transform { GeometryEdits.flip(it, true) } }, Modifier.weight(1f), valid && preview != null)
+                        { transform { GeometryEdits.flip(it, true) } }, Modifier.weight(1f), pendingGeometry != null)
                     ScanTool(ScanIcon.PERSPECTIVE, stringResource(R.string.editor_perspective),
                         { perspective = !perspective; resetFrame() }, Modifier.weight(1f), true, perspective)
                 }
+                Column(Modifier.fillMaxWidth().heightIn(max = 148.dp).verticalScroll(rememberScrollState())) {
                 Text(stringResource(R.string.editor_straighten) + " " + angle.toInt() + "°",
                     style = MaterialTheme.typography.labelMedium)
                 Slider(angle, { angle = it }, valueRange = -15f..15f, steps = 29, enabled = valid,
@@ -181,6 +190,7 @@ internal fun GeometryScreen(snapshot: RenderSnapshot, initial: Bitmap, vm: Edito
                 // Preserve access to vertical flip without another permanent editor toolbar item.
                 TextButton(enabled = valid && preview != null, onClick = { transform { GeometryEdits.flip(it, false) } }) {
                     Text(stringResource(R.string.editor_flip_v))
+                }
                 }
             }
         }
