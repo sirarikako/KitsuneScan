@@ -6,7 +6,8 @@ import org.json.JSONObject
 
 data class PrintPreset(val name:String,val rules:LayoutRules)
 data class CalibrationRecord(val printer:String,val paper:MmSize,val mode:PrintMode,
-    val horizontal100:Double,val vertical100:Double,val recordedAt:Long)
+    val horizontal100:Double,val vertical100:Double,val recordedAt:Long,
+    val left:Double?=null,val right:Double?=null,val top:Double?=null,val bottom:Double?=null)
 
 /** Small local settings, independent of document assets; private, no credentials. */
 class OutputPreferences(context:Context) {
@@ -37,16 +38,19 @@ class OutputPreferences(context:Context) {
         check(prefs.edit().putString("default",name).commit())
     }
     fun saveCalibration(record:CalibrationRecord) {
-        require(record.printer.isNotBlank()&&record.horizontal100 in 1.0..200.0&&record.vertical100 in 1.0..200.0)
+        require(record.printer.isNotBlank()&&record.horizontal100.isFinite()&&record.vertical100.isFinite()&&record.horizontal100>0&&record.vertical100>0)
+        require(listOfNotNull(record.left,record.right,record.top,record.bottom).all{it.isFinite()&&it in 0.0..1000.0})
         val j=JSONObject().put("printer",record.printer).put("w",record.paper.width).put("h",record.paper.height)
-            .put("mode",record.mode.name).put("x",record.horizontal100).put("y",record.vertical100).put("time",record.recordedAt)
+            .put("mode",record.mode.name).put("x",record.horizontal100).put("y",record.vertical100).put("time",record.recordedAt).put("left",record.left).put("right",record.right).put("top",record.top).put("bottom",record.bottom)
         check(prefs.edit().putString("calibration:"+record.recordedAt,j.toString()).commit())
     }
     fun calibrations():List<CalibrationRecord> = prefs.all.keys.filter{it.startsWith("calibration:")}.mapNotNull{key->
         runCatching{
             val j=JSONObject(checkNotNull(prefs.getString(key,null)))
             CalibrationRecord(j.getString("printer"),MmSize(j.getDouble("w"),j.getDouble("h")),PrintMode.valueOf(j.getString("mode")),
-                j.getDouble("x"),j.getDouble("y"),j.getLong("time"))
+                j.getDouble("x"),j.getDouble("y"),j.getLong("time"),
+                j.optDouble("left").takeIf{it.isFinite()},j.optDouble("right").takeIf{it.isFinite()},
+                j.optDouble("top").takeIf{it.isFinite()},j.optDouble("bottom").takeIf{it.isFinite()})
         }.getOrNull()
     }.sortedByDescending{it.recordedAt}
     companion object {
