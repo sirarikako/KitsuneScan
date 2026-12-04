@@ -91,7 +91,7 @@
     <string name="output_bad_margins">Margins leave no printable area.</string>
     <string name="output_bottom">Bottom (mm)</string>
     <string name="output_calibration">Print calibration</string>
-    <string name="output_calibration_error">100 mm error: horizontal %1$.2f mm; vertical %2$.2f mm</string>
+    <string name="output_calibration_error">Relative error: horizontal %1$.2f%%; vertical %2$.2f%%</string>
     <string name="output_calibration_notice">Print at actual size. Measure both 100 mm rulers and the 50 mm square. Records do not automatically compensate printing.</string>
     <string name="output_calibration_small">Calibration needs a safe area of at least 115 × 115 mm.</string>
     <string name="output_cancelled">Output cancelled.</string>
@@ -217,4 +217,6 @@
     <string name="output_standard_paper">Standard paper</string>
     <string name="output_portrait">Portrait</string>
     <string name="output_landscape">Landscape</string>
+    <string name="output_default_marker">Default</string>
+    <string name="output_measured_margins">Measured unprintable margins (optional)</string>
 </resources>
