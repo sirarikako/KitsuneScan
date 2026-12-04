@@ -141,6 +141,28 @@ class OutputIntegrationTest {
             pdf.openPage(0).use{page->assertEquals(PrintLayout.points(297.0).roundToInt(),page.width)}
         }
     }
+    @Test fun calibrationOptionalMarginsAndRelativeError(){
+        val context=InstrumentationRegistry.getInstrumentation().targetContext
+        val prefs=OutputPreferences(context)
+        val time=System.currentTimeMillis()
+        val record=CalibrationRecord("ci-"+UUID.randomUUID(),Paper.A4.mm,PrintMode.ORIGINAL_SIZE,98.5,101.0,time,
+            left=null,right=0.0,top=4.5,bottom=null)
+        try{
+            prefs.saveCalibration(record)
+            assertEquals(record,OutputPreferences(context).calibrations().single{it.recordedAt==time})
+            assertEquals(-1.5,relativeCalibrationError(record.horizontal100),.00001)
+            assertEquals(1.0,relativeCalibrationError(record.vertical100),.00001)
+            for(invalid in listOf(0.0,-1.0,Double.NaN,Double.POSITIVE_INFINITY)){
+                try{prefs.saveCalibration(record.copy(horizontal100=invalid));fail("Invalid measurement accepted")}
+                catch(_:IllegalArgumentException){}
+            }
+            try{prefs.saveCalibration(record.copy(left=-1.0));fail("Negative margin accepted")}
+            catch(_:IllegalArgumentException){}
+        }finally{
+            context.getSharedPreferences("output_settings_v1",android.content.Context.MODE_PRIVATE)
+                .edit().remove("calibration:"+time).commit()
+        }
+    }
     @Test fun presetsRoundTripAndCalibrationStoredLocally(){
         val context=InstrumentationRegistry.getInstrumentation().targetContext
         val prefs=OutputPreferences(context);val key="ci-"+UUID.randomUUID()
