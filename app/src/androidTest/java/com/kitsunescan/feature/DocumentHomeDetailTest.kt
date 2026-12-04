@@ -143,6 +143,12 @@ class DocumentHomeDetailTest {
         ui.onNodeWithText(ui.activity.getString(R.string.output_scope,1)).assertIsDisplayed()
         ui.onNodeWithTag("output-print").assertIsDisplayed()
         ui.onNodeWithTag("output-save-pdf").assertIsDisplayed()
+        ui.onNodeWithTag("paper-selector").performScrollTo().performClick()
+        ui.onNodeWithText(ui.activity.getString(R.string.output_custom_paper)).performClick()
+        ui.onNodeWithTag("paper-custom-width").assertExists()
+        ui.onNodeWithTag("paper-selector").performScrollTo().performClick()
+        ui.onNodeWithText("A4",substring=false).performClick()
+        ui.onNodeWithTag("paper-custom-width").assertDoesNotExist()
         val original=ui.activity.getString(R.string.output_mode_original)
         ui.onNodeWithText(original).performScrollTo().performClick()
         ui.onNodeWithTag("output-print").assertIsNotEnabled()
@@ -171,7 +177,7 @@ class DocumentHomeDetailTest {
         ui.onNodeWithTag("output-filename").assertTextContains("review-output")
     }
 
-    @Test fun calibrationFormValidatesMeasurementAndPaperChoice() {
+    @Test fun calibrationFormValidatesMeasurement() {
         val (doc, _) = seed("Calibration-"+UUID.randomUUID(), 1)
         click("document-$doc")
         click("document-print")
