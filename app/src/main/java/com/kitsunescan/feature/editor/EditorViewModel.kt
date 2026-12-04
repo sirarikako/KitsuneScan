@@ -6,6 +6,7 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.kitsunescan.core.data.*
 import com.kitsunescan.engine.renderer.*
+import com.kitsunescan.engine.ai.*
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -17,7 +18,9 @@ import java.util.UUID
 data class EditorState(
     val busy:Boolean=true, val snapshot:RenderSnapshot?=null, val bitmap:Bitmap?=null,
     val canUndo:Boolean=false, val canRedo:Boolean=false, val dirty:Boolean=false,
-    val recovered:Boolean=false, val error:Boolean=false, val closed:Boolean=false
+    val recovered:Boolean=false, val error:Boolean=false, val closed:Boolean=false,
+    val mockProgress:RestorationEvent?=null, val mockRunning:Boolean=false,
+    val mockCancelled:Boolean=false, val candidate:RestorationCandidate?=null
 )
 
 class EditorViewModel(app:Application):AndroidViewModel(app) {
@@ -29,6 +32,7 @@ class EditorViewModel(app:Application):AndroidViewModel(app) {
     private val undo=ArrayDeque<String>()
     private val redo=ArrayDeque<String>()
     private var previewJob:Job?=null
+    private var mockJob:Job?=null
     private var stableBitmap:Bitmap?=null
     private var previewGeneration=0L
 
@@ -39,7 +43,7 @@ class EditorViewModel(app:Application):AndroidViewModel(app) {
     }
 
     fun open(id:String,session:String) {
-        if(sessionId==session) return
+        if(sessionId==session || _state.value.mockRunning) return
         sessionId=session
         cancelPreview(); stableBitmap=null; draft=null
         undo.clear(); redo.clear()
@@ -70,7 +74,7 @@ class EditorViewModel(app:Application):AndroidViewModel(app) {
 
     private fun operation(action:suspend(ScanData,EditDraftRow)->Unit) {
         val source=data?:return; val active=draft?:return
-        if(_state.value.busy || _state.value.closed) return
+        if(_state.value.busy || _state.value.closed || _state.value.candidate!=null) return
         cancelPreview()
         _state.value=_state.value.copy(busy=true,error=false,bitmap=stableBitmap)
         viewModelScope.launch {
@@ -93,7 +97,7 @@ class EditorViewModel(app:Application):AndroidViewModel(app) {
     fun previewAdjustment(value:Adjustment) {
         val source=data?:return
         val snapshot=_state.value.snapshot?:return
-        if(_state.value.busy || _state.value.closed)return
+        if(_state.value.busy || _state.value.closed || _state.value.candidate!=null)return
         cancelPreview()
         val generation=previewGeneration
         if(Adjustment.parse(snapshot.adjustment?.parametersJson)==value) {
@@ -117,6 +121,55 @@ class EditorViewModel(app:Application):AndroidViewModel(app) {
         if(Adjustment.parse(checkNotNull(_state.value.snapshot).adjustment?.parametersJson)!=value) {
             draft=source.documents.saveEditorChange(active,null,AdjustmentRow(UUID.randomUUID().toString(),active.pageId,value.json()))
             undo.addLast(active.workingRevisionId); redo.clear(); refresh()
+        }
+    }
+
+    val mockAvailable: Boolean get() = DevelopmentRestoration.available
+
+    fun startMock(fail:Boolean=false) {
+        if(!mockAvailable || _state.value.busy || _state.value.closed || _state.value.candidate!=null)return
+        val source=data?:return
+        val active=draft?:return
+        val snapshot=_state.value.snapshot?:return
+        cancelPreview()
+        _state.value=_state.value.copy(busy=true,error=false,bitmap=stableBitmap,
+            mockRunning=true,mockCancelled=false,mockProgress=RestorationEvent.Preparing)
+        mockJob=viewModelScope.launch {
+            try {
+                val engine=DevelopmentRestoration.create(getApplication(),source,snapshot,fail)
+                val candidate=source.restoration.process(active,snapshot,
+                    ModelReference("debug-mock","1","not-a-model"),
+                    RestorationConfig("MOCK","{}"),engine) { event ->
+                    _state.value=_state.value.copy(mockProgress=event)
+                }
+                _state.value=_state.value.copy(candidate=candidate)
+            } catch(e:CancellationException) {
+                _state.value=_state.value.copy(mockCancelled=true)
+                throw e
+            } catch(_:Exception) {
+                _state.value=_state.value.copy(error=true)
+            } finally {
+                _state.value=_state.value.copy(busy=false,mockRunning=false,mockProgress=null)
+            }
+        }
+    }
+
+    fun cancelMock() {
+        if(_state.value.mockRunning)mockJob?.cancel()
+    }
+
+    fun rejectMock() {
+        if(!_state.value.busy)_state.value=_state.value.copy(candidate=null)
+    }
+
+    fun applyMock() {
+        val candidate=_state.value.candidate?:return
+        if(_state.value.busy || _state.value.closed)return
+        _state.value=_state.value.copy(candidate=null)
+        operation { source,active ->
+            if(active!=candidate.draft)throw EditConflictException()
+            draft=source.restoration.apply(candidate)
+            undo.addLast(active.workingRevisionId);redo.clear();refresh()
         }
     }
 

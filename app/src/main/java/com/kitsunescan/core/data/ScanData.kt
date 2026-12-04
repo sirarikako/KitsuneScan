@@ -4,12 +4,13 @@ import android.content.Context
 import com.kitsunescan.core.storage.AssetStore
 import com.kitsunescan.feature.importing.ImportCoordinator
 import com.kitsunescan.engine.renderer.PageRenderer
+import com.kitsunescan.engine.ai.RestorationCoordinator
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import java.io.File
 
 /** Process-wide data owner: startup recovery precedes exposing repositories. */
-class ScanData private constructor(val assets: AssetStore, val documents: DocumentRepository, val importer: ImportCoordinator, val renderer: PageRenderer) {
+class ScanData private constructor(val assets: AssetStore, val documents: DocumentRepository, val importer: ImportCoordinator, val renderer: PageRenderer, val restoration: RestorationCoordinator) {
     companion object {
         private val lock = Mutex()
         private var instance: ScanData? = null
@@ -23,7 +24,8 @@ class ScanData private constructor(val assets: AssetStore, val documents: Docume
                 val repository = DocumentRepository(db)
                 val importer = ImportCoordinator(db, store, repository)
                 importer.recoverPending()
-                ScanData(store, repository, importer, PageRenderer(store)).also { instance = it }
+                val renderer = PageRenderer(store)
+                ScanData(store, repository, importer, renderer, RestorationCoordinator(repository, renderer)).also { instance = it }
             } catch (error: Throwable) {
                 db.close()
                 throw error

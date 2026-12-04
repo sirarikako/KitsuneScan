@@ -67,4 +67,20 @@
     <string name="editor_drag_corners">拖动角点至页面边缘。</string>
     <string name="editor_ratio_free">自由</string>
     <string name="editor_ratio_original">原比例</string>
+    <string name="mock_notice">仅供开发测试，不会去除手写，结果带有测试水印。</string>
+    <string name="mock_run">模拟处理</string>
+    <string name="mock_fail">模拟失败</string>
+    <string name="mock_title">模拟处理中</string>
+    <string name="mock_progress">模拟步骤：%1$d / %2$d</string>
+    <string name="mock_loading">模拟模型加载</string>
+    <string name="mock_preparing">准备测试输入</string>
+    <string name="mock_saving">保存测试结果</string>
+    <string name="mock_compare">模拟结果比较</string>
+    <string name="mock_split">分割</string>
+    <string name="mock_before">处理前</string>
+    <string name="mock_after">模拟结果</string>
+    <string name="mock_side">并排</string>
+    <string name="mock_apply">应用测试结果</string>
+    <string name="mock_cancelled">模拟已取消，未应用结果。</string>
+    <string name="mock_applied">已应用模拟结果，并非真实 AI 输出。</string>
 </resources>

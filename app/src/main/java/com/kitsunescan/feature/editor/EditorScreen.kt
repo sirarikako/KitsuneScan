@@ -27,6 +27,10 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.kitsunescan.R
 import com.kitsunescan.engine.renderer.*
+import com.kitsunescan.engine.ai.RestorationEvent
+import com.kitsunescan.engine.ai.RestorationCandidate
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.graphics.drawscope.clipRect
 import kotlin.math.hypot
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -40,14 +44,18 @@ fun EditorScreen(pageId:String,session:String,close:()->Unit,vm:EditorViewModel)
     var dialog by rememberSaveable { mutableIntStateOf(0) }
     val snapshot=state.snapshot
     val image=state.bitmap
-    val enabled=!state.busy && snapshot!=null && !state.closed
+    val enabled=!state.busy && snapshot!=null && !state.closed && state.candidate==null
     fun back() {
+        if(state.mockRunning){vm.cancelMock();return}
+        if(state.candidate!=null){vm.rejectMock();return}
         if(state.busy) return
         if(snapshot==null) close()
         else if(state.dirty) askExit=true
         else vm.finish(false)
     }
     BackHandler { back() }
+    if(state.mockRunning) MockProgressDialog(state.mockProgress,vm::cancelMock)
+    state.candidate?.let { candidate -> MockCompareDialog(candidate,vm::rejectMock,vm::applyMock) }
     if(askExit) AlertDialog(onDismissRequest={askExit=false},
         title={Text(stringResource(R.string.editor_exit))},
         text={Text(stringResource(R.string.editor_exit_message))},
@@ -74,6 +82,9 @@ fun EditorScreen(pageId:String,session:String,close:()->Unit,vm:EditorViewModel)
             TextButton(enabled=enabled,onClick={vm.finish(true)}){Text(stringResource(R.string.editor_done))}
         })}) { padding ->
         Column(Modifier.fillMaxSize().padding(padding)) {
+            if(snapshot?.restoration?.actualBackend=="MOCK")
+                Text(stringResource(R.string.mock_applied),color=MaterialTheme.colorScheme.error,modifier=Modifier.padding(8.dp))
+            if(state.mockCancelled) Text(stringResource(R.string.mock_cancelled),modifier=Modifier.padding(8.dp))
             if(state.error) Text(stringResource(R.string.editor_error),color=MaterialTheme.colorScheme.error,modifier=Modifier.padding(8.dp))
             if(state.recovered) Text(stringResource(R.string.editor_recovered),modifier=Modifier.padding(8.dp))
             var zoom by remember(snapshot?.geometry?.id){mutableFloatStateOf(1f)}
@@ -128,7 +139,17 @@ fun EditorScreen(pageId:String,session:String,close:()->Unit,vm:EditorViewModel)
                                 }
                             }
                         }
-                        else->Text(stringResource(R.string.editor_ai_unavailable))
+                        else->{
+                            Text(stringResource(R.string.editor_ai_unavailable))
+                            if(vm.mockAvailable){
+                                Text(stringResource(R.string.mock_notice),color=MaterialTheme.colorScheme.error,
+                                    style=MaterialTheme.typography.bodySmall)
+                                Row(Modifier.horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(8.dp)){
+                                    Button(enabled=enabled,onClick={vm.startMock()}){Text(stringResource(R.string.mock_run))}
+                                    OutlinedButton(enabled=enabled,onClick={vm.startMock(true)}){Text(stringResource(R.string.mock_fail))}
+                                }
+                            }
+                        }
                     }
                 }
             }
@@ -186,4 +207,64 @@ fun EditorScreen(pageId:String,session:String,close:()->Unit,vm:EditorViewModel)
             }
         }},confirmButton={TextButton(enabled=valid,onClick={apply(points)}){Text(stringResource(R.string.editor_apply))}},
         dismissButton={TextButton(onClick=dismiss){Text(stringResource(R.string.cancel))}})
+}
+
+@Composable private fun MockProgressDialog(event:RestorationEvent?,cancel:()->Unit){
+    AlertDialog(onDismissRequest=cancel,title={Text(stringResource(R.string.mock_title))},
+        text={Column(verticalArrangement=Arrangement.spacedBy(12.dp)){
+            Text(stringResource(R.string.mock_notice))
+            when(event){
+                is RestorationEvent.Progress->{
+                    LinearProgressIndicator(progress={event.completed.toFloat()/event.total},modifier=Modifier.fillMaxWidth())
+                    Text(stringResource(R.string.mock_progress,event.completed,event.total))
+                }
+                else->{
+                    LinearProgressIndicator(modifier=Modifier.fillMaxWidth())
+                    Text(stringResource(when(event){
+                        RestorationEvent.LoadingModel->R.string.mock_loading
+                        RestorationEvent.Saving->R.string.mock_saving
+                        else->R.string.mock_preparing
+                    }))
+                }
+            }
+        }},
+        confirmButton={TextButton(onClick=cancel){Text(stringResource(R.string.cancel))}})
+}
+
+@Composable private fun MockCompareDialog(candidate:RestorationCandidate,reject:()->Unit,apply:()->Unit){
+    var mode by remember(candidate.row.id){mutableIntStateOf(0)}
+    var position by remember(candidate.row.id){mutableFloatStateOf(.5f)}
+    val before=candidate.before.asImageBitmap()
+    val after=candidate.after.asImageBitmap()
+    AlertDialog(onDismissRequest=reject,title={Text(stringResource(R.string.mock_compare))},
+        text={Column(Modifier.verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(8.dp)){
+            Text(stringResource(R.string.mock_notice),color=MaterialTheme.colorScheme.error)
+            Row(Modifier.horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(6.dp)){
+                listOf(R.string.mock_split,R.string.mock_before,R.string.mock_after,R.string.mock_side).forEachIndexed{i,label->
+                    FilterChip(selected=mode==i,onClick={mode=i},label={Text(stringResource(label))})
+                }
+            }
+            val aspect=before.width.toFloat()/before.height
+            if(mode==3){
+                Row(horizontalArrangement=Arrangement.spacedBy(4.dp)){
+                    Column(Modifier.weight(1f)){Text(stringResource(R.string.mock_before));Image(before,null,
+                        Modifier.fillMaxWidth().aspectRatio(aspect),contentScale=ContentScale.Fit)}
+                    Column(Modifier.weight(1f)){Text(stringResource(R.string.mock_after));Image(after,null,
+                        Modifier.fillMaxWidth().aspectRatio(aspect),contentScale=ContentScale.Fit)}
+                }
+            } else {
+                Box(Modifier.fillMaxWidth().aspectRatio(aspect.coerceIn(.5f,2f)).background(Color(0xFF383838))){
+                    Image(if(mode==2)after else before,null,Modifier.fillMaxSize(),contentScale=ContentScale.Fit)
+                    if(mode==0){
+                        Image(after,null,Modifier.fillMaxSize().drawWithContent{
+                            clipRect(left=size.width*position){this@drawWithContent.drawContent()}
+                        },contentScale=ContentScale.Fit)
+                        Canvas(Modifier.fillMaxSize()){val x=size.width*position;drawLine(Color(0xFF78E3B0),Offset(x,0f),Offset(x,size.height),2.dp.toPx())}
+                    }
+                }
+                if(mode==0)Slider(position,{position=it})
+            }
+        }},
+        confirmButton={TextButton(onClick=apply){Text(stringResource(R.string.mock_apply))}},
+        dismissButton={TextButton(onClick=reject){Text(stringResource(R.string.editor_discard))}})
 }
