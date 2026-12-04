@@ -219,4 +219,5 @@
     <string name="output_landscape">横向</string>
     <string name="output_default_marker">默认</string>
     <string name="output_measured_margins">实测不可打印边距（可留空）</string>
+    <string name="output_preset_position">位置：横向 %1$d%% / 纵向 %2$d%%</string>
 </resources>
