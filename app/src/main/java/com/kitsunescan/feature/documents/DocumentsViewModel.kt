@@ -1,0 +1,87 @@
+package com.kitsunescan.feature.documents
+
+import android.app.Application
+import android.net.Uri
+import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.viewModelScope
+import com.kitsunescan.R
+import com.kitsunescan.core.data.ScanData
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
+import java.io.File
+import java.text.DateFormat
+import java.util.Date
+
+class DocumentsViewModel(private val app: Application) : AndroidViewModel(app) {
+    private val _data = MutableStateFlow<ScanData?>(null)
+    val data = _data.asStateFlow()
+    private val _busy = MutableStateFlow(false)
+    val busy = _busy.asStateFlow()
+    private val _message = MutableStateFlow<Int?>(null)
+    val message = _message.asStateFlow()
+    private val _selected = MutableStateFlow<String?>(null)
+    val selected = _selected.asStateFlow()
+
+    init { initialize() }
+
+    fun initialize() {
+        if (_busy.value || _data.value != null) return
+        _busy.value = true
+        viewModelScope.launch {
+            try { _data.value = ScanData.get(app) }
+            catch (e: CancellationException) { throw e }
+            catch (_: Exception) { _message.value = R.string.storage_failed }
+            finally { _busy.value = false }
+        }
+    }
+
+    fun select(id: String?) { _selected.value = id }
+    fun clearMessage() { _message.value = null }
+    fun reportError() { _message.value = R.string.import_failed }
+
+    fun import(target: String?, uris: List<Uri>, kind: String, dpi: Int = 300, cameraFile: File? = null) {
+        if (uris.isEmpty() || _busy.value) return
+        val data = _data.value ?: return
+        _busy.value = true
+        viewModelScope.launch {
+            var allSucceeded = false
+            try {
+                val id = target ?: data.documents.createDocument(
+                    app.getString(R.string.new_document, DateFormat.getDateTimeInstance().format(Date()))
+                ).id
+                _selected.value = id
+                for (uri in uris) {
+                    data.importer.import(id, kind, dpi) {
+                        checkNotNull(app.contentResolver.openInputStream(uri))
+                    }
+                }
+                allSucceeded = true
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                _message.value = R.string.import_failed
+            } finally {
+                if (allSucceeded) cameraFile?.delete()
+                _busy.value = false
+            }
+        }
+    }
+
+    fun rename(documentId: String, name: String) = operate { it.documents.rename(documentId, name) }
+    fun move(documentId: String, pageId: String, direction: Int) =
+        operate { it.documents.movePage(documentId, pageId, direction) }
+
+    private fun operate(action: suspend (ScanData) -> Unit) {
+        val data = _data.value ?: return
+        if (_busy.value) return
+        _busy.value = true
+        viewModelScope.launch {
+            try { action(data) }
+            catch (e: CancellationException) { throw e }
+            catch (_: Exception) { _message.value = R.string.operation_failed }
+            finally { _busy.value = false }
+        }
+    }
+}
