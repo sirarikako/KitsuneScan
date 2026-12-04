@@ -25,6 +25,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import com.kitsunescan.R
 import com.kitsunescan.core.designsystem.*
+import com.kitsunescan.engine.renderer.PageFilter
 
 private enum class SettingsPage(@StringRes val title: Int) {
     HOME(R.string.settings), APPEARANCE(R.string.settings_appearance), LANGUAGE(R.string.settings_language),
@@ -80,6 +81,12 @@ fun SettingsScreen(activity: Activity, close: () -> Unit) {
                         ChoiceGroup(listOf(ScannerChoice.GOOGLE to R.string.settings_google_scan,
                             ScannerChoice.CAMERA to R.string.system_camera), settings.scanner) { value ->
                             prefs.update { it.copy(scanner = value) }
+                        }
+                        SettingsGroup(stringResource(R.string.settings_default_filter))
+                        ChoiceGroup(listOf(PageFilter.ORIGINAL to R.string.editor_original,
+                            PageFilter.ENHANCE to R.string.editor_enhance, PageFilter.GRAYSCALE to R.string.editor_gray,
+                            PageFilter.BLACK_WHITE to R.string.editor_bw), settings.defaultFilter) { value ->
+                            prefs.update { it.copy(defaultFilter = value) }
                         }
                         SettingsGroup(stringResource(R.string.pdf_quality))
                         Column(Modifier.selectableGroup()) {

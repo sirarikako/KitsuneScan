@@ -13,13 +13,18 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import java.util.UUID
+
+enum class EditorPanel { MAIN, GEOMETRY, ADJUST, FILTER, MOCK }
 
 data class EditorState(
     val busy:Boolean=true, val snapshot:RenderSnapshot?=null, val bitmap:Bitmap?=null,
     val canUndo:Boolean=false, val canRedo:Boolean=false, val dirty:Boolean=false,
     val recovered:Boolean=false, val error:Boolean=false, val closed:Boolean=false,
+    val pageIds:List<String> = emptyList(),
+    val panel: EditorPanel = EditorPanel.MAIN,
     val mockProgress:RestorationEvent?=null, val mockRunning:Boolean=false,
     val mockCancelled:Boolean=false, val candidate:RestorationCandidate?=null
 )
@@ -36,6 +41,52 @@ class EditorViewModel(app:Application):AndroidViewModel(app) {
     private var mockJob:Job?=null
     private var stableBitmap:Bitmap?=null
     private var previewGeneration=0L
+    private data class AdjustmentCheckpoint(val revision: String, val undo: List<String>, val redo: List<String>)
+    private var adjustmentCheckpoint: AdjustmentCheckpoint? = null
+
+    /** Single session-owned route; do not infer full-screen navigation from transient composition. */
+    fun setPanel(panel: EditorPanel) {
+        val current = _state.value
+        if (panel != EditorPanel.MAIN && (current.busy || current.closed || current.snapshot == null || current.bitmap == null)) return
+        _state.value = current.copy(panel = panel)
+    }
+
+    fun beginAdjustmentPanel() {
+        val active = draft ?: return
+        adjustmentCheckpoint = AdjustmentCheckpoint(active.workingRevisionId, undo.toList(), redo.toList())
+    }
+    fun endAdjustmentPanel() { cancelPreview(); adjustmentCheckpoint = null; _state.value = _state.value.copy(bitmap = stableBitmap) }
+    fun cancelAdjustmentPanel() {
+        val checkpoint = adjustmentCheckpoint ?: return
+        adjustmentCheckpoint = null
+        operation { source, active ->
+            if (active.workingRevisionId != checkpoint.revision) {
+                draft = source.documents.selectDraftRevision(active, checkpoint.revision)
+                undo.clear(); undo.addAll(checkpoint.undo)
+                redo.clear(); redo.addAll(checkpoint.redo)
+                refresh()
+            } else _state.value = _state.value.copy(bitmap = stableBitmap)
+        }
+    }
+    suspend fun renderNative(snapshot: RenderSnapshot): Bitmap =
+        checkNotNull(data).renderer.render(snapshot, RenderSpec(maxEdge = null))
+
+    suspend fun renderGeometry(snapshot: RenderSnapshot, geometry: GeometryRow, maxEdge: Int = 1440): Bitmap =
+        checkNotNull(data).renderer.render(snapshot.copy(geometry = geometry, restoration = null, mask = null),
+            RenderSpec(maxEdge = maxEdge))
+
+    suspend fun renderFilter(snapshot: RenderSnapshot, filter: PageFilter): Bitmap {
+        val a = Adjustment.parse(snapshot.adjustment?.parametersJson).copy(filter = filter)
+        return checkNotNull(data).renderer.render(snapshot.copy(adjustment = AdjustmentRow("filter-preview", snapshot.page.id, a.json())),
+            RenderSpec(maxEdge = 160))
+    }
+
+    suspend fun renderComparison(snapshot: RenderSnapshot, candidate: RestorationCandidate): Pair<Bitmap, Bitmap> {
+        val baseline = snapshot.copy(restoration = null, mask = null)
+        val before = renderNative(baseline)
+        try { return before to renderNative(baseline.copy(restoration = candidate.row)) }
+        catch (e: Throwable) { before.recycle(); throw e }
+    }
 
     private fun cancelPreview() {
         previewGeneration++
@@ -46,7 +97,7 @@ class EditorViewModel(app:Application):AndroidViewModel(app) {
     fun open(id:String,session:String) {
         if(sessionId==session || _state.value.mockRunning) return
         sessionId=session
-        cancelPreview(); stableBitmap=null; draft=null
+        cancelPreview(); stableBitmap=null; draft=null; adjustmentCheckpoint=null
         undo.clear(); redo.clear()
         _state.value=EditorState()
         viewModelScope.launch {
@@ -67,7 +118,8 @@ class EditorViewModel(app:Application):AndroidViewModel(app) {
     private suspend fun refresh() {
         val source=checkNotNull(data); val active=checkNotNull(draft)
         val snapshot=source.documents.renderSnapshot(active.pageId,active.workingRevisionId)
-        _state.value=_state.value.copy(snapshot=snapshot,bitmap=null,dirty=active.workingRevisionId!=active.baseRevisionId,
+        val pages=source.documents.observePages(snapshot.page.documentId).first().map { it.id }
+        _state.value=_state.value.copy(snapshot=snapshot,bitmap=null,pageIds=pages,dirty=active.workingRevisionId!=active.baseRevisionId,
             canUndo=undo.isNotEmpty(),canRedo=redo.isNotEmpty(),error=false)
         stableBitmap=null
         stableBitmap=source.renderer.render(snapshot,RenderSpec(maxEdge=1440))

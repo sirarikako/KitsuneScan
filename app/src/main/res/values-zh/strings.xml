@@ -197,4 +197,15 @@
     <string name="more_actions">更多操作</string>
     <string name="drag_reorder">拖动调整页序</string>
     <string name="restored_page">已复原页面</string>
+    <string name="editor_page_count">%1$d / %2$d</string>
+    <string name="editor_reset">重置</string>
+    <string name="editor_rotate_left">左旋</string>
+    <string name="editor_hd_loading">正在加载原始像素…</string>
+    <string name="editor_hd_unavailable">超出内存预算或无法加载原始像素，当前仅预览。</string>
+    <string name="editor_compare_hd_pending">正在加载原始像素或无法加载，当前仅预览。</string>
+    <string name="editor_geometry_preview">正在加载几何预览…</string>
+    <string name="editor_straighten_reset">角度归零后可继续调整角点</string>
+    <string name="editor_compare_handle">拖动比较分割线</string>
+    <string name="editor_continue">继续编辑</string>
+    <string name="settings_default_filter">新页面默认滤镜</string>
 </resources>
