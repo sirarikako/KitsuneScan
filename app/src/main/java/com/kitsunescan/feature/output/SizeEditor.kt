@@ -17,8 +17,8 @@ import com.kitsunescan.engine.output.*
 import kotlin.math.abs
 
 @Composable
-internal fun NumberField(value:String,change:(String)->Unit,label:String,modifier:Modifier=Modifier,min:Double=1.0,max:Double=2000.0,allowBlank:Boolean=false){
-    OutlinedTextField(value,change,modifier=modifier,label={Text(label)},singleLine=true,
+internal fun NumberField(value:String,change:(String)->Unit,label:String,modifier:Modifier=Modifier,min:Double=1.0,max:Double=2000.0,allowBlank:Boolean=false,enabled:Boolean=true){
+    OutlinedTextField(value,change,modifier=modifier,label={Text(label)},singleLine=true,enabled=enabled,
         isError=!(allowBlank&&value.isBlank())&&(value.toDoubleOrNull()?.let{!it.isFinite()||it !in min..max}?:true),
         keyboardOptions=KeyboardOptions(keyboardType=KeyboardType.Decimal))
 }
@@ -56,10 +56,10 @@ fun PhysicalSizeDialog(initial:MmSize?,aspect:Double?,title:String,dismiss:()->U
         Column(Modifier.verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(8.dp)){
             Text(stringResource(R.string.output_size_notice))
             OutputRadio(stringResource(R.string.output_unknown),mode==0){mode=0}
-            OutputRadio(stringResource(R.string.output_standard_paper),mode==1){mode=1;if(w.isBlank()||h.isBlank()){w="210.0";h="297.0"}}
+            OutputRadio(stringResource(R.string.output_standard_paper),mode==1){mode=1;if(matchingPaper(w,h)==null){w="210.0";h="297.0"}}
             OutputRadio(stringResource(R.string.output_custom_paper),mode==2){mode=2}
             if(!unknown){
-                if(mode==1)PaperFields(w,h,{a,b->w=a;h=b}) else Row(horizontalArrangement=Arrangement.spacedBy(8.dp)){
+                if(mode==1)PaperFields(w,h,{a,b->w=a;h=b},allowCustom=false) else Row(horizontalArrangement=Arrangement.spacedBy(8.dp)){
                     NumberField(w,{w=it},stringResource(R.string.output_width),Modifier.weight(1f))
                     NumberField(h,{h=it},stringResource(R.string.output_height),Modifier.weight(1f))
                 }
@@ -67,7 +67,7 @@ fun PhysicalSizeDialog(initial:MmSize?,aspect:Double?,title:String,dismiss:()->U
                     Text(stringResource(R.string.output_aspect_warning),color=MaterialTheme.colorScheme.error)
             }
         }
-    },confirmButton={TextButton(enabled=unknown||size!=null,onClick={apply(if(unknown)null else size)}){
+    },confirmButton={TextButton(enabled=unknown||(size!=null&&(mode!=1||matchingPaper(w,h)!=null)),onClick={apply(if(unknown)null else size)}){
         Text(stringResource(R.string.editor_apply))
     }},dismissButton={TextButton(onClick=dismiss){Text(stringResource(R.string.cancel))}})
 }
