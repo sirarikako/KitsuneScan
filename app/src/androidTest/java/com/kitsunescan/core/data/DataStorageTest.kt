@@ -127,4 +127,34 @@ class DataStorageTest {
         assertEquals(initial, repo.current(page.id))
         assertEquals(draft, repo.beginDraft(page.id))
     }
+
+    @Test fun dragReorderCommitsWholeOrderAndRejectsStaleInput() = runBlocking {
+        val doc = repo.createDocument("Reorder")
+        val pages = (0..3).map { repo.appendPage(doc.id, image().id, 100, 200) }
+        val ids = pages.map { it.id }
+        repo.reorderPages(doc.id, ids[0], ids[3], ids)
+        val moved = listOf(ids[1], ids[2], ids[3], ids[0])
+        assertEquals(moved, db.documents().pages(doc.id).map { it.id })
+        try {
+            repo.reorderPages(doc.id, ids[0], ids[1], ids)
+            fail("expected stale order rejection")
+        } catch (_: IllegalArgumentException) { }
+        assertEquals(moved, db.documents().pages(doc.id).map { it.id })
+        repo.reorderPages(doc.id, ids[0], ids[1], moved)
+        assertEquals(ids, db.documents().pages(doc.id).map { it.id })
+        assertEquals(listOf(0,1,2,3), db.documents().pages(doc.id).map { it.position })
+    }
+
+    @Test fun multiDocumentExportUsesCommittedRevisionsInRequestedOrder() = runBlocking {
+        val a = repo.createDocument("A")
+        val b = repo.createDocument("B")
+        val first = repo.appendPage(a.id, image().id, 100, 200)
+        val second = repo.appendPage(a.id, image().id, 100, 200)
+        val third = repo.appendPage(b.id, image().id, 100, 200)
+        val committed = repo.current(first.id)
+        repo.beginDraft(first.id)
+        val result = repo.outputDocumentSnapshots(listOf(b.id, a.id))
+        assertEquals(listOf(third.id, first.id, second.id), result.map { it.page.id })
+        assertEquals(committed.id, result[1].revision.id)
+    }
 }

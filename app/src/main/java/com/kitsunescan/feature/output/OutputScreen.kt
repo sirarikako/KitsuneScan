@@ -63,7 +63,7 @@ private enum class ExportType(val mime:String,val extension:String){
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun OutputScreen(activity:Activity,data:ScanData,document:DocumentRow,selected:Set<String>?,
-    printFirst:Boolean,close:()->Unit){
+    printFirst:Boolean,documentIds:List<String>?=null,close:()->Unit){
     val prefs=data.outputPreferences
     val scope=rememberCoroutineScope()
     val exporter=remember(data){NativePdfExporter(data.renderer)}
@@ -112,8 +112,9 @@ fun OutputScreen(activity:Activity,data:ScanData,document:DocumentRow,selected:S
             margins=Margins(left.toDouble(),top.toDouble(),right.toDouble(),bottom.toDouble()))
     }.getOrNull()
 
-    LaunchedEffect(document.id,selected){
-        try{snapshots=data.documents.outputSnapshots(document.id,selected);index=index.coerceIn(0,snapshots.lastIndex)}
+    val multiple = documentIds != null && documentIds.size > 1
+    LaunchedEffect(document.id,selected,documentIds){
+        try{snapshots=if(documentIds==null)data.documents.outputSnapshots(document.id,selected) else data.documents.outputDocumentSnapshots(documentIds);index=index.coerceIn(0,snapshots.lastIndex)}
         catch(e:CancellationException){throw e}catch(e:Exception){error=e.message?:failed}
         finally{loading=false}
     }
@@ -173,7 +174,7 @@ fun OutputScreen(activity:Activity,data:ScanData,document:DocumentRow,selected:S
             var handedOff=false
             try{
                 val dir=File(activity.cacheDir,"exports")
-                val safeName=if(calibration)"KitsuneScan-calibration" else document.name.replace(Regex("[^\\p{L}\\p{N}._-]"),"_").take(64).ifBlank{"KitsuneScan"}
+                val safeName=if(calibration)"KitsuneScan-calibration" else (if(multiple)"KitsuneScan" else document.name).replace(Regex("[^\\p{L}\\p{N}._-]"),"_").take(64).ifBlank{"KitsuneScan"}
                 file=withContext(Dispatchers.IO){
                     check(dir.isDirectory||dir.mkdirs())
                     // Retain shared outputs long enough for recipient apps; expire old cache folders only.
@@ -217,7 +218,7 @@ fun OutputScreen(activity:Activity,data:ScanData,document:DocumentRow,selected:S
         val actual=validRules?:return
         try{
             val manager=activity.getSystemService(PrintManager::class.java)
-            val name=if(calibration)"KitsuneScan calibration"else document.name
+            val name=if(calibration)"KitsuneScan calibration"else if(multiple)"KitsuneScan" else document.name
             manager.print(name,ScanPrintAdapter(activity,name,exporter,if(calibration)emptyList()else pages,
                 if(calibration)actual else null),ScanPrintAdapter.attributes(actual.paper))
         }catch(e:Exception){error=e.message?:failed}
@@ -325,6 +326,7 @@ fun OutputScreen(activity:Activity,data:ScanData,document:DocumentRow,selected:S
                 }else Button(enabled=canLayout&&stagedPath==null,onClick={print()}){Text(stringResource(R.string.output_print))}
             }
             HorizontalDivider()
+            if(!multiple){
             val defaultSize=remember(prefsVersion){prefs.documentDefault(document.id)}
             TextButton(enabled=!working,onClick={showDefault=true}){
                 Text(stringResource(R.string.output_default_size)+": "+(defaultSize?.let{"${format(it.width)} × ${format(it.height)} mm"}?:stringResource(R.string.output_unknown)))
@@ -336,6 +338,7 @@ fun OutputScreen(activity:Activity,data:ScanData,document:DocumentRow,selected:S
             }
             TextButton(enabled=!working&&snapshots.isNotEmpty(),onClick={showBatchSize=true}){Text(stringResource(R.string.output_batch_size))}
             Text(stringResource(R.string.output_batch_notice),style=MaterialTheme.typography.bodySmall)
+            }
             TextButton(enabled=!working,onClick={showPresets=true}){Text(stringResource(R.string.output_presets))}
             TextButton(enabled=!working&&validRules!=null,onClick={showCalibration=true}){Text(stringResource(R.string.output_calibration))}
             Spacer(Modifier.height(20.dp))

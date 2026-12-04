@@ -9,6 +9,29 @@ import androidx.activity.result.IntentSenderRequest
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInRoot
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.platform.LocalFocusManager
+import com.kitsunescan.engine.output.Paper
+import androidx.compose.foundation.gestures.scrollBy
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.semantics.*
+import androidx.compose.ui.text.style.TextOverflow
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.flowOf
+import java.text.DateFormat
+import java.util.Date
+import com.kitsunescan.feature.output.PhysicalSizeDialog
+import com.kitsunescan.core.data.RenderSnapshot
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
@@ -26,7 +49,6 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.res.stringResource
@@ -149,7 +171,7 @@ fun DocumentScreen(activity: Activity, vm: DocumentsViewModel = viewModel()) {
         photos.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
     }
 
-    BackHandler(enabled = selected != null) { if (!blocked) vm.select(null) }
+
     val source = data
     if (showAdd) {
         ScanSheet(onDismissRequest = { showAdd = false }) {
@@ -216,13 +238,23 @@ fun DocumentScreen(activity: Activity, vm: DocumentsViewModel = viewModel()) {
     val recoverable by remember(source) { source.documents.observeRecoverableDrafts() }.collectAsStateWithLifecycle(emptyList())
     var outputMode by rememberSaveable { mutableIntStateOf(-1) }
     var outputSelection by rememberSaveable { mutableStateOf(arrayListOf<String>()) }
+    var outputDocuments by rememberSaveable { mutableStateOf(arrayListOf<String>()) }
+    var chosen by rememberSaveable(selected) { mutableStateOf(arrayListOf<String>()) }
+    var searchOpen by rememberSaveable { mutableStateOf(false) }
+    var search by rememberSaveable { mutableStateOf("") }
+    var grid by rememberSaveable { mutableStateOf(true) }
+    var sortName by rememberSaveable { mutableStateOf(false) }
     if (settingsOpen) {
         SettingsScreen(activity) { settingsOpen = false }
         return
     }
-    if (outputMode >= 0 && document != null) {
-        OutputScreen(activity, source, document, outputSelection.toSet().takeIf { it.isNotEmpty() },
-            outputMode == 1) { outputMode = -1 }
+    val outputDocument = document ?: documents.firstOrNull { it.id == outputDocuments.firstOrNull() }
+    if (outputMode >= 0 && outputDocument != null) {
+        OutputScreen(activity, source, outputDocument, outputSelection.toSet().takeIf { it.isNotEmpty() },
+            outputMode == 1, documentIds = outputDocuments.toList().takeIf { it.isNotEmpty() }) {
+            outputMode = -1
+            outputDocuments = arrayListOf()
+        }
         return
     }
     val editing = editorPage
@@ -230,12 +262,13 @@ fun DocumentScreen(activity: Activity, vm: DocumentsViewModel = viewModel()) {
         EditorScreen(editing, editorSession, { editorPage = null }, viewModel(key = "page-editor"))
         return
     }
-    if (showRecovery && recoverable.isNotEmpty()) {
+    val recoverableScope = recoverable.filter { document == null || it.documentId == document.id }
+    if (showRecovery && recoverableScope.isNotEmpty()) {
         ScanDialog(onDismissRequest = { showRecovery = false },
             title = { Text(stringResource(R.string.recover_drafts)) },
             text = {
                 LazyColumn(Modifier.heightIn(max = 320.dp)) {
-                    items(recoverable, key = { it.pageId }) { item ->
+                    items(recoverableScope, key = { it.pageId }) { item ->
                         TextButton(onClick = {
                             vm.select(item.documentId)
                             showRecovery = false
@@ -249,95 +282,251 @@ fun DocumentScreen(activity: Activity, vm: DocumentsViewModel = viewModel()) {
             },
             confirmButton = { TextButton(onClick = { showRecovery = false }) { Text(stringResource(R.string.close)) } })
     }
-    var rename by rememberSaveable { mutableStateOf(false) }
+    var renameId by rememberSaveable { mutableStateOf<String?>(null) }
     var renameText by rememberSaveable { mutableStateOf("") }
-    if (rename && document != null) {
-        ScanDialog(onDismissRequest = { rename = false },
+    if (renameId != null) {
+        ScanDialog(onDismissRequest = { renameId = null },
             title = { Text(stringResource(R.string.rename)) },
             text = { OutlinedTextField(renameText, { renameText = it }, singleLine = true) },
             confirmButton = { TextButton(enabled = renameText.isNotBlank(), onClick = {
-                vm.rename(document.id, renameText); rename = false
+                renameId?.let { vm.rename(it, renameText) }; renameId = null
             }) { Text(stringResource(R.string.save)) } },
-            dismissButton = { TextButton(onClick = { rename = false }) { Text(stringResource(R.string.cancel)) } })
+            dismissButton = { TextButton(onClick = { renameId = null }) { Text(stringResource(R.string.cancel)) } })
     }
 
-    Scaffold(
-        topBar = { ScanTopBar(
-            title = { Text(document?.name ?: stringResource(R.string.app_name), maxLines = 1) },
-            navigationIcon = { if (document != null) ScanIconButton(ScanIcon.BACK, stringResource(R.string.back), { vm.select(null) }, Modifier.testTag("document-back"), !blocked) },
-            actions = {
-                if (document != null) TextButton(enabled = !blocked, onClick = { renameText = document.name; rename = true }) { Text(stringResource(R.string.rename)) }
-                else ScanIconButton(ScanIcon.SETTINGS, stringResource(R.string.settings), { settingsOpen = true },
-                    Modifier.testTag("settings-open"), !blocked)
+    val pages = key(document?.id) {
+        val current by remember(source, document?.id) {
+            document?.let { source.documents.observePages(it.id) } ?: flowOf(emptyList<PageRow>())
+        }.collectAsStateWithLifecycle(emptyList())
+        current
+    }
+    val active = chosen.filter { id ->
+        if (document == null) documents.any { it.id == id } else pages.any { it.id == id }
+    }.toSet()
+    fun toggle(id: String) { chosen = ArrayList(if (id in active) active - id else active + id) }
+    var deleteIds by rememberSaveable { mutableStateOf(arrayListOf<String>()) }
+    var deleteDocument by rememberSaveable { mutableStateOf(false) }
+    var sizeOpen by rememberSaveable { mutableStateOf(false) }
+    var onlyUnknown by rememberSaveable { mutableStateOf(true) }
+    val pageInfo = pages.map { page ->
+        key(page.id) {
+            val head by remember(source, page.id) { source.documents.observeHead(page.id) }.collectAsStateWithLifecycle(null)
+            val snapshot by produceState<RenderSnapshot?>(null, source, page.id, head?.revisionId) {
+                value = null
+                val revision = head?.revisionId ?: return@produceState
+                try { value = source.documents.renderSnapshot(page.id, revision) }
+                catch (e: CancellationException) { throw e }
+                catch (_: Exception) { value = null }
             }
-        ) },
+            snapshot
+        }
+    }
+    fun openOutput(ids: Set<String>, print: Boolean) {
+        if (document == null) {
+            outputDocuments = ArrayList(documents.filter { it.id in ids }.let { if (sortName) it.sortedBy { doc -> doc.name.lowercase() } else it.sortedByDescending { doc -> doc.modifiedAt } }.map { it.id })
+            outputSelection = arrayListOf()
+        } else {
+            outputDocuments = arrayListOf()
+            outputSelection = ArrayList(ids)
+        }
+        outputMode = if (print) 1 else 0
+    }
+    fun askDelete(ids: Set<String>, docs: Boolean) {
+        deleteIds = ArrayList(ids); deleteDocument = docs
+    }
+    fun beginRename(doc: DocumentRow) { renameText = doc.name; renameId = doc.id }
+    BackHandler(enabled = active.isNotEmpty() || (document == null && searchOpen) || selected != null) {
+        if (!blocked) when {
+            active.isNotEmpty() -> chosen = arrayListOf()
+            document == null && searchOpen -> { searchOpen = false; search = "" }
+            else -> vm.select(null)
+        }
+    }
+    if (deleteIds.isNotEmpty()) DeleteConfirmation(deleteIds.size, { deleteIds = arrayListOf() }, {
+        if (deleteDocument) vm.deleteDocuments(deleteIds.toSet())
+        else document?.let { vm.deletePages(it.id, deleteIds.toSet()) }
+        chosen = arrayListOf(); deleteIds = arrayListOf()
+    })
+    if (sizeOpen && document != null && pageInfo.all { it != null }) {
+        val expected = pageInfo.filterNotNull().filter { active.isEmpty() || it.page.id in active }
+            .associate { it.page.id to it.revision.id }
+        ScanDialog(onDismissRequest = { sizeOpen = false }, title = { Text(stringResource(R.string.output_original_size)) },
+            text = { Column {
+                Text(stringResource(R.string.output_batch_notice))
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Checkbox(onlyUnknown, { onlyUnknown = it })
+                    Text(stringResource(R.string.output_unknown_only))
+                }
+            } }, confirmButton = { TextButton(enabled = expected.isNotEmpty(), onClick = { sizeOpen = false; vm.sizeRequest = SizeRequest(document.id, expected, onlyUnknown) }) { Text(stringResource(R.string.editor_apply)) } },
+            dismissButton = { TextButton(onClick = { sizeOpen = false }) { Text(stringResource(R.string.cancel)) } })
+    }
+    val sizeRequest by vm.pendingSize.collectAsStateWithLifecycle()
+    sizeRequest?.let { request ->
+        PhysicalSizeDialog(null, null, stringResource(R.string.output_original_size), { vm.sizeRequest = null }) { size ->
+            vm.sizeRequest = null
+            vm.setSizes(request, size)
+        }
+    }
+    val searchFocus = remember { FocusRequester() }
+    val focusManager = LocalFocusManager.current
+    LaunchedEffect(searchOpen, active.isEmpty(), document?.id) {
+        if (searchOpen && active.isEmpty() && document == null) searchFocus.requestFocus()
+    }
+    Scaffold(
+        topBar = {
+            when {
+                active.isNotEmpty() -> ScanTopBar(
+                    title = { Text(stringResource(R.string.selected_count, active.size)) },
+                    navigationIcon = { ScanIconButton(ScanIcon.CLOSE, stringResource(R.string.cancel), { chosen = arrayListOf() }, Modifier.testTag("selection-close")) },
+                    actions = {
+                        ScanIconButton(ScanIcon.EXPORT, stringResource(R.string.output_export), { openOutput(active, false) }, Modifier.testTag("selection-export"), !blocked)
+                        if (document != null) ScanIconButton(ScanIcon.PRINT, stringResource(R.string.output_print), { openOutput(active, true) }, Modifier.testTag("selection-print"), !blocked)
+                        ScanIconButton(ScanIcon.DELETE, stringResource(R.string.delete), { askDelete(active, document == null) }, Modifier.testTag("selection-delete"), !blocked)
+                    })
+                document == null && searchOpen -> SearchBar(
+                    inputField = {
+                        SearchBarDefaults.InputField(query = search, onQueryChange = { search = it },
+                            onSearch = { focusManager.clearFocus() }, expanded = false, onExpandedChange = {},
+                            placeholder = { Text(stringResource(R.string.search)) },
+                            leadingIcon = { ScanIconButton(ScanIcon.BACK, stringResource(R.string.back), { searchOpen = false; search = "" }, Modifier.testTag("search-close")) },
+                            trailingIcon = { if (search.isNotEmpty()) ScanIconButton(ScanIcon.CLOSE, stringResource(R.string.clear_search), { search = "" }) },
+                            modifier = Modifier.focusRequester(searchFocus).testTag("document-search-input"))
+                    }, expanded = false, onExpandedChange = {},
+                    modifier = Modifier.statusBarsPadding().fillMaxWidth().padding(horizontal = ScanSpacing.page)) {}
+                else -> ScanTopBar(
+                    title = { Text(document?.name ?: stringResource(R.string.app_name), maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                    navigationIcon = { if (document != null) ScanIconButton(ScanIcon.BACK, stringResource(R.string.back), { vm.select(null) }, Modifier.testTag("document-back"), !blocked) },
+                    actions = {
+                        if (document != null) DocumentMenu(blocked, { beginRename(document) }, { askDelete(setOf(document.id), true) },
+                            size = if (pages.isNotEmpty() && pageInfo.all { it != null }) ({ onlyUnknown = true; sizeOpen = true }) else null)
+                        else {
+                            ScanIconButton(ScanIcon.SEARCH, stringResource(R.string.search), { searchOpen = true }, Modifier.testTag("search-open"), !blocked)
+                            ScanIconButton(ScanIcon.SETTINGS, stringResource(R.string.settings), { settingsOpen = true }, Modifier.testTag("settings-open"), !blocked)
+                        }
+                    })
+            }
+        },
         snackbarHost = { SnackbarHost(snack) },
+        bottomBar = {
+            if (document != null && active.isEmpty()) BottomAppBar(
+                actions = {
+                    ScanTool(ScanIcon.EXPORT, stringResource(R.string.output_export), { openOutput(emptySet(), false) },
+                        Modifier.weight(1f).testTag("document-export"), !blocked && pages.isNotEmpty())
+                    ScanTool(ScanIcon.PRINT, stringResource(R.string.output_print), { openOutput(emptySet(), true) },
+                        Modifier.weight(1f).testTag("document-print"), !blocked && pages.isNotEmpty())
+                }, floatingActionButton = {
+                    if (!blocked) FloatingActionButton(onClick = { requestTarget = document.id; showAdd = true },
+                        modifier = Modifier.testTag("add-pages")) { ScanGlyph(ScanIcon.ADD, stringResource(R.string.add_pages)) }
+                })
+        },
         floatingActionButton = {
-            if (!blocked) {
-                if (document == null) {
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                        SmallFloatingActionButton(onClick = { requestTarget = null; showAdd = true }, modifier = Modifier.testTag("import-sources")) { ScanGlyph(ScanIcon.IMAGES, stringResource(R.string.import_sources)) }
-                        ExtendedFloatingActionButton(onClick = { requestTarget = null; if (prefs.settings.scanner == ScannerChoice.GOOGLE) startScanner() else startCamera() },
-                            text = { Text(stringResource(R.string.scan)) }, icon = { ScanGlyph(ScanIcon.SCAN) })
-                    }
+            if (!blocked && document == null && active.isEmpty()) {
+                Row(horizontalArrangement = Arrangement.spacedBy(ScanSpacing.small), verticalAlignment = Alignment.CenterVertically) {
+                    SmallFloatingActionButton(onClick = { requestTarget = null; showAdd = true }, modifier = Modifier.minimumInteractiveComponentSize().testTag("import-sources")) { ScanGlyph(ScanIcon.IMAGES, stringResource(R.string.import_sources)) }
+                    ExtendedFloatingActionButton(onClick = { requestTarget = null; if (prefs.settings.scanner == ScannerChoice.GOOGLE) startScanner() else startCamera() },
+                        text = { Text(stringResource(R.string.scan)) }, icon = { ScanGlyph(ScanIcon.SCAN) })
                 }
             }
         }
     ) { padding ->
-        Column(Modifier.fillMaxSize().padding(padding).padding(horizontal = 16.dp)) {
+        Column(Modifier.fillMaxSize().padding(padding).padding(horizontal = ScanSpacing.page)) {
             if (blocked) LinearProgressIndicator(Modifier.fillMaxWidth())
             if (failedCount > 0) Text(stringResource(R.string.failed_imports, failedCount),
-                color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(vertical = 8.dp))
-            if (document == null && recoverable.isNotEmpty()) {
+                color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(vertical = ScanSpacing.small))
+            if (document == null && recoverable.isNotEmpty() && active.isEmpty()) {
                 FilledTonalButton(onClick = { showRecovery = true }, enabled = !blocked,
                     modifier = Modifier.fillMaxWidth().testTag("recover-drafts")) {
                     Text(stringResource(R.string.recover_drafts_count, recoverable.size))
                 }
             }
-            if (document == null) DocumentList(source, documents, blocked, vm::select, vm::deleteDocuments)
-            else PageList(source, document, blocked, vm, add = { requestTarget = document.id; showAdd = true }, output = { ids, print ->
-                outputSelection = ArrayList(ids); outputMode = if (print) 1 else 0
-            }) { pageId -> editorSession = UUID.randomUUID().toString(); editorPage = pageId }
+            if (document == null) {
+                if (active.isEmpty()) Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                    var sortOpen by remember { mutableStateOf(false) }
+                    Box {
+                        ScanIconButton(ScanIcon.SORT, stringResource(R.string.sort_documents), { sortOpen = true }, Modifier.testTag("sort-open"))
+                        DropdownMenu(expanded = sortOpen, onDismissRequest = { sortOpen = false }) {
+                            listOf(false to R.string.sort_recent, true to R.string.sort_name).forEach { (byName, label) ->
+                                DropdownMenuItem(text = { Text(stringResource(label)) }, onClick = { sortName = byName; sortOpen = false },
+                                    leadingIcon = { if (sortName == byName) ScanGlyph(ScanIcon.CHECK) })
+                            }
+                        }
+                    }
+                    ScanIconButton(if (grid) ScanIcon.LIST else ScanIcon.GRID, stringResource(if (grid) R.string.list_view else R.string.grid_view), { grid = !grid }, Modifier.testTag("layout-toggle"))
+                }
+                DocumentList(source, documents, blocked, search, grid, sortName, active,
+                    select = { if (active.isEmpty()) vm.select(it) else toggle(it) }, toggle = ::toggle,
+                    rename = ::beginRename, delete = { askDelete(setOf(it.id), true) })
+            } else {
+                val sizes = pageInfo.filterNotNull().map { it.geometry.physicalWidthMm to it.geometry.physicalHeightMm }.distinct()
+                val sizeText = when {
+                    pages.isEmpty() || pageInfo.any { it == null } -> stringResource(R.string.output_unknown)
+                    sizes.size > 1 -> stringResource(R.string.mixed_sizes)
+                    sizes.singleOrNull()?.first == null -> stringResource(R.string.output_unknown)
+                    else -> sizes.single().let { (w,h) -> paperLabel(w!!, h!!) }
+                }
+                Row(Modifier.fillMaxWidth().padding(vertical = ScanSpacing.grid), verticalAlignment = Alignment.CenterVertically) {
+                    Text(stringResource(R.string.page_count, pages.size) + " · " + sizeText,
+                        Modifier.weight(1f), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    if (recoverable.any { it.documentId == document.id } || document.draft) {
+                        TextButton(onClick = { showRecovery = true }, enabled = recoverable.any { it.documentId == document.id }) { Text(stringResource(R.string.import_draft)) }
+                    } else if (!blocked) {
+                        ScanGlyph(ScanIcon.CHECK, tint = MaterialTheme.colorScheme.primary)
+                        Text(stringResource(R.string.document_saved), style = MaterialTheme.typography.bodySmall)
+                    }
+                }
+                PageList(source, document, pages, pageInfo, blocked, active, vm, ::toggle) { pageId ->
+                    editorSession = UUID.randomUUID().toString(); editorPage = pageId
+                }
+            }
+        }
+    }
+}
+
+private fun formatSize(value: Double) = java.text.DecimalFormat("0.##").format(value)
+
+private fun paperLabel(width: Double, height: Double): String {
+    val paper = Paper.entries.firstOrNull {
+        (kotlin.math.abs(it.mm.width - width) < .05 && kotlin.math.abs(it.mm.height - height) < .05) ||
+            (kotlin.math.abs(it.mm.height - width) < .05 && kotlin.math.abs(it.mm.width - height) < .05)
+    }
+    return paper?.name?.replace('_', ' ') ?: "${formatSize(width)} × ${formatSize(height)} mm"
+}
+
+@Composable
+private fun DocumentMenu(blocked: Boolean, rename: () -> Unit, delete: () -> Unit, size: (() -> Unit)? = null) {
+    var open by remember { mutableStateOf(false) }
+    Box {
+        ScanIconButton(ScanIcon.MORE, stringResource(R.string.more_actions), { open = true }, enabled = !blocked)
+        DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
+            DropdownMenuItem(text = { Text(stringResource(R.string.rename)) }, onClick = { open = false; rename() })
+            if (size != null) DropdownMenuItem(text = { Text(stringResource(R.string.output_original_size)) }, onClick = { open = false; size() })
+            DropdownMenuItem(text = { Text(stringResource(R.string.delete)) }, onClick = { open = false; delete() })
         }
     }
 }
 
 @Composable
 private fun DocumentList(data: ScanData, documents: List<DocumentRow>, blocked: Boolean,
-    select: (String) -> Unit, delete: (Set<String>) -> Unit) {
-    var chosen by rememberSaveable { mutableStateOf(arrayListOf<String>()) }
-    var confirm by rememberSaveable { mutableStateOf(false) }
-    val active = chosen.filter { id -> documents.any { it.id == id } }.toSet()
-    fun toggle(id: String) { chosen = ArrayList(if (id in active) active - id else active + id) }
-    BackHandler(enabled = active.isNotEmpty()) { chosen = arrayListOf() }
-    if (confirm && active.isNotEmpty()) DeleteConfirmation(active.size, { confirm = false }, {
-        delete(active); chosen = arrayListOf(); confirm = false
-    })
-    var search by rememberSaveable { mutableStateOf("") }
-    var grid by rememberSaveable { mutableStateOf(true) }
-    var sortName by rememberSaveable { mutableStateOf(false) }
-    OutlinedTextField(search, { search = it }, label = { Text(stringResource(R.string.search)) },
-        singleLine = true, modifier = Modifier.fillMaxWidth())
-    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-        ScanIconButton(ScanIcon.SORT, stringResource(if (sortName) R.string.sort_name else R.string.sort_recent), { sortName = !sortName })
-        ScanIconButton(if (grid) ScanIcon.LIST else ScanIcon.GRID, stringResource(if (grid) R.string.list_view else R.string.grid_view), { grid = !grid })
-    }
-    if (active.isNotEmpty()) SelectionBar(active.size, blocked,
-        { chosen = arrayListOf() }, { confirm = true })
+    search: String, grid: Boolean, sortName: Boolean, active: Set<String>,
+    select: (String) -> Unit, toggle: (String) -> Unit, rename: (DocumentRow) -> Unit, delete: (DocumentRow) -> Unit) {
     val filtered = documents.filter { it.name.contains(search, ignoreCase = true) }
-        .let { if (sortName) it.sortedBy { doc -> doc.name.lowercase() } else it }
+        .let { if (sortName) it.sortedBy { doc -> doc.name.lowercase() } else it.sortedByDescending { doc -> doc.modifiedAt } }
     if (filtered.isEmpty()) {
         Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-            Text(stringResource(if (search.isBlank()) R.string.empty_documents else R.string.no_search_results))
+            Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(ScanSpacing.small)) {
+                ScanGlyph(ScanIcon.IMAGES, tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text(stringResource(if (search.isBlank()) R.string.empty_documents else R.string.no_search_results))
+            }
         }
     } else if (grid) {
         LazyVerticalGrid(columns = GridCells.Adaptive(144.dp), contentPadding = PaddingValues(bottom = 96.dp),
-            horizontalArrangement = Arrangement.spacedBy(ScanSpacing.grid), verticalArrangement = Arrangement.spacedBy(ScanSpacing.grid)) {
-            items(filtered, key = { it.id }) { doc -> DocumentCard(data, doc, blocked, doc.id in active, active.isNotEmpty(), { if (active.isEmpty()) select(doc.id) else toggle(doc.id) }, { toggle(doc.id) }) }
+            horizontalArrangement = Arrangement.spacedBy(ScanSpacing.grid), verticalArrangement = Arrangement.spacedBy(ScanSpacing.grid),
+            modifier = Modifier.testTag("documents-grid")) {
+            items(filtered, key = { it.id }) { doc -> DocumentCard(data, doc, blocked, doc.id in active, active.isNotEmpty(), true, { select(doc.id) }, { toggle(doc.id) }, { rename(doc) }, { delete(doc) }) }
         }
     } else {
-        LazyColumn(contentPadding = PaddingValues(bottom = 96.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            items(filtered, key = { it.id }) { doc -> DocumentCard(data, doc, blocked, doc.id in active, active.isNotEmpty(), { if (active.isEmpty()) select(doc.id) else toggle(doc.id) }, { toggle(doc.id) }) }
+        LazyColumn(contentPadding = PaddingValues(bottom = 96.dp), verticalArrangement = Arrangement.spacedBy(ScanSpacing.small), modifier = Modifier.testTag("documents-list")) {
+            items(filtered, key = { it.id }) { doc -> DocumentCard(data, doc, blocked, doc.id in active, active.isNotEmpty(), false, { select(doc.id) }, { toggle(doc.id) }, { rename(doc) }, { delete(doc) }) }
         }
     }
 }
@@ -345,77 +534,144 @@ private fun DocumentList(data: ScanData, documents: List<DocumentRow>, blocked: 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun DocumentCard(data: ScanData, doc: DocumentRow, blocked: Boolean, checked: Boolean,
-    selecting: Boolean, click: () -> Unit, longClick: () -> Unit) {
+    selecting: Boolean, grid: Boolean, click: () -> Unit, longClick: () -> Unit, rename: () -> Unit, delete: () -> Unit) {
     val pages by remember(data, doc.id) { data.documents.observePages(doc.id) }.collectAsStateWithLifecycle(emptyList())
-    Card(modifier = Modifier.fillMaxWidth().testTag("document-" + doc.id).combinedClickable(enabled = !blocked,
-        onClick = click, onLongClick = longClick)) {
-        val first = pages.firstOrNull()
-        if (first != null) PageThumbnail(data, first, Modifier.fillMaxWidth().height(132.dp))
-        Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                if (selecting) Checkbox(checked, onCheckedChange = { click() }, enabled = !blocked)
-                Text(doc.name, style = MaterialTheme.typography.titleMedium, maxLines = 2)
+    Card(modifier = Modifier.fillMaxWidth().testTag("document-" + doc.id)
+        .semantics { if (selecting) selected = checked }
+        .combinedClickable(enabled = !blocked, onClick = click, onLongClick = longClick),
+        shape = MaterialTheme.shapes.medium,
+        colors = CardDefaults.cardColors(containerColor = if (checked) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.surfaceContainer)) {
+        val cover: @Composable (Modifier) -> Unit = { modifier ->
+            val first = pages.firstOrNull()
+            if (first != null) PageThumbnail(data, first, modifier)
+            else Box(modifier.background(MaterialTheme.colorScheme.surfaceContainerHigh), contentAlignment = Alignment.Center) { ScanGlyph(ScanIcon.IMAGES) }
+        }
+        val metadata: @Composable (Modifier) -> Unit = { modifier ->
+            Column(modifier.padding(start = 12.dp, top = 12.dp, bottom = 12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text(doc.name, style = MaterialTheme.typography.titleMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                Text(DateFormat.getDateInstance(DateFormat.MEDIUM).format(Date(doc.modifiedAt)) + " · " + stringResource(R.string.page_count, pages.size),
+                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                if (doc.draft) Text(stringResource(R.string.import_draft), style = MaterialTheme.typography.labelSmall)
             }
-            Text(stringResource(R.string.page_count, pages.size), style = MaterialTheme.typography.bodySmall)
-            if (doc.draft) Text(stringResource(R.string.import_draft), style = MaterialTheme.typography.labelSmall)
+        }
+        if (grid) Column {
+            cover(Modifier.fillMaxWidth().height(132.dp))
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                metadata(Modifier.weight(1f))
+                if (selecting) Checkbox(checked, { click() }, enabled = !blocked) else DocumentMenu(blocked, rename, delete)
+            }
+        } else Row(verticalAlignment = Alignment.CenterVertically) {
+            cover(Modifier.width(88.dp).height(112.dp))
+            metadata(Modifier.weight(1f))
+            if (selecting) Checkbox(checked, { click() }, enabled = !blocked) else DocumentMenu(blocked, rename, delete)
         }
     }
 }
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun ColumnScope.PageList(data: ScanData, document: DocumentRow, blocked: Boolean, vm: DocumentsViewModel, add: () -> Unit, output: (Set<String>, Boolean) -> Unit, edit: (String) -> Unit) {
-    val pages by remember(data, document.id) { data.documents.observePages(document.id) }.collectAsStateWithLifecycle(emptyList())
-    var selection by rememberSaveable(document.id) { mutableStateOf(arrayListOf<String>()) }
-    var confirm by rememberSaveable(document.id) { mutableStateOf(false) }
-    val active = selection.filter { id -> pages.any { it.id == id } }.toSet()
-    fun toggle(id: String) { selection = ArrayList(if (id in active) active - id else active + id) }
-    BackHandler(enabled = active.isNotEmpty()) { selection = arrayListOf() }
-    if (confirm && active.isNotEmpty()) DeleteConfirmation(active.size, { confirm = false }, {
-        vm.deletePages(document.id, active); selection = arrayListOf(); confirm = false
-    })
-    if (active.isNotEmpty()) SelectionBar(active.size, blocked,
-        { selection = arrayListOf() }, { confirm = true })
-    Text(stringResource(R.string.page_count, pages.size), modifier = Modifier.padding(vertical = 12.dp))
-    LazyVerticalGrid(columns = GridCells.Adaptive(144.dp), modifier = Modifier.weight(1f), contentPadding = PaddingValues(bottom = ScanSpacing.grid),
+private fun ColumnScope.PageList(data: ScanData, document: DocumentRow, pages: List<PageRow>,
+    info: List<RenderSnapshot?>, blocked: Boolean, active: Set<String>, vm: DocumentsViewModel,
+    toggle: (String) -> Unit, edit: (String) -> Unit) {
+    val state = rememberLazyGridState()
+    var dragging by remember(document.id) { mutableStateOf<String?>(null) }
+    var pointer by remember { mutableStateOf(Offset.Zero) }
+    var target by remember { mutableStateOf<String?>(null) }
+    val handles = remember(document.id) { mutableMapOf<String, Rect>() }
+    var gridOrigin by remember { mutableStateOf(Offset.Zero) }
+    val latestPages by rememberUpdatedState(pages)
+    val latestBlocked by rememberUpdatedState(blocked || active.isNotEmpty())
+    fun updateTarget() {
+        target = state.layoutInfo.visibleItemsInfo.minByOrNull {
+            val center = Offset(it.offset.x + it.size.width / 2f, it.offset.y + it.size.height / 2f)
+            (center - pointer).getDistance()
+        }?.key as? String
+    }
+    LaunchedEffect(dragging) {
+        while (dragging != null) {
+            val layout = state.layoutInfo
+            val band = (layout.viewportEndOffset - layout.viewportStartOffset) * .12f
+            val delta = when {
+                pointer.y < layout.viewportStartOffset + band -> -12f
+                pointer.y > layout.viewportEndOffset - band -> 12f
+                else -> 0f
+            }
+            if (delta != 0f) { state.scrollBy(delta); updateTarget() }
+            delay(16)
+        }
+    }
+    LazyVerticalGrid(columns = GridCells.Adaptive(144.dp), state = state, modifier = Modifier.weight(1f).testTag("pages-grid")
+            .onGloballyPositioned { gridOrigin = it.positionInRoot() }
+            .pointerInput(document.id) {
+                awaitEachGesture {
+                    val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+                    if (latestBlocked || latestPages.size < 2) return@awaitEachGesture
+                    val item = state.layoutInfo.visibleItemsInfo.firstOrNull { item ->
+                        handles[item.key.toString()]?.contains(down.position + gridOrigin) == true
+                    } ?: return@awaitEachGesture
+                    val pageId = item.key as String
+                    val origin = Offset(item.offset.x + item.size.width / 2f, item.offset.y + item.size.height / 2f)
+                    var started = false
+                    var released = false
+                    val expected = latestPages.map { it.id }
+                    try {
+                        while (true) {
+                            val change = awaitPointerEvent(PointerEventPass.Initial).changes.firstOrNull { it.id == down.id } ?: break
+                            if (!change.pressed) { released = true; break }
+                            if (latestBlocked || latestPages.map { it.id } != expected) break
+                            val delta = change.position - down.position
+                            if (!started && delta.getDistance() > viewConfiguration.touchSlop) {
+                                started = true
+                                dragging = pageId
+                            }
+                            if (started) {
+                                change.consume()
+                                pointer = origin + delta
+                                updateTarget()
+                            }
+                        }
+                        val destination = target
+                        if (started && released && destination != null && destination != pageId && !latestBlocked)
+                            vm.reorder(document.id, pageId, destination, expected)
+                    } finally {
+                        dragging = null
+                        target = null
+                    }
+                }
+            },
+        contentPadding = PaddingValues(bottom = ScanSpacing.grid),
         horizontalArrangement = Arrangement.spacedBy(ScanSpacing.grid), verticalArrangement = Arrangement.spacedBy(ScanSpacing.grid)) {
         items(pages, key = { it.id }) { page ->
             val index = pages.indexOf(page)
-            Card {
-                Card(modifier = Modifier.testTag("page-" + page.id).combinedClickable(enabled = !blocked,
+            val canReorder = !blocked && active.isEmpty() && pages.size > 1
+            val up = stringResource(R.string.action_move_up)
+            val down = stringResource(R.string.action_move_down)
+            val dragLabel = stringResource(R.string.drag_reorder)
+            Card(shape = MaterialTheme.shapes.medium, colors = CardDefaults.cardColors(
+                containerColor = if (page.id in active || (dragging != null && target == page.id)) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.surfaceContainer),
+                modifier = Modifier.fillMaxWidth().semantics {
+                    if (active.isNotEmpty()) selected = page.id in active
+                    if (canReorder) customActions = buildList {
+                        if (index > 0) add(CustomAccessibilityAction(up) { vm.move(document.id, page.id, -1); true })
+                        if (index < pages.lastIndex) add(CustomAccessibilityAction(down) { vm.move(document.id, page.id, 1); true })
+                    }
+                }) {
+                Box(Modifier.fillMaxWidth().testTag("page-" + page.id).combinedClickable(enabled = !blocked,
                     onClick = { if (active.isEmpty()) edit(page.id) else toggle(page.id) },
                     onLongClick = { toggle(page.id) })) {
                     PageThumbnail(data, page, Modifier.fillMaxWidth().height(160.dp))
                 }
-                Row(verticalAlignment = Alignment.CenterVertically) {
+                Row(Modifier.fillMaxWidth().padding(start = 12.dp, end = 4.dp, top = 8.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                     if (active.isNotEmpty()) Checkbox(page.id in active, { toggle(page.id) }, enabled = !blocked)
-                    Text(stringResource(R.string.page_number, index + 1), Modifier.padding(horizontal = 12.dp, vertical = 4.dp))
-                }
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
-                    ScanIconButton(ScanIcon.UP, stringResource(R.string.action_move_up), { vm.move(document.id, page.id, -1) }, enabled = !blocked && active.isEmpty() && index > 0)
-                    ScanIconButton(ScanIcon.DOWN, stringResource(R.string.action_move_down), { vm.move(document.id, page.id, 1) }, enabled = !blocked && active.isEmpty() && index < pages.lastIndex)
+                    Text(stringResource(R.string.page_number, index + 1), Modifier.weight(1f), style = MaterialTheme.typography.bodySmall)
+                    val backend = info.getOrNull(index)?.restoration?.actualBackend
+                    if (backend != null && backend != "MOCK")
+                        ScanGlyph(ScanIcon.AI, stringResource(R.string.restored_page), tint = MaterialTheme.colorScheme.primary)
+                    if (canReorder) Box(Modifier.size(ScanSpacing.touch).testTag("drag-" + page.id)
+                        .semantics { contentDescription = dragLabel }
+                        .onGloballyPositioned { handles[page.id] = it.boundsInRoot() }, contentAlignment = Alignment.Center) { ScanGlyph(ScanIcon.DRAG) }
                 }
             }
-        }
-    }
-    BottomAppBar(windowInsets = WindowInsets(0, 0, 0, 0),
-        actions = {
-            ScanTool(ScanIcon.EXPORT, stringResource(R.string.output_export), { output(active, false) },
-                Modifier.weight(1f).testTag("document-export"), !blocked && pages.isNotEmpty())
-            ScanTool(ScanIcon.PRINT, stringResource(R.string.output_print), { output(active, true) },
-                Modifier.weight(1f).testTag("document-print"), !blocked && pages.isNotEmpty())
-        }, floatingActionButton = {
-            if (!blocked) FloatingActionButton(onClick = add) { ScanGlyph(ScanIcon.ADD, stringResource(R.string.add_pages)) }
-        })
-}
-
-@Composable
-private fun SelectionBar(count: Int, blocked: Boolean, clear: () -> Unit, delete: () -> Unit) {
-    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-        Text(stringResource(R.string.selected_count, count), Modifier.weight(1f))
-        TextButton(onClick = clear) { Text(stringResource(R.string.cancel)) }
-        TextButton(onClick = delete, enabled = !blocked) {
-            Text(stringResource(R.string.delete), color = MaterialTheme.colorScheme.error)
         }
     }
 }
@@ -440,11 +696,11 @@ private fun PageThumbnail(data: ScanData, page: PageRow, modifier: Modifier) {
         catch (e: CancellationException) { throw e }
         catch (_: Exception) { failed = true }
     }
-    Box(modifier.background(Color(0xFF383838)), contentAlignment = Alignment.Center) {
+    Box(modifier.background(MaterialTheme.colorScheme.surfaceContainerHigh), contentAlignment = Alignment.Center) {
         val image = bitmap
         if (image != null) Image(image.asImageBitmap(), contentDescription = stringResource(R.string.preview),
             modifier = Modifier.fillMaxSize().padding(6.dp), contentScale = ContentScale.Fit)
-        else if (failed) Text(stringResource(R.string.preview_failed), color = Color.White)
+        else if (failed) Text(stringResource(R.string.preview_failed), color = MaterialTheme.colorScheme.onSurfaceVariant)
         else CircularProgressIndicator(Modifier.size(24.dp))
     }
 }

@@ -71,6 +71,22 @@ class DocumentRepository internal constructor(private val db: ScanDatabase, priv
         dao.touch(documentId, now())
     }
 
+    /** Move one page to another page's position, atomically and only against the displayed order. */
+    suspend fun reorderPages(documentId: String, pageId: String, targetId: String, expected: List<String>) = db.withTransaction {
+        val pages = dao.pages(documentId)
+        val order = pages.map { it.id }
+        require(order == expected)
+        val from = order.indexOf(pageId)
+        val to = order.indexOf(targetId)
+        require(from >= 0 && to >= 0)
+        if (from == to) return@withTransaction
+        val result = order.toMutableList().apply { removeAt(from); add(to, pageId) }
+        // Temporary unique negative positions avoid unique-index collisions in either direction.
+        pages.forEachIndexed { index, page -> dao.setPosition(page.id, -index - 1) }
+        result.forEachIndexed { index, id -> dao.setPosition(id, index) }
+        dao.touch(documentId, now())
+    }
+
     /** Explicit user deletion removes metadata only. Shared/private assets are retained until safe GC. */
     suspend fun deletePages(documentId: String, pageIds: Set<String>) = db.withTransaction {
         require(pageIds.isNotEmpty())
@@ -135,6 +151,12 @@ class DocumentRepository internal constructor(private val db: ScanDatabase, priv
         val pages=dao.pages(documentId)
         require(selected==null || (selected.isNotEmpty() && selected.all{id->pages.any{it.id==id}}))
         pages.filter{selected==null||it.id in selected}.map{renderSnapshot(it.id)}.also{require(it.isNotEmpty())}
+    }
+
+    /** Home multi-selection uses the same committed snapshots and document/page ordering. */
+    suspend fun outputDocumentSnapshots(documentIds: List<String>): List<RenderSnapshot> = db.withTransaction {
+        require(documentIds.isNotEmpty() && documentIds.distinct().size == documentIds.size)
+        documentIds.flatMap { outputSnapshots(it) }
     }
 
     /** Explicit batch confirmation, with optimistic checks and no overwrite of active drafts. */

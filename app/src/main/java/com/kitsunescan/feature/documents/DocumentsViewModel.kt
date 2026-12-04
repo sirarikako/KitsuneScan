@@ -15,6 +15,8 @@ import java.io.File
 import java.text.DateFormat
 import java.util.Date
 
+data class SizeRequest(val documentId: String, val expected: Map<String, String>, val onlyUnknown: Boolean)
+
 class DocumentsViewModel(private val app: Application, private val savedState: SavedStateHandle) : AndroidViewModel(app) {
     private val _data = MutableStateFlow<ScanData?>(null)
     val data = _data.asStateFlow()
@@ -23,6 +25,18 @@ class DocumentsViewModel(private val app: Application, private val savedState: S
     private val _message = MutableStateFlow<Int?>(null)
     val message = _message.asStateFlow()
     val selected = savedState.getStateFlow<String?>("selectedDocument", null)
+
+    private val _pendingSize = MutableStateFlow<SizeRequest?>(null)
+    val pendingSize = _pendingSize.asStateFlow()
+    var sizeRequest: SizeRequest?
+        get() = _pendingSize.value
+        set(value) { _pendingSize.value = value }
+
+    fun setSizes(request: SizeRequest, size: com.kitsunescan.engine.output.MmSize?) =
+        operate { it.documents.setPhysicalSizes(request.documentId, request.expected, size, request.onlyUnknown) }
+
+    fun reorder(documentId: String, pageId: String, targetId: String, expected: List<String>) =
+        operate { it.documents.reorderPages(documentId, pageId, targetId, expected) }
 
     private var importRunning = false
 
