@@ -144,7 +144,8 @@ internal fun CalibrationDialog(prefs:OutputPreferences,rules:LayoutRules?,close:
                     }
                 })
             }
-        }},confirmButton={TextButton(enabled=!busy,onClick=close){Text(stringResource(R.string.close))}})
+        }
+    }
 }
 
 @Composable
