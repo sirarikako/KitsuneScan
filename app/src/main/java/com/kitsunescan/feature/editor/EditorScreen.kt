@@ -39,10 +39,11 @@ fun EditorScreen(pageId: String, session: String, close: (String?) -> Unit, vm: 
     val state by vm.state.collectAsStateWithLifecycle()
     LaunchedEffect(pageId, session) { vm.open(pageId, session) }
     var destination by rememberSaveable(session) { mutableStateOf<String?>(null) }
-    LaunchedEffect(state.closed, session) { if (vm.state.value.closed) close(destination) }
+    LaunchedEffect(state.closed) { if (state.closed && vm.state.value.closed) close(destination) }
     var askExit by rememberSaveable(session) { mutableStateOf(false) }
     var panel by rememberSaveable(session) { mutableIntStateOf(-1) }
     var sizeOpen by rememberSaveable(session) { mutableStateOf(false) }
+    var pageMenu by remember { mutableStateOf(false) }
     val snapshot = state.snapshot
     val enabled = !state.busy && snapshot != null && !state.closed && state.candidate == null
     val snack = remember { SnackbarHostState() }
@@ -138,9 +139,15 @@ fun EditorScreen(pageId: String, session: String, close: (String?) -> Unit, vm: 
                             ScanIconButton(ScanIcon.PREVIOUS, stringResource(R.string.action_previous),
                                 { leave(state.pageIds.getOrNull(index - 1)) }, Modifier.testTag("editor-previous"),
                                 enabled && index > 0)
-                            Text(stringResource(R.string.editor_page_count, (index + 1).coerceAtLeast(1),
-                                state.pageIds.size.coerceAtLeast(1)), style = MaterialTheme.typography.labelLarge,
-                                modifier = Modifier.testTag("editor-page-count"))
+                            Box {
+                                TextButton(enabled = enabled, onClick = { pageMenu = true }, modifier = Modifier.testTag("editor-page-count")) {
+                                    Text(stringResource(R.string.editor_page_count, (index + 1).coerceAtLeast(1), state.pageIds.size.coerceAtLeast(1)))
+                                }
+                                DropdownMenu(expanded = pageMenu, onDismissRequest = { pageMenu = false }) {
+                                    DropdownMenuItem(text = { Text(stringResource(R.string.output_original_size)) },
+                                        onClick = { pageMenu = false; sizeOpen = true }, modifier = Modifier.testTag("editor-size"))
+                                }
+                            }
                             ScanIconButton(ScanIcon.NEXT, stringResource(R.string.action_next),
                                 { leave(state.pageIds.getOrNull(index + 1)) }, Modifier.testTag("editor-next"),
                                 enabled && index >= 0 && index < state.pageIds.lastIndex)
@@ -160,7 +167,7 @@ fun EditorScreen(pageId: String, session: String, close: (String?) -> Unit, vm: 
             }
         }
     }
-    if (panel == 3 && vm.mockAvailable && !state.mockRunning) ScanSheet(onDismissRequest = { panel = -1 }) {
+    if (panel == 3 && vm.mockAvailable && !state.mockRunning && state.candidate == null) ScanSheet(onDismissRequest = { panel = -1 }) {
         Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(24.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text(stringResource(R.string.editor_tool_ai), style = MaterialTheme.typography.titleLarge)

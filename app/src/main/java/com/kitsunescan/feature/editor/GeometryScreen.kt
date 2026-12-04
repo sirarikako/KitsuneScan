@@ -46,7 +46,7 @@ internal fun GeometryScreen(snapshot: RenderSnapshot, initial: Bitmap, vm: Edito
     }
     fun resetFrame() { points = Quad.IDENTITY.points; ratio = null; angle = 0f }
     fun transform(action: (GeometryRow) -> GeometryRow) {
-        geometry = action(pending()); resetFrame()
+        runCatching { action(pending()) }.getOrNull()?.let { geometry = it; resetFrame() }
     }
     val staged by produceState<Bitmap?>(if (geometry == original) initial else null, geometry.id) {
         value = null
@@ -55,18 +55,19 @@ internal fun GeometryScreen(snapshot: RenderSnapshot, initial: Bitmap, vm: Edito
         catch (_: Exception) { value = null }
     }
     val preview = staged
-    val confirm = { if (valid) { if (snapshot.restoration != null && pending() != original) ask = true else apply(pending()) } }
+    val pendingGeometry = if (valid) runCatching { pending() }.getOrNull() else null
+    val confirm: () -> Unit = { pendingGeometry?.let { next -> if (snapshot.restoration != null && next != original) ask = true else apply(next) }; Unit }
     BackHandler { close() }
     if (ask) ScanDialog(onDismissRequest = { ask = false },
         title = { Text(stringResource(R.string.editor_geometry)) },
         text = { Text(stringResource(R.string.editor_geometry_invalidates_ai)) },
-        confirmButton = { TextButton(onClick = { ask = false; apply(pending()) }) { Text(stringResource(R.string.editor_apply)) } },
+        confirmButton = { TextButton(onClick = { ask = false; pendingGeometry?.let(apply) }) { Text(stringResource(R.string.editor_apply)) } },
         dismissButton = { TextButton(onClick = { ask = false }) { Text(stringResource(R.string.cancel)) } })
     Scaffold(topBar = { ScanTopBar(title = { Text(stringResource(R.string.editor_crop)) },
         navigationIcon = { ScanIconButton(ScanIcon.CLOSE, stringResource(R.string.close), close, Modifier.testTag("geometry-cancel")) },
         actions = {
             ScanIconButton(ScanIcon.UNDO, stringResource(R.string.editor_reset), { geometry = original; perspective = false; resetFrame() })
-            ScanIconButton(ScanIcon.CHECK, stringResource(R.string.editor_apply), confirm, Modifier.testTag("geometry-apply"), valid && preview != null)
+            ScanIconButton(ScanIcon.CHECK, stringResource(R.string.editor_apply), confirm, Modifier.testTag("geometry-apply"), pendingGeometry != null && preview != null)
         }) }) { padding ->
         Column(Modifier.fillMaxSize().padding(padding)) {
             BoxWithConstraints(Modifier.weight(1f).fillMaxWidth().background(LocalCanvasTone.current.color).padding(24.dp),
