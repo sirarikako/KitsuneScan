@@ -44,8 +44,8 @@ class RestorationCoordinatorTest {
         coordinator=RestorationCoordinator(repo,PageRenderer(store))
     }
     @After fun cleanup(){db.close();root.deleteRecursively()}
-    private fun png(color:Int):ByteArray {
-        val bitmap=Bitmap.createBitmap(80,120,Bitmap.Config.ARGB_8888)
+    private fun png(color:Int,width:Int=80,height:Int=120):ByteArray {
+        val bitmap=Bitmap.createBitmap(width,height,Bitmap.Config.ARGB_8888)
         bitmap.eraseColor(color)
         return ByteArrayOutputStream().use{
             bitmap.compress(Bitmap.CompressFormat.PNG,100,it);bitmap.recycle();it.toByteArray()
@@ -66,7 +66,7 @@ class RestorationCoordinatorTest {
             emit(RestorationEvent.LoadingModel)
             emit(RestorationEvent.Progress(1,2))
             if(mode=="failure"){emit(RestorationEvent.Failed("test failure"));return@flow}
-            val output=store.ingest("RESTORATION"){ByteArrayInputStream(png(Color.WHITE))}
+            val output=store.ingest("RESTORATION"){ByteArrayInputStream(png(Color.WHITE,if(mode=="wrong-size")40 else 80,120))}
             emit(RestorationEvent.Progress(2,2))
             emit(RestorationEvent.Saving)
             emit(RestorationEvent.Completed(RestorationResult(request.jobId,
@@ -119,7 +119,7 @@ class RestorationCoordinatorTest {
 
     @Test fun failureAndWrongResultDoNotChangeDraft()=runBlocking {
         val page=page();val draft=repo.beginDraft(page.id);val snap=repo.renderSnapshot(page.id)
-        for(mode in listOf("failure","stale")){
+        for(mode in listOf("failure","stale","wrong-size")){
             val engine=Engine(mode)
             try{coordinator.process(draft,snap,model,config,engine){};fail("Expected rejection")}
             catch(_:IllegalStateException){}catch(_:IllegalArgumentException){}

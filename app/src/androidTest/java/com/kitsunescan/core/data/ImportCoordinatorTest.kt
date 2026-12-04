@@ -134,6 +134,19 @@ class ImportCoordinatorTest {
         assertEquals("READY", db.assets().get(asset.id)?.state)
     }
 
+    @Test fun failedSourceReadImmediatelyMarksPendingImportBroken() = runBlocking {
+        val doc = repo.createDocument("failed-read")
+        try {
+            importer.import(doc.id, "IMAGE") { throw java.io.IOException("test source unavailable") }
+            fail("expected I/O failure")
+        } catch (_: java.io.IOException) { }
+        val pending = importer.observeImports().first().single()
+        assertNotNull(pending.error)
+        assertEquals("BROKEN", db.assets().get(pending.assetId)?.state)
+        assertTrue(repo.observePages(doc.id).first().isEmpty())
+        assertFalse(File(root,"staging/"+pending.assetId).exists())
+    }
+
     @Test fun reorderMaintainsUniquePositions() = runBlocking {
         val doc = repo.createDocument("reorder")
         repeat(2) { importer.import(doc.id, "IMAGE") { ByteArrayInputStream(imageBytes()) } }

@@ -83,4 +83,6 @@
     <string name="mock_apply">Apply test result</string>
     <string name="mock_cancelled">Simulation cancelled. No result applied.</string>
     <string name="mock_applied">Mock result applied — not AI output.</string>
+    <string name="recover_drafts">Recover edit drafts</string>
+    <string name="recover_drafts_count">Recover edit drafts (%1$d)</string>
 </resources>

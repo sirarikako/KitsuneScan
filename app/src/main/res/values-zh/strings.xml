@@ -83,4 +83,6 @@
     <string name="mock_apply">应用测试结果</string>
     <string name="mock_cancelled">模拟已取消，未应用结果。</string>
     <string name="mock_applied">已应用模拟结果，并非真实 AI 输出。</string>
+    <string name="recover_drafts">恢复编辑草稿</string>
+    <string name="recover_drafts_count">恢复编辑草稿（%1$d）</string>
 </resources>

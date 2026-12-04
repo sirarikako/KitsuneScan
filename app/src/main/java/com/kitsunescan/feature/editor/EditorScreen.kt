@@ -15,6 +15,7 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
@@ -60,7 +61,7 @@ fun EditorScreen(pageId:String,session:String,close:()->Unit,vm:EditorViewModel)
         title={Text(stringResource(R.string.editor_exit))},
         text={Text(stringResource(R.string.editor_exit_message))},
         confirmButton={TextButton(onClick={askExit=false;vm.finish(true)}){Text(stringResource(R.string.save))}},
-        dismissButton={TextButton(onClick={askExit=false;vm.finish(false)}){Text(stringResource(R.string.editor_discard))}})
+        dismissButton={TextButton(onClick={askExit=false;vm.finish(false)},modifier=Modifier.testTag("editor-discard")){Text(stringResource(R.string.editor_discard))}})
     if(dialog==1 && image!=null) CornerDialog(image.asImageBitmap(),snapshot!!.geometry.width.toFloat()/snapshot.geometry.height,true,{dialog=0}) { points ->
         dialog=0; vm.geometry { GeometryEdits.crop(it,points[0],points[1],points[2],points[5]) }
     }
@@ -75,11 +76,11 @@ fun EditorScreen(pageId:String,session:String,close:()->Unit,vm:EditorViewModel)
             dismissButton={TextButton(onClick={dialog=0}){Text(stringResource(R.string.cancel))}})
     }
     Scaffold(topBar={TopAppBar(title={Text(stringResource(R.string.editor_title),maxLines=1)},
-        navigationIcon={TextButton(onClick={back()},enabled=!state.busy){Text(stringResource(R.string.back))}},
+        navigationIcon={TextButton(onClick={back()},enabled=!state.busy,modifier=Modifier.testTag("editor-back")){Text(stringResource(R.string.back))}},
         actions={
-            TextButton(enabled=enabled&&state.canUndo,onClick=vm::undo){Text("↶")}
-            TextButton(enabled=enabled&&state.canRedo,onClick=vm::redo){Text("↷")}
-            TextButton(enabled=enabled,onClick={vm.finish(true)}){Text(stringResource(R.string.editor_done))}
+            TextButton(enabled=enabled&&state.canUndo,onClick=vm::undo,modifier=Modifier.testTag("editor-undo")){Text("↶")}
+            TextButton(enabled=enabled&&state.canRedo,onClick=vm::redo,modifier=Modifier.testTag("editor-redo")){Text("↷")}
+            TextButton(enabled=enabled,onClick={vm.finish(true)},modifier=Modifier.testTag("editor-done")){Text(stringResource(R.string.editor_done))}
         })}) { padding ->
         Column(Modifier.fillMaxSize().padding(padding)) {
             if(snapshot?.restoration?.actualBackend=="MOCK")
@@ -106,7 +107,7 @@ fun EditorScreen(pageId:String,session:String,close:()->Unit,vm:EditorViewModel)
                     Modifier.align(Alignment.CenterHorizontally).padding(4.dp),style=MaterialTheme.typography.labelSmall)
                 Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal=8.dp),horizontalArrangement=Arrangement.spacedBy(6.dp)){
                     listOf(R.string.editor_geometry,R.string.editor_adjust,R.string.editor_filters,R.string.editor_ai).forEachIndexed{i,name->
-                        FilterChip(selected=tab==i,onClick={tab=i},label={Text(stringResource(name))})
+                        FilterChip(selected=tab==i,onClick={tab=i},modifier=Modifier.testTag("editor-tab-$i"),label={Text(stringResource(name))})
                     }
                 }
                 Column(Modifier.fillMaxWidth().heightIn(max=230.dp).verticalScroll(rememberScrollState()).padding(12.dp)){
@@ -117,7 +118,7 @@ fun EditorScreen(pageId:String,session:String,close:()->Unit,vm:EditorViewModel)
                                 FilledTonalButton(enabled=enabled&&image!=null,onClick={dialog=2}){Text(stringResource(R.string.editor_perspective))}
                             }
                             Row(Modifier.horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(8.dp)){
-                                OutlinedButton(enabled=enabled,onClick={vm.geometry(GeometryEdits::rotateRight)}){Text("90° ↻")}
+                                OutlinedButton(enabled=enabled,onClick={vm.geometry(GeometryEdits::rotateRight)},modifier=Modifier.testTag("editor-rotate")){Text("90° ↻")}
                                 OutlinedButton(enabled=enabled,onClick={vm.geometry{GeometryEdits.flip(it,true)}}){Text(stringResource(R.string.editor_flip_h))}
                                 OutlinedButton(enabled=enabled,onClick={vm.geometry{GeometryEdits.flip(it,false)}}){Text(stringResource(R.string.editor_flip_v))}
                             }
@@ -145,7 +146,7 @@ fun EditorScreen(pageId:String,session:String,close:()->Unit,vm:EditorViewModel)
                                 Text(stringResource(R.string.mock_notice),color=MaterialTheme.colorScheme.error,
                                     style=MaterialTheme.typography.bodySmall)
                                 Row(Modifier.horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(8.dp)){
-                                    Button(enabled=enabled,onClick={vm.startMock()}){Text(stringResource(R.string.mock_run))}
+                                    Button(enabled=enabled,onClick={vm.startMock()},modifier=Modifier.testTag("mock-run")){Text(stringResource(R.string.mock_run))}
                                     OutlinedButton(enabled=enabled,onClick={vm.startMock(true)}){Text(stringResource(R.string.mock_fail))}
                                 }
                             }
@@ -265,6 +266,6 @@ fun EditorScreen(pageId:String,session:String,close:()->Unit,vm:EditorViewModel)
                 if(mode==0)Slider(position,{position=it})
             }
         }},
-        confirmButton={TextButton(onClick=apply){Text(stringResource(R.string.mock_apply))}},
-        dismissButton={TextButton(onClick=reject){Text(stringResource(R.string.editor_discard))}})
+        confirmButton={TextButton(onClick=apply,modifier=Modifier.testTag("mock-apply")){Text(stringResource(R.string.mock_apply))}},
+        dismissButton={TextButton(onClick=reject,modifier=Modifier.testTag("mock-reject")){Text(stringResource(R.string.editor_discard))}})
 }
