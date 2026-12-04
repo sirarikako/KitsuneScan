@@ -21,3 +21,10 @@ S25 1200 万像素目标：冷启动 <=20s、复用 <=12s、采样 PSS 尽量 <=
 - 模型与配置：导入完整性、Schema 兼容、推荐/覆盖顺序、Android 运行参数隔离（含缺失 Android 分区、仅存在非 Android 分区及不兼容配置）、能力不匹配、设备不可用后端、自动/手动回退行为及有效配置记录；实际混合执行不得误报为纯 NPU。
 - 接口与生命周期：同模型 Session 复用、不同前后处理配置复用、切换模型/后端安全重建、120 秒空闲释放、后台/资源压力、运行中取消、异常恢复；原尺寸 L1 输入、输出校验、几何版本冲突、逐页提交与中断恢复、staging 清理；测试实际执行元数据与请求不同、旧 configJson/Mock 兼容及必要 Room 迁移。
 - 交付门槛：Lib.Android 版本固定、源码提交和制品校验值可追溯、许可合规、Android Lab 实机品质/性能报告、主 App 集成回归及历史复原结果可查看/输出；验证正式 App 可独立获取固定 Maven 制品并构建，不依赖 Android Lab App、实验报告工具或其他实验项目，已发布制品不被覆盖。升级只替换已验收依赖；接口或 Schema 变化需显式兼容评估。CI 通过不等于实机 QNN/打印或视觉验收通过。
+
+## 阶段 03 跨仓制品及接入验收
+
+- 主仓 CI 验证固定 Maven 版本的真实跨仓解析及认证（普通 Android CI 与固定签名 Debug 工作流均覆盖），缺失权限或制品明确失败；本地配置不入仓，凭据不泄露。确认生产 Release、固定签名 Debug 仅含 arm64-v8a，现有 API 36 x86_64 模拟器测试正常；有支持的 x86_64 CPU 制品时运行合成模型 smoke，否则验证 Native 懒加载、显式 Mock/不支持状态，不能冒充真实引擎测试。
+- 库发布和主仓集成分别验证实际依赖、授权证据及最终 APK；检查所有宿主 ELF 的 PT_LOAD 16 KiB 对齐、适用 ZIP 对齐、C++ Runtime 来源/冲突与实际 Native 加载。验证库 consumer keep rules 在启用 R8 的消费者实际推理，主仓以自身工具链验证 assembleDebug/assembleRelease 及必要的 R8 兼容测试，不要求改变正式 Release 混淆设置；真实 16 KiB 设备运行未测则如实记录。
+- 对照 Lib.Android 的公开 API 测试单页分块进度、App 批量页进度、取消时在途 Native 安全结束且不发布取消结果、不启动后续页面、Session 复用和生命周期信号；放大后的正式输出必须回归 L1 原尺寸与坐标，推理尺度诊断保持独立。验证请求后端与实际后端不同、整次回退与混合执行及采样范围的准确记录。
+- 首次接入/升级均核对 EngineVersion、PipelineVersion、ProfileId/ProfileVersion、各独立 Schema 兼容声明及实际配置快照，验证旧数据与历史结果。Lab.Android 提供独立真机报告，主 App 记录 IMPLEMENTATION_PROGRESS.md（制品/提交/哈希、版本、设备/系统/模型/配置/实际后端、品质及耗时/PSS/连续运行、CI 链接、未验收事项）。CPU 与 QNN 性能分别验收；没有授权及真实 HTP 证据，不得将 CPU 联调标记为 NPU 或正式性能达标。引擎交付测试资源在 Lab.Android 独立维护，不依赖其他实验仓库。
