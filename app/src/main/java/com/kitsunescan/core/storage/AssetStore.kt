@@ -1,0 +1,142 @@
+package com.kitsunescan.core.storage
+
+import com.kitsunescan.core.data.AssetRow
+import com.kitsunescan.core.data.ScanDatabase
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
+import java.io.File
+import java.io.FileOutputStream
+import java.io.InputStream
+import java.nio.file.Files
+import java.nio.file.StandardCopyOption
+import java.security.MessageDigest
+import java.util.UUID
+
+/**
+ * One owner in the application process. Journal entries precede any file creation.
+ * Staging and final paths are on the same private filesystem. Unknown assets are
+ * never automatically deleted; only incomplete staging entries can be reclaimed.
+ */
+class AssetStore internal constructor(private val db: ScanDatabase, private val root: File) {
+    private val lock = Mutex()
+    private val dao = db.assets()
+    private val staging = File(root, "staging")
+    private val assets = File(root, "assets")
+
+    private fun ensureDirectories() {
+        check(staging.isDirectory || staging.mkdirs())
+        check(assets.isDirectory || assets.mkdirs())
+    }
+
+    private fun path(directory: File, id: String): File {
+        require(UUID.fromString(id).toString() == id)
+        return File(directory, id)
+    }
+
+    private fun stage(id: String) = path(staging, id)
+    private fun finalFile(id: String) = path(assets, id)
+
+    /** The caller owns the source stream; it is closed here even on failure. */
+    suspend fun ingest(kind: String, open: () -> InputStream): AssetRow =
+        withContext(Dispatchers.IO) {
+            lock.withLock {
+                ensureDirectories()
+                require(kind in setOf("IMAGE", "PDF", "RESTORATION"))
+                val id = UUID.randomUUID().toString()
+                dao.insert(AssetRow(id, kind, "WRITING", createdAt = System.currentTimeMillis()))
+                val temp = stage(id)
+                val digest = MessageDigest.getInstance("SHA-256")
+                var size = 0L
+                open().use { input ->
+                    FileOutputStream(temp).use { output ->
+                        val buffer = ByteArray(64 * 1024)
+                        while (true) {
+                            val count = input.read(buffer)
+                            if (count < 0) break
+                            if (count == 0) continue
+                            output.write(buffer, 0, count)
+                            digest.update(buffer, 0, count)
+                            size += count
+                        }
+                        require(size > 0) { "Empty asset" }
+                        output.fd.sync()
+                    }
+                }
+                val hash = digest.digest().hex()
+                check(dao.prepare(id, size, hash) == 1)
+                publish(temp, finalFile(id))
+                check(dao.ready(id) == 1)
+                checkNotNull(dao.get(id))
+            }
+        }
+
+    private fun publish(from: File, to: File) {
+        check(!to.exists()) { "Refusing to overwrite an existing asset" }
+        Files.move(from.toPath(), to.toPath(), StandardCopyOption.ATOMIC_MOVE)
+    }
+
+    private fun ByteArray.hex() = joinToString("") { "%02x".format(it.toInt() and 0xff) }
+
+    private fun matches(file: File, row: AssetRow): Boolean {
+        if (!file.isFile || file.length() != row.byteCount) return false
+        val digest = MessageDigest.getInstance("SHA-256")
+        file.inputStream().use { input ->
+            val buffer = ByteArray(64 * 1024)
+            while (true) {
+                val count = input.read(buffer)
+                if (count < 0) break
+                if (count > 0) digest.update(buffer, 0, count)
+            }
+        }
+        return digest.digest().hex() == row.sha256
+    }
+
+    /** Run before enabling document operations, and after interrupted writes. */
+    suspend fun recover(): Unit = withContext(Dispatchers.IO) {
+        lock.withLock {
+            ensureDirectories()
+            for (row in dao.recoverable()) {
+                val temp = stage(row.id)
+                val final = finalFile(row.id)
+                when (row.state) {
+                    "WRITING" -> {
+                        // No validated hash was committed. Never promote this data.
+                        if (temp.exists()) Files.delete(temp.toPath())
+                        dao.broken(row.id, "Interrupted before validation")
+                    }
+                    "PREPARED" -> when {
+                        final.exists() && matches(final, row) -> {
+                            check(dao.ready(row.id) == 1)
+                            // A duplicate stage is not needed once final is verified.
+                            if (temp.exists()) Files.delete(temp.toPath())
+                        }
+                        !final.exists() && matches(temp, row) -> {
+                            publish(temp, final)
+                            check(dao.ready(row.id) == 1)
+                        }
+                        else -> dao.broken(row.id, "Prepared file missing or invalid")
+                    }
+                    "READY" -> if (!final.isFile || final.length() != row.byteCount) {
+                        dao.broken(row.id, "Committed file missing or wrong size")
+                    }
+                }
+            }
+        }
+    }
+
+    /** Integrity-check on use; does not expose mutable storage to the UI. */
+    suspend fun openVerified(id: String): InputStream = withContext(Dispatchers.IO) {
+        lock.withLock {
+            val row = checkNotNull(dao.get(id))
+            check(row.state == "READY")
+            val file = finalFile(id)
+            if (!matches(file, row)) {
+                dao.broken(id, "Asset checksum mismatch")
+                error("Asset checksum mismatch")
+            }
+            file.inputStream()
+        }
+    }
+}
