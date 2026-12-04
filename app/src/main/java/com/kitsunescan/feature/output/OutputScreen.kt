@@ -48,7 +48,7 @@ import java.io.File
 import kotlin.math.roundToInt
 
 private fun format(mm:Double)=java.lang.String.format(java.util.Locale.ROOT,"%.2f",mm)
-private fun modeLabel(mode:PrintMode)=when(mode){
+internal fun modeLabel(mode:PrintMode)=when(mode){
     PrintMode.ORIGINAL_SIZE->R.string.output_mode_original
     PrintMode.CUSTOM_SIZE->R.string.output_mode_custom
     PrintMode.FIT->R.string.output_mode_fit
@@ -91,6 +91,9 @@ fun OutputScreen(activity:Activity,data:ScanData,document:DocumentRow,selected:S
     var top by rememberSaveable{mutableStateOf(rules.margins.top.toString())}
     var right by rememberSaveable{mutableStateOf(rules.margins.right.toString())}
     var bottom by rememberSaveable{mutableStateOf(rules.margins.bottom.toString())}
+    var customPaper by rememberSaveable{mutableStateOf(matchingPaper(paperW,paperH)==null)}
+    val exportScroll=rememberScrollState()
+    val printScroll=rememberScrollState()
     var tab by rememberSaveable{mutableIntStateOf(if(printFirst)1 else 0)}
     var exportType by rememberSaveable{mutableStateOf(ExportType.PDF.name)}
     var filename by rememberSaveable{mutableStateOf(if(documentIds!=null && documentIds.size>1) "KitsuneScan" else document.name)}
@@ -113,6 +116,7 @@ fun OutputScreen(activity:Activity,data:ScanData,document:DocumentRow,selected:S
     val invalidFields=stringResource(R.string.output_invalid_fields)
     fun loadRules(value:LayoutRules){
         update(value);paperW=value.paper.width.toString();paperH=value.paper.height.toString()
+        customPaper=matchingPaper(paperW,paperH)==null
         customW=value.custom.width.toString();customH=value.custom.height.toString()
         left=value.margins.left.toString();top=value.margins.top.toString();right=value.margins.right.toString();bottom=value.margins.bottom.toString()
     }
@@ -174,9 +178,10 @@ fun OutputScreen(activity:Activity,data:ScanData,document:DocumentRow,selected:S
             }
         }else path?.let{File(it).delete()}
     }
-    fun prepare(type:ExportType,share:Boolean=false,calibration:Boolean=false){
+    fun prepare(type:ExportType,share:Boolean=false,calibrationRules:LayoutRules?=null){
+        val calibration=calibrationRules!=null
         if(working||stagedPath!=null)return
-        if(calibration&&validRules==null)return
+        if(calibrationRules!=null&&!CalibrationArtwork.canDraw(calibrationRules))return
         if(!calibration&&(mock||snapshots.isEmpty()||(type==ExportType.PDF&&!canLayout)))return
         working=true;error=null;status=null;progress=0f
         exportJob=scope.launch{
@@ -195,7 +200,7 @@ fun OutputScreen(activity:Activity,data:ScanData,document:DocumentRow,selected:S
                 }
                 val target=checkNotNull(file)
                 val updateProgress:(Int,Int)->Unit={a,b->scope.launch{progress=a.toFloat()/b}}
-                if(calibration)exporter.calibration(checkNotNull(validRules),target)
+                if(calibrationRules!=null)exporter.calibration(calibrationRules,target)
                 else if(type==ExportType.PDF)exporter.write(pages,target,progress=updateProgress)
                 else ImageExporter(data.renderer).write(snapshots,target,updateProgress)
                 ensureActive()
@@ -222,10 +227,12 @@ fun OutputScreen(activity:Activity,data:ScanData,document:DocumentRow,selected:S
             finally{if(!handedOff)file?.delete();working=false}
         }
     }
-    fun print(calibration:Boolean=false){
+    fun print(calibrationRules:LayoutRules?=null){
+        val calibration=calibrationRules!=null
         if(working||stagedPath!=null)return
         if(!calibration&&!canLayout)return
-        val actual=validRules?:return
+        val actual=calibrationRules?:validRules?:return
+        if(calibration&&!CalibrationArtwork.canDraw(actual))return
         try{
             val manager=activity.getSystemService(PrintManager::class.java)
             val name=if(calibration)"KitsuneScan calibration"else if(multiple)"KitsuneScan" else document.name
@@ -267,9 +274,9 @@ fun OutputScreen(activity:Activity,data:ScanData,document:DocumentRow,selected:S
         }
     }
     if(showPresets)PresetDialog(prefs,validRules,close={showPresets=false},load={loadRules(it);showPresets=false})
-    if(showCalibration)CalibrationDialog(prefs,validRules,close={showCalibration=false},
-        export={showCalibration=false;prepare(ExportType.PDF,calibration=true)},
-        print={showCalibration=false;print(true)})
+    if(showCalibration)CalibrationDialog(prefs,validRules?:LayoutRules(),close={if(!working&&stagedPath==null){showCalibration=false;error=null;status=null}},
+        outputBusy=working||stagedPath!=null,error=error,status=status,progress=progress,cancelOutput={exportJob?.cancel()},
+        export={prepare(ExportType.PDF,calibrationRules=it)},print={print(it)})
     val available=!loading&&!working&&stagedPath==null
     val canExport=available&&!mock&&snapshots.isNotEmpty()&&filename.isNotBlank()&&
         (type!=ExportType.PDF||canLayout)
@@ -291,7 +298,7 @@ fun OutputScreen(activity:Activity,data:ScanData,document:DocumentRow,selected:S
             }
         }
     }){padding->
-        Column(Modifier.fillMaxSize().padding(padding).padding(horizontal=16.dp).verticalScroll(rememberScrollState()).testTag(if(tab==0)"export-content" else "print-content"),
+        Column(Modifier.fillMaxSize().padding(padding).padding(horizontal=16.dp).verticalScroll(if(tab==0)exportScroll else printScroll).testTag(if(tab==0)"export-content" else "print-content"),
             verticalArrangement=Arrangement.spacedBy(12.dp)){
             if(loading){LinearProgressIndicator(Modifier.fillMaxWidth());return@Column}
             error?.let{Text(it,color=MaterialTheme.colorScheme.error)}
@@ -336,16 +343,16 @@ fun OutputScreen(activity:Activity,data:ScanData,document:DocumentRow,selected:S
                     Text(stringResource(R.string.output_quality),style=MaterialTheme.typography.titleMedium)
                     Text(stringResource(R.string.output_raster_notice),style=MaterialTheme.typography.bodyMedium)
                     OutlinedTextField(filename,{filename=it},enabled=available,label={Text(stringResource(R.string.output_filename))},
-                        suffix={Text("."+currentType.extension)},singleLine=true,isError=filename.isBlank(),modifier=Modifier.fillMaxWidth())
+                        suffix={Text("."+currentType.extension)},singleLine=true,isError=filename.isBlank(),modifier=Modifier.fillMaxWidth().testTag("output-filename"))
                     if(type==ExportType.PDF){
                         SettingsEntry(ScanIcon.PRINT,stringResource(R.string.output_print_layout),{if(available)tab=1},
                             modifier=Modifier.testTag("output-paper-layout"),summary="${paperW} × ${paperH} mm")
-                        layoutFailure?.let{Text(stringResource(problemLabel(it)),color=MaterialTheme.colorScheme.error)}
+                        layoutFailure?.let{Text(stringResource(problemLabel(it)),color=MaterialTheme.colorScheme.error,modifier=Modifier.testTag("output-layout-error"))}
                         if(validRules==null)Text(invalidFields,color=MaterialTheme.colorScheme.error)
                     }
                 }else{
                     Text(stringResource(R.string.output_paper),style=MaterialTheme.typography.titleMedium)
-                    PaperFields(paperW,paperH,{w,h->paperW=w;paperH=h},available)
+                    PaperFields(paperW,paperH,{w,h->paperW=w;paperH=h},available,customPaper,{customPaper=it})
                     SettingsEntry(ScanIcon.INFO,stringResource(R.string.output_original_size),{if(available)showSize=true},summary=physical)
                     Text(stringResource(R.string.output_print_mode),style=MaterialTheme.typography.titleMedium)
                     PrintMode.entries.forEach{mode->
@@ -355,13 +362,13 @@ fun OutputScreen(activity:Activity,data:ScanData,document:DocumentRow,selected:S
                     if(rules.mode==PrintMode.CUSTOM_SIZE){
                         val aspect=g.width.toDouble()/g.height
                         Row(horizontalArrangement=Arrangement.spacedBy(8.dp)){
-                            NumberField(customW,{v->customW=v;if(rules.keepAspect)v.toDoubleOrNull()?.let{customH=format(it/aspect)}},stringResource(R.string.output_width),Modifier.weight(1f))
-                            NumberField(customH,{v->customH=v;if(rules.keepAspect)v.toDoubleOrNull()?.let{customW=format(it*aspect)}},stringResource(R.string.output_height),Modifier.weight(1f))
+                            NumberField(customW,{v->customW=v;if(rules.keepAspect)v.toDoubleOrNull()?.let{customH=format(it/aspect)}},stringResource(R.string.output_width),Modifier.weight(1f).testTag("output-custom-width"))
+                            NumberField(customH,{v->customH=v;if(rules.keepAspect)v.toDoubleOrNull()?.let{customW=format(it*aspect)}},stringResource(R.string.output_height),Modifier.weight(1f).testTag("output-custom-height"))
                         }
                     }
                     Row(verticalAlignment=Alignment.CenterVertically){
                         Text(stringResource(R.string.output_aspect),Modifier.weight(1f))
-                        Switch(checked=rules.keepAspect,onCheckedChange={update(rules.copy(keepAspect=it))},enabled=available)
+                        Switch(checked=rules.keepAspect,onCheckedChange={update(rules.copy(keepAspect=it))},enabled=available,modifier=Modifier.testTag("output-aspect"))
                     }
                     if(!rules.keepAspect)Text(stringResource(R.string.output_stretch_warning),color=MaterialTheme.colorScheme.error)
                     Text(stringResource(R.string.output_position),style=MaterialTheme.typography.titleMedium)
@@ -381,10 +388,10 @@ fun OutputScreen(activity:Activity,data:ScanData,document:DocumentRow,selected:S
                     }
                     Row(verticalAlignment=Alignment.CenterVertically){
                         Text(stringResource(R.string.output_guides),Modifier.weight(1f))
-                        Switch(checked=guide,onCheckedChange={guide=it})
+                        Switch(checked=guide,onCheckedChange={guide=it},modifier=Modifier.testTag("output-guides"))
                     }
                     if(validRules==null)Text(invalidFields,color=MaterialTheme.colorScheme.error)
-                    layoutFailure?.let{Text(stringResource(problemLabel(it)),color=MaterialTheme.colorScheme.error)}
+                    layoutFailure?.let{Text(stringResource(problemLabel(it)),color=MaterialTheme.colorScheme.error,modifier=Modifier.testTag("output-layout-error"))}
                     Text(stringResource(R.string.output_driver_warning),style=MaterialTheme.typography.bodySmall)
                     HorizontalDivider()
                     if(!multiple){
@@ -399,7 +406,7 @@ fun OutputScreen(activity:Activity,data:ScanData,document:DocumentRow,selected:S
                         TextButton(enabled=available,onClick={showBatchSize=true}){Text(stringResource(R.string.output_batch_size))}
                         Text(stringResource(R.string.output_batch_notice),style=MaterialTheme.typography.bodySmall)
                     }
-                    SettingsEntry(ScanIcon.PRINT,stringResource(R.string.output_calibration),{if(available&&validRules!=null)showCalibration=true})
+                    SettingsEntry(ScanIcon.PRINT,stringResource(R.string.output_calibration),{if(available&&validRules!=null){error=null;status=null;showCalibration=true}},modifier=Modifier.testTag("output-calibration-entry"))
                 }
             }
             Spacer(Modifier.height(12.dp))
@@ -448,32 +455,37 @@ internal fun OutputRadio(label:String,selected:Boolean,enabled:Boolean=true,onCl
     }
 }
 
+internal fun matchingPaper(w:String,h:String):Paper? = Paper.entries.firstOrNull{p->
+    (w.toDoubleOrNull()==p.mm.width&&h.toDoubleOrNull()==p.mm.height)||
+    (w.toDoubleOrNull()==p.mm.height&&h.toDoubleOrNull()==p.mm.width)
+}
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-internal fun PaperFields(w:String,h:String,change:(String,String)->Unit,enabled:Boolean=true){
+internal fun PaperFields(w:String,h:String,change:(String,String)->Unit,enabled:Boolean=true,
+    custom:Boolean=false,onCustomChange:(Boolean)->Unit={},allowCustom:Boolean=true){
     var expanded by remember{mutableStateOf(false)}
     val landscape=(w.toDoubleOrNull()?:0.0)>(h.toDoubleOrNull()?:0.0)
-    val paper=Paper.entries.firstOrNull{p->(w.toDoubleOrNull()==p.mm.width&&h.toDoubleOrNull()==p.mm.height)||
-        (w.toDoubleOrNull()==p.mm.height&&h.toDoubleOrNull()==p.mm.width)}
+    val paper=matchingPaper(w,h)
     Box{
-        OutlinedButton(enabled=enabled,onClick={expanded=true},modifier=Modifier.fillMaxWidth()){
-            Text(paper?.name?.replace('_',' ')?:stringResource(R.string.output_custom_paper))
+        OutlinedButton(enabled=enabled,onClick={expanded=true},modifier=Modifier.fillMaxWidth().testTag("paper-selector")){
+            Text(if(custom)stringResource(R.string.output_custom_paper) else paper?.name?.replace('_',' ')?:stringResource(R.string.output_standard_paper))
             Spacer(Modifier.weight(1f));Text("$w × $h mm")
         }
         DropdownMenu(expanded=expanded,onDismissRequest={expanded=false}){
             Paper.entries.forEach{p->DropdownMenuItem(text={Text(p.name.replace('_',' '))},onClick={
                 val mm=if(landscape)p.mm.landscape() else p.mm
-                change(mm.width.toString(),mm.height.toString());expanded=false
+                change(mm.width.toString(),mm.height.toString());onCustomChange(false);expanded=false
             })}
-            DropdownMenuItem(text={Text(stringResource(R.string.output_custom_paper))},onClick={expanded=false})
+            if(allowCustom)DropdownMenuItem(text={Text(stringResource(R.string.output_custom_paper))},onClick={onCustomChange(true);expanded=false})
         }
     }
     SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()){
         SegmentedButton(selected=!landscape,onClick={if(landscape)change(h,w)},shape=SegmentedButtonDefaults.itemShape(0,2),enabled=enabled){Text(stringResource(R.string.output_portrait))}
         SegmentedButton(selected=landscape,onClick={if(!landscape)change(h,w)},shape=SegmentedButtonDefaults.itemShape(1,2),enabled=enabled){Text(stringResource(R.string.output_landscape))}
     }
-    Row(horizontalArrangement=Arrangement.spacedBy(8.dp)){
-        NumberField(w,{change(it,h)},stringResource(R.string.output_width),Modifier.weight(1f))
-        NumberField(h,{change(w,it)},stringResource(R.string.output_height),Modifier.weight(1f))
+    if(custom&&allowCustom)Row(horizontalArrangement=Arrangement.spacedBy(8.dp)){
+        NumberField(w,{change(it,h)},stringResource(R.string.output_width),Modifier.weight(1f).testTag("paper-custom-width"),enabled=enabled)
+        NumberField(h,{change(w,it)},stringResource(R.string.output_height),Modifier.weight(1f).testTag("paper-custom-height"),enabled=enabled)
     }
 }
