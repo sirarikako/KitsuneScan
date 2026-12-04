@@ -13,7 +13,7 @@ P1 外部 AI Provider（百度优先、腾讯待验证），手机直连 HTTPS�
 | 对象 | 职责 |
 | --- | --- |
 | ModelPackage | schemaVersion、ID/version/hash、task、格式/权重精度、Tensor、输入输出约束、来源/许可、能力声明及可选推荐值；固有约束不可由高级设置覆盖 |
-| ProcessingProfile | 可独立版本化的前后处理策略（放大、插值、二值化、OpenCV、保护等），区分已验收配置和实验候选 |
+| ProcessingProfile | 可独立版本化的前后处理策略（放大、插值、二值化、OpenCV、保护等），包含 profileId、profileVersion 及自身 schemaVersion，区分已验收配置和实验候选 |
 | RuntimeConfig | 后端、计算精度、线程、tile/halo/blend、影响 Session 的运行选项；须满足模型/设备/流水线约束 |
 | PipelineVersion | KitsuneScan.Lab.Android 已冻结的算法规范版本（前处理、推理组织、后处理及算子语义）；随引擎交付，不由用户任意设置，也不是库实现版本 |
 
@@ -26,3 +26,9 @@ ModelPackage、ProcessingProfile、RuntimeConfig 的 Schema、参数语义和兼
 engineId 标识引擎实现（如 android），engineVersion 标识独立的库版本，pipelineVersion 标识冻结规范；尚未符合冻结规范的新算法只能记录基础规范版本及非空 pipelineVariant（实验变体），不得冒称标准实现；无适用冻结规范时 pipelineVersion 可为空并标记实验态。正式 Android 交付须通过对应规范及 Android 实机验收；库及规范独立于其他实验项目演进。模型/配置导入校验失败保留旧模型，不因引擎升级自动修改历史复原结果；新模型或配置需要兼容验证。模型及 SDK/运行时再分发限制同样适用于引擎交付制品。
 
 S11/S18/S19/S20 保持现有正式 UI 及优先级。普通用户使用默认模型、现有后端选项和已验收推荐配置；只有一套推荐配置时只读展示或收入已有高级设置，不新增空选择菜单。仅开放实际可用的选项，实验参数可先在 Lab/Debug 使用。
+
+## 版本命名及制品兼容
+
+- engineVersion 为 Lib.Android 实现/制品版本；pipelineVersion 为冻结算法语义版本，pipelineVariant 标识未冻结的实验变体；modelVersion 与 modelSha256 标识实际权重。profileId 标识处理配置，profileVersion 标识该配置的具体修订（例如推荐放大倍率/窗口变化）；schemaVersion 仅标识对应 JSON 对象结构，模型包、处理配置、运行配置、复原记录各自管理，不能以 ProfileVersion 代替 Schema 版本。版本独立演进：实现修复/性能优化更新 engineVersion，改变冻结算法语义更新 pipelineVersion，改变配置内容更新 profileVersion，结构兼容性变化按各自 Schema 规则处理。
+- Lib.Android 发布须声明支持的各 Schema、已验收 profileId/profileVersion 与 pipelineVersion；主 App 只使用该固定制品声明兼容的配置。正式配置不能伪装成未经冻结/验收的实验变体。effectiveConfig 是实际解析后的完整参数快照，不是配置版本号的替代；明确记录实际策略、后端、回退和混合执行及采样范围。
+- 运行时依赖及权重是不同授权对象。QNN 可用性以实际制品、设备及运行验证为准，不因 UI 或模型声明而假定可用；CPU 联调不代表正式 HTP 交付。
