@@ -7,6 +7,8 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import com.kitsunescan.core.storage.AssetStore
 import com.kitsunescan.feature.importing.ImportCoordinator
+import com.kitsunescan.engine.renderer.Adjustment
+import com.kitsunescan.engine.renderer.PageFilter
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import org.junit.After
@@ -54,6 +56,24 @@ class ImportCoordinatorTest {
             }
             return ByteArrayOutputStream().use { pdf.writeTo(it); it.toByteArray() }
         } finally { pdf.close() }
+    }
+
+    @Test fun defaultFilterOnlyAppliesToNewPages() = runBlocking {
+        var filter = PageFilter.ORIGINAL
+        val configured = ImportCoordinator(db, store, repo) { filter }
+        val doc = repo.createDocument("defaults")
+        configured.import(doc.id, "IMAGE") { ByteArrayInputStream(imageBytes()) }
+        filter = PageFilter.GRAYSCALE
+        configured.import(doc.id, "IMAGE") { ByteArrayInputStream(imageBytes()) }
+        val pages = repo.observePages(doc.id).first()
+        assertEquals(PageFilter.ORIGINAL, Adjustment.parse(repo.renderSnapshot(pages[0].id).adjustment?.parametersJson).filter)
+        assertEquals(PageFilter.GRAYSCALE, Adjustment.parse(repo.renderSnapshot(pages[1].id).adjustment?.parametersJson).filter)
+        filter = PageFilter.BLACK_WHITE
+        configured.import(doc.id, "PDF") { ByteArrayInputStream(pdfBytes()) }
+        assertEquals(PageFilter.GRAYSCALE, Adjustment.parse(repo.renderSnapshot(pages[1].id).adjustment?.parametersJson).filter)
+        assertTrue(repo.observePages(doc.id).first().drop(2).all {
+            Adjustment.parse(repo.renderSnapshot(it.id).adjustment?.parametersJson).filter == PageFilter.BLACK_WHITE
+        })
     }
 
     @Test fun imageIsLinkedAndDocumentFinished() = runBlocking {

@@ -8,6 +8,10 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import com.kitsunescan.MainActivity
 import com.kitsunescan.core.data.ScanData
+import com.kitsunescan.engine.renderer.Adjustment
+import com.kitsunescan.engine.renderer.PageFilter
+import com.kitsunescan.R
+import androidx.compose.ui.geometry.Offset
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import org.junit.After
@@ -28,11 +32,11 @@ class PhaseOneFlowTest {
         ScanData.get(InstrumentationRegistry.getInstrumentation().targetContext)
     }
 
-    private fun seedPage(count: Int = 1): String = runBlocking {
+    private fun seedPage(count: Int = 1, width: Int = 80, height: Int = 120): String = runBlocking {
         val data = data()
         val doc = data.documents.createDocument("CI-" + UUID.randomUUID())
         documentId = doc.id
-        val bitmap = Bitmap.createBitmap(80,120,Bitmap.Config.ARGB_8888)
+        val bitmap = Bitmap.createBitmap(width,height,Bitmap.Config.ARGB_8888)
         bitmap.eraseColor(Color.LTGRAY)
         val bytes = ByteArrayOutputStream().use {
             bitmap.compress(Bitmap.CompressFormat.PNG,100,it)
@@ -95,6 +99,8 @@ class PhaseOneFlowTest {
         click("editor-tab-3")
         click("mock-run")
         awaitEnabled("mock-reject")
+        ui.onNodeWithTag("compare-handle").assertExists()
+        ui.onNodeWithTag("compare-handle").performTouchInput { swipe(center, center + Offset(30f, 0f)) }
         click("mock-reject")
         awaitEnabled("mock-run")
         assertNull(runBlocking { data().documents.renderSnapshot(page).restoration })
@@ -124,6 +130,68 @@ class PhaseOneFlowTest {
         click("editor-done")
         awaitEnabled("page-" + page)
         assertEquals(80, currentWidth(page))
+    }
+
+    @Test fun dirtyPageNavigationSaveDiscardContinue() {
+        val page = seedPage(2)
+        open(page)
+        fun rotate() {
+            click("editor-tab-0"); click("editor-rotate"); click("geometry-apply"); awaitEnabled("editor-undo")
+        }
+        rotate()
+        click("editor-next")
+        click("editor-continue")
+        awaitEnabled("editor-undo")
+        assertEquals(80, currentWidth(page))
+        click("editor-next")
+        click("editor-save")
+        awaitEnabled("editor-previous")
+        assertEquals(120, currentWidth(page))
+        click("editor-previous")
+        awaitEnabled("editor-next")
+        rotate()
+        click("editor-next")
+        click("editor-discard")
+        awaitEnabled("editor-previous")
+        assertEquals(120, currentWidth(page))
+        click("editor-done")
+        awaitEnabled("page-" + page)
+    }
+
+    @Test fun adjustmentCancelAndFilterUndoRedo() {
+        val page = seedPage()
+        open(page)
+        click("editor-tab-2")
+        click("filter-GRAYSCALE")
+        awaitEnabled("filter-GRAYSCALE")
+        // Undo/redo enabled only outside the filter panel.
+        ui.activityRule.scenario.onActivity { it.onBackPressedDispatcher.onBackPressed() }
+        click("editor-undo")
+        click("editor-redo")
+        awaitEnabled("editor-undo")
+        click("editor-tab-1")
+        fun setSlider(tag: String) {
+            awaitEnabled(tag)
+            ui.onNodeWithTag(tag).performTouchInput { swipe(center, Offset(width * .8f, center.y)) }
+        }
+        setSlider("adjust-slider-" + R.string.editor_brightness)
+        setSlider("adjust-slider-" + R.string.editor_contrast)
+        click("adjust-cancel")
+        awaitEnabled("editor-undo")
+        click("editor-done")
+        awaitEnabled("page-" + page)
+        val a = runBlocking { Adjustment.parse(data().documents.renderSnapshot(page).adjustment?.parametersJson) }
+        assertEquals(Adjustment(filter = PageFilter.GRAYSCALE), a)
+    }
+
+    @Test fun zoomRequestsNativeResolution() {
+        val page = seedPage(width = 1800, height = 2400)
+        open(page)
+        ui.waitUntil(20_000) { ui.onAllNodesWithTag("editor-preview", useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty() }
+        ui.onNodeWithTag("editor-canvas").performTouchInput { doubleClick() }
+        ui.waitUntil(20_000) { ui.onAllNodesWithTag("editor-native-1800x2400", useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty() }
+        click("editor-done")
+        awaitEnabled("page-" + page)
     }
 
     @Test fun recreateActivityKeepsSavedDraftAndSelectedDocument() {

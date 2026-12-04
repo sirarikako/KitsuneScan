@@ -4,6 +4,7 @@ import android.graphics.Bitmap
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.*
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.material3.*
@@ -22,6 +23,11 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import kotlin.math.roundToInt
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.kitsunescan.R
 import com.kitsunescan.core.designsystem.*
@@ -79,9 +85,12 @@ fun EditorScreen(pageId: String, session: String, close: (String?) -> Unit, vm: 
     if (askExit) ScanDialog(onDismissRequest = { askExit = false; destination = null },
         title = { Text(stringResource(R.string.editor_exit)) },
         text = { Text(stringResource(R.string.editor_exit_message)) },
-        confirmButton = { TextButton(onClick = { askExit = false; vm.finish(true) }) { Text(stringResource(R.string.save)) } },
-        dismissButton = { TextButton(onClick = { askExit = false; vm.finish(false) },
-            modifier = Modifier.testTag("editor-discard")) { Text(stringResource(R.string.editor_discard)) } })
+        confirmButton = { TextButton(onClick = { askExit = false; vm.finish(true) }, modifier = Modifier.testTag("editor-save")) { Text(stringResource(R.string.save)) } },
+        dismissButton = { Row {
+            TextButton(onClick = { askExit = false; destination = null }, modifier = Modifier.testTag("editor-continue")) { Text(stringResource(R.string.editor_continue)) }
+            TextButton(onClick = { askExit = false; vm.finish(false) },
+                modifier = Modifier.testTag("editor-discard")) { Text(stringResource(R.string.editor_discard)) }
+        } })
     if (sizeOpen && snapshot != null) {
         val g = snapshot.geometry
         PhysicalSizeDialog(runCatching { g.physicalWidthMm?.let { MmSize(it, checkNotNull(g.physicalHeightMm)) } }.getOrNull(),
@@ -210,7 +219,7 @@ internal fun ZoomCanvas(identity: String, preview: Bitmap?, busy: Boolean, nativ
         }.testTag("editor-canvas"), contentAlignment = Alignment.Center) {
         val bitmap = detail.bitmap ?: preview
         if (bitmap != null) Image(bitmap.asImageBitmap(), stringResource(R.string.preview),
-            Modifier.fillMaxSize().padding(8.dp).graphicsLayer {
+            Modifier.fillMaxSize().padding(8.dp).testTag(if (detail.bitmap != null) "editor-native-${bitmap.width}x${bitmap.height}" else "editor-preview").graphicsLayer {
                 scaleX = zoom; scaleY = zoom; translationX = offset.x; translationY = offset.y
             }, contentScale = ContentScale.Fit)
         else if (!busy) Surface { Text(stringResource(R.string.preview_failed), Modifier.padding(8.dp)) }
@@ -249,6 +258,7 @@ private fun AdjustmentPanel(value: Adjustment, enabled: Boolean, vm: EditorViewM
     var current by remember(value) { mutableFloatStateOf(value.toFloat()) }
     Text(stringResource(label) + "  " + current.toInt(), style = MaterialTheme.typography.labelMedium)
     Slider(current, { current = it; preview(it.toInt()) }, enabled = enabled,
+        modifier = Modifier.testTag("adjust-slider-$label"),
         valueRange = range.first.toFloat()..range.last.toFloat(), onValueChangeFinished = { save(current.toInt()) })
 }
 
@@ -275,6 +285,7 @@ private fun FilterPanel(snapshot: RenderSnapshot, enabled: Boolean, vm: EditorVi
                     }
                     FilterChip(selected = value.filter == filter, enabled = enabled,
                         onClick = { vm.adjustment(value.copy(filter = filter)) },
+                        modifier = Modifier.testTag("filter-${filter.name}"),
                         label = { Text(stringResource(labels[i])) },
                         leadingIcon = if (value.filter == filter) { { ScanGlyph(ScanIcon.CHECK) } } else null)
                 }
@@ -333,7 +344,7 @@ private fun CompareScreen(snapshot: RenderSnapshot, candidate: RestorationCandid
                     FilterChip(selected = mode == i, onClick = { mode = i }, label = { Text(stringResource(label)) })
                 }
             }
-            Box(Modifier.weight(1f).fillMaxWidth().clipToBounds().background(LocalCanvasTone.current.color)
+            BoxWithConstraints(Modifier.weight(1f).fillMaxWidth().clipToBounds().background(LocalCanvasTone.current.color)
                 .pointerInput(candidate.row.id) {
                     detectTransformGestures { _, pan, scale, _ ->
                         zoom = (zoom * scale).coerceIn(1f, 8f)
@@ -351,12 +362,48 @@ private fun CompareScreen(snapshot: RenderSnapshot, candidate: RestorationCandid
                 } else {
                     Image(if (mode == 2) after else before, null, transform, contentScale = ContentScale.Fit)
                     if (mode == 0) {
+                        val density = LocalDensity.current
+                        val viewportW = constraints.maxWidth.toFloat()
+                        val viewportH = constraints.maxHeight.toFloat()
+                        val aspect = before.width.toFloat() / before.height
+                        val fittedW = minOf(viewportW, viewportH * aspect)
+                        val fittedH = fittedW / aspect
+                        val imageW = fittedW * zoom
+                        val imageH = fittedH * zoom
+                        val left = (viewportW - imageW) / 2 + offset.x
+                        val top = (viewportH - imageH) / 2 + offset.y
+                        val x = left + imageW * split
+                        val handleY = (top + imageH / 2).coerceIn(0f, viewportH)
+                        val handleRadius = with(density) { 24.dp.toPx() }
+                        val latestWidth by rememberUpdatedState(imageW)
                         Box(Modifier.fillMaxSize().drawWithContent {
-                            clipRect(right = size.width * split) { this@drawWithContent.drawContent() }
+                            clipRect(left = left, top = top, right = x, bottom = top + imageH) {
+                                this@drawWithContent.drawContent()
+                            }
                         }) { Image(after, null, transform, contentScale = ContentScale.Fit) }
                         Canvas(Modifier.fillMaxSize()) {
-                            val x = size.width * split
-                            drawLine(androidx.compose.ui.graphics.Color.White, Offset(x, 0f), Offset(x, size.height), 2.dp.toPx())
+                            val visibleTop = top.coerceAtLeast(0f)
+                            val visibleBottom = (top + imageH).coerceAtMost(size.height)
+                            if (visibleBottom > visibleTop)
+                                drawLine(androidx.compose.ui.graphics.Color.White, Offset(x, visibleTop),
+                                    Offset(x, visibleBottom), 2.dp.toPx())
+                        }
+                        if (x in 0f..viewportW && top < viewportH && top + imageH > 0f) {
+                            val description = stringResource(R.string.editor_compare_handle)
+                            Box(Modifier.align(Alignment.TopStart).offset {
+                                IntOffset((x - handleRadius).roundToInt(), (handleY - handleRadius).roundToInt())
+                            }.size(48.dp).testTag("compare-handle")
+                                .semantics { contentDescription = description }
+                                .pointerInput(candidate.row.id) {
+                                    detectDragGestures { change, delta ->
+                                        change.consume()
+                                        if (latestWidth > 0f) split = (split + delta.x / latestWidth).coerceIn(0f, 1f)
+                                    }
+                                }, contentAlignment = Alignment.Center) {
+                                Surface(shape = MaterialTheme.shapes.extraLarge, color = MaterialTheme.colorScheme.primaryContainer) {
+                                    Row(Modifier.padding(2.dp)) { ScanGlyph(ScanIcon.PREVIOUS); ScanGlyph(ScanIcon.NEXT) }
+                                }
+                            }
                         }
                     }
                 }
@@ -364,7 +411,6 @@ private fun CompareScreen(snapshot: RenderSnapshot, candidate: RestorationCandid
                     Text(stringResource(R.string.editor_compare_hd_pending), Modifier.padding(8.dp), style = MaterialTheme.typography.labelSmall)
                 }
             }
-            if (mode == 0) Slider(split, { split = it }, modifier = Modifier.padding(horizontal = 16.dp))
             Row(Modifier.fillMaxWidth().padding(8.dp), horizontalArrangement = Arrangement.SpaceBetween) {
                 Text(stringResource(R.string.mock_before)); Text(stringResource(R.string.mock_after))
             }

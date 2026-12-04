@@ -24,6 +24,7 @@ import com.kitsunescan.core.data.RenderSnapshot
 import com.kitsunescan.core.designsystem.*
 import com.kitsunescan.engine.renderer.*
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.delay
 import kotlin.math.hypot
 
 @Composable
@@ -55,7 +56,19 @@ internal fun GeometryScreen(snapshot: RenderSnapshot, initial: Bitmap, vm: Edito
         catch (_: Exception) { value = null }
     }
     val preview = staged
-    val pendingGeometry = if (valid) runCatching { pending() }.getOrNull() else null
+    val pendingGeometry = remember(geometry, points, perspective, angle, valid) {
+        if (valid) runCatching { pending() }.getOrNull() else null
+    }
+    val anglePreview by produceState<Bitmap?>(null, pendingGeometry, angle) {
+        value = null
+        if (angle != 0f && pendingGeometry != null) {
+            try {
+                delay(80)
+                value = vm.renderGeometry(snapshot, pendingGeometry, 960)
+            } catch (e: CancellationException) { throw e }
+            catch (_: Exception) { value = null }
+        }
+    }
     val confirm: () -> Unit = { pendingGeometry?.let { next -> if (snapshot.restoration != null && next != original) ask = true else apply(next) }; Unit }
     BackHandler { close() }
     if (ask) ScanDialog(onDismissRequest = { ask = false },
@@ -67,14 +80,32 @@ internal fun GeometryScreen(snapshot: RenderSnapshot, initial: Bitmap, vm: Edito
         navigationIcon = { ScanIconButton(ScanIcon.CLOSE, stringResource(R.string.close), close, Modifier.testTag("geometry-cancel")) },
         actions = {
             ScanIconButton(ScanIcon.UNDO, stringResource(R.string.editor_reset), { geometry = original; perspective = false; resetFrame() })
-            ScanIconButton(ScanIcon.CHECK, stringResource(R.string.editor_apply), confirm, Modifier.testTag("geometry-apply"), pendingGeometry != null && preview != null)
+            ScanIconButton(ScanIcon.CHECK, stringResource(R.string.editor_apply), confirm, Modifier.testTag("geometry-apply"), pendingGeometry != null && preview != null && (angle == 0f || anglePreview != null))
         }) }) { padding ->
         Column(Modifier.fillMaxSize().padding(padding)) {
             BoxWithConstraints(Modifier.weight(1f).fillMaxWidth().background(LocalCanvasTone.current.color).padding(24.dp),
                 contentAlignment = Alignment.Center) {
                 val w = minOf(maxWidth, maxHeight * aspect)
                 val h = w / aspect
-                if (preview != null && w > 0.dp && h > 0.dp) {
+                if (angle != 0f) {
+                    val corrected = anglePreview
+                    if (corrected != null) {
+                        val correctedAspect = corrected.width.toFloat() / corrected.height
+                        val correctedWidth = minOf(maxWidth, maxHeight * correctedAspect)
+                        Box(Modifier.size(correctedWidth, correctedWidth / correctedAspect).testTag("straighten-preview")) {
+                            Image(corrected.asImageBitmap(), stringResource(R.string.preview), Modifier.fillMaxSize(),
+                                contentScale = ContentScale.Fit)
+                            Canvas(Modifier.fillMaxSize()) {
+                                for (i in 1..2) {
+                                    val x = size.width * i / 3
+                                    val y = size.height * i / 3
+                                    drawLine(Color.White.copy(alpha = .8f), Offset(x, 0f), Offset(x, size.height), 1.dp.toPx())
+                                    drawLine(Color.White.copy(alpha = .8f), Offset(0f, y), Offset(size.width, y), 1.dp.toPx())
+                                }
+                            }
+                        }
+                    } else Surface { Text(stringResource(R.string.editor_geometry_preview), Modifier.padding(8.dp)) }
+                } else if (preview != null && w > 0.dp && h > 0.dp) {
                     Box(Modifier.size(w, h)) {
                         Image(preview.asImageBitmap(), stringResource(R.string.preview),
                             Modifier.fillMaxSize(), contentScale = ContentScale.Fit)
@@ -133,7 +164,9 @@ internal fun GeometryScreen(snapshot: RenderSnapshot, initial: Bitmap, vm: Edito
                 }
                 Text(stringResource(R.string.editor_straighten) + " " + angle.toInt() + "°",
                     style = MaterialTheme.typography.labelMedium)
-                Slider(angle, { angle = it }, valueRange = -15f..15f, steps = 29, enabled = valid)
+                Slider(angle, { angle = it }, valueRange = -15f..15f, steps = 29, enabled = valid,
+                    modifier = Modifier.testTag("straighten-angle"))
+                if (angle != 0f) TextButton(onClick = { angle = 0f }) { Text(stringResource(R.string.editor_straighten_reset)) }
                 Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     val presets = listOf(null, 1f/kotlin.math.sqrt(2f), kotlin.math.sqrt(2f), aspect, 1f, 3f/4, 4f/3, 9f/16, 16f/9)
                     val labels = listOf(stringResource(R.string.editor_ratio_free), "A/B ↕", "A/B ↔",
@@ -141,7 +174,7 @@ internal fun GeometryScreen(snapshot: RenderSnapshot, initial: Bitmap, vm: Edito
                     presets.forEachIndexed { i, preset ->
                         val frame = runCatching { CropFrame.centered(aspect, preset) }.getOrNull()
                         FilterChip(selected = !perspective && ratio == preset, enabled = frame != null,
-                            onClick = { perspective = false; ratio = preset; points = checkNotNull(frame).points() },
+                            onClick = { perspective = false; ratio = preset; points = checkNotNull(frame).points(); angle = 0f },
                             label = { Text(labels[i]) })
                     }
                 }

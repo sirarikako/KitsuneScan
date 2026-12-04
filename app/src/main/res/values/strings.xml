@@ -204,4 +204,8 @@
     <string name="editor_hd_unavailable">Original pixels unavailable within memory budget; preview only.</string>
     <string name="editor_compare_hd_pending">Original pixels loading or unavailable; preview only.</string>
     <string name="editor_geometry_preview">Loading geometry preview…</string>
+    <string name="editor_straighten_reset">Reset angle to edit corners</string>
+    <string name="editor_compare_handle">Drag comparison divider</string>
+    <string name="editor_continue">Keep editing</string>
+    <string name="settings_default_filter">Default filter for new pages</string>
 </resources>

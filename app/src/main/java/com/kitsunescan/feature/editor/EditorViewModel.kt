@@ -55,15 +55,15 @@ class EditorViewModel(app:Application):AndroidViewModel(app) {
                 undo.clear(); undo.addAll(checkpoint.undo)
                 redo.clear(); redo.addAll(checkpoint.redo)
                 refresh()
-            }
+            } else _state.value = _state.value.copy(bitmap = stableBitmap)
         }
     }
     suspend fun renderNative(snapshot: RenderSnapshot): Bitmap =
         checkNotNull(data).renderer.render(snapshot, RenderSpec(maxEdge = null))
 
-    suspend fun renderGeometry(snapshot: RenderSnapshot, geometry: GeometryRow): Bitmap =
+    suspend fun renderGeometry(snapshot: RenderSnapshot, geometry: GeometryRow, maxEdge: Int = 1440): Bitmap =
         checkNotNull(data).renderer.render(snapshot.copy(geometry = geometry, restoration = null, mask = null),
-            RenderSpec(maxEdge = 1440))
+            RenderSpec(maxEdge = maxEdge))
 
     suspend fun renderFilter(snapshot: RenderSnapshot, filter: PageFilter): Bitmap {
         val a = Adjustment.parse(snapshot.adjustment?.parametersJson).copy(filter = filter)

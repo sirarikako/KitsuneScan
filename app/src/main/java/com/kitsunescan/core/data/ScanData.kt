@@ -4,6 +4,7 @@ import android.content.Context
 import com.kitsunescan.core.storage.AssetStore
 import com.kitsunescan.feature.importing.ImportCoordinator
 import com.kitsunescan.engine.renderer.PageRenderer
+import com.kitsunescan.core.designsystem.persistedDefaultFilter
 import com.kitsunescan.engine.ai.RestorationCoordinator
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -23,7 +24,7 @@ class ScanData private constructor(val assets: AssetStore, val documents: Docume
                 store.recover()
                 val outputPreferences = OutputPreferences(context)
                 val repository = DocumentRepository(db, outputPreferences::documentDefault)
-                val importer = ImportCoordinator(db, store, repository)
+                val importer = ImportCoordinator(db, store, repository) { persistedDefaultFilter(context.applicationContext) }
                 importer.recoverPending()
                 val renderer = PageRenderer(store)
                 ScanData(store, repository, importer, renderer, RestorationCoordinator(repository, renderer), outputPreferences).also { instance = it }
