@@ -17,7 +17,8 @@ data class RestorationResult(
     val jobId: String,
     val geometryRevisionId: String,
     val outputTargetId: String,
-    val aligned: Boolean
+    val aligned: Boolean,
+    val outputAssetId: String? = null
 )
 sealed interface RestorationEvent {
     data object Preparing : RestorationEvent

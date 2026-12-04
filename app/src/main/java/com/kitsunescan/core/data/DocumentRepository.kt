@@ -138,6 +138,18 @@ class DocumentRepository internal constructor(private val db: ScanDatabase) {
                 adjustment?.id ?: prior.adjustmentId)
         }
 
+    /** Confirm a result against the exact draft that initiated processing, atomically. */
+    suspend fun applyRestorationCandidate(draft: EditDraftRow, expectedRevisionId: String, row: RestorationRow): EditDraftRow =
+        db.withTransaction {
+            val active = requireDraft(draft.pageId, draft.token, draft.generation)
+            if (active.workingRevisionId != expectedRevisionId) throw EditConflictException()
+            val prior = checkNotNull(dao.revision(active.workingRevisionId))
+            if (prior.geometryId != row.geometryId || !row.aligned) throw EditConflictException()
+            addRestoration(row)
+            saveDraft(active.pageId, active.token, active.generation, prior.geometryId,
+                row.id, null, prior.adjustmentId)
+        }
+
     suspend fun selectDraftRevision(draft: EditDraftRow, revisionId: String): EditDraftRow = db.withTransaction {
         val active = requireDraft(draft.pageId, draft.token, draft.generation)
         if (checkNotNull(dao.head(draft.pageId)).generation != active.baseGeneration) throw EditConflictException()
