@@ -36,6 +36,8 @@ internal interface ImportDao {
     suspend fun fail(id: String, message: String)
     @Query("DELETE FROM pending_imports WHERE assetId = :id")
     suspend fun complete(id: String): Int
+    @Query("DELETE FROM pending_imports WHERE documentId = :documentId")
+    suspend fun deleteForDocument(documentId: String)
     @Query("SELECT * FROM pending_imports ORDER BY createdAt, assetId")
     fun observe(): Flow<List<PendingImportRow>>
 }
@@ -82,6 +84,15 @@ internal interface DocumentDao {
     suspend fun pages(id: String): List<PageRow>
     @Query("UPDATE pages SET position = :position WHERE id = :id")
     suspend fun setPosition(id: String, position: Int)
+    @Query("DELETE FROM edit_drafts WHERE pageId = :pageId") suspend fun removeDraft(pageId: String)
+    @Query("DELETE FROM page_heads WHERE pageId = :pageId") suspend fun removeHead(pageId: String)
+    @Query("DELETE FROM edit_revisions WHERE pageId = :pageId") suspend fun removeRevisions(pageId: String)
+    @Query("DELETE FROM masks WHERE geometryId IN (SELECT id FROM geometry WHERE pageId = :pageId)") suspend fun removeMasks(pageId: String)
+    @Query("DELETE FROM restorations WHERE geometryId IN (SELECT id FROM geometry WHERE pageId = :pageId)") suspend fun removeRestorations(pageId: String)
+    @Query("DELETE FROM adjustments WHERE pageId = :pageId") suspend fun removeAdjustments(pageId: String)
+    @Query("DELETE FROM geometry WHERE pageId = :pageId") suspend fun removeGeometry(pageId: String)
+    @Query("DELETE FROM pages WHERE id = :pageId") suspend fun removePage(pageId: String): Int
+    @Query("DELETE FROM documents WHERE id = :documentId") suspend fun removeDocument(documentId: String): Int
     @Query("UPDATE documents SET draft = 0, modifiedAt = :now WHERE id = :id")
     suspend fun finishDocument(id: String, now: Long): Int
 }

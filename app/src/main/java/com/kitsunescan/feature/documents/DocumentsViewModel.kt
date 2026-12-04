@@ -77,6 +77,14 @@ class DocumentsViewModel(private val app: Application) : AndroidViewModel(app) {
     fun move(documentId: String, pageId: String, direction: Int) =
         operate { it.documents.movePage(documentId, pageId, direction) }
 
+    fun deleteDocuments(ids: Set<String>) = operate {
+        it.documents.deleteDocuments(ids)
+        if (_selected.value in ids) _selected.value = null
+    }
+
+    fun deletePages(documentId: String, ids: Set<String>) =
+        operate { it.documents.deletePages(documentId, ids) }
+
     private fun operate(action: suspend (ScanData) -> Unit) {
         val data = _data.value ?: return
         if (_busy.value) return

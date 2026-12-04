@@ -35,4 +35,7 @@
     <string name="close">Close</string>
     <string name="preview">Page preview</string>
     <string name="preview_failed">Preview unavailable</string>
+    <string name="selected_count">%1$d selected</string>
+    <string name="delete">Delete</string>
+    <string name="delete_confirm">Remove %1$d selected item(s) and their edit history? They cannot be restored in the app. Source files are retained for now.</string>
 </resources>

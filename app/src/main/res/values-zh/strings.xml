@@ -35,4 +35,7 @@
     <string name="close">关闭</string>
     <string name="preview">页面预览</string>
     <string name="preview_failed">无法预览</string>
+    <string name="selected_count">已选 %1$d 项</string>
+    <string name="delete">删除</string>
+    <string name="delete_confirm">删除选中的 %1$d 项及其编辑历史？操作无法在 App 中撤销，原始文件暂时保留。</string>
 </resources>

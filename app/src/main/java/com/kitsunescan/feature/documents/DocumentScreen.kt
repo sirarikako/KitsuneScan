@@ -9,6 +9,8 @@ import androidx.activity.result.IntentSenderRequest
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -231,14 +233,23 @@ fun DocumentScreen(activity: Activity, vm: DocumentsViewModel = viewModel()) {
             if (blocked) LinearProgressIndicator(Modifier.fillMaxWidth())
             if (failedCount > 0) Text(stringResource(R.string.failed_imports, failedCount),
                 color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(vertical = 8.dp))
-            if (document == null) DocumentList(source, documents, blocked, vm::select)
+            if (document == null) DocumentList(source, documents, blocked, vm::select, vm::deleteDocuments)
             else PageList(source, document, blocked, vm)
         }
     }
 }
 
 @Composable
-private fun DocumentList(data: ScanData, documents: List<DocumentRow>, blocked: Boolean, select: (String) -> Unit) {
+private fun DocumentList(data: ScanData, documents: List<DocumentRow>, blocked: Boolean,
+    select: (String) -> Unit, delete: (Set<String>) -> Unit) {
+    var chosen by rememberSaveable { mutableStateOf(arrayListOf<String>()) }
+    var confirm by rememberSaveable { mutableStateOf(false) }
+    val active = chosen.filter { id -> documents.any { it.id == id } }.toSet()
+    fun toggle(id: String) { chosen = ArrayList(if (id in active) active - id else active + id) }
+    BackHandler(enabled = active.isNotEmpty()) { chosen = arrayListOf() }
+    if (confirm && active.isNotEmpty()) DeleteConfirmation(active.size, { confirm = false }, {
+        delete(active); chosen = arrayListOf(); confirm = false
+    })
     var search by rememberSaveable { mutableStateOf("") }
     var grid by rememberSaveable { mutableStateOf(true) }
     var sortName by rememberSaveable { mutableStateOf(false) }
@@ -248,6 +259,8 @@ private fun DocumentList(data: ScanData, documents: List<DocumentRow>, blocked: 
         TextButton(onClick = { sortName = !sortName }) { Text(stringResource(if (sortName) R.string.sort_name else R.string.sort_recent)) }
         TextButton(onClick = { grid = !grid }) { Text(stringResource(if (grid) R.string.list_view else R.string.grid_view)) }
     }
+    if (active.isNotEmpty()) SelectionBar(active.size, blocked,
+        { chosen = arrayListOf() }, { confirm = true })
     val filtered = documents.filter { it.name.contains(search, ignoreCase = true) }
         .let { if (sortName) it.sortedBy { doc -> doc.name.lowercase() } else it }
     if (filtered.isEmpty()) {
@@ -257,33 +270,50 @@ private fun DocumentList(data: ScanData, documents: List<DocumentRow>, blocked: 
     } else if (grid) {
         LazyVerticalGrid(columns = GridCells.Adaptive(144.dp), contentPadding = PaddingValues(bottom = 96.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            items(filtered, key = { it.id }) { doc -> DocumentCard(data, doc, blocked, select) }
+            items(filtered, key = { it.id }) { doc -> DocumentCard(data, doc, blocked, doc.id in active, active.isNotEmpty(), { if (active.isEmpty()) select(doc.id) else toggle(doc.id) }, { toggle(doc.id) }) }
         }
     } else {
         LazyColumn(contentPadding = PaddingValues(bottom = 96.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            items(filtered, key = { it.id }) { doc -> DocumentCard(data, doc, blocked, select) }
+            items(filtered, key = { it.id }) { doc -> DocumentCard(data, doc, blocked, doc.id in active, active.isNotEmpty(), { if (active.isEmpty()) select(doc.id) else toggle(doc.id) }, { toggle(doc.id) }) }
         }
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun DocumentCard(data: ScanData, doc: DocumentRow, blocked: Boolean, select: (String) -> Unit) {
+private fun DocumentCard(data: ScanData, doc: DocumentRow, blocked: Boolean, checked: Boolean,
+    selecting: Boolean, click: () -> Unit, longClick: () -> Unit) {
     val pages by remember(data, doc.id) { data.documents.observePages(doc.id) }.collectAsStateWithLifecycle(emptyList())
-    Card(onClick = { select(doc.id) }, enabled = !blocked, modifier = Modifier.fillMaxWidth()) {
+    Card(modifier = Modifier.fillMaxWidth().combinedClickable(enabled = !blocked,
+        onClick = click, onLongClick = longClick)) {
         val first = pages.firstOrNull()
         if (first != null) PageThumbnail(data, first, Modifier.fillMaxWidth().height(132.dp))
         Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            Text(doc.name, style = MaterialTheme.typography.titleMedium, maxLines = 2)
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                if (selecting) Checkbox(checked, onCheckedChange = { click() }, enabled = !blocked)
+                Text(doc.name, style = MaterialTheme.typography.titleMedium, maxLines = 2)
+            }
             Text(stringResource(R.string.page_count, pages.size), style = MaterialTheme.typography.bodySmall)
             if (doc.draft) Text(stringResource(R.string.import_draft), style = MaterialTheme.typography.labelSmall)
         }
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun PageList(data: ScanData, document: DocumentRow, blocked: Boolean, vm: DocumentsViewModel) {
     val pages by remember(data, document.id) { data.documents.observePages(document.id) }.collectAsStateWithLifecycle(emptyList())
     var preview by rememberSaveable(document.id) { mutableStateOf<String?>(null) }
+    var selection by rememberSaveable(document.id) { mutableStateOf(arrayListOf<String>()) }
+    var confirm by rememberSaveable(document.id) { mutableStateOf(false) }
+    val active = selection.filter { id -> pages.any { it.id == id } }.toSet()
+    fun toggle(id: String) { selection = ArrayList(if (id in active) active - id else active + id) }
+    BackHandler(enabled = active.isNotEmpty()) { selection = arrayListOf() }
+    if (confirm && active.isNotEmpty()) DeleteConfirmation(active.size, { confirm = false }, {
+        vm.deletePages(document.id, active); selection = arrayListOf(); confirm = false
+    })
+    if (active.isNotEmpty()) SelectionBar(active.size, blocked,
+        { selection = arrayListOf() }, { confirm = true })
     val chosen = pages.firstOrNull { it.id == preview }
     if (chosen != null) {
         AlertDialog(onDismissRequest = { preview = null },
@@ -297,17 +327,42 @@ private fun PageList(data: ScanData, document: DocumentRow, blocked: Boolean, vm
         items(pages, key = { it.id }) { page ->
             val index = pages.indexOf(page)
             Card {
-                Card(onClick = { preview = page.id }, enabled = !blocked) {
+                Card(modifier = Modifier.combinedClickable(enabled = !blocked,
+                    onClick = { if (active.isEmpty()) preview = page.id else toggle(page.id) },
+                    onLongClick = { toggle(page.id) })) {
                     PageThumbnail(data, page, Modifier.fillMaxWidth().height(160.dp))
                 }
-                Text(stringResource(R.string.page_number, index + 1), Modifier.padding(horizontal = 12.dp, vertical = 4.dp))
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    if (active.isNotEmpty()) Checkbox(page.id in active, { toggle(page.id) }, enabled = !blocked)
+                    Text(stringResource(R.string.page_number, index + 1), Modifier.padding(horizontal = 12.dp, vertical = 4.dp))
+                }
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
-                    TextButton(enabled = !blocked && index > 0, onClick = { vm.move(document.id, page.id, -1) }) { Text("↑") }
-                    TextButton(enabled = !blocked && index < pages.lastIndex, onClick = { vm.move(document.id, page.id, 1) }) { Text("↓") }
+                    TextButton(enabled = !blocked && active.isEmpty() && index > 0, onClick = { vm.move(document.id, page.id, -1) }) { Text("↑") }
+                    TextButton(enabled = !blocked && active.isEmpty() && index < pages.lastIndex, onClick = { vm.move(document.id, page.id, 1) }) { Text("↓") }
                 }
             }
         }
     }
+}
+
+@Composable
+private fun SelectionBar(count: Int, blocked: Boolean, clear: () -> Unit, delete: () -> Unit) {
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        Text(stringResource(R.string.selected_count, count), Modifier.weight(1f))
+        TextButton(onClick = clear) { Text(stringResource(R.string.cancel)) }
+        TextButton(onClick = delete, enabled = !blocked) {
+            Text(stringResource(R.string.delete), color = MaterialTheme.colorScheme.error)
+        }
+    }
+}
+
+@Composable
+private fun DeleteConfirmation(count: Int, dismiss: () -> Unit, confirm: () -> Unit) {
+    AlertDialog(onDismissRequest = dismiss,
+        title = { Text(stringResource(R.string.delete)) },
+        text = { Text(stringResource(R.string.delete_confirm, count)) },
+        confirmButton = { TextButton(onClick = confirm) { Text(stringResource(R.string.delete), color = MaterialTheme.colorScheme.error) } },
+        dismissButton = { TextButton(onClick = dismiss) { Text(stringResource(R.string.cancel)) } })
 }
 
 @Composable

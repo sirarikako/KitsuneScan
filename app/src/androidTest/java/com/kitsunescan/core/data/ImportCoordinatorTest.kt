@@ -102,6 +102,38 @@ class ImportCoordinatorTest {
         assertEquals(1, importer.observeImports().first().count { it.error != null })
     }
 
+    @Test fun deletePdfPageRetainsSharedAssetAndCompactsOrder() = runBlocking {
+        val doc = repo.createDocument("pdf")
+        importer.import(doc.id, "PDF", 300) { ByteArrayInputStream(pdfBytes()) }
+        val pages = repo.observePages(doc.id).first()
+        val first = pages.first()
+        val draft = repo.beginDraft(first.id)
+        assertNotNull(draft)
+        repo.deletePages(doc.id, setOf(first.id))
+        val remaining = repo.observePages(doc.id).first().single()
+        assertEquals(pages[1].id, remaining.id)
+        assertEquals(0, remaining.position)
+        assertNull(db.documents().head(first.id))
+        assertNull(db.documents().draft(first.id))
+        assertEquals("READY", db.assets().get(remaining.sourceAssetId)?.state)
+        assertArrayEquals(pdfBytes().take(4).toByteArray(),
+            store.openVerified(remaining.sourceAssetId).use { it.readNBytes(4) })
+    }
+
+    @Test fun deleteDocumentClearsPendingAndKeepsOtherDocument() = runBlocking {
+        val doc = repo.createDocument("remove")
+        val other = repo.createDocument("keep")
+        importer.import(doc.id, "IMAGE") { ByteArrayInputStream(imageBytes()) }
+        val asset = store.ingestForDocument("IMAGE", doc.id, 300) { ByteArrayInputStream(imageBytes()) }
+        importer.import(other.id, "IMAGE") { ByteArrayInputStream(imageBytes()) }
+        repo.deleteDocuments(setOf(doc.id))
+        importer.recoverPending()
+        assertEquals(other.id, repo.observeDocuments().first().single().id)
+        assertEquals(1, repo.observePages(other.id).first().size)
+        assertNull(db.imports().get(asset.id))
+        assertEquals("READY", db.assets().get(asset.id)?.state)
+    }
+
     @Test fun reorderMaintainsUniquePositions() = runBlocking {
         val doc = repo.createDocument("reorder")
         repeat(2) { importer.import(doc.id, "IMAGE") { ByteArrayInputStream(imageBytes()) } }

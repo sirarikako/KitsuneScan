@@ -67,6 +67,41 @@ class DocumentRepository internal constructor(private val db: ScanDatabase) {
         dao.touch(documentId, now())
     }
 
+    /** Explicit user deletion removes metadata only. Shared/private assets are retained until safe GC. */
+    suspend fun deletePages(documentId: String, pageIds: Set<String>) = db.withTransaction {
+        require(pageIds.isNotEmpty())
+        checkNotNull(dao.document(documentId))
+        val pages = dao.pages(documentId)
+        require(pageIds.all { id -> pages.any { it.id == id } })
+        for (page in pages.filter { it.id in pageIds }) removePageGraph(page.id)
+        // Existing positions are nonnegative; compact in ascending order without collisions.
+        dao.pages(documentId).forEachIndexed { index, page ->
+            if (page.position != index) dao.setPosition(page.id, index)
+        }
+        dao.touch(documentId, now())
+    }
+
+    suspend fun deleteDocuments(documentIds: Set<String>) = db.withTransaction {
+        require(documentIds.isNotEmpty())
+        for (documentId in documentIds) {
+            checkNotNull(dao.document(documentId))
+            db.imports().deleteForDocument(documentId)
+            for (page in dao.pages(documentId)) removePageGraph(page.id)
+            check(dao.removeDocument(documentId) == 1)
+        }
+    }
+
+    private suspend fun removePageGraph(pageId: String) {
+        dao.removeDraft(pageId)
+        dao.removeHead(pageId)
+        dao.removeRevisions(pageId)
+        dao.removeMasks(pageId)
+        dao.removeRestorations(pageId)
+        dao.removeAdjustments(pageId)
+        dao.removeGeometry(pageId)
+        check(dao.removePage(pageId) == 1)
+    }
+
     suspend fun finishDocument(documentId: String) {
         check(dao.finishDocument(documentId, now()) == 1)
     }
