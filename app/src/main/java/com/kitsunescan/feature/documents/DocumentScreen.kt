@@ -23,6 +23,7 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
@@ -221,7 +222,7 @@ fun DocumentScreen(activity: Activity, vm: DocumentsViewModel = viewModel()) {
     Scaffold(
         topBar = { TopAppBar(
             title = { Text(document?.name ?: stringResource(R.string.app_name), maxLines = 1) },
-            navigationIcon = { if (document != null) TextButton(onClick = { vm.select(null) }, enabled = !blocked) { Text(stringResource(R.string.back)) } },
+            navigationIcon = { if (document != null) TextButton(onClick = { vm.select(null) }, enabled = !blocked, modifier = Modifier.testTag("document-back")) { Text(stringResource(R.string.back)) } },
             actions = { if (document != null) TextButton(enabled = !blocked, onClick = { renameText = document.name; rename = true }) { Text(stringResource(R.string.rename)) } }
         ) },
         snackbarHost = { SnackbarHost(snack) },
@@ -293,7 +294,7 @@ private fun DocumentList(data: ScanData, documents: List<DocumentRow>, blocked: 
 private fun DocumentCard(data: ScanData, doc: DocumentRow, blocked: Boolean, checked: Boolean,
     selecting: Boolean, click: () -> Unit, longClick: () -> Unit) {
     val pages by remember(data, doc.id) { data.documents.observePages(doc.id) }.collectAsStateWithLifecycle(emptyList())
-    Card(modifier = Modifier.fillMaxWidth().combinedClickable(enabled = !blocked,
+    Card(modifier = Modifier.fillMaxWidth().testTag("document-" + doc.id).combinedClickable(enabled = !blocked,
         onClick = click, onLongClick = longClick)) {
         val first = pages.firstOrNull()
         if (first != null) PageThumbnail(data, first, Modifier.fillMaxWidth().height(132.dp))
@@ -312,7 +313,6 @@ private fun DocumentCard(data: ScanData, doc: DocumentRow, blocked: Boolean, che
 @Composable
 private fun PageList(data: ScanData, document: DocumentRow, blocked: Boolean, vm: DocumentsViewModel, edit: (String) -> Unit) {
     val pages by remember(data, document.id) { data.documents.observePages(document.id) }.collectAsStateWithLifecycle(emptyList())
-    var preview by rememberSaveable(document.id) { mutableStateOf<String?>(null) }
     var selection by rememberSaveable(document.id) { mutableStateOf(arrayListOf<String>()) }
     var confirm by rememberSaveable(document.id) { mutableStateOf(false) }
     val active = selection.filter { id -> pages.any { it.id == id } }.toSet()
@@ -323,20 +323,13 @@ private fun PageList(data: ScanData, document: DocumentRow, blocked: Boolean, vm
     })
     if (active.isNotEmpty()) SelectionBar(active.size, blocked,
         { selection = arrayListOf() }, { confirm = true })
-    val chosen = pages.firstOrNull { it.id == preview }
-    if (chosen != null) {
-        AlertDialog(onDismissRequest = { preview = null },
-            title = { Text(stringResource(R.string.page_number, pages.indexOf(chosen) + 1)) },
-            text = { PageThumbnail(data, chosen, Modifier.fillMaxWidth().height(360.dp)) },
-            confirmButton = { TextButton(onClick = { preview = null }) { Text(stringResource(R.string.close)) } })
-    }
     Text(stringResource(R.string.page_count, pages.size), modifier = Modifier.padding(vertical = 12.dp))
     LazyVerticalGrid(columns = GridCells.Adaptive(144.dp), contentPadding = PaddingValues(bottom = 96.dp),
         horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         items(pages, key = { it.id }) { page ->
             val index = pages.indexOf(page)
             Card {
-                Card(modifier = Modifier.combinedClickable(enabled = !blocked,
+                Card(modifier = Modifier.testTag("page-" + page.id).combinedClickable(enabled = !blocked,
                     onClick = { if (active.isEmpty()) edit(page.id) else toggle(page.id) },
                     onLongClick = { toggle(page.id) })) {
                     PageThumbnail(data, page, Modifier.fillMaxWidth().height(160.dp))

@@ -68,6 +68,7 @@ class EditorViewModel(app:Application):AndroidViewModel(app) {
         val snapshot=source.documents.renderSnapshot(active.pageId,active.workingRevisionId)
         _state.value=_state.value.copy(snapshot=snapshot,bitmap=null,dirty=active.workingRevisionId!=active.baseRevisionId,
             canUndo=undo.isNotEmpty(),canRedo=redo.isNotEmpty(),error=false)
+        stableBitmap=null
         stableBitmap=source.renderer.render(snapshot,RenderSpec(maxEdge=1440))
         _state.value=_state.value.copy(bitmap=stableBitmap)
     }
@@ -154,6 +155,14 @@ class EditorViewModel(app:Application):AndroidViewModel(app) {
         }
     }
 
+    override fun onCleared() {
+        cancelPreview()
+        mockJob?.cancel()
+        stableBitmap=null; draft=null; undo.clear(); redo.clear()
+        _state.value=EditorState(busy=false,closed=true)
+        super.onCleared()
+    }
+
     fun cancelMock() {
         if(_state.value.mockRunning)mockJob?.cancel()
     }
@@ -188,6 +197,7 @@ class EditorViewModel(app:Application):AndroidViewModel(app) {
     fun finish(save:Boolean)=operation { source,active ->
         if(save) source.documents.commitDraft(active.pageId,active.token,active.generation)
         else source.documents.discardDraft(active.pageId,active.token,active.generation)
-        draft=null; stableBitmap=null; _state.value=EditorState(busy=false,closed=true)
+        draft=null; stableBitmap=null; undo.clear(); redo.clear(); mockJob=null
+        _state.value=EditorState(busy=false,closed=true)
     }
 }

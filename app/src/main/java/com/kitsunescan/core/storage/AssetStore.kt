@@ -4,6 +4,7 @@ import androidx.room.withTransaction
 import com.kitsunescan.core.data.AssetRow
 import com.kitsunescan.core.data.PendingImportRow
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.NonCancellable
 import kotlin.coroutines.coroutineContext
 import com.kitsunescan.core.data.ScanDatabase
 import kotlinx.coroutines.Dispatchers
@@ -63,6 +64,7 @@ class AssetStore internal constructor(private val db: ScanDatabase, private val 
                 val temp = stage(id)
                 val digest = MessageDigest.getInstance("SHA-256")
                 var size = 0L
+                try {
                 open().use { input ->
                     FileOutputStream(temp).use { output ->
                         val buffer = ByteArray(64 * 1024)
@@ -85,6 +87,21 @@ class AssetStore internal constructor(private val db: ScanDatabase, private val 
                 publish(temp, finalFile(id))
                 check(dao.ready(id) == 1)
                 checkNotNull(dao.get(id))
+                } catch (failure: Throwable) {
+                    // Only unvalidated writes are abandoned. PREPARED remains recoverable.
+                    withContext(NonCancellable) {
+                        try {
+                            if (dao.get(id)?.state == "WRITING") {
+                                db.withTransaction {
+                                    dao.broken(id, "Asset write interrupted or failed")
+                                    if (documentId != null) db.imports().fail(id, "Asset write interrupted or failed")
+                                }
+                                if (temp.exists()) temp.delete()
+                            }
+                        } catch (cleanupFailure: Exception) { failure.addSuppressed(cleanupFailure) }
+                    }
+                    throw failure
+                }
             }
         }
 

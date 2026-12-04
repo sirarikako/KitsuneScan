@@ -3,6 +3,7 @@ package com.kitsunescan.feature.documents
 import android.app.Application
 import android.net.Uri
 import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.viewModelScope
 import com.kitsunescan.R
 import com.kitsunescan.core.data.ScanData
@@ -14,15 +15,14 @@ import java.io.File
 import java.text.DateFormat
 import java.util.Date
 
-class DocumentsViewModel(private val app: Application) : AndroidViewModel(app) {
+class DocumentsViewModel(private val app: Application, private val savedState: SavedStateHandle) : AndroidViewModel(app) {
     private val _data = MutableStateFlow<ScanData?>(null)
     val data = _data.asStateFlow()
     private val _busy = MutableStateFlow(false)
     val busy = _busy.asStateFlow()
     private val _message = MutableStateFlow<Int?>(null)
     val message = _message.asStateFlow()
-    private val _selected = MutableStateFlow<String?>(null)
-    val selected = _selected.asStateFlow()
+    val selected = savedState.getStateFlow<String?>("selectedDocument", null)
 
     private var importRunning = false
 
@@ -39,7 +39,7 @@ class DocumentsViewModel(private val app: Application) : AndroidViewModel(app) {
         }
     }
 
-    fun select(id: String?) { _selected.value = id }
+    fun select(id: String?) { savedState["selectedDocument"] = id }
     fun clearMessage() { _message.value = null }
     fun reportError() { _message.value = R.string.import_failed }
 
@@ -54,7 +54,7 @@ class DocumentsViewModel(private val app: Application) : AndroidViewModel(app) {
                 val id = target ?: data.documents.createDocument(
                     app.getString(R.string.new_document, DateFormat.getDateTimeInstance().format(Date()))
                 ).id
-                _selected.value = id
+                select(id)
                 for (uri in uris) {
                     data.importer.import(id, kind, dpi) {
                         checkNotNull(app.contentResolver.openInputStream(uri))
@@ -79,7 +79,7 @@ class DocumentsViewModel(private val app: Application) : AndroidViewModel(app) {
 
     fun deleteDocuments(ids: Set<String>) = operate {
         it.documents.deleteDocuments(ids)
-        if (_selected.value in ids) _selected.value = null
+        if (selected.value in ids) select(null)
     }
 
     fun deletePages(documentId: String, ids: Set<String>) =

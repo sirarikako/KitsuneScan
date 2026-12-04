@@ -53,7 +53,7 @@ class PageRenderer internal constructor(private val store: AssetStore) {
                 val restored = snapshot.restoration
                 if (restored != null) {
                     require(restored.aligned && restored.geometryId == g.id) { "Unaligned restoration is not renderable" }
-                    val bitmap = decode(store.verifiedFile(restored.outputAssetId),null,maxOf(w,h),spec.maxEdge != null,spec.maxPixels)
+                    val bitmap = decode(store.verifiedFile(restored.outputAssetId),null,maxOf(w,h),spec.maxEdge != null,spec.maxPixels,restored.width to restored.height)
                     try {
                         canvas.drawBitmap(bitmap,null,Rect(0,0,w,h),paint)
                         snapshot.mask?.let { mask ->
@@ -81,10 +81,11 @@ class PageRenderer internal constructor(private val store: AssetStore) {
         }
     }
 
-    private fun decode(file: File,pdfIndex: Int?,edge: Int,preview: Boolean,budget: Long): Bitmap {
+    private fun decode(file: File,pdfIndex: Int?,edge: Int,preview: Boolean,budget: Long,expectedSize: Pair<Int,Int>? = null): Bitmap {
         if (pdfIndex == null) {
             return ImageDecoder.decodeBitmap(ImageDecoder.createSource(file)) { decoder, header,_ ->
                 val w=header.size.width; val h=header.size.height
+                require(expectedSize == null || expectedSize == (w to h)) { "Restoration dimensions do not match its geometry" }
                 val scale = if (preview) minOf(1.0,edge.toDouble()/maxOf(w,h),kotlin.math.sqrt(budget.toDouble()/(w.toDouble()*h))) else 1.0
                 val dw=(w*scale).roundToInt().coerceAtLeast(1); val dh=(h*scale).roundToInt().coerceAtLeast(1)
                 require(dw.toLong()*dh <= budget) { "Source exceeds render budget; tiled output required" }
