@@ -7,7 +7,8 @@ import androidx.room.Insert
 import androidx.room.Query
 import androidx.room.Room
 import androidx.room.RoomDatabase
-import androidx.room.Upsert
+import androidx.room.migration.Migration
+import androidx.sqlite.db.SupportSQLiteDatabase
 import kotlinx.coroutines.flow.Flow
 
 @Dao
@@ -22,6 +23,23 @@ internal interface AssetDao {
     suspend fun ready(id: String): Int
     @Query("UPDATE assets SET state = 'BROKEN', error = :reason WHERE id = :id AND state IN ('WRITING','PREPARED','READY')")
     suspend fun broken(id: String, reason: String): Int
+}
+
+@Dao
+internal interface ImportDao {
+    @Insert suspend fun insert(row: PendingImportRow)
+    @Query("SELECT * FROM pending_imports WHERE error IS NULL ORDER BY createdAt, assetId")
+    suspend fun pending(): List<PendingImportRow>
+    @Query("SELECT * FROM pending_imports WHERE assetId = :id")
+    suspend fun get(id: String): PendingImportRow?
+    @Query("UPDATE pending_imports SET error = :message WHERE assetId = :id")
+    suspend fun fail(id: String, message: String)
+    @Query("DELETE FROM pending_imports WHERE assetId = :id")
+    suspend fun complete(id: String): Int
+    @Query("DELETE FROM pending_imports WHERE documentId = :documentId")
+    suspend fun deleteForDocument(documentId: String)
+    @Query("SELECT * FROM pending_imports ORDER BY createdAt, assetId")
+    fun observe(): Flow<List<PendingImportRow>>
 }
 
 @Dao
@@ -58,6 +76,23 @@ internal interface DocumentDao {
     @Query("UPDATE page_heads SET revisionId = :revision, generation = generation + 1 WHERE pageId = :page AND generation = :expected")
     suspend fun advanceHead(page: String, expected: Long, revision: String): Int
     @Query("UPDATE documents SET modifiedAt = :now WHERE id = :id") suspend fun touch(id: String, now: Long)
+    @Query("UPDATE documents SET name = :name, modifiedAt = :now WHERE id = :id")
+    suspend fun rename(id: String, name: String, now: Long): Int
+    @Query("SELECT COUNT(*) FROM pages WHERE documentId = :id")
+    suspend fun countPages(id: String): Int
+    @Query("SELECT * FROM pages WHERE documentId = :id ORDER BY position")
+    suspend fun pages(id: String): List<PageRow>
+    @Query("UPDATE pages SET position = :position WHERE id = :id")
+    suspend fun setPosition(id: String, position: Int)
+    @Query("DELETE FROM edit_drafts WHERE pageId = :pageId") suspend fun removeDraft(pageId: String)
+    @Query("DELETE FROM page_heads WHERE pageId = :pageId") suspend fun removeHead(pageId: String)
+    @Query("DELETE FROM edit_revisions WHERE pageId = :pageId") suspend fun removeRevisions(pageId: String)
+    @Query("DELETE FROM masks WHERE geometryId IN (SELECT id FROM geometry WHERE pageId = :pageId)") suspend fun removeMasks(pageId: String)
+    @Query("DELETE FROM restorations WHERE geometryId IN (SELECT id FROM geometry WHERE pageId = :pageId)") suspend fun removeRestorations(pageId: String)
+    @Query("DELETE FROM adjustments WHERE pageId = :pageId") suspend fun removeAdjustments(pageId: String)
+    @Query("DELETE FROM geometry WHERE pageId = :pageId") suspend fun removeGeometry(pageId: String)
+    @Query("DELETE FROM pages WHERE id = :pageId") suspend fun removePage(pageId: String): Int
+    @Query("DELETE FROM documents WHERE id = :documentId") suspend fun removeDocument(documentId: String): Int
     @Query("UPDATE documents SET draft = 0, modifiedAt = :now WHERE id = :id")
     suspend fun finishDocument(id: String, now: Long): Int
 }
@@ -65,15 +100,23 @@ internal interface DocumentDao {
 @Database(entities = [
     AssetRow::class, DocumentRow::class, PageRow::class, GeometryRow::class,
     RestorationRow::class, MaskRow::class, AdjustmentRow::class,
-    EditRevisionRow::class, PageHeadRow::class, EditDraftRow::class
-], version = 1, exportSchema = true)
+    EditRevisionRow::class, PageHeadRow::class, EditDraftRow::class, PendingImportRow::class
+], version = 2, exportSchema = true)
 abstract class ScanDatabase : RoomDatabase() {
     internal abstract fun assets(): AssetDao
     internal abstract fun documents(): DocumentDao
+    internal abstract fun imports(): ImportDao
 
     companion object {
+        internal val MIGRATION_1_2 = object : Migration(1, 2) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("CREATE TABLE IF NOT EXISTS `pending_imports` (`assetId` TEXT NOT NULL, `documentId` TEXT NOT NULL, `dpi` INTEGER NOT NULL, `createdAt` INTEGER NOT NULL, `error` TEXT, PRIMARY KEY(`assetId`), FOREIGN KEY(`assetId`) REFERENCES `assets`(`id`) ON UPDATE NO ACTION ON DELETE NO ACTION, FOREIGN KEY(`documentId`) REFERENCES `documents`(`id`) ON UPDATE NO ACTION ON DELETE NO ACTION)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_pending_imports_documentId` ON `pending_imports` (`documentId`)")
+            }
+        }
         internal fun open(context: Context): ScanDatabase =
             Room.databaseBuilder(context.applicationContext, ScanDatabase::class.java, "kitsunescan.db")
+                .addMigrations(MIGRATION_1_2)
                 .build() // Never silently fall back to destructive migrations.
     }
 }

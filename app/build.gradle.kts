@@ -18,6 +18,7 @@ android {
         versionCode = 1
         versionName = "0.1.0-dev"
     }
+    sourceSets["androidTest"].assets.srcDir("$projectDir/schemas")
     buildFeatures.compose = true
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
@@ -30,6 +31,10 @@ kotlin {
 room { schemaDirectory("$projectDir/schemas") }
 dependencies {
     implementation(libs.room.runtime)
+    implementation(libs.mlkit.scanner)
+    implementation(libs.lifecycle.viewmodel)
+    implementation(libs.lifecycle.runtime)
+    implementation(libs.android.core)
     ksp(libs.room.compiler)
     androidTestImplementation(libs.android.junit)
     androidTestImplementation(libs.android.runner)
