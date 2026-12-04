@@ -259,7 +259,10 @@ fun DocumentScreen(activity: Activity, vm: DocumentsViewModel = viewModel()) {
     }
     val editing = editorPage
     if (editing != null) {
-        EditorScreen(editing, editorSession, { editorPage = null }, viewModel(key = "page-editor"))
+        EditorScreen(editing, editorSession, { target ->
+            if (target != null) editorSession = UUID.randomUUID().toString()
+            editorPage = target
+        }, viewModel(key = "page-editor"))
         return
     }
     val recoverableScope = recoverable.filter { document == null || it.documentId == document.id }

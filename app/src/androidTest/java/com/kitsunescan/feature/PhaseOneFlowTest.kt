@@ -28,7 +28,7 @@ class PhaseOneFlowTest {
         ScanData.get(InstrumentationRegistry.getInstrumentation().targetContext)
     }
 
-    private fun seedPage(): String = runBlocking {
+    private fun seedPage(count: Int = 1): String = runBlocking {
         val data = data()
         val doc = data.documents.createDocument("CI-" + UUID.randomUUID())
         documentId = doc.id
@@ -38,8 +38,8 @@ class PhaseOneFlowTest {
             bitmap.compress(Bitmap.CompressFormat.PNG,100,it)
             bitmap.recycle(); it.toByteArray()
         }
-        data.importer.import(doc.id,"IMAGE") { ByteArrayInputStream(bytes) }
-        data.documents.observePages(doc.id).first().single().id
+        repeat(count) { data.importer.import(doc.id,"IMAGE") { ByteArrayInputStream(bytes) } }
+        data.documents.observePages(doc.id).first().first().id
     }
 
     private fun awaitEnabled(tag:String) {
@@ -65,7 +65,9 @@ class PhaseOneFlowTest {
     @Test fun editUndoRedoCommitAndReopen() {
         val page=seedPage()
         open(page)
+        click("editor-tab-0")
         click("editor-rotate")
+        click("geometry-apply")
         awaitEnabled("editor-undo")
         assertEquals(80,currentWidth(page)) // draft is not the official version
         click("editor-undo")
@@ -77,7 +79,9 @@ class PhaseOneFlowTest {
         assertEquals(120,currentWidth(page))
         click("page-"+page)
         awaitEnabled("editor-done")
+        click("editor-tab-0")
         click("editor-rotate")
+        click("geometry-apply")
         awaitEnabled("editor-undo")
         click("editor-back")
         click("editor-discard")
@@ -102,10 +106,32 @@ class PhaseOneFlowTest {
         assertEquals("MOCK",runBlocking { data().documents.renderSnapshot(page).restoration?.actualBackend })
     }
 
+    @Test fun cropCancelAndNavigatePages() {
+        val page = seedPage(2)
+        open(page)
+        ui.onNodeWithTag("editor-previous").assertIsNotEnabled()
+        click("editor-tab-0")
+        click("editor-rotate")
+        click("geometry-cancel")
+        awaitEnabled("editor-done")
+        ui.onNodeWithTag("editor-undo").assertIsNotEnabled()
+        click("editor-next")
+        awaitEnabled("editor-done")
+        awaitEnabled("editor-previous")
+        ui.onNodeWithTag("editor-next").assertIsNotEnabled()
+        click("editor-previous")
+        awaitEnabled("editor-next")
+        click("editor-done")
+        awaitEnabled("page-" + page)
+        assertEquals(80, currentWidth(page))
+    }
+
     @Test fun recreateActivityKeepsSavedDraftAndSelectedDocument() {
         val page=seedPage()
         open(page)
+        click("editor-tab-0")
         click("editor-rotate")
+        click("geometry-apply")
         awaitEnabled("editor-undo")
         ui.activityRule.scenario.recreate()
         awaitEnabled("editor-done")
