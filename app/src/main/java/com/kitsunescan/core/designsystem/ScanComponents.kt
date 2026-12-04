@@ -119,5 +119,6 @@ fun SettingsEntry(icon: ScanIcon, title: String, onClick: () -> Unit, modifier: 
     ListItem(headlineContent = { Text(title) }, supportingContent = support,
         leadingContent = { ScanGlyph(icon) }, trailingContent = { ScanGlyph(ScanIcon.NEXT) },
         modifier = modifier.fillMaxWidth().clickable(role = Role.Button, onClick = onClick),
-        colors = ListItemDefaults.colors(containerColor = MaterialTheme.colorScheme.surface))
+        // Inherit the parent container (settings surface or modal sheet).
+        colors = ListItemDefaults.colors(containerColor = Color.Transparent))
 }

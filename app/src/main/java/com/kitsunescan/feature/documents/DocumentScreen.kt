@@ -12,6 +12,8 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -151,7 +153,7 @@ fun DocumentScreen(activity: Activity, vm: DocumentsViewModel = viewModel()) {
     val source = data
     if (showAdd) {
         ScanSheet(onDismissRequest = { showAdd = false }) {
-            Column(Modifier.fillMaxWidth().padding(horizontal = ScanSpacing.section)) {
+            Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = ScanSpacing.section)) {
                 Text(stringResource(R.string.add_pages), style = MaterialTheme.typography.titleLarge,
                     modifier = Modifier.padding(vertical = ScanSpacing.page))
                 if (requestTarget != null || prefs.settings.scanner == ScannerChoice.CAMERA)
@@ -159,7 +161,8 @@ fun DocumentScreen(activity: Activity, vm: DocumentsViewModel = viewModel()) {
                 SettingsEntry(ScanIcon.CAMERA, stringResource(R.string.system_camera), { showAdd = false; startCamera() })
                 SettingsEntry(ScanIcon.IMAGES, stringResource(R.string.photos), { showAdd = false; pickPhotos() })
                 SettingsEntry(ScanIcon.IMAGES, stringResource(R.string.image_files), { showAdd = false; launchExternal { imageFiles.launch(arrayOf("image/*")) } })
-                SettingsEntry(ScanIcon.PDF, stringResource(R.string.import_pdf), { showAdd = false; pdfDpi = prefs.settings.pdfDpi; showDpi = true })
+                SettingsEntry(ScanIcon.PDF, stringResource(R.string.import_pdf), { showAdd = false; pdfDpi = prefs.settings.pdfDpi; showDpi = true },
+                    Modifier.testTag("import-pdf"))
                 Spacer(Modifier.height(ScanSpacing.page))
             }
         }
@@ -171,7 +174,7 @@ fun DocumentScreen(activity: Activity, vm: DocumentsViewModel = viewModel()) {
                 Column {
                     for (dpi in listOf(150, 200, 300, 600)) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
-                            RadioButton(selected = pdfDpi == dpi, onClick = { pdfDpi = dpi })
+                            RadioButton(selected = pdfDpi == dpi, onClick = { pdfDpi = dpi }, modifier = Modifier.testTag("import-dpi-$dpi"))
                             Text("$dpi DPI")
                         }
                     }
@@ -273,7 +276,7 @@ fun DocumentScreen(activity: Activity, vm: DocumentsViewModel = viewModel()) {
             if (!blocked) {
                 if (document == null) {
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                        SmallFloatingActionButton(onClick = { requestTarget = null; showAdd = true }) { ScanGlyph(ScanIcon.IMAGES, stringResource(R.string.import_sources)) }
+                        SmallFloatingActionButton(onClick = { requestTarget = null; showAdd = true }, modifier = Modifier.testTag("import-sources")) { ScanGlyph(ScanIcon.IMAGES, stringResource(R.string.import_sources)) }
                         ExtendedFloatingActionButton(onClick = { requestTarget = null; if (prefs.settings.scanner == ScannerChoice.GOOGLE) startScanner() else startCamera() },
                             text = { Text(stringResource(R.string.scan)) }, icon = { ScanGlyph(ScanIcon.SCAN) })
                     }

@@ -25,6 +25,20 @@ class DesignSystemTest {
         ui.onNodeWithTag(tag).performClick()
     }
 
+    private fun scrollClick(tag: String) {
+        ui.onNodeWithTag(tag).performScrollTo().performClick()
+    }
+
+    private fun back() {
+        ui.activityRule.scenario.onActivity { it.onBackPressedDispatcher.onBackPressed() }
+        ui.waitForIdle()
+    }
+
+    private fun openAppearance() {
+        click("settings-open")
+        click("settings-appearance")
+    }
+
     @Test fun brandTokensAndSeedValidation() {
         val light = brandColorScheme(false)
         val dark = brandColorScheme(true)
@@ -49,5 +63,65 @@ class DesignSystemTest {
         ui.waitUntil(10_000) { ui.onAllNodesWithTag("choice-DARK").fetchSemanticsNodes().isNotEmpty() }
         ui.onNodeWithTag("choice-DARK").assertIsSelected()
         assertEquals(ThemeMode.DARK, UiPreferences(context).settings.mode)
+    }
+    @Test fun dynamicColorSelectionPersists() {
+        openAppearance()
+        scrollClick("choice-DYNAMIC")
+        ui.onNodeWithTag("choice-DYNAMIC").assertIsSelected()
+        assertEquals(ColorSource.DYNAMIC, UiPreferences(context).settings.source)
+        ui.activityRule.scenario.recreate()
+        ui.onNodeWithTag("choice-DYNAMIC").assertIsSelected()
+        assertEquals(ColorSource.DYNAMIC, UiPreferences(context).settings.source)
+    }
+
+    @Test fun customSeedApplyAndCancel() {
+        openAppearance()
+        scrollClick("choice-CUSTOM")
+        val field = ui.onNodeWithTag("theme-seed")
+        field.performScrollTo().performTextReplacement("#123456")
+        scrollClick("theme-apply-seed")
+        assertEquals(ColorSource.CUSTOM, UiPreferences(context).settings.source)
+        assertEquals(0xFF123456.toInt(), UiPreferences(context).settings.seed)
+        field.performScrollTo().performTextReplacement("#ABCDEF")
+        scrollClick("theme-cancel-seed")
+        field.assertTextContains("#123456")
+        ui.onNodeWithTag("theme-apply-seed").assertDoesNotExist()
+        assertEquals(0xFF123456.toInt(), UiPreferences(context).settings.seed)
+        ui.activityRule.scenario.recreate()
+        ui.onNodeWithTag("choice-CUSTOM").assertIsSelected()
+        ui.onNodeWithTag("theme-seed").assertTextContains("#123456")
+        assertEquals(0xFF123456.toInt(), UiPreferences(context).settings.seed)
+    }
+
+    @Test fun canvasPreferencePersistsWithoutChangingTheme() {
+        click("settings-open")
+        scrollClick("settings-editor")
+        val before = UiPreferences(context).settings
+        scrollClick("choice-LIGHT_GRAY")
+        ui.onNodeWithTag("choice-LIGHT_GRAY").assertIsSelected()
+        val changed = UiPreferences(context).settings
+        assertEquals(CanvasTone.LIGHT_GRAY, changed.canvas)
+        assertEquals(before, changed.copy(canvas = before.canvas))
+        ui.activityRule.scenario.recreate()
+        ui.onNodeWithTag("choice-LIGHT_GRAY").assertIsSelected()
+        assertEquals(CanvasTone.LIGHT_GRAY, UiPreferences(context).settings.canvas)
+    }
+
+    @Test fun scanAndPdfPreferencesPersistAndImportUsesDefaultDpi() {
+        click("settings-open")
+        scrollClick("settings-scanner")
+        scrollClick("choice-CAMERA")
+        scrollClick("choice-dpi-600")
+        assertEquals(ScannerChoice.CAMERA, UiPreferences(context).settings.scanner)
+        assertEquals(600, UiPreferences(context).settings.pdfDpi)
+        ui.activityRule.scenario.recreate()
+        ui.onNodeWithTag("choice-CAMERA").assertIsSelected()
+        ui.onNodeWithTag("choice-dpi-600").assertIsSelected()
+        back()
+        back()
+        click("import-sources")
+        ui.waitUntil(10_000) { ui.onAllNodesWithTag("import-pdf").fetchSemanticsNodes().isNotEmpty() }
+        scrollClick("import-pdf")
+        ui.onNodeWithTag("import-dpi-600").assertIsSelected()
     }
 }

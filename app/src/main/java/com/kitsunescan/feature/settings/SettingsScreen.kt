@@ -84,7 +84,8 @@ fun SettingsScreen(activity: Activity, close: () -> Unit) {
                         SettingsGroup(stringResource(R.string.pdf_quality))
                         Column(Modifier.selectableGroup()) {
                             listOf(150, 200, 300, 600).forEach { dpi ->
-                                ChoiceRow("$dpi DPI", settings.pdfDpi == dpi, { prefs.update { it.copy(pdfDpi = dpi) } })
+                                ChoiceRow("$dpi DPI", settings.pdfDpi == dpi, { prefs.update { it.copy(pdfDpi = dpi) } },
+                                    Modifier.testTag("choice-dpi-$dpi"))
                             }
                         }
                     }
@@ -144,7 +145,9 @@ private fun Appearance(prefs: UiPreferences) {
                 Button(onClick = { prefs.update { it.copy(seed = parsed) } }, modifier = Modifier.testTag("theme-apply-seed")) {
                     Text(stringResource(R.string.editor_apply))
                 }
-                TextButton(onClick = { seed = seedHex(settings.seed) }) { Text(stringResource(R.string.cancel)) }
+                TextButton(onClick = { seed = seedHex(settings.seed) }, modifier = Modifier.testTag("theme-cancel-seed")) {
+                    Text(stringResource(R.string.cancel))
+                }
             }
         }
     }
