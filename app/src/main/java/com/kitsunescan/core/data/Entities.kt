@@ -97,3 +97,16 @@ data class EditDraftRow(
     val baseGeneration: Long, val workingRevisionId: String, val token: String,
     val generation: Long, val updatedAt: Long
 )
+
+/** Durable link from an asset reservation to the document receiving its pages. */
+@Entity(tableName = "pending_imports", foreignKeys = [
+    ForeignKey(entity = AssetRow::class, parentColumns = ["id"], childColumns = ["assetId"]),
+    ForeignKey(entity = DocumentRow::class, parentColumns = ["id"], childColumns = ["documentId"])
+], indices = [Index("documentId")])
+data class PendingImportRow(
+    @PrimaryKey val assetId: String,
+    val documentId: String,
+    val dpi: Int,
+    val createdAt: Long,
+    val error: String? = null
+)

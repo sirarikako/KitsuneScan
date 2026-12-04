@@ -26,7 +26,8 @@ class DocumentRepository internal constructor(private val db: ScanDatabase) {
 
     suspend fun appendPage(
         documentId: String, sourceAssetId: String, width: Int, height: Int,
-        pdfPageIndex: Int? = null
+        pdfPageIndex: Int? = null,
+        physicalWidthMm: Double? = null, physicalHeightMm: Double? = null
     ): PageRow = db.withTransaction {
         checkNotNull(dao.document(documentId))
         val asset = requireReady(sourceAssetId)
@@ -35,13 +36,35 @@ class DocumentRepository internal constructor(private val db: ScanDatabase) {
             (asset.kind == "PDF" && pdfPageIndex != null && pdfPageIndex >= 0))
         val page = PageRow(id(), documentId, dao.nextPosition(documentId), sourceAssetId, pdfPageIndex)
         dao.insertPage(page)
-        val geometry = GeometryRow(id(), page.id, width, height, "{\"type\":\"identity\"}")
+        val geometry = GeometryRow(id(), page.id, width, height, "{\"type\":\"identity\"}",
+            physicalWidthMm, physicalHeightMm, if (physicalWidthMm != null) "PDF" else "UNKNOWN")
         dao.insertGeometry(geometry)
         val revision = EditRevisionRow(id(), page.id, geometry.id, createdAt = now())
         dao.insertRevision(revision)
         dao.insertHead(PageHeadRow(page.id, revision.id))
         dao.touch(documentId, now())
         page
+    }
+
+    suspend fun rename(documentId: String, name: String) {
+        require(name.isNotBlank())
+        check(dao.rename(documentId, name.trim(), now()) == 1)
+    }
+
+    suspend fun movePage(documentId: String, pageId: String, direction: Int) = db.withTransaction {
+        require(direction == -1 || direction == 1)
+        val pages = dao.pages(documentId)
+        val index = pages.indexOfFirst { it.id == pageId }
+        require(index >= 0)
+        val destination = index + direction
+        if (destination !in pages.indices) return@withTransaction
+        val a = pages[index]
+        val b = pages[destination]
+        // Use an unused temporary position to satisfy the unique index at every step.
+        dao.setPosition(a.id, -1)
+        dao.setPosition(b.id, a.position)
+        dao.setPosition(a.id, b.position)
+        dao.touch(documentId, now())
     }
 
     suspend fun finishDocument(documentId: String) {

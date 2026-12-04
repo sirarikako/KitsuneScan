@@ -1,6 +1,10 @@
 package com.kitsunescan.core.storage
 
+import androidx.room.withTransaction
 import com.kitsunescan.core.data.AssetRow
+import com.kitsunescan.core.data.PendingImportRow
+import kotlinx.coroutines.ensureActive
+import kotlin.coroutines.coroutineContext
 import com.kitsunescan.core.data.ScanDatabase
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.sync.Mutex
@@ -40,12 +44,22 @@ class AssetStore internal constructor(private val db: ScanDatabase, private val 
 
     /** The caller owns the source stream; it is closed here even on failure. */
     suspend fun ingest(kind: String, open: () -> InputStream): AssetRow =
+        ingestInternal(kind, null, 300, open)
+
+    internal suspend fun ingestForDocument(kind: String, documentId: String, dpi: Int, open: () -> InputStream): AssetRow =
+        ingestInternal(kind, documentId, dpi, open)
+
+    private suspend fun ingestInternal(kind: String, documentId: String?, dpi: Int, open: () -> InputStream): AssetRow =
         withContext(Dispatchers.IO) {
             lock.withLock {
                 ensureDirectories()
                 require(kind in setOf("IMAGE", "PDF", "RESTORATION"))
                 val id = UUID.randomUUID().toString()
-                dao.insert(AssetRow(id, kind, "WRITING", createdAt = System.currentTimeMillis()))
+                db.withTransaction {
+                    val now = System.currentTimeMillis()
+                    dao.insert(AssetRow(id, kind, "WRITING", createdAt = now))
+                    if (documentId != null) db.imports().insert(PendingImportRow(id, documentId, dpi, now))
+                }
                 val temp = stage(id)
                 val digest = MessageDigest.getInstance("SHA-256")
                 var size = 0L
@@ -53,12 +67,14 @@ class AssetStore internal constructor(private val db: ScanDatabase, private val 
                     FileOutputStream(temp).use { output ->
                         val buffer = ByteArray(64 * 1024)
                         while (true) {
+                            coroutineContext.ensureActive()
                             val count = input.read(buffer)
                             if (count < 0) break
                             if (count == 0) continue
                             output.write(buffer, 0, count)
                             digest.update(buffer, 0, count)
                             size += count
+                            require(size <= 512L * 1024 * 1024) { "Asset exceeds 512 MiB" }
                         }
                         require(size > 0) { "Empty asset" }
                         output.fd.sync()
@@ -123,6 +139,20 @@ class AssetStore internal constructor(private val db: ScanDatabase, private val 
                     }
                 }
             }
+        }
+    }
+
+    /** Internal readers only: immutable private file, verified before decoding. */
+    internal suspend fun verifiedFile(id: String): File = withContext(Dispatchers.IO) {
+        lock.withLock {
+            val row = checkNotNull(dao.get(id))
+            check(row.state == "READY")
+            val file = finalFile(id)
+            if (!matches(file, row)) {
+                dao.broken(id, "Asset checksum mismatch")
+                error("Asset checksum mismatch")
+            }
+            file
         }
     }
 

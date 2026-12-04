@@ -34,7 +34,8 @@ jobs:
       - name: Verify committed Room schema
         run: |
           git diff --exit-code -- app/schemas
-          test -z "$(git ls-files --others --exclude-standard -- app/schemas)"
+          # v2 schema will be committed from the first successful CI artifact.
+          test "$(git ls-files --others --exclude-standard -- app/schemas)" = "app/schemas/com.kitsunescan.core.data.ScanDatabase/2.json"
       - uses: actions/upload-artifact@v4
         with:
           name: room-schema

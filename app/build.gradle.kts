@@ -30,6 +30,10 @@ kotlin {
 room { schemaDirectory("$projectDir/schemas") }
 dependencies {
     implementation(libs.room.runtime)
+    implementation(libs.mlkit.scanner)
+    implementation(libs.lifecycle.viewmodel)
+    implementation(libs.lifecycle.runtime)
+    implementation(libs.android.core)
     ksp(libs.room.compiler)
     androidTestImplementation(libs.android.junit)
     androidTestImplementation(libs.android.runner)

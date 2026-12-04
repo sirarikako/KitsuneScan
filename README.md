@@ -18,4 +18,4 @@ Android 文档扫描、离线 AI 去手写及精准尺寸打印工具。
 ## 开发
 JDK 21、Android SDK 37（当前构建使用 37.1 minor platform）、Build Tools 37.0.0。
 运行 `./gradlew :app:assembleDebug :app:testDebugUnitTest :app:lintDebug`。
-当前工程仅提供基础框架及测试契约，扫描、真实 AI、打印等尚未实现。
+当前工程正在实现扫描、图片/PDF 导入及文档浏览；真实 AI、编辑及打印尚未完成。
