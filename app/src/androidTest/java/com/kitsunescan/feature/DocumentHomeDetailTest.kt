@@ -8,6 +8,7 @@ import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import com.kitsunescan.MainActivity
+import com.kitsunescan.R
 import com.kitsunescan.core.data.ScanData
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
@@ -94,5 +95,34 @@ class DocumentHomeDetailTest {
         await("document-print")
         await("add-pages")
         assertEquals(pages.reversed(), runBlocking { data().documents.observePages(doc).first().map { it.id } })
+    }
+
+    @Test fun homeMultiDocumentExportShowsOnlySelectedTotalPages() {
+        val unique = UUID.randomUUID().toString()
+        val (first, _) = seed("First-$unique", 2)
+        val (second, _) = seed("Second-$unique", 3)
+        val (excluded, _) = seed("Excluded-$unique", 1)
+        await("document-$excluded")
+        click("layout-toggle")
+        await("documents-list")
+        ui.onNodeWithTag("documents-list").performScrollToNode(hasTestTag("document-$first"))
+        ui.onNodeWithTag("document-$first").performTouchInput { longClick() }
+        await("selection-export")
+        ui.onNodeWithTag("documents-list").performScrollToNode(hasTestTag("document-$second"))
+        click("document-$second")
+        val selectedText = ui.activity.getString(R.string.selected_count, 2)
+        ui.onNodeWithText(selectedText).assertIsDisplayed()
+        click("selection-export")
+
+        val title = ui.activity.getString(R.string.output_title)
+        val expected = ui.activity.getString(R.string.output_scope, 5)
+        ui.waitUntil(20_000) {
+            ui.onAllNodesWithText(expected).fetchSemanticsNodes().isNotEmpty()
+        }
+        ui.onNodeWithText(title).assertIsDisplayed()
+        ui.onNodeWithText(expected).assertIsDisplayed()
+        ui.onNodeWithText(ui.activity.getString(R.string.output_scope, 6)).assertDoesNotExist()
+        ui.onNodeWithText(ui.activity.getString(R.string.output_scope, 2)).assertDoesNotExist()
+        ui.onNodeWithText(ui.activity.getString(R.string.output_scope, 3)).assertDoesNotExist()
     }
 }

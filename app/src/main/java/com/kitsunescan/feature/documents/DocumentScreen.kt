@@ -49,7 +49,6 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.res.stringResource
@@ -697,11 +696,11 @@ private fun PageThumbnail(data: ScanData, page: PageRow, modifier: Modifier) {
         catch (e: CancellationException) { throw e }
         catch (_: Exception) { failed = true }
     }
-    Box(modifier.background(Color(0xFF383838)), contentAlignment = Alignment.Center) {
+    Box(modifier.background(MaterialTheme.colorScheme.surfaceContainerHigh), contentAlignment = Alignment.Center) {
         val image = bitmap
         if (image != null) Image(image.asImageBitmap(), contentDescription = stringResource(R.string.preview),
             modifier = Modifier.fillMaxSize().padding(6.dp), contentScale = ContentScale.Fit)
-        else if (failed) Text(stringResource(R.string.preview_failed), color = Color.White)
+        else if (failed) Text(stringResource(R.string.preview_failed), color = MaterialTheme.colorScheme.onSurfaceVariant)
         else CircularProgressIndicator(Modifier.size(24.dp))
     }
 }
