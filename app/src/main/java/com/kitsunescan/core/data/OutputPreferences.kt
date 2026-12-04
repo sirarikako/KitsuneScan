@@ -4,6 +4,12 @@ import android.content.Context
 import com.kitsunescan.engine.output.*
 import org.json.JSONObject
 
+/** Error percentage relative to a nominal 100 mm ruler. */
+internal fun relativeCalibrationError(measured:Double):Double {
+    require(measured.isFinite()&&measured>0)
+    return measured-100.0
+}
+
 data class PrintPreset(val name:String,val rules:LayoutRules)
 data class CalibrationRecord(val printer:String,val paper:MmSize,val mode:PrintMode,
     val horizontal100:Double,val vertical100:Double,val recordedAt:Long,
