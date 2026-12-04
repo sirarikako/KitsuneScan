@@ -47,11 +47,7 @@ class EditorViewModel(app:Application):AndroidViewModel(app) {
     /** Single session-owned route; do not infer full-screen navigation from transient composition. */
     fun setPanel(panel: EditorPanel) {
         val current = _state.value
-        if (panel != EditorPanel.MAIN && (current.busy || current.closed || current.snapshot == null || current.bitmap == null)) {
-            android.util.Log.w("EditorRoute", "Rejected route $panel: busy=${current.busy}, closed=${current.closed}, snapshot=${current.snapshot != null}, preview=${current.bitmap != null}")
-            return
-        }
-        android.util.Log.d("EditorRoute", "Accepted route ${current.panel} -> $panel")
+        if (panel != EditorPanel.MAIN && (current.busy || current.closed || current.snapshot == null || current.bitmap == null)) return
         _state.value = current.copy(panel = panel)
     }
 

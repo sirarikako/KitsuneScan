@@ -29,7 +29,7 @@ import kotlin.math.hypot
 
 @Composable
 internal fun GeometryScreen(snapshot: RenderSnapshot, initial: Bitmap, vm: EditorViewModel,
-    close: () -> Unit, apply: (GeometryRow) -> Unit) {
+    onClose: () -> Unit, onApply: (GeometryRow) -> Unit) {
     val original = snapshot.geometry
     var geometry by remember(original.id) { mutableStateOf(original) }
     var points by remember(original.id) { mutableStateOf(Quad.IDENTITY.points) }
@@ -77,15 +77,15 @@ internal fun GeometryScreen(snapshot: RenderSnapshot, initial: Bitmap, vm: Edito
             catch (_: Exception) { value = null }
         }
     }
-    val confirm: () -> Unit = { pendingGeometry?.let { next -> if (snapshot.restoration != null && next != original) ask = true else apply(next) }; Unit }
-    BackHandler { close() }
+    val confirm: () -> Unit = { pendingGeometry?.let { next -> if (snapshot.restoration != null && next != original) ask = true else onApply(next) }; Unit }
+    BackHandler { onClose() }
     if (ask) ScanDialog(onDismissRequest = { ask = false },
         title = { Text(stringResource(R.string.editor_geometry)) },
         text = { Text(stringResource(R.string.editor_geometry_invalidates_ai)) },
-        confirmButton = { TextButton(onClick = { ask = false; pendingGeometry?.let(apply) }) { Text(stringResource(R.string.editor_apply)) } },
+        confirmButton = { TextButton(onClick = { ask = false; pendingGeometry?.let(onApply) }) { Text(stringResource(R.string.editor_apply)) } },
         dismissButton = { TextButton(onClick = { ask = false }) { Text(stringResource(R.string.cancel)) } })
     Scaffold(topBar = { ScanTopBar(title = { Text(stringResource(R.string.editor_crop)) },
-        navigationIcon = { ScanIconButton(ScanIcon.CLOSE, stringResource(R.string.close), close, Modifier.testTag("geometry-cancel")) },
+        navigationIcon = { ScanIconButton(ScanIcon.CLOSE, stringResource(R.string.close), onClose, Modifier.testTag("geometry-cancel")) },
         actions = {
             ScanIconButton(ScanIcon.UNDO, stringResource(R.string.editor_reset), { geometry = original; perspective = false; resetFrame() })
             ScanIconButton(ScanIcon.CHECK, stringResource(R.string.editor_apply), confirm, Modifier.testTag("geometry-apply"), pendingGeometry != null && preview != null && (angle == 0f || anglePreview != null))
@@ -140,7 +140,9 @@ internal fun GeometryScreen(snapshot: RenderSnapshot, initial: Bitmap, vm: Edito
                             val corners = (0..3).map { Offset(points[2*it]*size.width, points[2*it+1]*size.height) }
                             val path = Path().apply {
                                 moveTo(corners[0].x, corners[0].y)
-                                corners.drop(1).forEach { lineTo(it.x, it.y) }; close()
+                                corners.drop(1).forEach { lineTo(it.x, it.y) }
+                                // Explicit receiver: drawing must never invoke a screen callback.
+                                this.close()
                             }
                             clipPath(path, clipOp = ClipOp.Difference) { drawRect(Color.Black.copy(alpha = .55f)) }
                             val color = if (valid) Color(0xFF78E3B0) else Color.Red

@@ -48,7 +48,6 @@ fun EditorScreen(pageId: String, session: String, close: (String?) -> Unit, vm: 
     LaunchedEffect(state.closed) { if (state.closed && vm.state.value.closed) close(destination) }
     var askExit by rememberSaveable(session) { mutableStateOf(false) }
     val panel = state.panel
-    LaunchedEffect(panel) { android.util.Log.d("EditorRoute", "Displayed route: $panel") }
     var sizeOpen by rememberSaveable(session) { mutableStateOf(false) }
     var pageMenu by remember { mutableStateOf(false) }
     val snapshot = state.snapshot
@@ -164,25 +163,9 @@ fun EditorScreen(pageId: String, session: String, close: (String?) -> Unit, vm: 
                                 enabled && index >= 0 && index < state.pageIds.lastIndex)
                         }
                         Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                            // Material3's clickable Surface owns both pointer and accessibility actions.
-                            // Keep the existing icon, label, equal width and touch target.
-                            val cropEnabled = enabled && editorBitmap != null
-                            Surface(onClick = {
-                                android.util.Log.d("EditorRoute", "Crop entry invoked")
-                                vm.setPanel(EditorPanel.GEOMETRY)
-                            }, enabled = cropEnabled, modifier = Modifier.weight(1f)
-                                .heightIn(min = 72.dp).testTag("editor-tab-0"),
-                                shape = MaterialTheme.shapes.medium, color = androidx.compose.ui.graphics.Color.Transparent,
-                                contentColor = if (cropEnabled) MaterialTheme.colorScheme.onSurfaceVariant
-                                    else MaterialTheme.colorScheme.onSurface.copy(alpha = .38f)) {
-                                Column(Modifier.fillMaxWidth().padding(horizontal = 2.dp, vertical = 8.dp),
-                                    horizontalAlignment = Alignment.CenterHorizontally,
-                                    verticalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterVertically)) {
-                                    ScanGlyph(ScanIcon.CROP)
-                                    Text(stringResource(R.string.editor_crop), style = MaterialTheme.typography.labelMedium,
-                                        textAlign = androidx.compose.ui.text.style.TextAlign.Center)
-                                }
-                            }
+                            ScanTool(ScanIcon.CROP, stringResource(R.string.editor_crop),
+                                { vm.setPanel(EditorPanel.GEOMETRY) },
+                                Modifier.weight(1f).testTag("editor-tab-0"), enabled && editorBitmap != null)
                             ScanTool(ScanIcon.ADJUST, stringResource(R.string.editor_adjust),
                                 { vm.beginAdjustmentPanel(); vm.setPanel(EditorPanel.ADJUST) },
                                 Modifier.weight(1f).testTag("editor-tab-1"), enabled && editorBitmap != null)
