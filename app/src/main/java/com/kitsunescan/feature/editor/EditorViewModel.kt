@@ -17,11 +17,14 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import java.util.UUID
 
+enum class EditorPanel { MAIN, GEOMETRY, ADJUST, FILTER, MOCK }
+
 data class EditorState(
     val busy:Boolean=true, val snapshot:RenderSnapshot?=null, val bitmap:Bitmap?=null,
     val canUndo:Boolean=false, val canRedo:Boolean=false, val dirty:Boolean=false,
     val recovered:Boolean=false, val error:Boolean=false, val closed:Boolean=false,
     val pageIds:List<String> = emptyList(),
+    val panel: EditorPanel = EditorPanel.MAIN,
     val mockProgress:RestorationEvent?=null, val mockRunning:Boolean=false,
     val mockCancelled:Boolean=false, val candidate:RestorationCandidate?=null
 )
@@ -40,6 +43,13 @@ class EditorViewModel(app:Application):AndroidViewModel(app) {
     private var previewGeneration=0L
     private data class AdjustmentCheckpoint(val revision: String, val undo: List<String>, val redo: List<String>)
     private var adjustmentCheckpoint: AdjustmentCheckpoint? = null
+
+    /** Single session-owned route; do not infer full-screen navigation from transient composition. */
+    fun setPanel(panel: EditorPanel) {
+        val current = _state.value
+        if (panel != EditorPanel.MAIN && (current.busy || current.closed || current.snapshot == null || current.bitmap == null)) return
+        _state.value = current.copy(panel = panel)
+    }
 
     fun beginAdjustmentPanel() {
         val active = draft ?: return

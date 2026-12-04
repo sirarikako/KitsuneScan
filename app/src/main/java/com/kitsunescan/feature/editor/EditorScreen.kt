@@ -47,7 +47,7 @@ fun EditorScreen(pageId: String, session: String, close: (String?) -> Unit, vm: 
     var destination by rememberSaveable(session) { mutableStateOf<String?>(null) }
     LaunchedEffect(state.closed) { if (state.closed && vm.state.value.closed) close(destination) }
     var askExit by rememberSaveable(session) { mutableStateOf(false) }
-    var panel by rememberSaveable(session) { mutableIntStateOf(-1) }
+    val panel = state.panel
     var sizeOpen by rememberSaveable(session) { mutableStateOf(false) }
     var pageMenu by remember { mutableStateOf(false) }
     val snapshot = state.snapshot
@@ -69,15 +69,15 @@ fun EditorScreen(pageId: String, session: String, close: (String?) -> Unit, vm: 
     }
     fun closePanel(cancel: Boolean) {
         if (state.busy) return
-        if (panel == 1) {
+        if (panel == EditorPanel.ADJUST) {
             if (cancel) vm.cancelAdjustmentPanel() else vm.endAdjustmentPanel()
         }
-        panel = -1
+        vm.setPanel(EditorPanel.MAIN)
     }
     fun back() {
         if (state.mockRunning) { vm.cancelMock(); return }
         if (state.candidate != null) { vm.rejectMock(); return }
-        if (panel != -1) { closePanel(true); return }
+        if (panel != EditorPanel.MAIN) { closePanel(true); return }
         leave(null)
     }
     BackHandler { back() }
@@ -99,17 +99,18 @@ fun EditorScreen(pageId: String, session: String, close: (String?) -> Unit, vm: 
         }
     }
     val candidate = state.candidate
+    val editorBitmap = state.bitmap
     if (candidate != null && snapshot != null) {
-        CompareScreen(snapshot, candidate, vm, { vm.rejectMock() }, { vm.applyMock(); panel = -1 })
-        return
-    }
-    if (panel == 0 && snapshot != null && state.bitmap != null) {
-        GeometryScreen(snapshot, checkNotNull(state.bitmap), vm, { panel = -1 }) { geometry ->
-            panel = -1; vm.geometry { geometry }
+        CompareScreen(snapshot, candidate, vm, { vm.rejectMock() }, {
+            vm.applyMock()
+            vm.setPanel(EditorPanel.MAIN)
+        })
+    } else if (panel == EditorPanel.GEOMETRY && snapshot != null && editorBitmap != null) {
+        GeometryScreen(snapshot, editorBitmap, vm, { vm.setPanel(EditorPanel.MAIN) }) { geometry ->
+            vm.setPanel(EditorPanel.MAIN)
+            vm.geometry { geometry }
         }
-        return
-    }
-
+    } else {
     val index = state.pageIds.indexOf(pageId)
     Scaffold(snackbarHost = { SnackbarHost(snack) },
         topBar = { ScanTopBar(title = { Text(stringResource(R.string.editor_title), maxLines = 1) },
@@ -117,18 +118,18 @@ fun EditorScreen(pageId: String, session: String, close: (String?) -> Unit, vm: 
                 Modifier.testTag("editor-back"), !state.busy) },
             actions = {
                 ScanIconButton(ScanIcon.UNDO, stringResource(R.string.action_undo), vm::undo,
-                    Modifier.testTag("editor-undo"), enabled && state.canUndo && panel == -1)
+                    Modifier.testTag("editor-undo"), enabled && state.canUndo && panel == EditorPanel.MAIN)
                 ScanIconButton(ScanIcon.REDO, stringResource(R.string.action_redo), vm::redo,
-                    Modifier.testTag("editor-redo"), enabled && state.canRedo && panel == -1)
+                    Modifier.testTag("editor-redo"), enabled && state.canRedo && panel == EditorPanel.MAIN)
                 ScanIconButton(ScanIcon.CHECK, stringResource(R.string.editor_done), { destination = null; vm.finish(true) },
-                    Modifier.testTag("editor-done"), enabled && panel == -1)
+                    Modifier.testTag("editor-done"), enabled && panel == EditorPanel.MAIN)
             }) }) { padding ->
         Column(Modifier.fillMaxSize().padding(padding)) {
             if (snapshot?.restoration?.actualBackend == "MOCK")
                 Text(stringResource(R.string.mock_applied), color = MaterialTheme.colorScheme.error,
                     modifier = Modifier.padding(horizontal = 8.dp), style = MaterialTheme.typography.labelSmall)
             if (snapshot != null) {
-                ZoomCanvas(snapshot.revision.id, state.bitmap, state.busy, panel == -1,
+                ZoomCanvas(snapshot.revision.id, state.bitmap, state.busy, panel == EditorPanel.MAIN,
                     Modifier.weight(1f).fillMaxWidth()) { vm.renderNative(snapshot) }
             } else {
                 Box(Modifier.weight(1f).fillMaxWidth().background(LocalCanvasTone.current.color),
@@ -139,9 +140,9 @@ fun EditorScreen(pageId: String, session: String, close: (String?) -> Unit, vm: 
             }
             if (snapshot != null) {
                 when (panel) {
-                    1 -> AdjustmentPanel(Adjustment.parse(snapshot.adjustment?.parametersJson), enabled, vm,
+                    EditorPanel.ADJUST -> AdjustmentPanel(Adjustment.parse(snapshot.adjustment?.parametersJson), enabled, vm,
                         { closePanel(true) }, { closePanel(false) })
-                    2 -> FilterPanel(snapshot, enabled, vm) { closePanel(false) }
+                    EditorPanel.FILTER -> FilterPanel(snapshot, enabled, vm) { closePanel(false) }
                     else -> {
                         Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).padding(horizontal = 8.dp),
                             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
@@ -162,21 +163,25 @@ fun EditorScreen(pageId: String, session: String, close: (String?) -> Unit, vm: 
                                 enabled && index >= 0 && index < state.pageIds.lastIndex)
                         }
                         Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                            listOf(ScanIcon.CROP to R.string.editor_crop, ScanIcon.ADJUST to R.string.editor_adjust,
-                                ScanIcon.PALETTE to R.string.editor_filters, ScanIcon.AI to R.string.editor_tool_ai)
-                                .forEachIndexed { i, (icon, label) ->
-                                    if (i != 3 || vm.mockAvailable) ScanTool(icon, stringResource(label), {
-                                        if (i == 1) vm.beginAdjustmentPanel()
-                                        panel = i
-                                    }, Modifier.weight(1f).testTag("editor-tab-$i"), enabled && state.bitmap != null)
-                                }
+                            ScanTool(ScanIcon.CROP, stringResource(R.string.editor_crop),
+                                { vm.setPanel(EditorPanel.GEOMETRY) },
+                                Modifier.weight(1f).testTag("editor-tab-0"), enabled && editorBitmap != null)
+                            ScanTool(ScanIcon.ADJUST, stringResource(R.string.editor_adjust),
+                                { vm.beginAdjustmentPanel(); vm.setPanel(EditorPanel.ADJUST) },
+                                Modifier.weight(1f).testTag("editor-tab-1"), enabled && editorBitmap != null)
+                            ScanTool(ScanIcon.PALETTE, stringResource(R.string.editor_filters),
+                                { vm.setPanel(EditorPanel.FILTER) },
+                                Modifier.weight(1f).testTag("editor-tab-2"), enabled && editorBitmap != null)
+                            if (vm.mockAvailable) ScanTool(ScanIcon.AI, stringResource(R.string.editor_tool_ai),
+                                { vm.setPanel(EditorPanel.MOCK) },
+                                Modifier.weight(1f).testTag("editor-tab-3"), enabled && editorBitmap != null)
                         }
                     }
                 }
             }
         }
     }
-    if (panel == 3 && vm.mockAvailable && !state.mockRunning && state.candidate == null) ScanSheet(onDismissRequest = { panel = -1 }) {
+    if (panel == EditorPanel.MOCK && vm.mockAvailable && !state.mockRunning && state.candidate == null) ScanSheet(onDismissRequest = { vm.setPanel(EditorPanel.MAIN) }) {
         Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(24.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text(stringResource(R.string.editor_tool_ai), style = MaterialTheme.typography.titleLarge)
@@ -188,6 +193,7 @@ fun EditorScreen(pageId: String, session: String, close: (String?) -> Unit, vm: 
                 Text(stringResource(R.string.mock_fail))
             }
         }
+    }
     }
 }
 

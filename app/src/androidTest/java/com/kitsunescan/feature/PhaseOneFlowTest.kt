@@ -59,6 +59,11 @@ class PhaseOneFlowTest {
         awaitEnabled(tag)
         ui.onNodeWithTag(tag).performClick()
     }
+    private fun awaitGeometry() {
+        awaitEnabled("editor-rotate")
+        ui.onNodeWithTag("geometry-tools", useUnmergedTree = true).assertExists()
+        ui.onNodeWithTag("editor-tab-0").assertDoesNotExist()
+    }
     private fun open(page:String) {
         click("document-" + checkNotNull(documentId))
         click("page-" + page)
@@ -74,7 +79,7 @@ class PhaseOneFlowTest {
         val page=seedPage()
         open(page)
         click("editor-tab-0")
-        ui.onNodeWithTag("geometry-tools", useUnmergedTree = true).assertExists()
+        awaitGeometry()
         click("editor-rotate")
         click("geometry-apply")
         awaitEnabled("editor-undo")
@@ -89,7 +94,7 @@ class PhaseOneFlowTest {
         click("page-"+page)
         awaitEnabled("editor-done")
         click("editor-tab-0")
-        ui.onNodeWithTag("geometry-tools", useUnmergedTree = true).assertExists()
+        awaitGeometry()
         click("editor-rotate")
         click("geometry-apply")
         awaitEnabled("editor-undo")
@@ -123,7 +128,7 @@ class PhaseOneFlowTest {
         open(page)
         ui.onNodeWithTag("editor-previous").assertIsNotEnabled()
         click("editor-tab-0")
-        ui.onNodeWithTag("geometry-tools", useUnmergedTree = true).assertExists()
+        awaitGeometry()
         click("editor-rotate")
         click("geometry-cancel")
         awaitEnabled("editor-done")
@@ -143,7 +148,7 @@ class PhaseOneFlowTest {
         val page = seedPage(2)
         open(page)
         fun rotate() {
-            click("editor-tab-0"); click("editor-rotate"); click("geometry-apply"); awaitEnabled("editor-undo")
+            click("editor-tab-0"); awaitGeometry(); click("editor-rotate"); click("geometry-apply"); awaitEnabled("editor-undo")
         }
         rotate()
         click("editor-next")
@@ -205,7 +210,7 @@ class PhaseOneFlowTest {
         val page=seedPage()
         open(page)
         click("editor-tab-0")
-        ui.onNodeWithTag("geometry-tools", useUnmergedTree = true).assertExists()
+        awaitGeometry()
         click("editor-rotate")
         click("geometry-apply")
         awaitEnabled("editor-undo")
