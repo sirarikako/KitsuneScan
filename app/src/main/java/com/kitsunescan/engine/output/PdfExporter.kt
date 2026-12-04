@@ -74,32 +74,7 @@ class NativePdfExporter(private val renderer:PageRenderer):PdfExporter {
             val page=pdf.startPage(PdfDocument.PageInfo.Builder(PrintLayout.points(rules.paper.width).roundToInt(),
                 PrintLayout.points(rules.paper.height).roundToInt(),1).create())
             try {
-                val c=page.canvas
-                val p=Paint(Paint.ANTI_ALIAS_FLAG).apply{color=Color.BLACK;strokeWidth=.6f; textSize=9f}
-                fun line(x:Double,y:Double,x2:Double,y2:Double){c.drawLine(pt(x),pt(y),pt(x2),pt(y2),p)}
-                fun text(s:String,x:Double,y:Double){c.drawText(s,pt(x),pt(y),p)}
-                val x=safe.left+5;val y=safe.top+5
-                line(x,y,x+100,y);line(x,y,x,y+100)
-                for(i in 0..100 step 5){
-                    val tick=if(i%10==0)3.0 else 1.5
-                    line(x+i,y,x+i,y+tick);line(x,y+i,x+tick,y+i)
-                }
-                text("100 mm",x+40,y+7);text("100 mm",x+4,y+98)
-                p.style=Paint.Style.STROKE
-                c.drawRect(rect(MmRect(x+22,y+22,x+72,y+72)),p)
-                c.drawRect(rect(safe),p)
-                p.style=Paint.Style.FILL
-                text("50 x 50 mm",x+30,y+48)
-                for(i in 5..(safe.width.toInt()-5) step 5){
-                    val t=if(i%10==0)2.0 else 1.0
-                    line(safe.left+i,safe.top,safe.left+i,safe.top+t)
-                    line(safe.left+i,safe.bottom-t,safe.left+i,safe.bottom)
-                }
-                for(i in 5..(safe.height.toInt()-5) step 5){
-                    val t=if(i%10==0)2.0 else 1.0
-                    line(safe.left,safe.top+i,safe.left+t,safe.top+i)
-                    line(safe.right-t,safe.top+i,safe.right,safe.top+i)
-                }
+                CalibrationArtwork.draw(page.canvas,rules,systemMargins)
             }finally{pdf.finishPage(page)}
             FileOutputStream(target).use{pdf.writeTo(it);it.fd.sync()}
         }catch(e:Throwable){target.delete();throw e}

@@ -91,7 +91,7 @@
     <string name="output_bad_margins">Margins leave no printable area.</string>
     <string name="output_bottom">Bottom (mm)</string>
     <string name="output_calibration">Print calibration</string>
-    <string name="output_calibration_error">100 mm error: horizontal %1$.2f mm; vertical %2$.2f mm</string>
+    <string name="output_calibration_error">Relative error: horizontal %1$.2f%%; vertical %2$.2f%%</string>
     <string name="output_calibration_notice">Print at actual size. Measure both 100 mm rulers and the 50 mm square. Records do not automatically compensate printing.</string>
     <string name="output_calibration_small">Calibration needs a safe area of at least 115 × 115 mm.</string>
     <string name="output_cancelled">Output cancelled.</string>
@@ -208,4 +208,16 @@
     <string name="editor_compare_handle">Drag comparison divider</string>
     <string name="editor_continue">Keep editing</string>
     <string name="settings_default_filter">Default filter for new pages</string>
+    <string name="output_print_layout">Print layout</string>
+    <string name="output_format">File format</string>
+    <string name="output_quality">Output quality</string>
+    <string name="output_filename">File name</string>
+    <string name="output_print_mode">Print mode</string>
+    <string name="output_custom_paper">Custom size</string>
+    <string name="output_standard_paper">Standard paper</string>
+    <string name="output_portrait">Portrait</string>
+    <string name="output_landscape">Landscape</string>
+    <string name="output_default_marker">Default</string>
+    <string name="output_measured_margins">Measured unprintable margins (optional)</string>
+    <string name="output_preset_position">Position: %1$d%% horizontal / %2$d%% vertical</string>
 </resources>

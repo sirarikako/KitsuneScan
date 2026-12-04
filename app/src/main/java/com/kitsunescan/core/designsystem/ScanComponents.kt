@@ -57,7 +57,8 @@ enum class ScanIcon(@DrawableRes val drawable: Int) {
     MORE(R.drawable.ic_scan_more),
     CLOSE(R.drawable.ic_scan_close),
     DELETE(R.drawable.ic_scan_delete),
-    DRAG(R.drawable.ic_scan_drag);
+    DRAG(R.drawable.ic_scan_drag),
+    BOOKMARK(R.drawable.ic_scan_bookmark);
 }
 
 @Composable
