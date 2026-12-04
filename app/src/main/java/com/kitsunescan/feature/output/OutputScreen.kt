@@ -283,7 +283,7 @@ fun OutputScreen(activity:Activity,data:ScanData,document:DocumentRow,selected:S
     val currentType=if(type==ExportType.PDF)type else imageType
     Scaffold(topBar={ScanTopBar(
         title={Text(stringResource(if(tab==0)R.string.output_export else R.string.output_print_layout))},
-        navigationIcon={ScanIconButton(ScanIcon.BACK,stringResource(R.string.back),{back()},enabled=available||(!working&&stagedPath==null))},
+        navigationIcon={ScanIconButton(ScanIcon.BACK,stringResource(R.string.back),{back()},modifier=Modifier.testTag("output-back"),enabled=available||(!working&&stagedPath==null))},
         actions={if(tab==1)ScanIconButton(ScanIcon.BOOKMARK,stringResource(R.string.output_presets),{showPresets=true},enabled=available)}
     )},bottomBar={
         Surface(tonalElevation=3.dp){
@@ -440,7 +440,7 @@ private suspend fun copyToUri(activity:Activity,file:File,uri:Uri)=withContext(D
                         dstSize=IntSize((r.width*scale).roundToInt().coerceAtLeast(1),(r.height*scale).roundToInt().coerceAtLeast(1)))
                 }
             }
-            if(guide&&safe!=null)drawRect(Color(0xFF67558D),Offset(x(safe.left),y(safe.top)),
+            if(guide&&safe!=null&&safe.width>0&&safe.height>0)drawRect(Color(0xFF67558D),Offset(x(safe.left),y(safe.top)),
                 Size(safe.width.toFloat()*scale,safe.height.toFloat()*scale),style=Stroke(1.dp.toPx(),pathEffect=PathEffect.dashPathEffect(floatArrayOf(6.dp.toPx(),4.dp.toPx()))))
         }
     }
