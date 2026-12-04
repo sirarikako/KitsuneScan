@@ -208,4 +208,13 @@
     <string name="editor_compare_handle">Drag comparison divider</string>
     <string name="editor_continue">Keep editing</string>
     <string name="settings_default_filter">Default filter for new pages</string>
+    <string name="output_print_layout">Print layout</string>
+    <string name="output_format">File format</string>
+    <string name="output_quality">Output quality</string>
+    <string name="output_filename">File name</string>
+    <string name="output_print_mode">Print mode</string>
+    <string name="output_custom_paper">Custom size</string>
+    <string name="output_standard_paper">Standard paper</string>
+    <string name="output_portrait">Portrait</string>
+    <string name="output_landscape">Landscape</string>
 </resources>
