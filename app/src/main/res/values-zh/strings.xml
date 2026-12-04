@@ -208,4 +208,13 @@
     <string name="editor_compare_handle">拖动比较分割线</string>
     <string name="editor_continue">继续编辑</string>
     <string name="settings_default_filter">新页面默认滤镜</string>
+    <string name="output_print_layout">打印布局</string>
+    <string name="output_format">文件格式</string>
+    <string name="output_quality">输出质量</string>
+    <string name="output_filename">文件名</string>
+    <string name="output_print_mode">打印模式</string>
+    <string name="output_custom_paper">自定义尺寸</string>
+    <string name="output_standard_paper">标准纸张</string>
+    <string name="output_portrait">纵向</string>
+    <string name="output_landscape">横向</string>
 </resources>
