@@ -24,6 +24,8 @@ class DocumentsViewModel(private val app: Application) : AndroidViewModel(app) {
     private val _selected = MutableStateFlow<String?>(null)
     val selected = _selected.asStateFlow()
 
+    private var importRunning = false
+
     init { initialize() }
 
     fun initialize() {
@@ -33,7 +35,7 @@ class DocumentsViewModel(private val app: Application) : AndroidViewModel(app) {
             try { _data.value = ScanData.get(app) }
             catch (e: CancellationException) { throw e }
             catch (_: Exception) { _message.value = R.string.storage_failed }
-            finally { _busy.value = false }
+            finally { if (!importRunning) _busy.value = false }
         }
     }
 
@@ -42,12 +44,13 @@ class DocumentsViewModel(private val app: Application) : AndroidViewModel(app) {
     fun reportError() { _message.value = R.string.import_failed }
 
     fun import(target: String?, uris: List<Uri>, kind: String, dpi: Int = 300, cameraFile: File? = null) {
-        if (uris.isEmpty() || _busy.value) return
-        val data = _data.value ?: return
+        if (uris.isEmpty() || importRunning) return
+        importRunning = true
         _busy.value = true
         viewModelScope.launch {
             var allSucceeded = false
             try {
+                val data = _data.value ?: ScanData.get(app).also { _data.value = it }
                 val id = target ?: data.documents.createDocument(
                     app.getString(R.string.new_document, DateFormat.getDateTimeInstance().format(Date()))
                 ).id
@@ -64,6 +67,7 @@ class DocumentsViewModel(private val app: Application) : AndroidViewModel(app) {
                 _message.value = R.string.import_failed
             } finally {
                 if (allSucceeded) cameraFile?.delete()
+                importRunning = false
                 _busy.value = false
             }
         }

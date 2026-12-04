@@ -37,7 +37,6 @@ import com.kitsunescan.core.data.DocumentRow
 import com.kitsunescan.core.data.PageRow
 import com.kitsunescan.core.data.ScanData
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.flow.flowOf
 import java.io.File
 import java.util.UUID
 
@@ -130,6 +129,7 @@ fun DocumentScreen(activity: Activity, vm: DocumentsViewModel = viewModel()) {
         val directory = File(activity.filesDir, "camera-incoming")
         check(directory.isDirectory || directory.mkdirs())
         val file = File(directory, UUID.randomUUID().toString() + ".jpg")
+        check(file.createNewFile())
         cameraPath = file.absolutePath
         camera.launch(FileProvider.getUriForFile(activity, activity.packageName + ".camera", file))
     }
@@ -191,9 +191,7 @@ fun DocumentScreen(activity: Activity, vm: DocumentsViewModel = viewModel()) {
         }
         return
     }
-    val documents by source.documents.observeDocuments().let { flow ->
-        remember(source) { flow }
-    }.collectAsStateWithLifecycle(emptyList())
+    val documents by remember(source) { source.documents.observeDocuments() }.collectAsStateWithLifecycle(emptyList())
     val document = documents.firstOrNull { it.id == selected }
     val pending by remember(source) { source.importer.observeImports() }.collectAsStateWithLifecycle(emptyList())
     val failedCount = pending.count { it.error != null }

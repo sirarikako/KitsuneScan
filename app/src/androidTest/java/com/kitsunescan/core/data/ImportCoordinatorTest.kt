@@ -45,12 +45,15 @@ class ImportCoordinatorTest {
             it.toByteArray()
         }
     }
-    private fun pdfBytes(): ByteArray = PdfDocument().use { pdf ->
-        for (i in 1..2) {
-            val page = pdf.startPage(PdfDocument.PageInfo.Builder(360, 720, i).create())
-            pdf.finishPage(page)
-        }
-        ByteArrayOutputStream().use { pdf.writeTo(it); it.toByteArray() }
+    private fun pdfBytes(): ByteArray {
+        val pdf = PdfDocument()
+        try {
+            for (i in 1..2) {
+                val page = pdf.startPage(PdfDocument.PageInfo.Builder(360, 720, i).create())
+                pdf.finishPage(page)
+            }
+            return ByteArrayOutputStream().use { pdf.writeTo(it); it.toByteArray() }
+        } finally { pdf.close() }
     }
 
     @Test fun imageIsLinkedAndDocumentFinished() = runBlocking {
