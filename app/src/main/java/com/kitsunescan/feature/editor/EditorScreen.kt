@@ -72,7 +72,7 @@ fun EditorScreen(pageId:String,session:String,close:()->Unit,vm:EditorViewModel)
     }
     if(dialog==4 && snapshot!=null) {
         val g=snapshot.geometry
-        PhysicalSizeDialog(g.physicalWidthMm?.let{MmSize(it,checkNotNull(g.physicalHeightMm))},
+        PhysicalSizeDialog(runCatching{g.physicalWidthMm?.let{MmSize(it,checkNotNull(g.physicalHeightMm))}}.getOrNull(),
             g.width.toDouble()/g.height,stringResource(R.string.output_original_size),{dialog=0}){
             dialog=0;vm.physicalSize(it)
         }

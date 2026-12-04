@@ -122,10 +122,11 @@ class DocumentRepository internal constructor(private val db: ScanDatabase, priv
         val revision = checkNotNull(dao.revision(revisionId ?: checkNotNull(dao.head(pageId)).revisionId))
         require(revision.pageId == pageId)
         validate(revision)
+        val initial=checkNotNull(dao.initialGeometry(pageId))
         RenderSnapshot(page, revision, checkNotNull(dao.geometry(revision.geometryId)),
             revision.restorationId?.let { checkNotNull(dao.restoration(it)) },
             revision.maskId?.let { checkNotNull(dao.mask(it)) },
-            revision.adjustmentId?.let { checkNotNull(dao.adjustment(it)) })
+            revision.adjustmentId?.let { checkNotNull(dao.adjustment(it)) },initial.width,initial.height)
     }
 
     /** Capture only committed revisions, in document order, as one transaction. */
@@ -134,6 +135,22 @@ class DocumentRepository internal constructor(private val db: ScanDatabase, priv
         val pages=dao.pages(documentId)
         require(selected==null || (selected.isNotEmpty() && selected.all{id->pages.any{it.id==id}}))
         pages.filter{selected==null||it.id in selected}.map{renderSnapshot(it.id)}.also{require(it.isNotEmpty())}
+    }
+
+    /** Explicit batch confirmation, with optimistic checks and no overwrite of active drafts. */
+    suspend fun setPhysicalSizes(documentId:String,expected:Map<String,String>,size:MmSize?,onlyUnknown:Boolean) = db.withTransaction {
+        require(expected.isNotEmpty())
+        for((pageId,revisionId) in expected){
+            val snap=renderSnapshot(pageId)
+            require(snap.page.documentId==documentId)
+            if(snap.revision.id!=revisionId)throw EditConflictException()
+            if(onlyUnknown && snap.geometry.physicalWidthMm!=null)continue
+            if(dao.draft(pageId)!=null)throw EditConflictException()
+            val draft=beginDraft(pageId)
+            val next=savePhysicalSize(draft,size)
+            if(next==draft)discardDraft(pageId,draft.token,draft.generation)
+            else commitDraft(pageId,next.token,next.generation)
+        }
     }
 
     /** Physical metadata changes preserve pixel geometry, restoration and mask; new immutable IDs. */

@@ -145,4 +145,7 @@
     <string name="output_unknown_error">请先确认所选所有页面的原件物理尺寸，再进行 1:1 输出。</string>
     <string name="output_vertical">垂直位置</string>
     <string name="output_width">宽度（mm）</string>
+    <string name="output_batch_size">确认输出范围内的原件尺寸</string>
+    <string name="output_unknown_only">仅设置尺寸未知的页面</string>
+    <string name="output_batch_notice">仅应用于当前输出范围。有未完成编辑草稿或版本已改变时，整批更新将被拒绝。</string>
 </resources>

@@ -65,6 +65,35 @@ class OutputIntegrationTest {
         val undo=repo.selectDraftRevision(next,edited.workingRevisionId)
         assertEquals(100.0,repo.renderSnapshot(page.id,undo.workingRevisionId).geometry.physicalWidthMm!!,.0001)
     }
+    @Test fun batchSizeRejectsActiveDraftAndDoesNotPartiallyCommit()=runBlocking{
+        val doc=doc();val snaps=repo.outputSnapshots(doc.id)
+        val expected=snaps.associate{it.page.id to it.revision.id}
+        val draft=repo.beginDraft(snaps[1].page.id)
+        try{repo.setPhysicalSizes(doc.id,expected,MmSize(200.0,300.0),false);fail("Expected conflict")}
+        catch(_:EditConflictException){}
+        assertEquals(100.0,repo.outputSnapshots(doc.id).first().geometry.physicalWidthMm!!,.001)
+        repo.discardDraft(draft.pageId,draft.token,draft.generation)
+        repo.setPhysicalSizes(doc.id,expected,MmSize(200.0,300.0),false)
+        assertTrue(repo.outputSnapshots(doc.id).all{it.geometry.physicalWidthMm==200.0})
+    }
+    @Test fun pdfImportDpiRemainsSourceResolutionAfterCrop()=runBlocking{
+        val pdf=android.graphics.pdf.PdfDocument()
+        val bytes=try{
+            val page=pdf.startPage(android.graphics.pdf.PdfDocument.PageInfo.Builder(72,144,1).create())
+            page.canvas.drawColor(Color.RED);pdf.finishPage(page)
+            ByteArrayOutputStream().use{pdf.writeTo(it);it.toByteArray()}
+        }finally{pdf.close()}
+        val doc=repo.createDocument("pdf")
+        ImportCoordinator(db,store,repo).import(doc.id,"PDF",300){ByteArrayInputStream(bytes)}
+        val snap=repo.outputSnapshots(doc.id).single()
+        val draft=repo.beginDraft(snap.page.id)
+        val changed=repo.saveEditorChange(draft,GeometryEdits.crop(snap.geometry,0f,0f,.5f,1f),null)
+        val cropped=repo.renderSnapshot(snap.page.id,changed.workingRevisionId)
+        assertEquals(300,cropped.sourceWidth);assertEquals(600,cropped.sourceHeight)
+        val bmp=renderer.render(cropped,RenderSpec())
+        try{assertEquals(150,bmp.width);assertEquals(600,bmp.height);assertTrue(Color.green(bmp.getPixel(50,50))<50)}
+        finally{bmp.recycle()}
+    }
     @Test fun pdfPagesKeepPhysicalPlacementAndSelectedOrder()=runBlocking{
         val doc=doc();val snapshots=repo.outputSnapshots(doc.id)
         val selected=repo.outputSnapshots(doc.id,setOf(snapshots[1].page.id))

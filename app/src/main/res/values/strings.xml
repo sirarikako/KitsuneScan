@@ -145,4 +145,7 @@
     <string name="output_unknown_error">Confirm original physical size for every selected page before 1:1 output.</string>
     <string name="output_vertical">Vertical</string>
     <string name="output_width">Width (mm)</string>
+    <string name="output_batch_size">Confirm original size for output pages</string>
+    <string name="output_unknown_only">Only pages with unknown size</string>
+    <string name="output_batch_notice">Applies to the selected output scope. Active edit drafts or changed revisions block the entire update.</string>
 </resources>

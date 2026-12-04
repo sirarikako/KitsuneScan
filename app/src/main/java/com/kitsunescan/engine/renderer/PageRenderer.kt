@@ -39,7 +39,8 @@ class PageRenderer internal constructor(private val store: AssetStore) {
             val ySpan = quad.points.filterIndexed { i,_ -> i%2==1 }.let { it.max()-it.min() }
             val neededEdge = maxOf(w/xSpan,h/ySpan).toInt().coerceAtLeast(maxOf(w,h))
             val source = decode(store.verifiedFile(snapshot.page.sourceAssetId),snapshot.page.pdfPageIndex,
-                neededEdge, spec.maxEdge != null, spec.maxPixels)
+                neededEdge, spec.maxEdge != null, spec.maxPixels,
+                pdfSourceSize=snapshot.sourceWidth to snapshot.sourceHeight)
             val out = try { Bitmap.createBitmap(w,h,Bitmap.Config.ARGB_8888) } catch (e: Throwable) { source.recycle(); throw e }
             try {
                 val canvas = Canvas(out)
@@ -81,7 +82,7 @@ class PageRenderer internal constructor(private val store: AssetStore) {
         }
     }
 
-    private fun decode(file: File,pdfIndex: Int?,edge: Int,preview: Boolean,budget: Long,expectedSize: Pair<Int,Int>? = null): Bitmap {
+    private fun decode(file: File,pdfIndex: Int?,edge: Int,preview: Boolean,budget: Long,expectedSize: Pair<Int,Int>? = null,pdfSourceSize:Pair<Int,Int>?=null): Bitmap {
         if (pdfIndex == null) {
             return ImageDecoder.decodeBitmap(ImageDecoder.createSource(file)) { decoder, header,_ ->
                 val w=header.size.width; val h=header.size.height
@@ -96,12 +97,18 @@ class PageRenderer internal constructor(private val store: AssetStore) {
         val fd=ParcelFileDescriptor.open(file,ParcelFileDescriptor.MODE_READ_ONLY)
         val renderer=try { PdfRenderer(fd) } catch(e:Exception) { fd.close(); throw e }
         return renderer.use { pdf -> pdf.openPage(pdfIndex).use { page ->
-            val scale=minOf(edge.toDouble()/maxOf(page.width,page.height),
-                if(preview) kotlin.math.sqrt(budget.toDouble()/(page.width.toDouble()*page.height)) else Double.MAX_VALUE)
-            val w=(page.width*scale).roundToInt().coerceAtLeast(1); val h=(page.height*scale).roundToInt().coerceAtLeast(1)
+            val (sourceW,sourceH)=checkNotNull(pdfSourceSize)
+            // Original import DPI is immutable. Rotating/cropping must not lower the source sampling density.
+            val scale=if(preview) minOf(1.0,edge.toDouble()/maxOf(sourceW,sourceH),
+                kotlin.math.sqrt(budget.toDouble()/(sourceW.toDouble()*sourceH))) else 1.0
+            val w=(sourceW*scale).roundToInt().coerceAtLeast(1); val h=(sourceH*scale).roundToInt().coerceAtLeast(1)
             require(w.toLong()*h<=budget) { "PDF exceeds render budget" }
             val bitmap=Bitmap.createBitmap(w,h,Bitmap.Config.ARGB_8888)
-            try { bitmap.eraseColor(Color.WHITE); page.render(bitmap,null,null,PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY); bitmap }
+            try {
+                bitmap.eraseColor(Color.WHITE)
+                val matrix=Matrix().apply{setScale(w.toFloat()/page.width,h.toFloat()/page.height)}
+                page.render(bitmap,null,matrix,PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY); bitmap
+            }
             catch(e:Throwable) { bitmap.recycle(); throw e }
         } }
     }

@@ -89,6 +89,8 @@ fun OutputScreen(activity:Activity,data:ScanData,document:DocumentRow,selected:S
     var index by rememberSaveable{mutableIntStateOf(0)}
     var guide by rememberSaveable{mutableStateOf(true)}
     var showDefault by rememberSaveable{mutableStateOf(false)}
+    var showBatchSize by rememberSaveable{mutableStateOf(false)}
+    var batchUnknownOnly by rememberSaveable{mutableStateOf(true)}
     var showPresets by rememberSaveable{mutableStateOf(false)}
     var showCalibration by rememberSaveable{mutableStateOf(false)}
     var prefsVersion by remember{mutableIntStateOf(0)}
@@ -173,6 +175,8 @@ fun OutputScreen(activity:Activity,data:ScanData,document:DocumentRow,selected:S
                 val safeName=if(calibration)"KitsuneScan-calibration" else document.name.replace(Regex("[^\\p{L}\\p{N}._-]"),"_").take(64).ifBlank{"KitsuneScan"}
                 file=withContext(Dispatchers.IO){
                     check(dir.isDirectory||dir.mkdirs())
+                    // Retain shared outputs long enough for recipient apps; expire old cache folders only.
+                    dir.listFiles()?.filter{it.isDirectory&&System.currentTimeMillis()-it.lastModified()>24*60*60*1000L}?.forEach{it.deleteRecursively()}
                     val folder=File(dir,java.util.UUID.randomUUID().toString())
                     check(folder.mkdirs())
                     File(folder,safeName+"."+type.extension)
@@ -219,6 +223,18 @@ fun OutputScreen(activity:Activity,data:ScanData,document:DocumentRow,selected:S
     }
     fun back(){if(!working&&stagedPath==null)close()}
     BackHandler{back()}
+    if(showBatchSize)PhysicalSizeDialog(null,null,stringResource(R.string.output_batch_size),{showBatchSize=false}){size->
+        showBatchSize=false
+        working=true;error=null
+        val expected=snapshots.associate{it.page.id to it.revision.id}
+        exportJob=scope.launch{
+            try{
+                data.documents.setPhysicalSizes(document.id,expected,size,batchUnknownOnly)
+                snapshots=data.documents.outputSnapshots(document.id,selected)
+            }catch(e:CancellationException){throw e}catch(e:Exception){error=e.message?:failed}
+            finally{working=false}
+        }
+    }
     if(showDefault)PhysicalSizeDialog(prefs.documentDefault(document.id),null,
         stringResource(R.string.output_default_size),{showDefault=false}){size->
         showDefault=false;scope.launch{
@@ -313,6 +329,12 @@ fun OutputScreen(activity:Activity,data:ScanData,document:DocumentRow,selected:S
                 Text(stringResource(R.string.output_default_size)+": "+(defaultSize?.let{"${format(it.width)} × ${format(it.height)} mm"}?:stringResource(R.string.output_unknown)))
             }
             Text(stringResource(R.string.output_default_notice),style=MaterialTheme.typography.bodySmall)
+            Row(verticalAlignment=Alignment.CenterVertically){
+                Checkbox(batchUnknownOnly,{batchUnknownOnly=it},enabled=!working)
+                Text(stringResource(R.string.output_unknown_only))
+            }
+            TextButton(enabled=!working&&snapshots.isNotEmpty(),onClick={showBatchSize=true}){Text(stringResource(R.string.output_batch_size))}
+            Text(stringResource(R.string.output_batch_notice),style=MaterialTheme.typography.bodySmall)
             TextButton(enabled=!working,onClick={showPresets=true}){Text(stringResource(R.string.output_presets))}
             TextButton(enabled=!working&&validRules!=null,onClick={showCalibration=true}){Text(stringResource(R.string.output_calibration))}
             Spacer(Modifier.height(20.dp))

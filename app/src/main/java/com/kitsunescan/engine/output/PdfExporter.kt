@@ -18,7 +18,7 @@ import kotlin.math.roundToInt
 data class OutputPage(val snapshot:RenderSnapshot,val rules:LayoutRules) {
     fun placement(system:Margins=Margins(0.0,0.0,0.0,0.0)):Placement {
         val g=snapshot.geometry
-        val original=g.physicalWidthMm?.let { MmSize(it,checkNotNull(g.physicalHeightMm)) }
+        val original=if(rules.mode==PrintMode.ORIGINAL_SIZE)g.physicalWidthMm?.let { MmSize(it,checkNotNull(g.physicalHeightMm)) } else null
         return PrintLayout.solve(rules,g.width,g.height,original,system)
     }
 }
