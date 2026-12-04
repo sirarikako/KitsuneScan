@@ -88,7 +88,7 @@ class PhaseOneFlowTest {
     @Test fun mockRejectThenApplyAndCommit() {
         val page=seedPage()
         open(page)
-        ui.onNodeWithTag("editor-tab-3").performScrollTo().performClick()
+        click("editor-tab-3")
         click("mock-run")
         awaitEnabled("mock-reject")
         click("mock-reject")

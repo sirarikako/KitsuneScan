@@ -36,6 +36,8 @@ import com.google.mlkit.vision.documentscanner.GmsDocumentScannerOptions
 import com.google.mlkit.vision.documentscanner.GmsDocumentScanning
 import com.google.mlkit.vision.documentscanner.GmsDocumentScanningResult
 import com.kitsunescan.R
+import com.kitsunescan.core.designsystem.*
+import com.kitsunescan.feature.settings.SettingsScreen
 import com.kitsunescan.feature.editor.EditorScreen
 import com.kitsunescan.feature.output.OutputScreen
 import com.kitsunescan.engine.renderer.RenderSpec
@@ -53,9 +55,11 @@ fun DocumentScreen(activity: Activity, vm: DocumentsViewModel = viewModel()) {
     val busy by vm.busy.collectAsStateWithLifecycle()
     val message by vm.message.collectAsStateWithLifecycle()
     val selected by vm.selected.collectAsStateWithLifecycle()
+    val prefs = LocalUiPreferences.current
+    var settingsOpen by rememberSaveable { mutableStateOf(false) }
     var requestTarget by rememberSaveable { mutableStateOf<String?>(null) }
     var cameraPath by rememberSaveable { mutableStateOf<String?>(null) }
-    var pdfDpi by rememberSaveable { mutableIntStateOf(300) }
+    var pdfDpi by rememberSaveable { mutableIntStateOf(prefs.settings.pdfDpi) }
     var showAdd by rememberSaveable { mutableStateOf(false) }
     var showDpi by rememberSaveable { mutableStateOf(false) }
     var scannerFailed by rememberSaveable { mutableStateOf(false) }
@@ -146,20 +150,22 @@ fun DocumentScreen(activity: Activity, vm: DocumentsViewModel = viewModel()) {
     BackHandler(enabled = selected != null) { if (!blocked) vm.select(null) }
     val source = data
     if (showAdd) {
-        ModalBottomSheet(onDismissRequest = { showAdd = false }) {
-            Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text(stringResource(R.string.add_pages), style = MaterialTheme.typography.titleLarge)
-                Button(onClick = { showAdd = false; startScanner() }, modifier = Modifier.fillMaxWidth()) { Text(stringResource(R.string.scan)) }
-                FilledTonalButton(onClick = { showAdd = false; startCamera() }, modifier = Modifier.fillMaxWidth()) { Text(stringResource(R.string.system_camera)) }
-                FilledTonalButton(onClick = { showAdd = false; pickPhotos() }, modifier = Modifier.fillMaxWidth()) { Text(stringResource(R.string.photos)) }
-                FilledTonalButton(onClick = { showAdd = false; launchExternal { imageFiles.launch(arrayOf("image/*")) } }, modifier = Modifier.fillMaxWidth()) { Text(stringResource(R.string.image_files)) }
-                FilledTonalButton(onClick = { showAdd = false; showDpi = true }, modifier = Modifier.fillMaxWidth()) { Text(stringResource(R.string.import_pdf)) }
-                Spacer(Modifier.height(12.dp))
+        ScanSheet(onDismissRequest = { showAdd = false }) {
+            Column(Modifier.fillMaxWidth().padding(horizontal = ScanSpacing.section)) {
+                Text(stringResource(R.string.add_pages), style = MaterialTheme.typography.titleLarge,
+                    modifier = Modifier.padding(vertical = ScanSpacing.page))
+                if (requestTarget != null || prefs.settings.scanner == ScannerChoice.CAMERA)
+                    SettingsEntry(ScanIcon.SCAN, stringResource(R.string.scan), { showAdd = false; startScanner() })
+                SettingsEntry(ScanIcon.CAMERA, stringResource(R.string.system_camera), { showAdd = false; startCamera() })
+                SettingsEntry(ScanIcon.IMAGES, stringResource(R.string.photos), { showAdd = false; pickPhotos() })
+                SettingsEntry(ScanIcon.IMAGES, stringResource(R.string.image_files), { showAdd = false; launchExternal { imageFiles.launch(arrayOf("image/*")) } })
+                SettingsEntry(ScanIcon.PDF, stringResource(R.string.import_pdf), { showAdd = false; pdfDpi = prefs.settings.pdfDpi; showDpi = true })
+                Spacer(Modifier.height(ScanSpacing.page))
             }
         }
     }
     if (showDpi) {
-        AlertDialog(onDismissRequest = { showDpi = false },
+        ScanDialog(onDismissRequest = { showDpi = false },
             title = { Text(stringResource(R.string.pdf_quality)) },
             text = {
                 Column {
@@ -176,7 +182,7 @@ fun DocumentScreen(activity: Activity, vm: DocumentsViewModel = viewModel()) {
             dismissButton = { TextButton(onClick = { showDpi = false }) { Text(stringResource(R.string.cancel)) } })
     }
     if (scannerFailed) {
-        AlertDialog(onDismissRequest = { scannerFailed = false },
+        ScanDialog(onDismissRequest = { scannerFailed = false },
             title = { Text(stringResource(R.string.scan_unavailable)) },
             text = { Column {
                 Text(stringResource(R.string.scan_fallback_notice))
@@ -207,6 +213,10 @@ fun DocumentScreen(activity: Activity, vm: DocumentsViewModel = viewModel()) {
     val recoverable by remember(source) { source.documents.observeRecoverableDrafts() }.collectAsStateWithLifecycle(emptyList())
     var outputMode by rememberSaveable { mutableIntStateOf(-1) }
     var outputSelection by rememberSaveable { mutableStateOf(arrayListOf<String>()) }
+    if (settingsOpen) {
+        SettingsScreen(activity) { settingsOpen = false }
+        return
+    }
     if (outputMode >= 0 && document != null) {
         OutputScreen(activity, source, document, outputSelection.toSet().takeIf { it.isNotEmpty() },
             outputMode == 1) { outputMode = -1 }
@@ -218,7 +228,7 @@ fun DocumentScreen(activity: Activity, vm: DocumentsViewModel = viewModel()) {
         return
     }
     if (showRecovery && recoverable.isNotEmpty()) {
-        AlertDialog(onDismissRequest = { showRecovery = false },
+        ScanDialog(onDismissRequest = { showRecovery = false },
             title = { Text(stringResource(R.string.recover_drafts)) },
             text = {
                 LazyColumn(Modifier.heightIn(max = 320.dp)) {
@@ -239,7 +249,7 @@ fun DocumentScreen(activity: Activity, vm: DocumentsViewModel = viewModel()) {
     var rename by rememberSaveable { mutableStateOf(false) }
     var renameText by rememberSaveable { mutableStateOf("") }
     if (rename && document != null) {
-        AlertDialog(onDismissRequest = { rename = false },
+        ScanDialog(onDismissRequest = { rename = false },
             title = { Text(stringResource(R.string.rename)) },
             text = { OutlinedTextField(renameText, { renameText = it }, singleLine = true) },
             confirmButton = { TextButton(enabled = renameText.isNotBlank(), onClick = {
@@ -249,21 +259,24 @@ fun DocumentScreen(activity: Activity, vm: DocumentsViewModel = viewModel()) {
     }
 
     Scaffold(
-        topBar = { TopAppBar(
+        topBar = { ScanTopBar(
             title = { Text(document?.name ?: stringResource(R.string.app_name), maxLines = 1) },
-            navigationIcon = { if (document != null) TextButton(onClick = { vm.select(null) }, enabled = !blocked, modifier = Modifier.testTag("document-back")) { Text(stringResource(R.string.back)) } },
-            actions = { if (document != null) TextButton(enabled = !blocked, onClick = { renameText = document.name; rename = true }) { Text(stringResource(R.string.rename)) } }
+            navigationIcon = { if (document != null) ScanIconButton(ScanIcon.BACK, stringResource(R.string.back), { vm.select(null) }, Modifier.testTag("document-back"), !blocked) },
+            actions = {
+                if (document != null) TextButton(enabled = !blocked, onClick = { renameText = document.name; rename = true }) { Text(stringResource(R.string.rename)) }
+                else ScanIconButton(ScanIcon.SETTINGS, stringResource(R.string.settings), { settingsOpen = true },
+                    Modifier.testTag("settings-open"), !blocked)
+            }
         ) },
         snackbarHost = { SnackbarHost(snack) },
         floatingActionButton = {
             if (!blocked) {
                 if (document == null) {
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                        SmallFloatingActionButton(onClick = { requestTarget = null; showAdd = true }) { Text("+") }
-                        ExtendedFloatingActionButton(onClick = { requestTarget = null; startScanner() }, text = { Text(stringResource(R.string.scan)) }, icon = { Text("▣") })
+                        SmallFloatingActionButton(onClick = { requestTarget = null; showAdd = true }) { ScanGlyph(ScanIcon.IMAGES, stringResource(R.string.import_sources)) }
+                        ExtendedFloatingActionButton(onClick = { requestTarget = null; if (prefs.settings.scanner == ScannerChoice.GOOGLE) startScanner() else startCamera() },
+                            text = { Text(stringResource(R.string.scan)) }, icon = { ScanGlyph(ScanIcon.SCAN) })
                     }
-                } else {
-                    FloatingActionButton(onClick = { requestTarget = document.id; showAdd = true }) { Text("+", style = MaterialTheme.typography.headlineSmall) }
                 }
             }
         }
@@ -279,7 +292,7 @@ fun DocumentScreen(activity: Activity, vm: DocumentsViewModel = viewModel()) {
                 }
             }
             if (document == null) DocumentList(source, documents, blocked, vm::select, vm::deleteDocuments)
-            else PageList(source, document, blocked, vm, output = { ids, print ->
+            else PageList(source, document, blocked, vm, add = { requestTarget = document.id; showAdd = true }, output = { ids, print ->
                 outputSelection = ArrayList(ids); outputMode = if (print) 1 else 0
             }) { pageId -> editorSession = UUID.randomUUID().toString(); editorPage = pageId }
         }
@@ -303,8 +316,8 @@ private fun DocumentList(data: ScanData, documents: List<DocumentRow>, blocked: 
     OutlinedTextField(search, { search = it }, label = { Text(stringResource(R.string.search)) },
         singleLine = true, modifier = Modifier.fillMaxWidth())
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-        TextButton(onClick = { sortName = !sortName }) { Text(stringResource(if (sortName) R.string.sort_name else R.string.sort_recent)) }
-        TextButton(onClick = { grid = !grid }) { Text(stringResource(if (grid) R.string.list_view else R.string.grid_view)) }
+        ScanIconButton(ScanIcon.SORT, stringResource(if (sortName) R.string.sort_name else R.string.sort_recent), { sortName = !sortName })
+        ScanIconButton(if (grid) ScanIcon.LIST else ScanIcon.GRID, stringResource(if (grid) R.string.list_view else R.string.grid_view), { grid = !grid })
     }
     if (active.isNotEmpty()) SelectionBar(active.size, blocked,
         { chosen = arrayListOf() }, { confirm = true })
@@ -316,7 +329,7 @@ private fun DocumentList(data: ScanData, documents: List<DocumentRow>, blocked: 
         }
     } else if (grid) {
         LazyVerticalGrid(columns = GridCells.Adaptive(144.dp), contentPadding = PaddingValues(bottom = 96.dp),
-            horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            horizontalArrangement = Arrangement.spacedBy(ScanSpacing.grid), verticalArrangement = Arrangement.spacedBy(ScanSpacing.grid)) {
             items(filtered, key = { it.id }) { doc -> DocumentCard(data, doc, blocked, doc.id in active, active.isNotEmpty(), { if (active.isEmpty()) select(doc.id) else toggle(doc.id) }, { toggle(doc.id) }) }
         }
     } else {
@@ -348,7 +361,7 @@ private fun DocumentCard(data: ScanData, doc: DocumentRow, blocked: Boolean, che
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun ColumnScope.PageList(data: ScanData, document: DocumentRow, blocked: Boolean, vm: DocumentsViewModel, output: (Set<String>, Boolean) -> Unit, edit: (String) -> Unit) {
+private fun ColumnScope.PageList(data: ScanData, document: DocumentRow, blocked: Boolean, vm: DocumentsViewModel, add: () -> Unit, output: (Set<String>, Boolean) -> Unit, edit: (String) -> Unit) {
     val pages by remember(data, document.id) { data.documents.observePages(document.id) }.collectAsStateWithLifecycle(emptyList())
     var selection by rememberSaveable(document.id) { mutableStateOf(arrayListOf<String>()) }
     var confirm by rememberSaveable(document.id) { mutableStateOf(false) }
@@ -361,8 +374,8 @@ private fun ColumnScope.PageList(data: ScanData, document: DocumentRow, blocked:
     if (active.isNotEmpty()) SelectionBar(active.size, blocked,
         { selection = arrayListOf() }, { confirm = true })
     Text(stringResource(R.string.page_count, pages.size), modifier = Modifier.padding(vertical = 12.dp))
-    LazyVerticalGrid(columns = GridCells.Adaptive(144.dp), modifier = Modifier.weight(1f), contentPadding = PaddingValues(bottom = 96.dp),
-        horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+    LazyVerticalGrid(columns = GridCells.Adaptive(144.dp), modifier = Modifier.weight(1f), contentPadding = PaddingValues(bottom = ScanSpacing.grid),
+        horizontalArrangement = Arrangement.spacedBy(ScanSpacing.grid), verticalArrangement = Arrangement.spacedBy(ScanSpacing.grid)) {
         items(pages, key = { it.id }) { page ->
             val index = pages.indexOf(page)
             Card {
@@ -376,19 +389,21 @@ private fun ColumnScope.PageList(data: ScanData, document: DocumentRow, blocked:
                     Text(stringResource(R.string.page_number, index + 1), Modifier.padding(horizontal = 12.dp, vertical = 4.dp))
                 }
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
-                    TextButton(enabled = !blocked && active.isEmpty() && index > 0, onClick = { vm.move(document.id, page.id, -1) }) { Text("↑") }
-                    TextButton(enabled = !blocked && active.isEmpty() && index < pages.lastIndex, onClick = { vm.move(document.id, page.id, 1) }) { Text("↓") }
+                    ScanIconButton(ScanIcon.UP, stringResource(R.string.action_move_up), { vm.move(document.id, page.id, -1) }, enabled = !blocked && active.isEmpty() && index > 0)
+                    ScanIconButton(ScanIcon.DOWN, stringResource(R.string.action_move_down), { vm.move(document.id, page.id, 1) }, enabled = !blocked && active.isEmpty() && index < pages.lastIndex)
                 }
             }
         }
     }
-    BottomAppBar {
-        TextButton(enabled = !blocked && pages.isNotEmpty(), onClick = { output(active, false) },
-            modifier = Modifier.weight(1f).testTag("document-export")) { Text(stringResource(R.string.output_export)) }
-        TextButton(enabled = !blocked && pages.isNotEmpty(), onClick = { output(active, true) },
-            modifier = Modifier.weight(1f).testTag("document-print")) { Text(stringResource(R.string.output_print)) }
-        Spacer(Modifier.width(68.dp))
-    }
+    BottomAppBar(windowInsets = WindowInsets(0, 0, 0, 0),
+        actions = {
+            ScanTool(ScanIcon.EXPORT, stringResource(R.string.output_export), { output(active, false) },
+                Modifier.weight(1f).testTag("document-export"), !blocked && pages.isNotEmpty())
+            ScanTool(ScanIcon.PRINT, stringResource(R.string.output_print), { output(active, true) },
+                Modifier.weight(1f).testTag("document-print"), !blocked && pages.isNotEmpty())
+        }, floatingActionButton = {
+            if (!blocked) FloatingActionButton(onClick = add) { ScanGlyph(ScanIcon.ADD, stringResource(R.string.add_pages)) }
+        })
 }
 
 @Composable
@@ -404,7 +419,7 @@ private fun SelectionBar(count: Int, blocked: Boolean, clear: () -> Unit, delete
 
 @Composable
 private fun DeleteConfirmation(count: Int, dismiss: () -> Unit, confirm: () -> Unit) {
-    AlertDialog(onDismissRequest = dismiss,
+    ScanDialog(onDismissRequest = dismiss,
         title = { Text(stringResource(R.string.delete)) },
         text = { Text(stringResource(R.string.delete_confirm, count)) },
         confirmButton = { TextButton(onClick = confirm) { Text(stringResource(R.string.delete), color = MaterialTheme.colorScheme.error) } },

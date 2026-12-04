@@ -34,6 +34,7 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.core.content.FileProvider
 import com.kitsunescan.R
+import com.kitsunescan.core.designsystem.*
 import com.kitsunescan.core.data.*
 import com.kitsunescan.engine.output.*
 import com.kitsunescan.engine.renderer.RenderSpec
@@ -246,8 +247,8 @@ fun OutputScreen(activity:Activity,data:ScanData,document:DocumentRow,selected:S
     if(showCalibration)CalibrationDialog(prefs,validRules,close={showCalibration=false},
         export={showCalibration=false;prepare(ExportType.PDF,calibration=true)},
         print={showCalibration=false;print(true)})
-    Scaffold(topBar={TopAppBar(title={Text(stringResource(R.string.output_title))},
-        navigationIcon={TextButton(onClick={back()},enabled=!working&&stagedPath==null){Text(stringResource(R.string.back))}})}){padding->
+    Scaffold(topBar={ScanTopBar(title={Text(stringResource(R.string.output_title))},
+        navigationIcon={ScanIconButton(ScanIcon.BACK,stringResource(R.string.back),{back()},enabled=!working&&stagedPath==null)})}){padding->
         Column(Modifier.fillMaxSize().padding(padding).padding(horizontal=16.dp).verticalScroll(rememberScrollState()),
             verticalArrangement=Arrangement.spacedBy(8.dp)){
             if(loading){LinearProgressIndicator(Modifier.fillMaxWidth());return@Column}
@@ -268,9 +269,9 @@ fun OutputScreen(activity:Activity,data:ScanData,document:DocumentRow,selected:S
                 val physical=g.physicalWidthMm?.let{"${format(it)} × ${format(checkNotNull(g.physicalHeightMm))} mm"}?:stringResource(R.string.output_unknown)
                 Text("${g.width} × ${g.height} px · $physical")
                 Row(verticalAlignment=Alignment.CenterVertically){
-                    TextButton(enabled=index>0,onClick={index--}){Text("←")}
+                    ScanIconButton(ScanIcon.PREVIOUS,stringResource(R.string.action_previous),{index--},enabled=index>0)
                     Text("${index+1} / ${snapshots.size}",Modifier.weight(1f))
-                    TextButton(enabled=index<snapshots.lastIndex,onClick={index++}){Text("→")}
+                    ScanIconButton(ScanIcon.NEXT,stringResource(R.string.action_next),{index++},enabled=index<snapshots.lastIndex)
                     FilterChip(selected=guide,onClick={guide=!guide},label={Text(stringResource(R.string.output_guides))})
                 }
                 val placement=runCatching{pages.getOrNull(index)?.placement()}.getOrNull()

@@ -1,0 +1,193 @@
+package com.kitsunescan.feature.settings
+
+import android.app.Activity
+import android.app.LocaleManager
+import android.content.Intent
+import android.net.Uri
+import android.os.LocaleList
+import androidx.activity.compose.BackHandler
+import androidx.annotation.StringRes
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.unit.dp
+import com.kitsunescan.R
+import com.kitsunescan.core.designsystem.*
+
+private enum class SettingsPage(@StringRes val title: Int) {
+    HOME(R.string.settings), APPEARANCE(R.string.settings_appearance), LANGUAGE(R.string.settings_language),
+    SCANNER(R.string.settings_scanner), EDITOR(R.string.settings_editor), ABOUT(R.string.settings_about),
+    LICENSES(R.string.settings_licenses)
+}
+
+@Composable
+fun SettingsScreen(activity: Activity, close: () -> Unit) {
+    val prefs = LocalUiPreferences.current
+    val settings = prefs.settings
+    var pageName by rememberSaveable { mutableStateOf(SettingsPage.HOME.name) }
+    val page = SettingsPage.valueOf(pageName)
+    fun navigate(target: SettingsPage) { pageName = target.name }
+    fun back() {
+        when (page) {
+            SettingsPage.HOME -> close()
+            SettingsPage.LICENSES -> navigate(SettingsPage.ABOUT)
+            else -> navigate(SettingsPage.HOME)
+        }
+    }
+    BackHandler { back() }
+    Scaffold(topBar = { ScanTopBar(title = { Text(stringResource(page.title)) },
+        navigationIcon = { ScanIconButton(ScanIcon.BACK, stringResource(R.string.back), ::back) }) }) { padding ->
+        key(page) {
+            Column(Modifier.fillMaxSize().padding(padding).verticalScroll(rememberScrollState())) {
+                when (page) {
+                    SettingsPage.HOME -> {
+                        SettingsGroup(stringResource(R.string.settings_general))
+                        SettingsEntry(ScanIcon.PALETTE, stringResource(R.string.settings_appearance),
+                            { navigate(SettingsPage.APPEARANCE) }, Modifier.testTag("settings-appearance"),
+                            stringResource(R.string.settings_appearance_summary))
+                        SettingsEntry(ScanIcon.LANGUAGE, stringResource(R.string.settings_language),
+                            { navigate(SettingsPage.LANGUAGE) })
+                        SettingsGroup(stringResource(R.string.settings_scan_edit))
+                        SettingsEntry(ScanIcon.SCAN, stringResource(R.string.settings_scanner),
+                            { navigate(SettingsPage.SCANNER) }, Modifier.testTag("settings-scanner"))
+                        SettingsEntry(ScanIcon.ADJUST, stringResource(R.string.settings_editor),
+                            { navigate(SettingsPage.EDITOR) }, Modifier.testTag("settings-editor"))
+                        SettingsGroup(stringResource(R.string.settings_other))
+                        SettingsEntry(ScanIcon.INFO, stringResource(R.string.settings_about),
+                            { navigate(SettingsPage.ABOUT) })
+                    }
+                    SettingsPage.APPEARANCE -> Appearance(prefs)
+                    SettingsPage.LANGUAGE -> {
+                        val manager = activity.getSystemService(LocaleManager::class.java)
+                        val selected = manager.applicationLocales.toLanguageTags()
+                        ChoiceGroup(listOf("" to R.string.theme_system, "en" to R.string.language_english, "zh" to R.string.language_chinese),
+                            selected) { manager.applicationLocales = LocaleList.forLanguageTags(it) }
+                    }
+                    SettingsPage.SCANNER -> {
+                        SettingsGroup(stringResource(R.string.settings_default_scanner))
+                        ChoiceGroup(listOf(ScannerChoice.GOOGLE to R.string.settings_google_scan,
+                            ScannerChoice.CAMERA to R.string.system_camera), settings.scanner) { value ->
+                            prefs.update { it.copy(scanner = value) }
+                        }
+                        SettingsGroup(stringResource(R.string.pdf_quality))
+                        Column(Modifier.selectableGroup()) {
+                            listOf(150, 200, 300, 600).forEach { dpi ->
+                                ChoiceRow("$dpi DPI", settings.pdfDpi == dpi, { prefs.update { it.copy(pdfDpi = dpi) } })
+                            }
+                        }
+                    }
+                    SettingsPage.EDITOR -> {
+                        SettingsGroup(stringResource(R.string.settings_canvas))
+                        ChoiceGroup(listOf(CanvasTone.DARK_GRAY to R.string.canvas_dark,
+                            CanvasTone.LIGHT_GRAY to R.string.canvas_light, CanvasTone.NEAR_BLACK to R.string.canvas_black),
+                            settings.canvas) { value -> prefs.update { it.copy(canvas = value) } }
+                        Box(Modifier.padding(16.dp).fillMaxWidth().height(128.dp)
+                            .background(settings.canvas.color, MaterialTheme.shapes.medium), contentAlignment = Alignment.Center) {
+                            Box(Modifier.size(width = 65.dp, height = 92.dp).background(Color.White))
+                        }
+                    }
+                    SettingsPage.ABOUT -> {
+                        val version = activity.packageManager.getPackageInfo(activity.packageName, 0).versionName.orEmpty()
+                        Text(stringResource(R.string.app_name), style = MaterialTheme.typography.headlineSmall,
+                            modifier = Modifier.padding(16.dp))
+                        Text(stringResource(R.string.settings_version, version), modifier = Modifier.padding(horizontal = 16.dp))
+                        SettingsEntry(ScanIcon.INFO, stringResource(R.string.settings_project), {
+                            runCatching { activity.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://github.com/sirarikako/KitsuneScan"))) }
+                        })
+                        SettingsEntry(ScanIcon.PDF, stringResource(R.string.settings_licenses), { navigate(SettingsPage.LICENSES) })
+                    }
+                    SettingsPage.LICENSES -> {
+                        val files = listOf("Material Icons (Google)" to "material-icons.txt",
+                            "MaterialKolor" to "materialkolor.txt", "Material Color Utilities" to "material-color-utilities.txt")
+                        files.forEach { (label, file) ->
+                            SettingsGroup(label)
+                            val license = remember(file) { activity.assets.open("licenses/$file").bufferedReader().use { it.readText() } }
+                            Text(license, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(16.dp))
+                        }
+                    }
+                }
+                Spacer(Modifier.height(24.dp))
+            }
+        }
+    }
+}
+
+@Composable
+private fun Appearance(prefs: UiPreferences) {
+    val settings = prefs.settings
+    var seed by rememberSaveable(settings.seed) { mutableStateOf(seedHex(settings.seed)) }
+    val parsed = parseSeed(seed)
+    SettingsGroup(stringResource(R.string.settings_theme_mode))
+    ChoiceGroup(listOf(ThemeMode.SYSTEM to R.string.theme_system, ThemeMode.LIGHT to R.string.theme_light,
+        ThemeMode.DARK to R.string.theme_dark), settings.mode) { value -> prefs.update { it.copy(mode = value) } }
+    SettingsGroup(stringResource(R.string.settings_color_source))
+    ChoiceGroup(listOf(ColorSource.BRAND to R.string.color_brand, ColorSource.DYNAMIC to R.string.color_dynamic,
+        ColorSource.CUSTOM to R.string.color_custom), settings.source) { value -> prefs.update { it.copy(source = value) } }
+    if (settings.source == ColorSource.CUSTOM) {
+        Column(Modifier.padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            OutlinedTextField(value = seed, onValueChange = { seed = it }, singleLine = true,
+                modifier = Modifier.fillMaxWidth().testTag("theme-seed"), label = { Text(stringResource(R.string.color_seed)) },
+                isError = parsed == null, supportingText = { Text(stringResource(R.string.color_seed_hint)) })
+            if (parsed != null && parsed != settings.seed) {
+                Button(onClick = { prefs.update { it.copy(seed = parsed) } }, modifier = Modifier.testTag("theme-apply-seed")) {
+                    Text(stringResource(R.string.editor_apply))
+                }
+                TextButton(onClick = { seed = seedHex(settings.seed) }) { Text(stringResource(R.string.cancel)) }
+            }
+        }
+    }
+    SettingsGroup(stringResource(R.string.preview))
+    val preview = if (settings.source == ColorSource.CUSTOM && parsed != null) scanColors(ColorSource.CUSTOM, parsed, LocalScanDark.current)
+        else MaterialTheme.colorScheme
+    MaterialTheme(colorScheme = preview) {
+        Card(Modifier.padding(horizontal = 16.dp).fillMaxWidth()) {
+            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(stringResource(R.string.app_name), style = MaterialTheme.typography.titleMedium)
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Box(Modifier.weight(1f).height(32.dp).background(preview.primary, MaterialTheme.shapes.small))
+                    Box(Modifier.weight(1f).height(32.dp).background(preview.secondaryContainer, MaterialTheme.shapes.small))
+                    Box(Modifier.weight(1f).height(32.dp).background(preview.tertiaryContainer, MaterialTheme.shapes.small))
+                }
+                Surface(color = preview.primary, contentColor = preview.onPrimary, shape = MaterialTheme.shapes.large) {
+                    Text(stringResource(R.string.settings_sample_action), Modifier.padding(horizontal = 16.dp, vertical = 10.dp))
+                }
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    ScanGlyph(ScanIcon.CHECK, tint = preview.primary)
+                    Text(stringResource(R.string.settings_sample_selected), Modifier.padding(start = 8.dp))
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun <T> ChoiceGroup(options: List<Pair<T, Int>>, selected: T, onSelect: (T) -> Unit) {
+    Column(Modifier.selectableGroup()) {
+        options.forEach { (value, label) ->
+            ChoiceRow(stringResource(label), selected == value, { onSelect(value) },
+                Modifier.testTag("choice-" + value.toString()))
+        }
+    }
+}
+
+@Composable
+private fun ChoiceRow(label: String, selected: Boolean, onSelect: () -> Unit, modifier: Modifier = Modifier) {
+    Row(modifier.fillMaxWidth().heightIn(min = 56.dp)
+        .selectable(selected = selected, onClick = onSelect, role = Role.RadioButton).padding(horizontal = 16.dp),
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+        RadioButton(selected = selected, onClick = null)
+        Text(label, style = MaterialTheme.typography.bodyLarge)
+    }
+}

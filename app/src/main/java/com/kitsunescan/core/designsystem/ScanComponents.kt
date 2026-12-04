@@ -1,0 +1,123 @@
+package com.kitsunescan.core.designsystem
+
+import androidx.annotation.DrawableRes
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.material3.*
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.dp
+import com.kitsunescan.R
+
+object ScanSpacing {
+    val small = 8.dp
+    val grid = 12.dp
+    val page = 16.dp
+    val section = 24.dp
+    val touch = 48.dp
+}
+
+enum class ScanIcon(@DrawableRes val drawable: Int) {
+    BACK(R.drawable.ic_scan_back),
+    CHECK(R.drawable.ic_scan_check),
+    SETTINGS(R.drawable.ic_scan_settings),
+    ADD(R.drawable.ic_scan_add),
+    SCAN(R.drawable.ic_scan_scan),
+    IMAGES(R.drawable.ic_scan_images),
+    CAMERA(R.drawable.ic_scan_camera),
+    PDF(R.drawable.ic_scan_pdf),
+    CROP(R.drawable.ic_scan_crop),
+    ADJUST(R.drawable.ic_scan_adjust),
+    PALETTE(R.drawable.ic_scan_palette),
+    AI(R.drawable.ic_scan_ai),
+    UNDO(R.drawable.ic_scan_undo),
+    REDO(R.drawable.ic_scan_redo),
+    ROTATE(R.drawable.ic_scan_rotate),
+    UP(R.drawable.ic_scan_up),
+    DOWN(R.drawable.ic_scan_down),
+    PREVIOUS(R.drawable.ic_scan_previous),
+    NEXT(R.drawable.ic_scan_next),
+    PRINT(R.drawable.ic_scan_print),
+    EXPORT(R.drawable.ic_scan_export),
+    LANGUAGE(R.drawable.ic_scan_language),
+    INFO(R.drawable.ic_scan_info),
+    SORT(R.drawable.ic_scan_sort),
+    GRID(R.drawable.ic_scan_grid),
+    LIST(R.drawable.ic_scan_list);
+}
+
+@Composable
+fun ScanGlyph(icon: ScanIcon, description: String? = null, tint: Color = LocalContentColor.current) {
+    Icon(painterResource(icon.drawable), contentDescription = description, modifier = Modifier.size(24.dp), tint = tint)
+}
+
+@Composable
+fun ScanIconButton(icon: ScanIcon, description: String, onClick: () -> Unit,
+    modifier: Modifier = Modifier, enabled: Boolean = true) {
+    IconButton(onClick = onClick, modifier = modifier.sizeIn(minWidth = ScanSpacing.touch, minHeight = ScanSpacing.touch),
+        enabled = enabled) { ScanGlyph(icon, description) }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun ScanTopBar(title: @Composable () -> Unit, navigationIcon: @Composable () -> Unit = {},
+    actions: @Composable RowScope.() -> Unit = {}) {
+    TopAppBar(title = title, navigationIcon = navigationIcon, actions = actions)
+}
+
+/** Shared equal-width icon/label tool, with explicit selection semantics for editor modes. */
+@Composable
+fun ScanTool(icon: ScanIcon, label: String, onClick: () -> Unit, modifier: Modifier = Modifier,
+    enabled: Boolean = true, selected: Boolean? = null) {
+    val action = if (selected == null) Modifier.clickable(enabled = enabled, role = Role.Button, onClick = onClick)
+        else Modifier.selectable(selected = selected, enabled = enabled, role = Role.Tab, onClick = onClick)
+    Surface(modifier = modifier.heightIn(min = 72.dp).then(action),
+        shape = MaterialTheme.shapes.medium,
+        color = if (selected == true) MaterialTheme.colorScheme.primaryContainer else Color.Transparent,
+        contentColor = if (!enabled) MaterialTheme.colorScheme.onSurface.copy(alpha = .38f)
+            else if (selected == true) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant) {
+        Column(Modifier.fillMaxWidth().padding(horizontal = 2.dp, vertical = 8.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterVertically)) {
+            ScanGlyph(icon)
+            Text(label, style = MaterialTheme.typography.labelMedium, textAlign = TextAlign.Center)
+        }
+    }
+}
+
+@Composable
+fun ScanDialog(onDismissRequest: () -> Unit, title: @Composable () -> Unit,
+    text: (@Composable () -> Unit)? = null, confirmButton: @Composable () -> Unit,
+    dismissButton: (@Composable () -> Unit)? = null) {
+    AlertDialog(onDismissRequest = onDismissRequest, title = title, text = text,
+        confirmButton = confirmButton, dismissButton = dismissButton)
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun ScanSheet(onDismissRequest: () -> Unit, content: @Composable ColumnScope.() -> Unit) {
+    ModalBottomSheet(onDismissRequest = onDismissRequest, content = content)
+}
+
+@Composable
+fun SettingsGroup(title: String) {
+    Text(title, color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.titleSmall,
+        modifier = Modifier.padding(start = ScanSpacing.page, end = ScanSpacing.page,
+            top = ScanSpacing.section, bottom = ScanSpacing.small))
+}
+
+@Composable
+fun SettingsEntry(icon: ScanIcon, title: String, onClick: () -> Unit, modifier: Modifier = Modifier,
+    summary: String? = null) {
+    val support: (@Composable () -> Unit)? = if (summary == null) null else { { Text(summary) } }
+    ListItem(headlineContent = { Text(title) }, supportingContent = support,
+        leadingContent = { ScanGlyph(icon) }, trailingContent = { ScanGlyph(ScanIcon.NEXT) },
+        modifier = modifier.fillMaxWidth().clickable(role = Role.Button, onClick = onClick),
+        colors = ListItemDefaults.colors(containerColor = MaterialTheme.colorScheme.surface))
+}
