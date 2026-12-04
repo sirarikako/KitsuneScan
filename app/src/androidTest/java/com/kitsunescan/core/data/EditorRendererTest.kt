@@ -1,0 +1,131 @@
+package com.kitsunescan.core.data
+
+import android.graphics.Bitmap
+import android.graphics.Color
+import androidx.room.Room
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.platform.app.InstrumentationRegistry
+import com.kitsunescan.core.storage.AssetStore
+import com.kitsunescan.engine.renderer.*
+import com.kitsunescan.feature.importing.ImportCoordinator
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.runBlocking
+import org.junit.After
+import org.junit.Assert.*
+import org.junit.Before
+import org.junit.Test
+import org.junit.runner.RunWith
+import java.io.ByteArrayInputStream
+import java.io.ByteArrayOutputStream
+import java.io.File
+import java.util.UUID
+
+@RunWith(AndroidJUnit4::class)
+class EditorRendererTest {
+    private lateinit var db:ScanDatabase
+    private lateinit var root:File
+    private lateinit var store:AssetStore
+    private lateinit var repo:DocumentRepository
+    private lateinit var renderer:PageRenderer
+    @Before fun setup() {
+        val context=InstrumentationRegistry.getInstrumentation().targetContext
+        db=Room.inMemoryDatabaseBuilder(context,ScanDatabase::class.java).build()
+        root=File(context.cacheDir,"renderer-"+UUID.randomUUID())
+        store=AssetStore(db,root); repo=DocumentRepository(db); renderer=PageRenderer(store)
+    }
+    @After fun cleanup(){db.close();root.deleteRecursively()}
+
+    private fun png(width:Int=80,height:Int=120,fill:Int?=null):ByteArray {
+        val bitmap=Bitmap.createBitmap(width,height,Bitmap.Config.ARGB_8888)
+        for(y in 0 until height)for(x in 0 until width){
+            bitmap.setPixel(x,y,fill?:if(x<width/2) {if(y<height/2)Color.RED else Color.BLUE}
+                else {if(y<height/2)Color.GREEN else Color.YELLOW})
+        }
+        return ByteArrayOutputStream().use{bitmap.compress(Bitmap.CompressFormat.PNG,100,it);bitmap.recycle();it.toByteArray()}
+    }
+    private suspend fun page():PageRow {
+        val doc=repo.createDocument("editor")
+        ImportCoordinator(db,store,repo).import(doc.id,"IMAGE"){ByteArrayInputStream(png())}
+        return repo.observePages(doc.id).first().single()
+    }
+    @Test fun rotationAndCropKeepSourceAndUndo()=runBlocking {
+        val page=page()
+        val original=repo.renderSnapshot(page.id)
+        val initial=repo.beginDraft(page.id)
+        val rotated=repo.saveEditorChange(initial,GeometryEdits.rotateRight(original.geometry),null)
+        val snap=repo.renderSnapshot(page.id,rotated.workingRevisionId)
+        val image=renderer.render(snap,RenderSpec())
+        assertEquals(120,image.width);assertEquals(80,image.height)
+        assertEquals(Color.BLUE,image.getPixel(10,10))
+        assertEquals(Color.RED,image.getPixel(110,10))
+        image.recycle()
+        val cropped=repo.saveEditorChange(rotated,GeometryEdits.crop(snap.geometry,0f,0f,.5f,1f),null)
+        val crop=renderer.render(repo.renderSnapshot(page.id,cropped.workingRevisionId),RenderSpec())
+        assertEquals(60,crop.width);assertEquals(Color.BLUE,crop.getPixel(10,10));crop.recycle()
+        val undone=repo.selectDraftRevision(cropped,initial.baseRevisionId)
+        assertEquals(original.revision.id,undone.workingRevisionId)
+        assertEquals(original.revision,repo.current(page.id))
+        assertArrayEquals(png(),store.openVerified(page.sourceAssetId).use{it.readBytes()})
+    }
+
+    @Test fun previewAndFullUseSameCoordinatesAndFilter()=runBlocking {
+        val page=page()
+        val draft=repo.beginDraft(page.id)
+        val next=repo.saveEditorChange(draft,null,AdjustmentRow("gray",page.id,Adjustment(filter=PageFilter.GRAYSCALE).json()))
+        val snap=repo.renderSnapshot(page.id,next.workingRevisionId)
+        val full=renderer.render(snap,RenderSpec())
+        val preview=renderer.render(snap,RenderSpec(maxEdge=60))
+        assertEquals(40,preview.width);assertEquals(60,preview.height)
+        assertEquals(full.getPixel(20,20),preview.getPixel(10,10))
+        assertEquals(Color.red(full.getPixel(20,20)),Color.green(full.getPixel(20,20)))
+        full.recycle();preview.recycle()
+        repo.commitDraft(page.id,next.token,next.generation)
+        assertEquals(next.workingRevisionId,repo.current(page.id).id)
+    }
+
+    @Test fun maskRestoresBaselineBeforeAdjustment()=runBlocking {
+        val page=page();val base=repo.renderSnapshot(page.id)
+        val output=store.ingest("RESTORATION"){ByteArrayInputStream(png(fill=Color.WHITE))}
+        repo.addRestoration(RestorationRow("restore",base.geometry.id,page.sourceAssetId,output.id,
+            "mock","1","hash","{}","mock",80,120,true))
+        repo.addMask(MaskRow("mask",base.geometry.id,"[[0,0,0.5,0.5]]"))
+        repo.addAdjustment(AdjustmentRow("gray",page.id,Adjustment(filter=PageFilter.GRAYSCALE).json()))
+        val draft=repo.beginDraft(page.id)
+        val applied=repo.saveDraft(page.id,draft.token,draft.generation,base.geometry.id,"restore","mask","gray")
+        val snap=repo.renderSnapshot(page.id,applied.workingRevisionId)
+        val image=renderer.render(snap,RenderSpec())
+        assertEquals(Color.rgb(76,76,76),image.getPixel(10,10))
+        assertEquals(Color.WHITE,image.getPixel(70,10));image.recycle()
+        val changed=repo.saveEditorChange(applied,GeometryEdits.flip(base.geometry,true),null)
+        val current=repo.renderSnapshot(page.id,changed.workingRevisionId)
+        assertNull(current.restoration);assertNull(current.mask);assertEquals("gray",current.adjustment?.id)
+        val restored=repo.selectDraftRevision(changed,applied.workingRevisionId)
+        assertEquals("restore",repo.renderSnapshot(page.id,restored.workingRevisionId).restoration?.id)
+    }
+
+    @Test fun perspectiveRejectsCrossedCornersAndFullSizeDoesNotSilentlyDownscale() {
+        try { Quad(listOf(0f,0f,1f,1f,1f,0f,0f,1f));fail("invalid quad") } catch(_:IllegalArgumentException){}
+        try { RenderSpec(maxPixels=100).size(100,100);fail("budget exceeded") } catch(_:IllegalArgumentException){}
+        assertEquals(50 to 100,RenderSpec(maxEdge=100).size(100,200))
+    }
+
+    @Test fun savedDraftRecoveredAndDiscardDoesNotModifyHead()=runBlocking {
+        val page=page();val initial=repo.current(page.id)
+        val draft=repo.beginDraft(page.id)
+        val changed=repo.saveEditorChange(draft,null,AdjustmentRow("bright",page.id,Adjustment(brightness=20).json()))
+        val reopened=DocumentRepository(db)
+        assertEquals(changed,reopened.beginDraft(page.id))
+        reopened.discardDraft(page.id,changed.token,changed.generation)
+        assertEquals(initial,reopened.current(page.id))
+    }
+
+    @Test fun physicalSizeFollowsRotationAndCropButPerspectiveInvalidates() {
+        val row=GeometryRow("g","p",200,400,"{\"type\":\"identity\"}",100.0,200.0,"PDF")
+        val rotated=GeometryEdits.rotateRight(row)
+        assertEquals(200.0,rotated.physicalWidthMm!!,0.01)
+        val cropped=GeometryEdits.crop(rotated,0f,0f,.5f,1f)
+        assertEquals(100.0,cropped.physicalWidthMm!!,0.01)
+        val perspective=GeometryEdits.perspective(row,listOf(.1f,.1f,.9f,0f,1f,1f,0f,.9f))
+        assertNull(perspective.physicalWidthMm)
+    }
+}
