@@ -30,10 +30,10 @@ import kotlin.math.hypot
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun EditorScreen(pageId:String,close:()->Unit,vm:EditorViewModel) {
+fun EditorScreen(pageId:String,session:String,close:()->Unit,vm:EditorViewModel) {
     val state by vm.state.collectAsStateWithLifecycle()
-    LaunchedEffect(pageId) { vm.open(pageId) }
-    LaunchedEffect(state.closed) { if(state.closed) close() }
+    LaunchedEffect(pageId,session) { vm.open(pageId,session) }
+    LaunchedEffect(state.closed,session) { if(vm.state.value.closed) close() }
     var askExit by rememberSaveable { mutableStateOf(false) }
     var tab by rememberSaveable { mutableIntStateOf(0) }
     var dialog by rememberSaveable { mutableIntStateOf(0) }

@@ -23,13 +23,13 @@ class EditorViewModel(app:Application):AndroidViewModel(app) {
     val state=_state.asStateFlow()
     private var data:ScanData?=null
     private var draft:EditDraftRow?=null
-    private var pageId:String?=null
+    private var sessionId:String?=null
     private val undo=ArrayDeque<String>()
     private val redo=ArrayDeque<String>()
 
-    fun open(id:String) {
-        if(pageId==id) return
-        pageId=id
+    fun open(id:String,session:String) {
+        if(sessionId==session) return
+        sessionId=session
         undo.clear(); redo.clear()
         _state.value=EditorState()
         viewModelScope.launch {

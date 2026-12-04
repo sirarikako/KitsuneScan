@@ -63,7 +63,7 @@ object GeometryEdits {
             physicalMappingJson = null)
     }
     fun crop(row: GeometryRow, left: Float, top: Float, right: Float, bottom: Float): GeometryRow {
-        require(left >= 0f && top >= 0f && right <= 1f && bottom <= 1f && right-left >= .05f && bottom-top >= .05f)
+        require(left >= 0f && top >= 0f && right <= 1f && bottom <= 1f && right-left >= .04999f && bottom-top >= .04999f)
         return row.copy(id = UUID.randomUUID().toString(),
             width = (row.width * (right-left)).roundToInt().coerceAtLeast(1),
             height = (row.height * (bottom-top)).roundToInt().coerceAtLeast(1),

@@ -203,7 +203,7 @@ fun DocumentScreen(activity: Activity, vm: DocumentsViewModel = viewModel()) {
     var editorSession by rememberSaveable { mutableStateOf("") }
     val editing = editorPage
     if (editing != null) {
-        EditorScreen(editing, { editorPage = null }, viewModel(key = "editor-$editorSession"))
+        EditorScreen(editing, editorSession, { editorPage = null }, viewModel(key = "page-editor"))
         return
     }
     var rename by rememberSaveable { mutableStateOf(false) }
