@@ -7,5 +7,7 @@ data class RenderSnapshot(
     val geometry: GeometryRow,
     val restoration: RestorationRow?,
     val mask: MaskRow?,
-    val adjustment: AdjustmentRow?
+    val adjustment: AdjustmentRow?,
+    val sourceWidth: Int = geometry.width,
+    val sourceHeight: Int = geometry.height
 )

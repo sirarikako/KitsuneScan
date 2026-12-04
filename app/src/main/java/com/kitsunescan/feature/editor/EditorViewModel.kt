@@ -7,6 +7,7 @@ import androidx.lifecycle.viewModelScope
 import com.kitsunescan.core.data.*
 import com.kitsunescan.engine.renderer.*
 import com.kitsunescan.engine.ai.*
+import com.kitsunescan.engine.output.MmSize
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -180,6 +181,11 @@ class EditorViewModel(app:Application):AndroidViewModel(app) {
             draft=source.restoration.apply(candidate)
             undo.addLast(active.workingRevisionId);redo.clear();refresh()
         }
+    }
+
+    fun physicalSize(size:MmSize?)=operation { source,active ->
+        val next=source.documents.savePhysicalSize(active,size)
+        if(next!=active){draft=next;undo.addLast(active.workingRevisionId);redo.clear();refresh()}
     }
 
     fun undo()=operation { source,active ->

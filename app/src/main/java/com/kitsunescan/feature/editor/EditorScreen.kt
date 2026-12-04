@@ -28,6 +28,8 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.kitsunescan.R
 import com.kitsunescan.engine.renderer.*
+import com.kitsunescan.engine.output.MmSize
+import com.kitsunescan.feature.output.PhysicalSizeDialog
 import com.kitsunescan.engine.ai.RestorationEvent
 import com.kitsunescan.engine.ai.RestorationCandidate
 import androidx.compose.ui.draw.drawWithContent
@@ -68,6 +70,13 @@ fun EditorScreen(pageId:String,session:String,close:()->Unit,vm:EditorViewModel)
     if(dialog==2 && image!=null) CornerDialog(image.asImageBitmap(),snapshot!!.geometry.width.toFloat()/snapshot.geometry.height,false,{dialog=0}) { points ->
         dialog=0; vm.geometry { GeometryEdits.perspective(it,points) }
     }
+    if(dialog==4 && snapshot!=null) {
+        val g=snapshot.geometry
+        PhysicalSizeDialog(runCatching{g.physicalWidthMm?.let{MmSize(it,checkNotNull(g.physicalHeightMm))}}.getOrNull(),
+            g.width.toDouble()/g.height,stringResource(R.string.output_original_size),{dialog=0}){
+            dialog=0;vm.physicalSize(it)
+        }
+    }
     if(dialog==3) {
         var angle by remember { mutableFloatStateOf(0f) }
         AlertDialog(onDismissRequest={dialog=0},title={Text(stringResource(R.string.editor_straighten))},
@@ -103,6 +112,11 @@ fun EditorScreen(pageId:String,session:String,close:()->Unit,vm:EditorViewModel)
                 if(state.busy) CircularProgressIndicator()
             }
             if(snapshot!=null) {
+                TextButton(enabled=enabled,onClick={dialog=4},modifier=Modifier.align(Alignment.CenterHorizontally).testTag("editor-size")) {
+                    val g=snapshot.geometry
+                    val size=g.physicalWidthMm?.let{"${it} × ${g.physicalHeightMm} mm"}?:stringResource(R.string.output_unknown)
+                    Text(stringResource(R.string.output_original_size)+": "+size)
+                }
                 Text("${snapshot.geometry.width} × ${snapshot.geometry.height} px",
                     Modifier.align(Alignment.CenterHorizontally).padding(4.dp),style=MaterialTheme.typography.labelSmall)
                 Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal=8.dp),horizontalArrangement=Arrangement.spacedBy(6.dp)){
