@@ -11,8 +11,8 @@ Kotlin + Jetpack Compose Material 3、ViewModel/StateFlow、Coroutines、Room、
 本补充不改变 V0.2 产品范围、优先级、正式 UI 或其他阶段设计。正式交付目标仅 Android；Windows 仅用于实验。
 
 - KitsuneScan.Lab 仓库保留 Lib（Windows）与 Lib.Android 两个独立平台实现。Windows Lib 服务于 PC 算法研究及快速实验，不是正式产品依赖；Lib.Android 是 Android 实验 App 与 KitsuneScan 正式 App 的唯一引擎源码，负责模型加载、配置解析、前处理、推理、Native 分块融合、后处理及 Session 管理。Android 可直接开展实验，不强制先移植 Windows 实现。
-- 两个平台共享模型包/配置格式、算法语义、坐标规则、测试样本及品质评价规范；允许平台独立后端、精度、内存和性能实现，不要求逐像素一致。库版本独立管理，流水线版本标识实际算法实现；不要求 Windows 同步实现所有 Android 专用优化。不在本阶段新增 Lib.Core 或第三个仓库，稳定且确有复用价值的算法以后再评估提取。
-- Lab Android App 直接依赖 Lib.Android；正式 App 固定消费经过 Android 实机验收的版本化 Library/AAR，不跟随 Lab 分支浮动，不复制引擎算法。交付须固定版本、来源提交及制品校验值，CI 可重复获取并构建；具体制品存放/访问方式在阶段 03 按仓库权限及许可确定。未经确认再分发授权的模型、QNN SDK 等二进制不得进入仓库、AAR、APK、Release 或下载清单；许可不明确的依赖须先解决合法构建/交付途径。
+- 两个平台共享模型包/配置格式、算法语义、坐标规则、测试样本及品质评价规范；允许平台独立后端、精度、内存和性能实现，不要求逐像素一致。库版本独立管理；PipelineVersion 标识已冻结的共通算法规范，而不是某个平台的实现版本。各平台实现以 engineId、engineVersion、pipelineVersion 及必要的实验变体标识追溯；未遵循冻结规范的实验实现不得宣称通过该版本一致性验收。Android 可以先冻结并实现新规范，Windows 按研究需要跟进，不要求 Windows 同步实现所有 Android 专用优化。不在本阶段新增 Lib.Core 或第三个仓库，稳定且确有复用价值的算法以后再评估提取。
+- AGENTS.md 的 Lab 与主 App 不重复维护算法约束针对 Android Lab 与正式 App 共用 Lib.Android；Windows 实验结论不能替代 Android 实机验收。具体共通算法规范由 Lab 统一维护并冻结版本，主 App 引用规范版本，不重复维护算子公式。Lab Android App 直接依赖 Lib.Android；正式 App 固定消费经过 Android 实机验收的版本化 Library/AAR，不跟随 Lab 分支浮动，不复制引擎算法。交付须固定版本、来源提交及制品校验值，CI 可重复获取并构建；具体制品存放/访问方式在阶段 03 按仓库权限及许可确定。未经确认再分发授权的模型、QNN SDK 等二进制不得进入仓库、AAR、APK、Release 或下载清单；许可不明确的依赖须先解决合法构建/交付途径。
 - App 内 RestorationEngine 为业务适配契约；Lib.Android 只接收原尺寸 L1 几何图像的输入/输出句柄及不可变配置，不依赖 Document/Page、Room、AssetStore 或 App 资产 ID。App 适配层负责解析资产、准备同坐标输入及 staging 输出、锁定几何版本、校验结果、提交事务和任务恢复。库返回结果、进度、取消/失败状态与实际执行元数据；保留现有 job/geometry/output 关联及防止过期覆盖的契约。阶段 03 扩展现有 Mock 请求/结果及协调器，不直接将 App 内部接口作为跨仓库 ABI。
 - Session 由 Lib.Android 管理，按模型身份/哈希及影响 Session 的后端、计算精度、运行选项等兼容键复用；仅改变不影响 Session 的前后处理配置不必重建。取消后安全结束；空闲超时初始 120 秒、后台空闲、模型切换、资源压力或不兼容配置变化时释放，运行中不得释放。App 提供任务取消及生命周期信号，不沿用阶段 01 Mock 每次 process 后立即 release 的行为。
 - S18 保持自动/NPU/CPU；自动优先已验收 QNN HTP，允许明确报告 CPU 回退，手动 NPU 不静默回退。GPU 仅为未来 Lab 实验候选，不列入正式 Android 自动链路或 UI。记录实际 EP、整次回退与部分算子 CPU 执行情况（无法确认则标记未知），不误称混合执行为纯 NPU。
