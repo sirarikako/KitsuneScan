@@ -67,4 +67,20 @@
     <string name="editor_drag_corners">Drag the corners to the page boundary.</string>
     <string name="editor_ratio_free">Free</string>
     <string name="editor_ratio_original">Original ratio</string>
+    <string name="mock_notice">Development simulation only. Does not erase handwriting; result is watermarked.</string>
+    <string name="mock_run">Run mock</string>
+    <string name="mock_fail">Simulate failure</string>
+    <string name="mock_title">Mock processing</string>
+    <string name="mock_progress">Simulated steps: %1$d / %2$d</string>
+    <string name="mock_loading">Simulating model loading</string>
+    <string name="mock_preparing">Preparing test input</string>
+    <string name="mock_saving">Saving test result</string>
+    <string name="mock_compare">Compare mock result</string>
+    <string name="mock_split">Split</string>
+    <string name="mock_before">Before</string>
+    <string name="mock_after">After</string>
+    <string name="mock_side">Side by side</string>
+    <string name="mock_apply">Apply test result</string>
+    <string name="mock_cancelled">Simulation cancelled. No result applied.</string>
+    <string name="mock_applied">Mock result applied — not AI output.</string>
 </resources>

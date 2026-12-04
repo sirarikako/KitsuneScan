@@ -22,7 +22,7 @@ object DevelopmentRestoration {
 
     fun create(context: Context, data: ScanData, snapshot: RenderSnapshot, fail: Boolean): RestorationEngine =
         object : RestorationEngine {
-            override fun process(request: RestorationRequest) = flow {
+            override fun process(request: RestorationRequest) = flow<RestorationEvent> {
                 require(request.geometryRevisionId == snapshot.geometry.id)
                 emit(RestorationEvent.Preparing)
                 delay(150)
