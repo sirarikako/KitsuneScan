@@ -43,6 +43,7 @@ dependencies {
     debugImplementation(libs.compose.ui.test.manifest)
     implementation(platform(libs.compose.bom))
     implementation(libs.compose.material)
+    implementation(libs.material.kolor)
     implementation(libs.compose.ui)
     implementation(libs.activity.compose)
     implementation(libs.coroutines.core)

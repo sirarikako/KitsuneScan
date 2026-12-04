@@ -9,6 +9,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import com.kitsunescan.R
+import com.kitsunescan.core.designsystem.ScanDialog
 import com.kitsunescan.core.data.*
 import com.kitsunescan.engine.output.*
 import kotlinx.coroutines.Dispatchers
@@ -38,13 +39,13 @@ internal fun PresetDialog(prefs:OutputPreferences,rules:LayoutRules?,close:()->U
         val key=name.trim()
         change{prefs.savePreset(key,value)}
     }
-    if(pendingSave)AlertDialog(onDismissRequest={pendingSave=false},title={Text(stringResource(R.string.output_overwrite_preset))},
+    if(pendingSave)ScanDialog(onDismissRequest={pendingSave=false},title={Text(stringResource(R.string.output_overwrite_preset))},
         confirmButton={TextButton(onClick={pendingSave=false;save()}){Text(stringResource(R.string.save))}},
         dismissButton={TextButton(onClick={pendingSave=false}){Text(stringResource(R.string.cancel))}})
-    pendingDelete?.let{key->AlertDialog(onDismissRequest={pendingDelete=null},title={Text(stringResource(R.string.delete)+" "+key)},
+    pendingDelete?.let{key->ScanDialog(onDismissRequest={pendingDelete=null},title={Text(stringResource(R.string.delete)+" "+key)},
         confirmButton={TextButton(onClick={pendingDelete=null;change{prefs.deletePreset(key)}}){Text(stringResource(R.string.delete))}},
         dismissButton={TextButton(onClick={pendingDelete=null}){Text(stringResource(R.string.cancel))}})}
-    AlertDialog(onDismissRequest={if(!busy)close()},title={Text(stringResource(R.string.output_presets))},
+    ScanDialog(onDismissRequest={if(!busy)close()},title={Text(stringResource(R.string.output_presets))},
         text={Column(Modifier.verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(8.dp)){
             if(failed)Text(stringResource(R.string.output_failed),color=MaterialTheme.colorScheme.error)
             presets.forEach{preset->
@@ -84,7 +85,7 @@ internal fun CalibrationDialog(prefs:OutputPreferences,rules:LayoutRules?,close:
     val actualX=x.toDoubleOrNull();val actualY=y.toDoubleOrNull()
     val canPrint=rules!=null&&rules.paper.width-rules.margins.left-rules.margins.right>=115&&
         rules.paper.height-rules.margins.top-rules.margins.bottom>=115
-    AlertDialog(onDismissRequest={if(!busy)close()},title={Text(stringResource(R.string.output_calibration))},
+    ScanDialog(onDismissRequest={if(!busy)close()},title={Text(stringResource(R.string.output_calibration))},
         text={Column(Modifier.verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(8.dp)){
             Text(stringResource(R.string.output_calibration_notice))
             Row{

@@ -12,6 +12,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import com.kitsunescan.R
+import com.kitsunescan.core.designsystem.ScanDialog
 import com.kitsunescan.engine.output.*
 import kotlin.math.abs
 
@@ -49,7 +50,7 @@ fun PhysicalSizeDialog(initial:MmSize?,aspect:Double?,title:String,dismiss:()->U
     var h by remember{mutableStateOf(initial?.height?.toString()?:"")}
     var unknown by remember{mutableStateOf(initial==null)}
     val size=runCatching{MmSize(w.toDouble(),h.toDouble())}.getOrNull()
-    AlertDialog(onDismissRequest=dismiss,title={Text(title)},text={
+    ScanDialog(onDismissRequest=dismiss,title={Text(title)},text={
         Column(Modifier.verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(8.dp)){
             Text(stringResource(R.string.output_size_notice))
             FilterChip(selected=unknown,onClick={unknown=!unknown},label={Text(stringResource(R.string.output_unknown))})

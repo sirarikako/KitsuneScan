@@ -27,6 +27,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.kitsunescan.R
+import com.kitsunescan.core.designsystem.*
 import com.kitsunescan.engine.renderer.*
 import com.kitsunescan.engine.output.MmSize
 import com.kitsunescan.feature.output.PhysicalSizeDialog
@@ -59,7 +60,7 @@ fun EditorScreen(pageId:String,session:String,close:()->Unit,vm:EditorViewModel)
     BackHandler { back() }
     if(state.mockRunning) MockProgressDialog(state.mockProgress,vm::cancelMock)
     state.candidate?.let { candidate -> MockCompareDialog(candidate,vm::rejectMock,vm::applyMock) }
-    if(askExit) AlertDialog(onDismissRequest={askExit=false},
+    if(askExit) ScanDialog(onDismissRequest={askExit=false},
         title={Text(stringResource(R.string.editor_exit))},
         text={Text(stringResource(R.string.editor_exit_message))},
         confirmButton={TextButton(onClick={askExit=false;vm.finish(true)}){Text(stringResource(R.string.save))}},
@@ -79,17 +80,17 @@ fun EditorScreen(pageId:String,session:String,close:()->Unit,vm:EditorViewModel)
     }
     if(dialog==3) {
         var angle by remember { mutableFloatStateOf(0f) }
-        AlertDialog(onDismissRequest={dialog=0},title={Text(stringResource(R.string.editor_straighten))},
+        ScanDialog(onDismissRequest={dialog=0},title={Text(stringResource(R.string.editor_straighten))},
             text={Column{Text("${angle.toInt()}°");Slider(angle,{angle=it},valueRange=-15f..15f,steps=29)}},
             confirmButton={TextButton(onClick={dialog=0;if(angle!=0f)vm.geometry{GeometryEdits.straighten(it,angle)}}){Text(stringResource(R.string.editor_apply))}},
             dismissButton={TextButton(onClick={dialog=0}){Text(stringResource(R.string.cancel))}})
     }
-    Scaffold(topBar={TopAppBar(title={Text(stringResource(R.string.editor_title),maxLines=1)},
-        navigationIcon={TextButton(onClick={back()},enabled=!state.busy,modifier=Modifier.testTag("editor-back")){Text(stringResource(R.string.back))}},
+    Scaffold(topBar={ScanTopBar(title={Text(stringResource(R.string.editor_title),maxLines=1)},
+        navigationIcon={ScanIconButton(ScanIcon.BACK,stringResource(R.string.back),{back()},Modifier.testTag("editor-back"),!state.busy)},
         actions={
-            TextButton(enabled=enabled&&state.canUndo,onClick=vm::undo,modifier=Modifier.testTag("editor-undo")){Text("↶")}
-            TextButton(enabled=enabled&&state.canRedo,onClick=vm::redo,modifier=Modifier.testTag("editor-redo")){Text("↷")}
-            TextButton(enabled=enabled,onClick={vm.finish(true)},modifier=Modifier.testTag("editor-done")){Text(stringResource(R.string.editor_done))}
+            ScanIconButton(ScanIcon.UNDO,stringResource(R.string.action_undo),vm::undo,Modifier.testTag("editor-undo"),enabled&&state.canUndo)
+            ScanIconButton(ScanIcon.REDO,stringResource(R.string.action_redo),vm::redo,Modifier.testTag("editor-redo"),enabled&&state.canRedo)
+            ScanIconButton(ScanIcon.CHECK,stringResource(R.string.editor_done),{vm.finish(true)},Modifier.testTag("editor-done"),enabled)
         })}) { padding ->
         Column(Modifier.fillMaxSize().padding(padding)) {
             if(snapshot?.restoration?.actualBackend=="MOCK")
@@ -99,7 +100,7 @@ fun EditorScreen(pageId:String,session:String,close:()->Unit,vm:EditorViewModel)
             if(state.recovered) Text(stringResource(R.string.editor_recovered),modifier=Modifier.padding(8.dp))
             var zoom by remember(snapshot?.geometry?.id){mutableFloatStateOf(1f)}
             var offset by remember(snapshot?.geometry?.id){mutableStateOf(Offset.Zero)}
-            Box(Modifier.weight(1f).fillMaxWidth().clipToBounds().background(Color(0xFF383838))
+            Box(Modifier.weight(1f).fillMaxWidth().clipToBounds().background(LocalCanvasTone.current.color)
                 .pointerInput(snapshot?.geometry?.id){
                     detectTransformGestures { _,pan,scale,_ ->
                         zoom=(zoom*scale).coerceIn(1f,5f)
@@ -119,9 +120,12 @@ fun EditorScreen(pageId:String,session:String,close:()->Unit,vm:EditorViewModel)
                 }
                 Text("${snapshot.geometry.width} × ${snapshot.geometry.height} px",
                     Modifier.align(Alignment.CenterHorizontally).padding(4.dp),style=MaterialTheme.typography.labelSmall)
-                Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal=8.dp),horizontalArrangement=Arrangement.spacedBy(6.dp)){
-                    listOf(R.string.editor_geometry,R.string.editor_adjust,R.string.editor_filters,R.string.editor_ai).forEachIndexed{i,name->
-                        FilterChip(selected=tab==i,onClick={tab=i},modifier=Modifier.testTag("editor-tab-$i"),label={Text(stringResource(name))})
+                Row(Modifier.fillMaxWidth().padding(horizontal=ScanSpacing.small),horizontalArrangement=Arrangement.spacedBy(4.dp)){
+                    val tools = listOf(ScanIcon.CROP to R.string.editor_crop, ScanIcon.ADJUST to R.string.editor_adjust,
+                        ScanIcon.PALETTE to R.string.editor_filters, ScanIcon.AI to R.string.mock_title)
+                    tools.forEachIndexed{i,(icon,name)->
+                        if(i != 3 || vm.mockAvailable) ScanTool(icon,stringResource(name),
+                            {tab=i}, Modifier.weight(1f).testTag("editor-tab-$i"), enabled, tab==i)
                     }
                 }
                 Column(Modifier.fillMaxWidth().heightIn(max=230.dp).verticalScroll(rememberScrollState()).padding(12.dp)){
@@ -132,7 +136,7 @@ fun EditorScreen(pageId:String,session:String,close:()->Unit,vm:EditorViewModel)
                                 FilledTonalButton(enabled=enabled&&image!=null,onClick={dialog=2}){Text(stringResource(R.string.editor_perspective))}
                             }
                             Row(Modifier.horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(8.dp)){
-                                OutlinedButton(enabled=enabled,onClick={vm.geometry(GeometryEdits::rotateRight)},modifier=Modifier.testTag("editor-rotate")){Text("90° ↻")}
+                                OutlinedButton(enabled=enabled,onClick={vm.geometry(GeometryEdits::rotateRight)},modifier=Modifier.testTag("editor-rotate")){ScanGlyph(ScanIcon.ROTATE);Spacer(Modifier.width(8.dp));Text(stringResource(R.string.action_rotate))}
                                 OutlinedButton(enabled=enabled,onClick={vm.geometry{GeometryEdits.flip(it,true)}}){Text(stringResource(R.string.editor_flip_h))}
                                 OutlinedButton(enabled=enabled,onClick={vm.geometry{GeometryEdits.flip(it,false)}}){Text(stringResource(R.string.editor_flip_v))}
                             }
@@ -186,7 +190,7 @@ fun EditorScreen(pageId:String,session:String,close:()->Unit,vm:EditorViewModel)
     val presets=listOf(null,1f,3f/4,4f/3,9f/16,16f/9,1f/kotlin.math.sqrt(2f),kotlin.math.sqrt(2f),imageAspect)
     val valid=runCatching{Quad(points)}.isSuccess &&
         (!rect || (points[2]-points[0]>=.04999f && points[5]-points[1]>=.04999f))
-    AlertDialog(onDismissRequest=dismiss,title={Text(stringResource(if(rect)R.string.editor_crop else R.string.editor_perspective))},
+    ScanDialog(onDismissRequest=dismiss,title={Text(stringResource(if(rect)R.string.editor_crop else R.string.editor_perspective))},
         text={Column {
             Text(stringResource(R.string.editor_drag_corners))
             if(rect)Row(Modifier.horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(6.dp)){
@@ -225,7 +229,7 @@ fun EditorScreen(pageId:String,session:String,close:()->Unit,vm:EditorViewModel)
 }
 
 @Composable private fun MockProgressDialog(event:RestorationEvent?,cancel:()->Unit){
-    AlertDialog(onDismissRequest=cancel,title={Text(stringResource(R.string.mock_title))},
+    ScanDialog(onDismissRequest=cancel,title={Text(stringResource(R.string.mock_title))},
         text={Column(verticalArrangement=Arrangement.spacedBy(12.dp)){
             Text(stringResource(R.string.mock_notice))
             when(event){
@@ -251,7 +255,7 @@ fun EditorScreen(pageId:String,session:String,close:()->Unit,vm:EditorViewModel)
     var position by remember(candidate.row.id){mutableFloatStateOf(.5f)}
     val before=candidate.before.asImageBitmap()
     val after=candidate.after.asImageBitmap()
-    AlertDialog(onDismissRequest=reject,title={Text(stringResource(R.string.mock_compare))},
+    ScanDialog(onDismissRequest=reject,title={Text(stringResource(R.string.mock_compare))},
         text={Column(Modifier.verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(8.dp)){
             Text(stringResource(R.string.mock_notice),color=MaterialTheme.colorScheme.error)
             Row(Modifier.horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(6.dp)){
@@ -268,7 +272,7 @@ fun EditorScreen(pageId:String,session:String,close:()->Unit,vm:EditorViewModel)
                         Modifier.fillMaxWidth().aspectRatio(aspect),contentScale=ContentScale.Fit)}
                 }
             } else {
-                Box(Modifier.fillMaxWidth().aspectRatio(aspect.coerceIn(.5f,2f)).background(Color(0xFF383838))){
+                Box(Modifier.fillMaxWidth().aspectRatio(aspect.coerceIn(.5f,2f)).background(LocalCanvasTone.current.color)){
                     Image(if(mode==2)after else before,null,Modifier.fillMaxSize(),contentScale=ContentScale.Fit)
                     if(mode==0){
                         Image(after,null,Modifier.fillMaxSize().drawWithContent{
