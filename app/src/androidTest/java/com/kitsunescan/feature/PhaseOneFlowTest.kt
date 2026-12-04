@@ -59,6 +59,12 @@ class PhaseOneFlowTest {
         awaitEnabled(tag)
         ui.onNodeWithTag(tag).performClick()
     }
+    private fun enterGeometry() {
+        awaitEnabled("editor-tab-0")
+        ui.onNodeWithTag("editor-tab-0").assertIsDisplayed().performTouchInput { click(center) }
+        awaitGeometry()
+    }
+
     private fun awaitGeometry() {
         awaitEnabled("editor-rotate")
         ui.onNodeWithTag("geometry-tools", useUnmergedTree = true).assertExists()
@@ -78,8 +84,7 @@ class PhaseOneFlowTest {
     @Test fun editUndoRedoCommitAndReopen() {
         val page=seedPage()
         open(page)
-        click("editor-tab-0")
-        awaitGeometry()
+        enterGeometry()
         click("editor-rotate")
         click("geometry-apply")
         awaitEnabled("editor-undo")
@@ -93,8 +98,7 @@ class PhaseOneFlowTest {
         assertEquals(120,currentWidth(page))
         click("page-"+page)
         awaitEnabled("editor-done")
-        click("editor-tab-0")
-        awaitGeometry()
+        enterGeometry()
         click("editor-rotate")
         click("geometry-apply")
         awaitEnabled("editor-undo")
@@ -127,8 +131,7 @@ class PhaseOneFlowTest {
         val page = seedPage(2)
         open(page)
         ui.onNodeWithTag("editor-previous").assertIsNotEnabled()
-        click("editor-tab-0")
-        awaitGeometry()
+        enterGeometry()
         click("editor-rotate")
         click("geometry-cancel")
         awaitEnabled("editor-done")
@@ -148,7 +151,7 @@ class PhaseOneFlowTest {
         val page = seedPage(2)
         open(page)
         fun rotate() {
-            click("editor-tab-0"); awaitGeometry(); click("editor-rotate"); click("geometry-apply"); awaitEnabled("editor-undo")
+            enterGeometry(); click("editor-rotate"); click("geometry-apply"); awaitEnabled("editor-undo")
         }
         rotate()
         click("editor-next")
@@ -206,11 +209,23 @@ class PhaseOneFlowTest {
         awaitEnabled("page-" + page)
     }
 
+    @Test fun cropAccessibilityActionOpensGeometry() {
+        val page = seedPage()
+        open(page)
+        awaitEnabled("editor-tab-0")
+        ui.onNodeWithTag("editor-tab-0").performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.OnClick)
+        awaitGeometry()
+        click("geometry-cancel")
+        awaitEnabled("editor-done")
+        click("editor-done")
+        awaitEnabled("page-" + page)
+        assertEquals(80, currentWidth(page))
+    }
+
     @Test fun recreateActivityKeepsSavedDraftAndSelectedDocument() {
         val page=seedPage()
         open(page)
-        click("editor-tab-0")
-        awaitGeometry()
+        enterGeometry()
         click("editor-rotate")
         click("geometry-apply")
         awaitEnabled("editor-undo")
