@@ -127,15 +127,15 @@ internal fun CalibrationDialog(prefs:OutputPreferences,initial:LayoutRules,close
             if(!canPrint)Text(stringResource(R.string.output_calibration_small),color=MaterialTheme.colorScheme.error)
             OutlinedTextField(printer,{printer=it},label={Text(stringResource(R.string.output_printer))},singleLine=true,enabled=ready,modifier=Modifier.fillMaxWidth().testTag("calibration-printer"))
             NumberField(x,{x=it},stringResource(R.string.output_measured_x),Modifier.testTag("calibration-x"),min=Double.MIN_VALUE,max=Double.MAX_VALUE,enabled=ready)
-            NumberField(y,{y=it},stringResource(R.string.output_measured_y),Modifier.testTag("calibration-y"),min=Double.MIN_VALUE,max=Double.MAX_VALUE)
+            NumberField(y,{y=it},stringResource(R.string.output_measured_y),Modifier.testTag("calibration-y"),min=Double.MIN_VALUE,max=Double.MAX_VALUE,enabled=ready)
             Text(stringResource(R.string.output_measured_margins))
             Row(horizontalArrangement=Arrangement.spacedBy(8.dp)){
                 NumberField(left,{left=it},stringResource(R.string.output_left),Modifier.weight(1f),min=0.0,allowBlank=true,enabled=ready)
-                NumberField(right,{right=it},stringResource(R.string.output_right),Modifier.weight(1f),min=0.0,allowBlank=true)
+                NumberField(right,{right=it},stringResource(R.string.output_right),Modifier.weight(1f),min=0.0,allowBlank=true,enabled=ready)
             }
             Row(horizontalArrangement=Arrangement.spacedBy(8.dp)){
-                NumberField(top,{top=it},stringResource(R.string.output_top),Modifier.weight(1f),min=0.0,allowBlank=true)
-                NumberField(bottom,{bottom=it},stringResource(R.string.output_bottom),Modifier.weight(1f),min=0.0,allowBlank=true)
+                NumberField(top,{top=it},stringResource(R.string.output_top),Modifier.weight(1f),min=0.0,allowBlank=true,enabled=ready)
+                NumberField(bottom,{bottom=it},stringResource(R.string.output_bottom),Modifier.weight(1f),min=0.0,allowBlank=true,enabled=ready)
             }
             if(validMeasurement)Text(stringResource(R.string.output_calibration_error,
                 relativeCalibrationError(checkNotNull(actualX)),relativeCalibrationError(checkNotNull(actualY))),modifier=Modifier.testTag("calibration-error"))
@@ -204,7 +204,7 @@ private fun PresetSummary(r:LayoutRules,isDefault:Boolean){
         else stringResource(R.string.output_preset_position,(r.horizontal*100).toInt(),(r.vertical*100).toInt())
     Column(verticalArrangement=Arrangement.spacedBy(2.dp)){
         Text((paper?.name?.replace('_',' ')?:stringResource(R.string.output_custom_paper))+
-            " · $orientation · "+stringResource(modeLabel(r.mode)))
+            " · ${r.paper.width} × ${r.paper.height} mm · $orientation · "+stringResource(modeLabel(r.mode)))
         Text((if(r.mode==PrintMode.CUSTOM_SIZE)"${r.custom.width} × ${r.custom.height} mm · " else "")+position)
         Text(stringResource(R.string.output_margins)+": "+listOf(r.margins.left,r.margins.top,r.margins.right,r.margins.bottom).let{
             if(it.distinct().size==1)it.first().toString()+" mm" else it.joinToString(" / ")+" mm"
