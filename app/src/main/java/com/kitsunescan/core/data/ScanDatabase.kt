@@ -42,6 +42,10 @@ internal interface ImportDao {
     fun observe(): Flow<List<PendingImportRow>>
 }
 
+data class RecoverableDraft(
+    val pageId: String, val documentId: String, val name: String, val position: Int, val updatedAt: Long
+)
+
 @Dao
 internal interface DocumentDao {
     @Insert suspend fun insertDocument(row: DocumentRow)
@@ -70,6 +74,10 @@ internal interface DocumentDao {
     @Query("SELECT * FROM page_heads WHERE pageId = :id") fun observeHead(id: String): Flow<PageHeadRow?>
     @Query("SELECT * FROM edit_drafts WHERE pageId = :id") suspend fun draft(id: String): EditDraftRow?
     @Query("SELECT * FROM edit_drafts ORDER BY updatedAt DESC") fun observeDrafts(): Flow<List<EditDraftRow>>
+    @Query("""SELECT d.pageId, p.documentId, doc.name, p.position, d.updatedAt
+        FROM edit_drafts d JOIN pages p ON d.pageId = p.id JOIN documents doc ON p.documentId = doc.id
+        WHERE d.workingRevisionId != d.baseRevisionId ORDER BY d.updatedAt DESC""")
+    fun observeRecoverableDrafts(): Flow<List<RecoverableDraft>>
     @Query("UPDATE edit_drafts SET workingRevisionId = :revision, generation = generation + 1, updatedAt = :now WHERE pageId = :page AND token = :token AND generation = :expected")
     suspend fun advanceDraft(page: String, token: String, expected: Long, revision: String, now: Long): Int
     @Query("DELETE FROM edit_drafts WHERE pageId = :page AND token = :token AND generation = :expected")

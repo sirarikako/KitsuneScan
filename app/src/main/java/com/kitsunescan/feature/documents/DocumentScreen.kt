@@ -202,10 +202,31 @@ fun DocumentScreen(activity: Activity, vm: DocumentsViewModel = viewModel()) {
     val failedCount = pending.count { it.error != null }
     var editorPage by rememberSaveable { mutableStateOf<String?>(null) }
     var editorSession by rememberSaveable { mutableStateOf("") }
+    var showRecovery by rememberSaveable { mutableStateOf(false) }
+    val recoverable by remember(source) { source.documents.observeRecoverableDrafts() }.collectAsStateWithLifecycle(emptyList())
     val editing = editorPage
     if (editing != null) {
         EditorScreen(editing, editorSession, { editorPage = null }, viewModel(key = "page-editor"))
         return
+    }
+    if (showRecovery && recoverable.isNotEmpty()) {
+        AlertDialog(onDismissRequest = { showRecovery = false },
+            title = { Text(stringResource(R.string.recover_drafts)) },
+            text = {
+                LazyColumn(Modifier.heightIn(max = 320.dp)) {
+                    items(recoverable, key = { it.pageId }) { item ->
+                        TextButton(onClick = {
+                            vm.select(item.documentId)
+                            showRecovery = false
+                            editorSession = UUID.randomUUID().toString()
+                            editorPage = item.pageId
+                        }, modifier = Modifier.fillMaxWidth()) {
+                            Text(item.name + " · " + stringResource(R.string.page_number, item.position + 1))
+                        }
+                    }
+                }
+            },
+            confirmButton = { TextButton(onClick = { showRecovery = false }) { Text(stringResource(R.string.close)) } })
     }
     var rename by rememberSaveable { mutableStateOf(false) }
     var renameText by rememberSaveable { mutableStateOf("") }
@@ -243,6 +264,12 @@ fun DocumentScreen(activity: Activity, vm: DocumentsViewModel = viewModel()) {
             if (blocked) LinearProgressIndicator(Modifier.fillMaxWidth())
             if (failedCount > 0) Text(stringResource(R.string.failed_imports, failedCount),
                 color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(vertical = 8.dp))
+            if (document == null && recoverable.isNotEmpty()) {
+                FilledTonalButton(onClick = { showRecovery = true }, enabled = !blocked,
+                    modifier = Modifier.fillMaxWidth().testTag("recover-drafts")) {
+                    Text(stringResource(R.string.recover_drafts_count, recoverable.size))
+                }
+            }
             if (document == null) DocumentList(source, documents, blocked, vm::select, vm::deleteDocuments)
             else PageList(source, document, blocked, vm) { pageId -> editorSession = UUID.randomUUID().toString(); editorPage = pageId }
         }
