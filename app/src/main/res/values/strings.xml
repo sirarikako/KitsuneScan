@@ -219,4 +219,5 @@
     <string name="output_landscape">Landscape</string>
     <string name="output_default_marker">Default</string>
     <string name="output_measured_margins">Measured unprintable margins (optional)</string>
+    <string name="output_preset_position">Position: %1$d%% horizontal / %2$d%% vertical</string>
 </resources>
