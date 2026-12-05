@@ -5,6 +5,7 @@ import com.kitsunescan.core.storage.AssetStore
 import com.kitsunescan.feature.importing.ImportCoordinator
 import com.kitsunescan.engine.renderer.PageRenderer
 import com.kitsunescan.core.designsystem.persistedDefaultFilter
+import com.kitsunescan.engine.ai.BatchRestorationManager
 import com.kitsunescan.engine.ai.LocalRestorationAdapter
 import com.kitsunescan.engine.ai.RestorationCoordinator
 import kotlinx.coroutines.sync.Mutex
@@ -21,7 +22,8 @@ class ScanData private constructor(
     val outputPreferences: OutputPreferences,
     val aiPreferences: LocalAiPreferences,
     val models: ModelRepository,
-    val localEngine: LocalRestorationAdapter
+    val localEngine: LocalRestorationAdapter,
+    val batch: BatchRestorationManager
 ) {
     companion object {
         private val lock = Mutex()
@@ -57,6 +59,14 @@ class ScanData private constructor(
                     engine.validateModel(descriptor)
                 }
                 modelRepository.recoverStaging()
+                val batchManager = BatchRestorationManager(
+                    db = db,
+                    documents = repository,
+                    models = modelRepository,
+                    aiPreferences = aiPreferences,
+                    engine = engine
+                )
+                batchManager.recoverInterruptedJobs()
                 ScanData(
                     assets = store,
                     documents = repository,
@@ -66,7 +76,8 @@ class ScanData private constructor(
                     outputPreferences = outputPreferences,
                     aiPreferences = aiPreferences,
                     models = modelRepository,
-                    localEngine = engine
+                    localEngine = engine,
+                    batch = batchManager
                 ).also { instance = it }
             } catch (error: Throwable) {
                 runCatching { localEngine?.close() }

@@ -1,0 +1,166 @@
+package com.kitsunescan.feature
+
+import android.graphics.Bitmap
+import android.graphics.Color
+import androidx.compose.ui.test.*
+import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.platform.app.InstrumentationRegistry
+import com.kitsunescan.MainActivity
+import com.kitsunescan.core.data.BatchJobStatus
+import com.kitsunescan.core.data.LocalAiPreferences
+import com.kitsunescan.core.data.ScanData
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.runBlocking
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import java.io.ByteArrayInputStream
+import java.io.ByteArrayOutputStream
+import java.util.UUID
+
+/**
+ * End-to-end API 36 Compose UI tests for Phase 03-4:
+ * S04 -> S11 Batch Sheet -> real mediaProcessing foreground service -> S12 progress -> completion,
+ * and S01 -> S34 interrupted batch task recovery -> resume -> completion.
+ */
+@RunWith(AndroidJUnit4::class)
+class BatchProcessingUiTest {
+    @get:Rule val ui = createAndroidComposeRule<MainActivity>()
+
+    private val inst get() = InstrumentationRegistry.getInstrumentation()
+    private val context get() = inst.targetContext
+    private var documentId: String? = null
+    private val jobIds = mutableListOf<String>()
+
+    private fun data() = runBlocking { ScanData.get(context) }
+
+    private fun seedDocument(pageCount: Int): Pair<String, List<String>> = runBlocking {
+        val data = data()
+        val doc = data.documents.createDocument("BatchUI-" + UUID.randomUUID())
+        documentId = doc.id
+        val bitmap = Bitmap.createBitmap(96, 96, Bitmap.Config.ARGB_8888)
+        bitmap.eraseColor(Color.WHITE)
+        val bytes = ByteArrayOutputStream().use {
+            bitmap.compress(Bitmap.CompressFormat.PNG, 100, it)
+            bitmap.recycle()
+            it.toByteArray()
+        }
+        repeat(pageCount) {
+            data.importer.import(doc.id, "IMAGE") { ByteArrayInputStream(bytes) }
+        }
+        doc.id to data.documents.observePages(doc.id).first().map { it.id }
+    }
+
+    private fun importSyntheticModel() = runBlocking {
+        val data = data()
+        for (model in data.models.listModels()) {
+            data.models.deleteModel(model.id)
+        }
+        data.models.importModel("strnet2-256.onnx") {
+            inst.context.assets.open("generated/strnet2-256.onnx")
+        }
+    }
+
+    private fun awaitTag(tag: String, timeoutMs: Long = 30_000) {
+        try {
+            ui.waitUntil(timeoutMs) {
+                ui.onAllNodesWithTag(tag).fetchSemanticsNodes().isNotEmpty()
+            }
+        } catch (e: ComposeTimeoutException) {
+            throw AssertionError("Timed out waiting for tag $tag\n" + ui.onRoot().printToString(), e)
+        }
+    }
+
+    private fun awaitEnabled(tag: String, timeoutMs: Long = 45_000) {
+        try {
+            ui.waitUntil(timeoutMs) {
+                ui.onAllNodes(hasTestTag(tag) and isEnabled()).fetchSemanticsNodes().isNotEmpty()
+            }
+        } catch (e: ComposeTimeoutException) {
+            throw AssertionError("Timed out waiting for enabled $tag\n" + ui.onRoot().printToString(), e)
+        }
+    }
+
+    private fun click(tag: String, timeoutMs: Long = 45_000) {
+        awaitEnabled(tag, timeoutMs)
+        ui.onNodeWithTag(tag).performClick()
+    }
+
+    @After
+    fun cleanup() = runBlocking {
+        val data = data()
+        for (job in data.batch.observeJobs().first()) {
+            data.batch.cancelJob(job.id)
+            data.batch.dismissJob(job.id)
+        }
+        for (id in jobIds) {
+            runCatching { data.batch.dismissJob(id) }
+        }
+        documentId?.let { id -> runCatching { data.documents.deleteDocuments(setOf(id)) } }
+        for (model in data.models.listModels()) {
+            data.models.deleteModel(model.id)
+        }
+        LocalAiPreferences(context).resetDefaults()
+    }
+
+    @Test
+    fun documentDetailBatchRunsForegroundServiceAndCommitsAllPages() {
+        importSyntheticModel()
+        val (docId, pages) = seedDocument(2)
+
+        click("document-$docId")
+        click("document-ai")
+        awaitTag("batch-ai-local-card")
+        click("batch-ai-start")
+
+        // Real BatchRestorationService (mediaProcessing FGS) executes both pages and completes S12.
+        awaitEnabled("batch-close", timeoutMs = 60_000)
+        ui.onNodeWithTag("batch-item-${pages[0]}").assertExists()
+        ui.onNodeWithTag("batch-item-${pages[1]}").assertExists()
+        click("batch-close")
+
+        awaitEnabled("document-ai")
+        runBlocking {
+            val d = data()
+            for (pageId in pages) {
+                val snap = d.documents.renderSnapshot(pageId)
+                assertNotNull(snap.restoration)
+                assertEquals("CPU", snap.restoration!!.actualBackend)
+            }
+        }
+    }
+
+    @Test
+    fun homeRecoveryCenterResumesInterruptedBatchJob() {
+        importSyntheticModel()
+        val (docId, pages) = seedDocument(2)
+        val jobId = runBlocking {
+            val d = data()
+            val job = d.batch.createJob(docId)
+            d.batch.recoverInterruptedJobs()
+            assertEquals(BatchJobStatus.PAUSED_INTERRUPTED, d.batch.getJob(job.id)?.status)
+            job.id
+        }
+        jobIds.add(jobId)
+
+        // S01 Home shows unified S34 recovery button for the interrupted batch job.
+        click("recover-drafts")
+        click("batch-recover-resume-$jobId")
+
+        // Opens S12 and runs via real BatchRestorationService until Completed.
+        awaitEnabled("batch-close", timeoutMs = 60_000)
+        click("batch-close")
+
+        runBlocking {
+            val d = data()
+            assertEquals(BatchJobStatus.COMPLETED, d.batch.getJob(jobId)?.status)
+            for (pageId in pages) {
+                assertEquals("CPU", d.documents.renderSnapshot(pageId).restoration?.actualBackend)
+            }
+        }
+    }
+}

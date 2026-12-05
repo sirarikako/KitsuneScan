@@ -132,3 +132,79 @@ data class ModelPackageRow(
     val isDefault: Boolean = false,
     val installedAt: Long
 )
+
+object BatchJobStatus {
+    const val QUEUED = "QUEUED"
+    const val RUNNING = "RUNNING"
+    const val PAUSED_INTERRUPTED = "PAUSED_INTERRUPTED"
+    const val COMPLETED = "COMPLETED"
+    const val PARTIAL_FAILED = "PARTIAL_FAILED"
+    const val CANCELLED = "CANCELLED"
+    const val FAILED = "FAILED"
+}
+
+object BatchItemStatus {
+    const val PENDING = "PENDING"
+    const val RUNNING = "RUNNING"
+    const val COMPLETED = "COMPLETED"
+    const val FAILED = "FAILED"
+    const val SKIPPED_CONFLICT = "SKIPPED_CONFLICT"
+    const val CANCELLED = "CANCELLED"
+}
+
+/** Durable multi-page batch restoration job freezing model identity and configuration at creation. */
+@Entity(
+    tableName = "processing_jobs",
+    indices = [Index("documentId"), Index("status")]
+)
+data class ProcessingJobRow(
+    @PrimaryKey val id: String,
+    val documentId: String,
+    val documentName: String,
+    val modelId: String,
+    val modelName: String,
+    val modelVersion: String,
+    val modelSha256: String,
+    val backend: String,
+    val serializedParameters: String,
+    val status: String,
+    val totalItems: Int,
+    val completedItems: Int,
+    val failedItems: Int,
+    val createdAt: Long,
+    val updatedAt: Long,
+    val errorMessage: String? = null
+)
+
+/** Per-page durable batch item locking the committed head and geometry snapshot to prevent stale overwrites. */
+@Entity(
+    tableName = "processing_job_items",
+    foreignKeys = [
+        ForeignKey(
+            entity = ProcessingJobRow::class,
+            parentColumns = ["id"],
+            childColumns = ["jobId"],
+            onDelete = ForeignKey.CASCADE
+        )
+    ],
+    indices = [
+        Index("jobId"),
+        Index("pageId"),
+        Index(value = ["jobId", "position"], unique = true)
+    ]
+)
+data class ProcessingJobItemRow(
+    @PrimaryKey val id: String,
+    val jobId: String,
+    val pageId: String,
+    val position: Int,
+    val pageNumber: Int,
+    val expectedHeadRevisionId: String,
+    val expectedHeadGeneration: Long,
+    val expectedGeometryId: String,
+    val status: String,
+    val outputRestorationId: String? = null,
+    val actualBackend: String? = null,
+    val errorMessage: String? = null,
+    val updatedAt: Long
+)

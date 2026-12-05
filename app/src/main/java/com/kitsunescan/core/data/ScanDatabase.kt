@@ -131,17 +131,95 @@ internal interface ModelPackageDao {
     suspend fun delete(id: String): Int
 }
 
+@Dao
+internal interface ProcessingJobDao {
+    @Insert suspend fun insertJob(row: ProcessingJobRow)
+    @Insert suspend fun insertItems(rows: List<ProcessingJobItemRow>)
+
+    @Query("SELECT * FROM processing_jobs ORDER BY updatedAt DESC, id")
+    fun observeJobs(): Flow<List<ProcessingJobRow>>
+
+    @Query("SELECT * FROM processing_jobs WHERE id = :jobId")
+    fun observeJob(jobId: String): Flow<ProcessingJobRow?>
+
+    @Query("SELECT * FROM processing_jobs WHERE status IN ('RUNNING', 'QUEUED', 'PAUSED_INTERRUPTED') ORDER BY updatedAt DESC, id")
+    fun observeActiveOrInterruptedJobs(): Flow<List<ProcessingJobRow>>
+
+    @Query("SELECT * FROM processing_jobs WHERE id = :jobId")
+    suspend fun getJob(jobId: String): ProcessingJobRow?
+
+    @Query("SELECT * FROM processing_jobs WHERE status IN ('RUNNING', 'QUEUED') ORDER BY updatedAt DESC")
+    suspend fun activeJobs(): List<ProcessingJobRow>
+
+    @Query("SELECT * FROM processing_jobs WHERE documentId = :documentId AND status IN ('RUNNING', 'QUEUED')")
+    suspend fun activeJobsForDocument(documentId: String): List<ProcessingJobRow>
+
+    @Query("SELECT * FROM processing_job_items WHERE jobId = :jobId ORDER BY position")
+    fun observeItems(jobId: String): Flow<List<ProcessingJobItemRow>>
+
+    @Query("SELECT * FROM processing_job_items WHERE jobId = :jobId ORDER BY position")
+    suspend fun items(jobId: String): List<ProcessingJobItemRow>
+
+    @Query("SELECT * FROM processing_job_items WHERE id = :itemId")
+    suspend fun getItem(itemId: String): ProcessingJobItemRow?
+
+    @Query("UPDATE processing_jobs SET status = :status, completedItems = :completedItems, failedItems = :failedItems, updatedAt = :updatedAt, errorMessage = :errorMessage WHERE id = :jobId")
+    suspend fun updateJob(
+        jobId: String,
+        status: String,
+        completedItems: Int,
+        failedItems: Int,
+        updatedAt: Long,
+        errorMessage: String?
+    ): Int
+
+    @Query("UPDATE processing_job_items SET status = :status, outputRestorationId = :outputRestorationId, actualBackend = :actualBackend, errorMessage = :errorMessage, updatedAt = :updatedAt WHERE id = :itemId")
+    suspend fun updateItem(
+        itemId: String,
+        status: String,
+        outputRestorationId: String?,
+        actualBackend: String?,
+        errorMessage: String?,
+        updatedAt: Long
+    ): Int
+
+    @Query("UPDATE processing_job_items SET status = 'PENDING', errorMessage = NULL, updatedAt = :updatedAt WHERE jobId = :jobId AND status = 'RUNNING'")
+    suspend fun resetRunningItemsToPending(jobId: String, updatedAt: Long): Int
+
+    @Query("UPDATE processing_job_items SET expectedHeadRevisionId = :revisionId, expectedHeadGeneration = :generation, expectedGeometryId = :geometryId, status = 'PENDING', errorMessage = NULL, updatedAt = :updatedAt WHERE id = :itemId")
+    suspend fun resetItemForRetry(
+        itemId: String,
+        revisionId: String,
+        generation: Long,
+        geometryId: String,
+        updatedAt: Long
+    ): Int
+
+    @Query("UPDATE processing_job_items SET status = 'CANCELLED', updatedAt = :updatedAt WHERE jobId = :jobId AND status IN ('PENDING', 'RUNNING')")
+    suspend fun cancelRemainingItems(jobId: String, updatedAt: Long): Int
+
+    @Query("DELETE FROM processing_jobs WHERE id = :jobId")
+    suspend fun deleteJob(jobId: String): Int
+
+    @Query("DELETE FROM processing_jobs WHERE documentId = :documentId AND status NOT IN ('RUNNING', 'QUEUED')")
+    suspend fun deleteInactiveJobsForDocument(documentId: String): Int
+
+    @Query("DELETE FROM processing_job_items WHERE pageId = :pageId AND status NOT IN ('RUNNING')")
+    suspend fun deleteInactiveItemsForPage(pageId: String): Int
+}
+
 @Database(entities = [
     AssetRow::class, DocumentRow::class, PageRow::class, GeometryRow::class,
     RestorationRow::class, MaskRow::class, AdjustmentRow::class,
     EditRevisionRow::class, PageHeadRow::class, EditDraftRow::class, PendingImportRow::class,
-    ModelPackageRow::class
-], version = 3, exportSchema = true)
+    ModelPackageRow::class, ProcessingJobRow::class, ProcessingJobItemRow::class
+], version = 4, exportSchema = true)
 abstract class ScanDatabase : RoomDatabase() {
     internal abstract fun assets(): AssetDao
     internal abstract fun documents(): DocumentDao
     internal abstract fun imports(): ImportDao
     internal abstract fun models(): ModelPackageDao
+    internal abstract fun jobs(): ProcessingJobDao
 
     companion object {
         internal val MIGRATION_1_2 = object : Migration(1, 2) {
@@ -160,9 +238,34 @@ abstract class ScanDatabase : RoomDatabase() {
                 )
             }
         }
+        internal val MIGRATION_3_4 = object : Migration(3, 4) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    "CREATE TABLE IF NOT EXISTS `processing_jobs` (`id` TEXT NOT NULL, `documentId` TEXT NOT NULL, `documentName` TEXT NOT NULL, `modelId` TEXT NOT NULL, `modelName` TEXT NOT NULL, `modelVersion` TEXT NOT NULL, `modelSha256` TEXT NOT NULL, `backend` TEXT NOT NULL, `serializedParameters` TEXT NOT NULL, `status` TEXT NOT NULL, `totalItems` INTEGER NOT NULL, `completedItems` INTEGER NOT NULL, `failedItems` INTEGER NOT NULL, `createdAt` INTEGER NOT NULL, `updatedAt` INTEGER NOT NULL, `errorMessage` TEXT, PRIMARY KEY(`id`))"
+                )
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_processing_jobs_documentId` ON `processing_jobs` (`documentId`)"
+                )
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_processing_jobs_status` ON `processing_jobs` (`status`)"
+                )
+                db.execSQL(
+                    "CREATE TABLE IF NOT EXISTS `processing_job_items` (`id` TEXT NOT NULL, `jobId` TEXT NOT NULL, `pageId` TEXT NOT NULL, `position` INTEGER NOT NULL, `pageNumber` INTEGER NOT NULL, `expectedHeadRevisionId` TEXT NOT NULL, `expectedHeadGeneration` INTEGER NOT NULL, `expectedGeometryId` TEXT NOT NULL, `status` TEXT NOT NULL, `outputRestorationId` TEXT, `actualBackend` TEXT, `errorMessage` TEXT, `updatedAt` INTEGER NOT NULL, PRIMARY KEY(`id`), FOREIGN KEY(`jobId`) REFERENCES `processing_jobs`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE )"
+                )
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_processing_job_items_jobId` ON `processing_job_items` (`jobId`)"
+                )
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_processing_job_items_pageId` ON `processing_job_items` (`pageId`)"
+                )
+                db.execSQL(
+                    "CREATE UNIQUE INDEX IF NOT EXISTS `index_processing_job_items_jobId_position` ON `processing_job_items` (`jobId`, `position`)"
+                )
+            }
+        }
         internal fun open(context: Context): ScanDatabase =
             Room.databaseBuilder(context.applicationContext, ScanDatabase::class.java, "kitsunescan.db")
-                .addMigrations(MIGRATION_1_2, MIGRATION_2_3)
+                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4)
                 .build() // Never silently fall back to destructive migrations.
     }
 }
