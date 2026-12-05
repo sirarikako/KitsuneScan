@@ -108,15 +108,40 @@ internal interface DocumentDao {
     suspend fun finishDocument(id: String, now: Long): Int
 }
 
+@Dao
+internal interface ModelPackageDao {
+    @Insert suspend fun insert(row: ModelPackageRow)
+    @Query("SELECT * FROM model_packages ORDER BY isDefault DESC, installedAt DESC, id")
+    fun observeAll(): Flow<List<ModelPackageRow>>
+    @Query("SELECT * FROM model_packages ORDER BY isDefault DESC, installedAt DESC, id")
+    suspend fun all(): List<ModelPackageRow>
+    @Query("SELECT * FROM model_packages WHERE id = :id")
+    suspend fun get(id: String): ModelPackageRow?
+    @Query("SELECT * FROM model_packages WHERE sha256 = :sha256 ORDER BY isDefault DESC, installedAt DESC LIMIT 1")
+    suspend fun bySha256(sha256: String): ModelPackageRow?
+    @Query("SELECT * FROM model_packages WHERE sha256 = :sha256 AND tile = :tile LIMIT 1")
+    suspend fun bySha256AndTile(sha256: String, tile: Int): ModelPackageRow?
+    @Query("SELECT * FROM model_packages WHERE isDefault = 1 LIMIT 1")
+    suspend fun defaultModel(): ModelPackageRow?
+    @Query("UPDATE model_packages SET isDefault = 0 WHERE isDefault = 1")
+    suspend fun clearDefault()
+    @Query("UPDATE model_packages SET isDefault = 1 WHERE id = :id")
+    suspend fun markDefault(id: String): Int
+    @Query("DELETE FROM model_packages WHERE id = :id")
+    suspend fun delete(id: String): Int
+}
+
 @Database(entities = [
     AssetRow::class, DocumentRow::class, PageRow::class, GeometryRow::class,
     RestorationRow::class, MaskRow::class, AdjustmentRow::class,
-    EditRevisionRow::class, PageHeadRow::class, EditDraftRow::class, PendingImportRow::class
-], version = 2, exportSchema = true)
+    EditRevisionRow::class, PageHeadRow::class, EditDraftRow::class, PendingImportRow::class,
+    ModelPackageRow::class
+], version = 3, exportSchema = true)
 abstract class ScanDatabase : RoomDatabase() {
     internal abstract fun assets(): AssetDao
     internal abstract fun documents(): DocumentDao
     internal abstract fun imports(): ImportDao
+    internal abstract fun models(): ModelPackageDao
 
     companion object {
         internal val MIGRATION_1_2 = object : Migration(1, 2) {
@@ -125,9 +150,19 @@ abstract class ScanDatabase : RoomDatabase() {
                 db.execSQL("CREATE INDEX IF NOT EXISTS `index_pending_imports_documentId` ON `pending_imports` (`documentId`)")
             }
         }
+        internal val MIGRATION_2_3 = object : Migration(2, 3) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    "CREATE TABLE IF NOT EXISTS `model_packages` (`id` TEXT NOT NULL, `displayName` TEXT NOT NULL, `version` TEXT NOT NULL, `sha256` TEXT NOT NULL, `fileName` TEXT NOT NULL, `byteCount` INTEGER NOT NULL, `tile` INTEGER NOT NULL, `format` TEXT NOT NULL, `precision` TEXT NOT NULL, `source` TEXT NOT NULL, `licenseSummary` TEXT NOT NULL, `supportsHtp` INTEGER NOT NULL, `isDefault` INTEGER NOT NULL, `installedAt` INTEGER NOT NULL, PRIMARY KEY(`id`))"
+                )
+                db.execSQL(
+                    "CREATE UNIQUE INDEX IF NOT EXISTS `index_model_packages_sha256_tile` ON `model_packages` (`sha256`, `tile`)"
+                )
+            }
+        }
         internal fun open(context: Context): ScanDatabase =
             Room.databaseBuilder(context.applicationContext, ScanDatabase::class.java, "kitsunescan.db")
-                .addMigrations(MIGRATION_1_2)
+                .addMigrations(MIGRATION_1_2, MIGRATION_2_3)
                 .build() // Never silently fall back to destructive migrations.
     }
 }

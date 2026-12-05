@@ -110,3 +110,25 @@ data class PendingImportRow(
     val createdAt: Long,
     val error: String? = null
 )
+
+/** Installed local AI model metadata; binary weights live as UUID files under models/. */
+@Entity(
+    tableName = "model_packages",
+    indices = [Index(value = ["sha256", "tile"], unique = true)]
+)
+data class ModelPackageRow(
+    @PrimaryKey val id: String,
+    val displayName: String,
+    val version: String,
+    val sha256: String,
+    val fileName: String,
+    val byteCount: Long,
+    val tile: Int,
+    val format: String = "ONNX",
+    val precision: String = "FP32",
+    val source: String = "LOCAL_IMPORT",
+    val licenseSummary: String = "USER_IMPORTED_UNVERIFIED",
+    val supportsHtp: Boolean = true,
+    val isDefault: Boolean = false,
+    val installedAt: Long
+)
