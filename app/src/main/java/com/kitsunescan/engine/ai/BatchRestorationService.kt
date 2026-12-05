@@ -9,7 +9,6 @@ import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.os.IBinder
 import androidx.core.app.NotificationCompat
-import androidx.core.app.ServiceCompat
 import com.kitsunescan.MainActivity
 import com.kitsunescan.R
 import com.kitsunescan.core.data.ScanData
@@ -124,8 +123,8 @@ class BatchRestorationService : Service() {
     }
 
     private fun promoteToForeground(notification: Notification) {
-        ServiceCompat.startForeground(
-            this,
+        // Call platform API directly on minSdk 36+; androidx ServiceCompat Api34Impl masks out API 35+ mediaProcessing.
+        startForeground(
             NOTIFICATION_ID,
             notification,
             ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROCESSING
