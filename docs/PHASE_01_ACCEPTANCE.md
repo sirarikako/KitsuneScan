@@ -46,7 +46,7 @@
 
 [Fixed-signature APKs 工作流](../.github/workflows/fixed-debug-apk.yml)从受授权的同仓分支手动运行。无需签名凭据的构建与完整 API 36 测试通过后，受保护的签名作业才使用 KitsuneScan 现有开发密钥。Debug 和 Release 使用同一既有证书、`com.kitsunescan` 和工程配置里的版本号。Release 不可调试。普通 CI 的 `*-ci` 产物仅供验证。
 
-**维护者配置。** 在 Settings → Environments 创建 `kitsunescan-fixed-signing`，选用 Selected branches and tags，仅列出经授权的确切分支名（如 `main` 和已审阅的同仓开发分支），不添加 tag 或通配规则。配置必需审核人并禁止自审与管理员跳过；审核部署时核对该次运行分支、完整 SHA、工作流变更和普通测试结果。若仓库方案不支持所需保护，暂不配置签名 Secret。
+**维护者配置。** 在 Settings → Environments 创建 `kitsunescan-fixed-signing`，选用 Selected branches and tags，仅列出经授权的确切分支名（如 `main` 和已审阅的同仓开发分支），不添加 tag 或通配规则。配置 Required reviewers（必需审核人），并取消勾选 Allow administrators to bypass configured protection rules（允许管理员绕过保护规则）。个人维护者可作为指定审核人，审批自己手动触发的构建，因此无需启用 Prevent self-review。每次部署仍须通过审核，审核时核对该次运行分支、完整 SHA、工作流变更和普通测试结果。若仓库方案不支持所需保护，暂不配置签名 Secret。
 
 - 在该 Environment 内配置 `KITSUNESCAN_FIXED_KEYSTORE_B64`、`KITSUNESCAN_FIXED_STORE_PASSWORD`、`KITSUNESCAN_FIXED_KEY_PASSWORD`、`KITSUNESCAN_FIXED_KEY_ALIAS`。使用 KitsuneScan 原开发 keystore 及原 alias；迁移前后确认指纹一致。使用仓库管理员权限确认旧 `KITSUNESCAN_DEBUG_*` 仓库级 Secret 已删除，避免旧工作流或分支继续取得密钥。新签名 Secret 只设置在受保护的 Environment，仓库级和组织级均不设置同名值。
 - 在同一 Environment 设置变量 `KITSUNESCAN_FIXED_CERT_SHA256`，以已验证的 KitsuneScan 安装包或原 keystore 的证书为准。可使用 Android SDK Build Tools 的 `apksigner verify --print-certs <APK>` 核对现有安装包。凭据和私钥不进入聊天、Git、日志或产物。未能确认原密钥或指纹时停止交付；已安装其他证书的设备须先保护现场和数据。
