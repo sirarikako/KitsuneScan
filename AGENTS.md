@@ -16,8 +16,8 @@
 
 - 遵循[测试计划](docs/TEST_PLAN.md)，覆盖新行为、异常和回归。每个 PR 更新实施进度，列出检查、报告与未验收事项，分别记录设计完成、Android 实现、CI 验证及真机验收。不得以模拟结果代替真实 AI、实机 NPU 或打印精度验收。
 - Room 变更按测试计划保存已发布 Schema、提供显式迁移并验证真实覆盖安装的数据一致性。不得破坏基准文件或已提交文档版本，不得通过清空数据库、破坏性迁移或卸载重装解决兼容问题。
-- APK 交付遵循[阶段 01 验收](docs/PHASE_01_ACCEPTANCE.md#固定签名-apk-交付)。日常优先使用该次 Actions 验证通过的固定签名 Release，调试时使用固定签名 Debug。普通 CI 与 PR 不接收签名 Secret。仅明确授权的同仓分支可在推送或手动运行通过普通门禁后，使用仓库 Secret `KITSUNESCAN_TEST_KEYSTORE_BASE64` 签名；临时签名或未签名产物不得代替安装交付。
-- 每次 Android 开发、修正或构建任务的最终回复提供实际 Actions 运行详情、分支、完整提交 SHA 与验证状态。按实际 Artifact ID 提供未过期的 APK 直接下载链接，Release 优先、Debug 随附。构建失败、仍在运行、未获签名授权或产物过期时，报告本次无可用固定签名 APK 及原因，不拿旧产物充数。纯文档改动仅执行必要文档检查。
+- Android 开发、功能变更和修正原则上在合并前交付当前开发分支的固定签名 Release 和 Debug APK，供代码 Review 及必要的真机确认，再由用户确认合并。新建 Android 开发分支时，按[固定签名 APK 交付](docs/PHASE_01_ACCEPTANCE.md#固定签名-apk-交付)在本次任务内完成触发与授权，沿用现有 Secret。纯文档改动仅执行必要文档检查。
+- Android 任务的最终回复提供当前分支、完整提交 SHA、CI 结果及实际 Actions 运行详情，分别记录自动验证和真机验收状态。附本次验证通过的未过期 Artifact 直接下载链接，Release 优先、Debug 随附。交付条件及无法交付时的记录方式见[固定签名 APK 交付](docs/PHASE_01_ACCEPTANCE.md#固定签名-apk-交付)。
 
 ## 跨仓协作与隐私
 

@@ -4,11 +4,16 @@ on:
     branches: [main]
     paths-ignore: ['**/*.md', 'docs/ui-prototypes/**']
   push:
-    branches: [main, chore/android-development-delivery]
+    # Add each authorized development branch here and in sign-and-verify below.
+    branches: [main, chore/android-premerge-apk]
     paths-ignore: ['**/*.md', 'docs/ui-prototypes/**']
   workflow_dispatch:
 permissions:
   contents: read
+concurrency:
+  # Keep PR merge checks and branch deliveries separate. Preserve each main commit's delivery.
+  group: android-${{ github.ref }}-${{ github.ref == 'refs/heads/main' && github.sha || 'latest' }}
+  cancel-in-progress: true
 jobs:
   verify:
     runs-on: ubuntu-latest
@@ -105,7 +110,7 @@ jobs:
       github.repository == 'sirarikako/KitsuneScan' &&
       (github.event_name == 'push' || github.event_name == 'workflow_dispatch') &&
       (github.ref == 'refs/heads/main' ||
-       github.ref == 'refs/heads/chore/android-development-delivery')
+       github.ref == 'refs/heads/chore/android-premerge-apk')
     needs: verify
     runs-on: ubuntu-latest
     env:
