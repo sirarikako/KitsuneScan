@@ -1,0 +1,474 @@
+package com.kitsunescan.engine.ai
+
+import android.content.Context
+import android.graphics.Bitmap
+import com.kitsunescan.core.data.RenderSnapshot
+import com.kitsunescan.core.storage.AssetStore
+import com.kitsunescan.engine.renderer.PageRenderer
+import com.kitsunescan.engine.renderer.RenderSpec
+import com.kitsunescan.restoration.AndroidRestorationEngine
+import com.kitsunescan.restoration.Backend
+import com.kitsunescan.restoration.BackendCapability
+import com.kitsunescan.restoration.BackendSelection
+import com.kitsunescan.restoration.LifecycleSignal
+import com.kitsunescan.restoration.ModelCapabilities
+import com.kitsunescan.restoration.ModelPackage
+import com.kitsunescan.restoration.ModelValidationResult
+import com.kitsunescan.restoration.OutputGrid
+import com.kitsunescan.restoration.ProcessingProfile
+import com.kitsunescan.restoration.RestorationOutput
+import com.kitsunescan.restoration.RuntimeConfig
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.asCoroutineDispatcher
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.channelFlow
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.job
+import kotlinx.coroutines.withContext
+import java.io.Closeable
+import java.io.File
+import java.io.FileOutputStream
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicReference
+
+enum class LocalBackendChoice {
+    AUTO,
+    NPU,
+    CPU
+}
+
+data class LocalModelDescriptor(
+    val id: String,
+    val version: String,
+    val sha256: String,
+    val file: File,
+    val tile: Int,
+    val supportsHtp: Boolean = true
+) {
+    fun toModelPackage(): ModelPackage = ModelPackage(
+        id = id,
+        version = version,
+        sha256 = sha256,
+        file = file,
+        tile = tile,
+        capabilities = ModelCapabilities(supportsHtp = supportsHtp)
+    )
+}
+
+data class LocalRestorationParameters(
+    val backend: LocalBackendChoice = LocalBackendChoice.AUTO,
+    val threads: Int = 4,
+    val strict: Boolean = false,
+    val window: Int = 101,
+    val offset: Int = 10,
+    val reuseSession: Boolean = true
+) {
+    init {
+        require(threads > 0) { "threads must be positive: $threads" }
+        require(window in 11..151 && window % 2 == 1) { "window must be odd in 11..151: $window" }
+        require(offset in 0..30) { "offset must be in 0..30: $offset" }
+    }
+
+    fun toRestorationConfig(): RestorationConfig = RestorationConfig(
+        backend = backend.name,
+        serializedParameters = buildString {
+            append('{')
+            append("\"threads\":").append(threads)
+            append(",\"strict\":").append(strict)
+            append(",\"window\":").append(window)
+            append(",\"offset\":").append(offset)
+            append(",\"reuseSession\":").append(reuseSession)
+            append('}')
+        }
+    )
+
+    fun toProcessingProfile(): ProcessingProfile = ProcessingProfile(
+        window = window,
+        offset = offset
+    )
+
+    fun toRuntimeConfig(nativeLibraryDir: String, cacheDir: File?): RuntimeConfig = when (backend) {
+        LocalBackendChoice.AUTO -> RuntimeConfig(
+            selection = BackendSelection.AUTO,
+            backend = Backend.NPU,
+            threads = threads,
+            strict = strict,
+            reuseSession = reuseSession,
+            nativeLibraryDir = nativeLibraryDir,
+            cacheDir = cacheDir
+        )
+        LocalBackendChoice.NPU -> RuntimeConfig(
+            selection = BackendSelection.EXPLICIT,
+            backend = Backend.NPU,
+            threads = threads,
+            strict = strict,
+            reuseSession = reuseSession,
+            nativeLibraryDir = nativeLibraryDir,
+            cacheDir = cacheDir
+        )
+        LocalBackendChoice.CPU -> RuntimeConfig(
+            selection = BackendSelection.EXPLICIT,
+            backend = Backend.CPU,
+            threads = threads,
+            strict = strict,
+            reuseSession = reuseSession,
+            nativeLibraryDir = nativeLibraryDir,
+            cacheDir = cacheDir
+        )
+    }
+
+    companion object {
+        private val INT_FIELD = Regex("\"([A-Za-z0-9_]+)\"\\s*:\\s*(-?[0-9]+)")
+        private val BOOL_FIELD = Regex("\"([A-Za-z0-9_]+)\"\\s*:\\s*(true|false)")
+
+        fun parse(config: RestorationConfig): LocalRestorationParameters {
+            val backendChoice = runCatching {
+                LocalBackendChoice.valueOf(config.backend.trim().uppercase())
+            }.getOrElse {
+                throw IllegalArgumentException("Unsupported local restoration backend: ${config.backend}")
+            }
+            val raw = config.serializedParameters.trim()
+            if (raw.isEmpty() || raw == "{}") {
+                return LocalRestorationParameters(backend = backendChoice)
+            }
+            require(raw.startsWith("{") && raw.endsWith("}")) {
+                "Invalid serializedParameters JSON object"
+            }
+            val ints = INT_FIELD.findAll(raw).associate { it.groupValues[1] to it.groupValues[2].toInt() }
+            val bools = BOOL_FIELD.findAll(raw).associate { it.groupValues[1] to it.groupValues[2].toBoolean() }
+            return LocalRestorationParameters(
+                backend = backendChoice,
+                threads = ints["threads"] ?: 4,
+                strict = bools["strict"] ?: false,
+                window = ints["window"] ?: 101,
+                offset = ints["offset"] ?: 10,
+                reuseSession = bools["reuseSession"] ?: true
+            )
+        }
+    }
+}
+
+internal object LocalRestorationMetadata {
+    const val CONFIG_JSON_SCHEMA_VERSION: Int = 1
+
+    fun buildExecutionInfo(
+        requested: RestorationConfig,
+        output: RestorationOutput
+    ): RestorationExecutionInfo {
+        val cfg = output.effectiveConfig
+        val exec = output.execution
+        return RestorationExecutionInfo(
+            actualBackend = exec.actualBackend.name,
+            configJson = formatConfigJson(requested, output),
+            engineId = output.engineId,
+            engineVersion = output.engineVersion,
+            pipelineVersion = output.pipelineVersion,
+            pipelineVariant = output.pipelineVariant,
+            experimental = output.experimental,
+            profileId = cfg.profile.profileId,
+            profileVersion = cfg.profile.profileVersion,
+            fallbackOccurred = exec.fallbackOccurred,
+            wholeRunFallbackReason = exec.wholeRunFallbackReason,
+            mixedExecution = exec.mixedExecution,
+            verificationScope = exec.verificationScope,
+            totalMs = exec.totalMs
+        )
+    }
+
+    internal fun formatConfigJson(requested: RestorationConfig, output: RestorationOutput): String {
+        val cfg = output.effectiveConfig
+        val exec = output.execution
+        val providersJson = exec.actualProviders.entries
+            .sortedBy { it.key }
+            .joinToString(prefix = "{", postfix = "}") { (provider, stats) ->
+                "${quote(provider)}:{\"calls\":${stats.calls},\"micros\":${stats.micros}}"
+            }
+        return buildString {
+            append('{')
+            append("\"schemaVersion\":").append(CONFIG_JSON_SCHEMA_VERSION)
+            append(",\"requestedConfig\":{")
+            append("\"backend\":").append(quote(requested.backend))
+            append(",\"serializedParameters\":").append(quote(requested.serializedParameters))
+            append('}')
+            append(",\"engine\":{")
+            append("\"engineId\":").append(quote(output.engineId))
+            append(",\"engineVersion\":").append(quote(output.engineVersion))
+            append(",\"pipelineVersion\":").append(output.pipelineVersion?.toString() ?: "null")
+            append(",\"pipelineVariant\":").append(quote(output.pipelineVariant))
+            append(",\"experimental\":").append(output.experimental)
+            append('}')
+            append(",\"model\":{")
+            append("\"id\":").append(quote(output.modelId))
+            append(",\"version\":").append(quote(output.modelVersion))
+            append(",\"sha256\":").append(quote(output.modelSha256))
+            append(",\"tile\":").append(cfg.tile)
+            append('}')
+            append(",\"effectiveConfig\":{")
+            append("\"schemaVersion\":").append(cfg.schemaVersion)
+            append(",\"profileId\":").append(quote(cfg.profile.profileId))
+            append(",\"profileVersion\":").append(cfg.profile.profileVersion)
+            append(",\"profileSchemaVersion\":").append(cfg.profile.schemaVersion)
+            append(",\"runtimeSchemaVersion\":").append(cfg.runtime.schemaVersion)
+            append(",\"window\":").append(cfg.profile.window)
+            append(",\"effectiveWindow\":").append(cfg.effectiveWindow)
+            append(",\"offset\":").append(cfg.profile.offset)
+            append(",\"scale\":").append(cfg.profile.scale)
+            append(",\"interpolation\":").append(quote(cfg.profile.interpolation.name))
+            append(",\"scaleWindow\":").append(cfg.profile.scaleWindow)
+            append(",\"contentProtection\":").append(quote(cfg.profile.contentProtection.name))
+            append(",\"inputWidth\":").append(cfg.inputWidth)
+            append(",\"inputHeight\":").append(cfg.inputHeight)
+            append(",\"inferenceWidth\":").append(cfg.inferenceWidth)
+            append(",\"inferenceHeight\":").append(cfg.inferenceHeight)
+            append(",\"outputWidth\":").append(cfg.outputWidth)
+            append(",\"outputHeight\":").append(cfg.outputHeight)
+            append(",\"outputInterpolation\":").append(quote(cfg.outputInterpolation.name))
+            append(",\"mapping\":{")
+            append("\"inferenceScaleX\":").append(cfg.mapping.inferenceScaleX)
+            append(",\"inferenceScaleY\":").append(cfg.mapping.inferenceScaleY)
+            append(",\"pixelCenterConvention\":").append(quote(cfg.mapping.pixelCenterConvention))
+            append(",\"alignment\":").append(quote(cfg.mapping.alignment.name))
+            append('}')
+            append(",\"threads\":").append(cfg.runtime.threads)
+            append(",\"strict\":").append(cfg.runtime.strict)
+            append(",\"reuseSession\":").append(cfg.runtime.reuseSession)
+            append('}')
+            append(",\"execution\":{")
+            append("\"requestedBackend\":").append(quote(exec.requestedBackend.name))
+            append(",\"actualBackend\":").append(quote(exec.actualBackend.name))
+            append(",\"actualProviders\":").append(providersJson)
+            append(",\"sessionHit\":").append(exec.sessionHit)
+            append(",\"fallbackOccurred\":").append(exec.fallbackOccurred)
+            append(",\"wholeRunFallbackReason\":").append(exec.wholeRunFallbackReason?.let(::quote) ?: "null")
+            append(",\"mixedExecution\":").append(exec.mixedExecution)
+            append(",\"verificationScope\":").append(quote(exec.verificationScope))
+            append(",\"totalMs\":").append(exec.totalMs)
+            append(",\"ortRunMs\":").append(exec.ortRunMs)
+            append(",\"loadMs\":").append(exec.loadMs)
+            append(",\"prepMs\":").append(exec.prepMs)
+            append(",\"inferMs\":").append(exec.inferMs)
+            append(",\"scaleMs\":").append(exec.scaleMs)
+            append(",\"restoreGridMs\":").append(exec.restoreGridMs)
+            append(",\"tileCount\":").append(exec.tileCount)
+            append(",\"peakSampledPssMiB\":").append(exec.peakSampledPssMiB)
+            append('}')
+            append('}')
+        }
+    }
+
+    internal fun quote(value: String): String = buildString(value.length + 2) {
+        append('"')
+        for (ch in value) {
+            when (ch) {
+                '\\' -> append("\\\\")
+                '"' -> append("\\\"")
+                '\b' -> append("\\b")
+                '\u000C' -> append("\\f")
+                '\n' -> append("\\n")
+                '\r' -> append("\\r")
+                '\t' -> append("\\t")
+                else -> if (ch.code < 0x20) {
+                    append("\\u%04x".format(ch.code))
+                } else {
+                    append(ch)
+                }
+            }
+        }
+        append('"')
+    }
+}
+
+/**
+ * Thin production adapter bridging KitsuneScan's business [RestorationEngine] Flow contract
+ * onto `:engine`'s blocking [AndroidRestorationEngine] API without opting into experimental knobs.
+ *
+ * Blocking inference runs on a dedicated single-thread worker; progress callbacks never reenter
+ * or release the engine; cancellation signals safe tile boundaries and never publishes cancelled output.
+ */
+class LocalRestorationAdapter(
+    context: Context,
+    private val assets: AssetStore,
+    private val renderer: PageRenderer,
+    private val snapshotResolver: suspend (pageId: String, geometryRevisionId: String) -> RenderSnapshot,
+    private val modelResolver: suspend (ModelReference) -> LocalModelDescriptor,
+    idleTimeoutMs: Long = 120_000L
+) : RestorationEngine, Closeable {
+    private val appContext = context.applicationContext
+    private val nativeLibraryDir: String = appContext.applicationInfo.nativeLibraryDir.orEmpty()
+    private val engineCacheDir: File = File(appContext.cacheDir, "restoration-engine")
+    private val engine = AndroidRestorationEngine(idleTimeoutMs = idleTimeoutMs)
+    private val executor = Executors.newSingleThreadExecutor { task ->
+        Thread(task, "kitsunescan-local-ai").apply { isDaemon = true }
+    }
+    private val workerDispatcher = executor.asCoroutineDispatcher()
+
+    override val managesSessionLifecycle: Boolean = true
+
+    override fun process(request: RestorationRequest): Flow<RestorationEvent> = channelFlow {
+        val flowJob = coroutineContext.job
+        fun isCancelled(): Boolean = !flowJob.isActive
+        try {
+            send(RestorationEvent.Preparing)
+            val params = LocalRestorationParameters.parse(request.config)
+            val snapshot = snapshotResolver(request.pageId, request.geometryRevisionId)
+            require(snapshot.page.id == request.pageId) { "Snapshot page mismatch" }
+            require(snapshot.geometry.id == request.geometryRevisionId) { "Snapshot geometry revision mismatch" }
+            require(snapshot.page.sourceAssetId == request.inputAssetId) { "Snapshot source asset mismatch" }
+
+            val width = snapshot.geometry.width
+            val height = snapshot.geometry.height
+            val inputPixels = width.toLong() * height.toLong()
+            require(inputPixels <= OutputGrid.MAX_INFERENCE_PIXELS) {
+                "页面尺寸 ${width}×${height} 超出本地 AI 像素上限（${OutputGrid.MAX_INFERENCE_PIXELS}）"
+            }
+
+            val descriptor = modelResolver(request.model)
+            require(
+                descriptor.id == request.model.id &&
+                    descriptor.version == request.model.version &&
+                    descriptor.sha256 == request.model.sha256
+            ) { "Resolved model identity mismatch" }
+            val modelPackage = descriptor.toModelPackage()
+
+            // Render strictly L1 geometry baseline; never feed old restoration, mask, or L4 filters into the model.
+            val l1Baseline = snapshot.copy(restoration = null, mask = null, adjustment = null)
+            val sourceBitmap = renderer.render(
+                l1Baseline,
+                RenderSpec(maxEdge = null, maxPixels = OutputGrid.MAX_INFERENCE_PIXELS)
+            )
+            try {
+                require(sourceBitmap.width == width && sourceBitmap.height == height) {
+                    "L1 input bitmap dimensions ${sourceBitmap.width}×${sourceBitmap.height} do not match geometry ${width}×${height}"
+                }
+                currentCoroutineContext().ensureActive()
+                send(RestorationEvent.LoadingModel)
+
+                val profile = params.toProcessingProfile()
+                val runtime = params.toRuntimeConfig(nativeLibraryDir, engineCacheDir)
+                val outputRef = AtomicReference<RestorationOutput?>(null)
+                try {
+                    withContext(workerDispatcher) {
+                        val workerJob = coroutineContext.job
+                        val produced = engine.restore(
+                            model = modelPackage,
+                            source = sourceBitmap,
+                            profile = profile,
+                            runtime = runtime,
+                            cancelled = { isCancelled() || !workerJob.isActive }
+                        ) { done, total ->
+                            if (!isCancelled() && workerJob.isActive) {
+                                trySend(RestorationEvent.Progress(done, total))
+                            }
+                        }
+                        if (isCancelled() || !workerJob.isActive) {
+                            if (!produced.bitmap.isRecycled) {
+                                produced.bitmap.recycle()
+                            }
+                            throw CancellationException("Restoration cancelled before publishing output")
+                        }
+                        outputRef.set(produced)
+                    }
+                    if (isCancelled() || !currentCoroutineContext().isActive) {
+                        throw CancellationException("Restoration cancelled before publishing output")
+                    }
+                    val output = checkNotNull(outputRef.get())
+                    check(output.bitmap.width == width && output.bitmap.height == height) {
+                        "Engine output dimensions ${output.bitmap.width}×${output.bitmap.height} do not match geometry ${width}×${height}"
+                    }
+                    send(RestorationEvent.Saving)
+
+                    engineCacheDir.mkdirs()
+                    val temp = File.createTempFile("local-restoration-", ".png", engineCacheDir)
+                    val asset = try {
+                        FileOutputStream(temp).use { stream ->
+                            check(output.bitmap.compress(Bitmap.CompressFormat.PNG, 100, stream)) {
+                                "Failed to encode restoration PNG"
+                            }
+                            stream.fd.sync()
+                        }
+                        if (isCancelled() || !currentCoroutineContext().isActive) {
+                            throw CancellationException("Restoration cancelled before staging asset")
+                        }
+                        assets.ingest("RESTORATION") { temp.inputStream() }
+                    } finally {
+                        temp.delete()
+                    }
+                    if (isCancelled() || !currentCoroutineContext().isActive) {
+                        throw CancellationException("Restoration cancelled before emitting completion")
+                    }
+                    val executionInfo = LocalRestorationMetadata.buildExecutionInfo(request.config, output)
+                    send(
+                        RestorationEvent.Completed(
+                            RestorationResult(
+                                jobId = request.jobId,
+                                geometryRevisionId = request.geometryRevisionId,
+                                outputTargetId = request.outputTargetId,
+                                aligned = true,
+                                outputAssetId = asset.id,
+                                execution = executionInfo
+                            )
+                        )
+                    )
+                } finally {
+                    outputRef.getAndSet(null)?.bitmap?.let { bitmap ->
+                        if (!bitmap.isRecycled) {
+                            bitmap.recycle()
+                        }
+                    }
+                }
+            } finally {
+                if (!sourceBitmap.isRecycled) {
+                    sourceBitmap.recycle()
+                }
+            }
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (error: Exception) {
+            send(RestorationEvent.Failed(error.message ?: error.javaClass.simpleName))
+        }
+    }
+
+    suspend fun validateModel(descriptor: LocalModelDescriptor): ModelValidationResult =
+        withContext(workerDispatcher) {
+            engine.validateModel(descriptor.toModelPackage())
+        }
+
+    suspend fun availableBackends(): List<BackendCapability> =
+        withContext(workerDispatcher) {
+            engine.capabilities(nativeLibraryDir)
+        }
+
+    suspend fun hasCachedSession(): Boolean =
+        withContext(workerDispatcher) {
+            engine.hasCachedSession()
+        }
+
+    override suspend fun onLifecycle(event: EngineLifecycleEvent) {
+        val signal = when (event) {
+            EngineLifecycleEvent.BACKGROUND_IDLE -> LifecycleSignal.BACKGROUND_IDLE
+            EngineLifecycleEvent.MEMORY_PRESSURE -> LifecycleSignal.MEMORY_PRESSURE
+            EngineLifecycleEvent.MODEL_SWITCHED -> LifecycleSignal.MODEL_SWITCHED
+        }
+        withContext(workerDispatcher) {
+            engine.signal(signal)
+        }
+    }
+
+    override suspend fun release() {
+        withContext(workerDispatcher) {
+            engine.releaseSession()
+        }
+    }
+
+    override fun close() {
+        try {
+            executor.submit { engine.close() }.get(10, TimeUnit.SECONDS)
+        } finally {
+            workerDispatcher.close()
+            executor.shutdownNow()
+        }
+    }
+}

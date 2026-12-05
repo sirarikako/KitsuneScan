@@ -6,4 +6,5 @@ dependencyResolutionManagement {
     repositories { google(); mavenCentral() }
 }
 rootProject.name = "KitsuneScan"
-include(":app")
+include(":app", ":engine")
+project(":engine").projectDir = file("external/engine/engine-android")

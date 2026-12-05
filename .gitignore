@@ -9,3 +9,4 @@
 *.ort
 *.tflite
 .env
+app/src/androidTest/assets/generated/
