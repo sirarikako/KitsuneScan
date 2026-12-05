@@ -163,4 +163,38 @@ class BatchProcessingUiTest {
             }
         }
     }
+
+    @Test
+    fun partialFailedJobReentersFromRecoveryCenterAndRetriesFailedPageOnly() {
+        importSyntheticModel()
+        val (docId, pages) = seedDocument(2)
+        val (jobId, page1RevBeforeRetry) = runBlocking {
+            val d = data()
+            // Put an uncommitted draft on page 2 so batch ends in PARTIAL_FAILED while in background.
+            val draft = d.documents.beginDraft(pages[1])
+            val job = d.batch.createJob(docId)
+            d.batch.runJob(job.id)
+            assertEquals(BatchJobStatus.PARTIAL_FAILED, d.batch.getJob(job.id)?.status)
+            d.documents.discardDraft(pages[1], draft.token, draft.generation)
+            job.id to d.documents.renderSnapshot(pages[0]).revision.id
+        }
+        jobIds.add(jobId)
+
+        // S01 Home surfaces PARTIAL_FAILED job in S34 -> View/Retry opens S12 -> Retry failed runs page 2 only.
+        click("recover-drafts")
+        click("batch-recover-open-$jobId")
+        click("batch-retry")
+        awaitEnabled("batch-close", timeoutMs = 60_000)
+        click("batch-close")
+
+        runBlocking {
+            val d = data()
+            val finished = checkNotNull(d.batch.getJob(jobId))
+            assertEquals(BatchJobStatus.COMPLETED, finished.status)
+            assertEquals(2, finished.completedItems)
+            assertEquals(0, finished.failedItems)
+            assertEquals(page1RevBeforeRetry, d.documents.renderSnapshot(pages[0]).revision.id)
+            assertEquals("CPU", d.documents.renderSnapshot(pages[1]).restoration?.actualBackend)
+        }
+    }
 }

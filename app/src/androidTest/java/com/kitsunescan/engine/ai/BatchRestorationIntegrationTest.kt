@@ -6,7 +6,10 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import com.kitsunescan.core.data.*
 import com.kitsunescan.engine.renderer.GeometryEdits
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.*
@@ -196,5 +199,74 @@ class BatchRestorationIntegrationTest {
         assertEquals(BatchJobStatus.CANCELLED, cancelled.status)
         assertTrue(data.batch.getItems(job2.id).all { it.status == BatchItemStatus.CANCELLED })
         assertNull(data.documents.renderSnapshot(pages[0]).restoration)
+    }
+
+    @Test
+    fun deletingPendingPagesFromInterruptedJobSyncsTotalsAndRemovesEmptyJob() = runBlocking {
+        importSyntheticModel()
+        val (docId, pages) = seedDocument(3)
+        val data = data()
+
+        val job = data.batch.createJob(docId)
+        jobIds.add(job.id)
+        data.batch.recoverInterruptedJobs()
+        assertEquals(3, data.batch.getJob(job.id)?.totalItems)
+
+        // Delete 1 pending page from the paused job -> totalItems must sync to 2.
+        data.documents.deletePages(docId, setOf(pages[2]))
+        val afterDelete = checkNotNull(data.batch.getJob(job.id))
+        assertEquals(2, afterDelete.totalItems)
+        assertEquals(2, data.batch.getItems(job.id).size)
+        assertEquals(BatchJobStatus.PAUSED_INTERRUPTED, afterDelete.status)
+
+        // Resume and complete remaining 2 pages -> reaches 2/2 COMPLETED.
+        assertTrue(data.batch.prepareResume(job.id))
+        data.batch.runJob(job.id)
+        val completed = checkNotNull(data.batch.getJob(job.id))
+        assertEquals(BatchJobStatus.COMPLETED, completed.status)
+        assertEquals(2, completed.totalItems)
+        assertEquals(2, completed.completedItems)
+
+        // Create another paused job on a single remaining page, delete that page -> empty job is deleted.
+        val job2 = data.batch.createJob(docId, setOf(pages[1]))
+        jobIds.add(job2.id)
+        data.batch.recoverInterruptedJobs()
+        data.documents.deletePages(docId, setOf(pages[1]))
+        assertNull(data.batch.getJob(job2.id))
+    }
+
+    @Test
+    fun nonUserCancellationAndStuckQueuedStateRecoverAsPausedInterrupted() = runBlocking {
+        importSyntheticModel()
+        val (docId, _) = seedDocument(2)
+        val data = data()
+
+        // 1. Stuck QUEUED job (e.g., foreground service launch failure) transitions cleanly to PAUSED_INTERRUPTED.
+        val queuedJob = data.batch.createJob(docId)
+        jobIds.add(queuedJob.id)
+        data.batch.ensureJobNotStuckActive(queuedJob.id, "FGS launch failed")
+        val pausedFromQueued = checkNotNull(data.batch.getJob(queuedJob.id))
+        assertEquals(BatchJobStatus.PAUSED_INTERRUPTED, pausedFromQueued.status)
+        assertEquals("FGS launch failed", pausedFromQueued.errorMessage)
+        // Must not block creating/resuming subsequent jobs.
+        assertTrue(data.batch.prepareResume(queuedJob.id))
+
+        // 2. Non-user scope cancellation (simulating Service.onDestroy) yields PAUSED_INTERRUPTED, not CANCELLED.
+        val runner = launch(Dispatchers.Default) {
+            data.batch.runJob(queuedJob.id)
+        }
+        // Wait briefly for job to start running, then cancel the scope directly without calling cancelJob().
+        var waited = 0
+        while (waited < 50 && data.batch.getJob(queuedJob.id)?.status != BatchJobStatus.RUNNING) {
+            delay(20)
+            waited++
+        }
+        runner.cancel()
+        runner.join()
+        val afterDestroy = checkNotNull(data.batch.getJob(queuedJob.id))
+        assertTrue(
+            "Expected PAUSED_INTERRUPTED or COMPLETED (if fast), got ${afterDestroy.status}",
+            afterDestroy.status == BatchJobStatus.PAUSED_INTERRUPTED || afterDestroy.status == BatchJobStatus.COMPLETED
+        )
     }
 }

@@ -142,7 +142,7 @@ internal interface ProcessingJobDao {
     @Query("SELECT * FROM processing_jobs WHERE id = :jobId")
     fun observeJob(jobId: String): Flow<ProcessingJobRow?>
 
-    @Query("SELECT * FROM processing_jobs WHERE status IN ('RUNNING', 'QUEUED', 'PAUSED_INTERRUPTED') ORDER BY updatedAt DESC, id")
+    @Query("SELECT * FROM processing_jobs WHERE status IN ('RUNNING', 'QUEUED', 'PAUSED_INTERRUPTED', 'PARTIAL_FAILED', 'FAILED') ORDER BY updatedAt DESC, id")
     fun observeActiveOrInterruptedJobs(): Flow<List<ProcessingJobRow>>
 
     @Query("SELECT * FROM processing_jobs WHERE id = :jobId")
@@ -153,6 +153,9 @@ internal interface ProcessingJobDao {
 
     @Query("SELECT * FROM processing_jobs WHERE documentId = :documentId AND status IN ('RUNNING', 'QUEUED')")
     suspend fun activeJobsForDocument(documentId: String): List<ProcessingJobRow>
+
+    @Query("SELECT DISTINCT jobId FROM processing_job_items WHERE pageId IN (:pageIds)")
+    suspend fun jobIdsForPages(pageIds: Set<String>): List<String>
 
     @Query("SELECT * FROM processing_job_items WHERE jobId = :jobId ORDER BY position")
     fun observeItems(jobId: String): Flow<List<ProcessingJobItemRow>>
@@ -171,6 +174,16 @@ internal interface ProcessingJobDao {
         failedItems: Int,
         updatedAt: Long,
         errorMessage: String?
+    ): Int
+
+    @Query("UPDATE processing_jobs SET status = :status, totalItems = :totalItems, completedItems = :completedItems, failedItems = :failedItems, updatedAt = :updatedAt WHERE id = :jobId")
+    suspend fun updateJobSummary(
+        jobId: String,
+        status: String,
+        totalItems: Int,
+        completedItems: Int,
+        failedItems: Int,
+        updatedAt: Long
     ): Int
 
     @Query("UPDATE processing_job_items SET status = :status, outputRestorationId = :outputRestorationId, actualBackend = :actualBackend, errorMessage = :errorMessage, updatedAt = :updatedAt WHERE id = :itemId")

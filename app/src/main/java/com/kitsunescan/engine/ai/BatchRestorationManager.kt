@@ -168,6 +168,32 @@ class BatchRestorationManager internal constructor(
     }
 
     /**
+     * Launch the foreground service safely. If Android refuses or fails to start the foreground service,
+     * immediately transition the job out of QUEUED/RUNNING into a recoverable state so it never blocks
+     * future batch jobs and preserves any completed pages.
+     */
+    suspend fun launchJobInForeground(context: Context, jobId: String): Result<Unit> {
+        return try {
+            startInForeground(context, jobId)
+            Result.success(Unit)
+        } catch (error: Exception) {
+            markJobInterruptedInDb(jobId, error.message ?: error.javaClass.simpleName)
+            Result.failure(error)
+        }
+    }
+
+    /**
+     * Safety net invoked by [BatchRestorationService] if execution exits unexpectedly while the job
+     * is still marked QUEUED or RUNNING in Room.
+     */
+    suspend fun ensureJobNotStuckActive(jobId: String, reason: String? = null) {
+        val current = dao.getJob(jobId) ?: return
+        if (current.status == BatchJobStatus.RUNNING || current.status == BatchJobStatus.QUEUED) {
+            markJobInterruptedInDb(jobId, reason ?: current.errorMessage)
+        }
+    }
+
+    /**
      * Prepare an interrupted job to resume ONLY its unfinished (PENDING) pages without re-inferring
      * already completed pages. Validates the frozen model identity before queueing.
      */
@@ -510,15 +536,22 @@ class BatchRestorationManager internal constructor(
             }
             dao.updateJob(jobId, finalStatus, finalCompleted, finalFailed, System.currentTimeMillis(), null)
         } catch (cancelled: CancellationException) {
-            val isTimeout = synchronized(controlLock) { timeoutRequestedJobId == jobId }
+            // Only explicit user cancel transitions to CANCELLED; timeout, service destroy, or scope cancellation
+            // transitions to PAUSED_INTERRUPTED so unfinished pages remain resumable from S34.
+            val isUserCancel = synchronized(controlLock) { cancelRequestedJobId == jobId }
             withContext(NonCancellable) {
-                if (isTimeout) {
-                    markJobInterruptedInDb(jobId)
-                } else {
+                if (isUserCancel) {
                     markJobCancelledInDb(jobId)
+                } else {
+                    markJobInterruptedInDb(jobId)
                 }
             }
             throw cancelled
+        } catch (error: Exception) {
+            withContext(NonCancellable) {
+                markJobInterruptedInDb(jobId, error.message ?: error.javaClass.simpleName)
+            }
+            throw error
         } finally {
             _liveProgress.value = null
             synchronized(controlLock) {
@@ -562,7 +595,7 @@ class BatchRestorationManager internal constructor(
         dao.updateJob(jobId, BatchJobStatus.CANCELLED, completed, failed, now, job.errorMessage)
     }
 
-    private suspend fun markJobInterruptedInDb(jobId: String) = db.withTransaction {
+    private suspend fun markJobInterruptedInDb(jobId: String, errorMessage: String? = null) = db.withTransaction {
         val job = dao.getJob(jobId) ?: return@withTransaction
         val now = System.currentTimeMillis()
         dao.resetRunningItemsToPending(jobId, now)
@@ -575,6 +608,6 @@ class BatchRestorationManager internal constructor(
             else if (failed > 0) BatchJobStatus.FAILED
             else BatchJobStatus.COMPLETED
         }
-        dao.updateJob(jobId, status, completed, failed, now, job.errorMessage)
+        dao.updateJob(jobId, status, completed, failed, now, errorMessage ?: job.errorMessage)
     }
 }

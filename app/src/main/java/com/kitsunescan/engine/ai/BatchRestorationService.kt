@@ -88,9 +88,15 @@ class BatchRestorationService : Service() {
                             updateNotification(progress)
                         }
                     } catch (_: CancellationException) {
-                        // Job was cancelled or paused via timeout; continue draining if anything remains.
-                    } catch (_: Exception) {
-                        // Individual job failures are persisted in ProcessingJobRow.
+                        // Job was cancelled or paused via timeout/onDestroy; ensure DB does not stay active.
+                        runCatching { data.batch.ensureJobNotStuckActive(nextJobId) }
+                    } catch (error: Exception) {
+                        runCatching {
+                            data.batch.ensureJobNotStuckActive(
+                                nextJobId,
+                                error.message ?: error.javaClass.simpleName
+                            )
+                        }
                     } finally {
                         currentJobId = null
                     }

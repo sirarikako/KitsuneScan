@@ -99,15 +99,48 @@ class DocumentRepository internal constructor(private val db: ScanDatabase, priv
         if (db.jobs().activeJobsForDocument(documentId).isNotEmpty()) throw EditConflictException()
         val pages = dao.pages(documentId)
         require(pageIds.all { id -> pages.any { it.id == id } })
+        val affectedJobIds = db.jobs().jobIdsForPages(pageIds)
         for (page in pages.filter { it.id in pageIds }) {
             db.jobs().deleteInactiveItemsForPage(page.id)
             removePageGraph(page.id)
+        }
+        val timestamp = now()
+        for (jobId in affectedJobIds) {
+            val job = db.jobs().getJob(jobId) ?: continue
+            val remaining = db.jobs().items(jobId)
+            if (remaining.isEmpty()) {
+                db.jobs().deleteJob(jobId)
+                continue
+            }
+            val total = remaining.size
+            val completed = remaining.count { it.status == BatchItemStatus.COMPLETED }
+            val failed = remaining.count {
+                it.status == BatchItemStatus.FAILED || it.status == BatchItemStatus.SKIPPED_CONFLICT
+            }
+            val pending = remaining.count { it.status == BatchItemStatus.PENDING }
+            val nextStatus = when (job.status) {
+                BatchJobStatus.PAUSED_INTERRUPTED -> when {
+                    pending > 0 -> BatchJobStatus.PAUSED_INTERRUPTED
+                    failed > 0 && completed > 0 -> BatchJobStatus.PARTIAL_FAILED
+                    failed > 0 -> BatchJobStatus.FAILED
+                    completed > 0 -> BatchJobStatus.COMPLETED
+                    else -> BatchJobStatus.CANCELLED
+                }
+                BatchJobStatus.PARTIAL_FAILED, BatchJobStatus.FAILED -> when {
+                    failed == 0 && completed > 0 -> BatchJobStatus.COMPLETED
+                    failed > 0 && completed > 0 -> BatchJobStatus.PARTIAL_FAILED
+                    failed > 0 -> BatchJobStatus.FAILED
+                    else -> job.status
+                }
+                else -> job.status
+            }
+            db.jobs().updateJobSummary(jobId, nextStatus, total, completed, failed, timestamp)
         }
         // Existing positions are nonnegative; compact in ascending order without collisions.
         dao.pages(documentId).forEachIndexed { index, page ->
             if (page.position != index) dao.setPosition(page.id, index)
         }
-        dao.touch(documentId, now())
+        dao.touch(documentId, timestamp)
     }
 
     suspend fun deleteDocuments(documentIds: Set<String>) = db.withTransaction {

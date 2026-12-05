@@ -367,4 +367,7 @@
     <string name="batch_cancel_confirm_title">Cancel remaining pages?</string>
     <string name="batch_cancel_confirm_message">Already completed pages will be kept. Unfinished pages in this batch will be cancelled.</string>
     <string name="batch_start_failed">Could not start batch processing.</string>
+    <string name="batch_view_or_retry">View / Retry</string>
+    <string name="batch_dismiss">Dismiss</string>
+    <string name="batch_fgs_start_failed">Could not start background service. Unfinished pages were paused for recovery.</string>
 </resources>

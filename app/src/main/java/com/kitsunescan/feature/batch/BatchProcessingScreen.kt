@@ -201,6 +201,8 @@ internal fun BatchProgressScreen(
     onClose: () -> Unit
 ) {
     val scope = rememberCoroutineScope()
+    val snackbarHostState = remember { SnackbarHostState() }
+    val fgsStartFailedText = stringResource(R.string.batch_fgs_start_failed)
     val job by remember(source, jobId) { source.batch.observeJob(jobId) }.collectAsStateWithLifecycle(null)
     val items by remember(source, jobId) { source.batch.observeItems(jobId) }.collectAsStateWithLifecycle(emptyList())
     val liveProgress by remember(source) { source.batch.liveProgress }.collectAsStateWithLifecycle(null)
@@ -243,6 +245,7 @@ internal fun BatchProgressScreen(
     }
 
     Scaffold(
+        snackbarHost = { SnackbarHost(snackbarHostState) },
         topBar = {
             ScanTopBar(
                 title = { Text(stringResource(R.string.batch_progress_title), maxLines = 1) },
@@ -456,7 +459,10 @@ internal fun BatchProgressScreen(
                                 scope.launch {
                                     try {
                                         if (source.batch.prepareResume(jobId)) {
-                                            source.batch.startInForeground(activity, jobId)
+                                            val launched = source.batch.launchJobInForeground(activity, jobId)
+                                            if (launched.isFailure) {
+                                                snackbarHostState.showSnackbar(fgsStartFailedText)
+                                            }
                                         }
                                     } finally {
                                         actionBusy = false
@@ -482,7 +488,10 @@ internal fun BatchProgressScreen(
                                 scope.launch {
                                     try {
                                         if (source.batch.prepareRetryFailed(jobId)) {
-                                            source.batch.startInForeground(activity, jobId)
+                                            val launched = source.batch.launchJobInForeground(activity, jobId)
+                                            if (launched.isFailure) {
+                                                snackbarHostState.showSnackbar(fgsStartFailedText)
+                                            }
                                         }
                                     } finally {
                                         actionBusy = false
@@ -541,7 +550,7 @@ internal fun batchStatusLabel(status: String): String = when (status) {
 }
 
 /**
- * S34 Draft & Interrupted Batch Task Recovery dialog accessible from S01 Home and S04 Detail.
+ * S34 Draft & Interrupted/Failed Batch Task Recovery dialog accessible from S01 Home and S04 Detail.
  */
 @Composable
 internal fun RecoveryCenterDialog(
@@ -551,7 +560,8 @@ internal fun RecoveryCenterDialog(
     onOpenDraft: (RecoverableDraft) -> Unit,
     onOpenJob: (ProcessingJobRow) -> Unit,
     onResumeJob: (ProcessingJobRow) -> Unit,
-    onCancelJob: (ProcessingJobRow) -> Unit
+    onCancelJob: (ProcessingJobRow) -> Unit,
+    onDismissJob: (ProcessingJobRow) -> Unit
 ) {
     var confirmCancelJob by remember { mutableStateOf<ProcessingJobRow?>(null) }
 
@@ -623,19 +633,37 @@ internal fun RecoveryCenterDialog(
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
-                                if (job.status == BatchJobStatus.PAUSED_INTERRUPTED) {
-                                    Row(horizontalArrangement = Arrangement.spacedBy(ScanSpacing.small)) {
-                                        FilledTonalButton(
-                                            onClick = { onResumeJob(job) },
-                                            modifier = Modifier.testTag("batch-recover-resume-${job.id}")
-                                        ) {
-                                            Text(stringResource(R.string.batch_resume_unfinished))
+                                when (job.status) {
+                                    BatchJobStatus.PAUSED_INTERRUPTED -> {
+                                        Row(horizontalArrangement = Arrangement.spacedBy(ScanSpacing.small)) {
+                                            FilledTonalButton(
+                                                onClick = { onResumeJob(job) },
+                                                modifier = Modifier.testTag("batch-recover-resume-${job.id}")
+                                            ) {
+                                                Text(stringResource(R.string.batch_resume_unfinished))
+                                            }
+                                            TextButton(
+                                                onClick = { confirmCancelJob = job },
+                                                modifier = Modifier.testTag("batch-recover-cancel-${job.id}")
+                                            ) {
+                                                Text(stringResource(R.string.batch_cancel_remaining))
+                                            }
                                         }
-                                        TextButton(
-                                            onClick = { confirmCancelJob = job },
-                                            modifier = Modifier.testTag("batch-recover-cancel-${job.id}")
-                                        ) {
-                                            Text(stringResource(R.string.batch_cancel_remaining))
+                                    }
+                                    BatchJobStatus.PARTIAL_FAILED, BatchJobStatus.FAILED -> {
+                                        Row(horizontalArrangement = Arrangement.spacedBy(ScanSpacing.small)) {
+                                            FilledTonalButton(
+                                                onClick = { onOpenJob(job) },
+                                                modifier = Modifier.testTag("batch-recover-open-${job.id}")
+                                            ) {
+                                                Text(stringResource(R.string.batch_view_or_retry))
+                                            }
+                                            TextButton(
+                                                onClick = { onDismissJob(job) },
+                                                modifier = Modifier.testTag("batch-recover-dismiss-${job.id}")
+                                            ) {
+                                                Text(stringResource(R.string.batch_dismiss))
+                                            }
                                         }
                                     }
                                 }

@@ -257,9 +257,14 @@ fun DocumentScreen(
             it.status == BatchJobStatus.RUNNING || it.status == BatchJobStatus.QUEUED
         }
     }
-    val interruptedBatchJobs = remember(activeOrInterruptedJobs) {
-        activeOrInterruptedJobs.filter { it.status == BatchJobStatus.PAUSED_INTERRUPTED }
+    val actionableBatchJobs = remember(activeOrInterruptedJobs) {
+        activeOrInterruptedJobs.filter {
+            it.status == BatchJobStatus.PAUSED_INTERRUPTED ||
+                it.status == BatchJobStatus.PARTIAL_FAILED ||
+                it.status == BatchJobStatus.FAILED
+        }
     }
+    val fgsStartFailedText = stringResource(R.string.batch_fgs_start_failed)
     LaunchedEffect(pendingJobId) {
         if (!pendingJobId.isNullOrBlank()) {
             activeBatchJobId = pendingJobId
@@ -313,7 +318,7 @@ fun DocumentScreen(
         return
     }
     val recoverableScope = recoverable.filter { document == null || it.documentId == document.id }
-    val recoverableJobsScope = interruptedBatchJobs.filter { document == null || it.documentId == document.id }
+    val recoverableJobsScope = actionableBatchJobs.filter { document == null || it.documentId == document.id }
     if (showRecovery && (recoverableScope.isNotEmpty() || recoverableJobsScope.isNotEmpty())) {
         RecoveryCenterDialog(
             drafts = recoverableScope,
@@ -333,7 +338,10 @@ fun DocumentScreen(
                 showRecovery = false
                 scope.launch {
                     if (source.batch.prepareResume(job.id)) {
-                        source.batch.startInForeground(activity, job.id)
+                        val launched = source.batch.launchJobInForeground(activity, job.id)
+                        if (launched.isFailure) {
+                            snack.showSnackbar(fgsStartFailedText)
+                        }
                     }
                     activeBatchJobId = job.id
                 }
@@ -341,6 +349,11 @@ fun DocumentScreen(
             onCancelJob = { job ->
                 scope.launch {
                     source.batch.cancelJob(job.id)
+                }
+            },
+            onDismissJob = { job ->
+                scope.launch {
+                    source.batch.dismissJob(job.id)
                 }
             }
         )
@@ -615,8 +628,11 @@ fun DocumentScreen(
                             documentId = document.id,
                             selectedPageIds = selectedIds.takeIf { it.isNotEmpty() }
                         )
-                        source.batch.startInForeground(activity, job.id)
+                        val launched = source.batch.launchJobInForeground(activity, job.id)
                         activeBatchJobId = job.id
+                        if (launched.isFailure) {
+                            snack.showSnackbar(fgsStartFailedText)
+                        }
                     } catch (_: Exception) {
                         snack.showSnackbar(batchStartFailedText)
                     }
