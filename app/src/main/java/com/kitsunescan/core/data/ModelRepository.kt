@@ -274,12 +274,14 @@ class ModelRepository internal constructor(
         val SUPPORTED_TILES: List<Int> = listOf(512, 256)
 
         internal fun sanitizeDisplayName(raw: String): String {
-            val cleaned = raw
+            val base = raw
                 .substringAfterLast('/')
                 .substringAfterLast('\\')
-                .removeSuffix(".onnx")
-                .removeSuffix(".ONNX")
                 .trim()
+            val cleaned = when {
+                base.endsWith(".onnx", ignoreCase = true) -> base.dropLast(5)
+                else -> base
+            }.trim()
             return if (cleaned.isBlank()) "STRnet2" else cleaned.take(80)
         }
     }
