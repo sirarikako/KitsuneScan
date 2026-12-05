@@ -29,6 +29,8 @@ import com.kitsunescan.core.designsystem.*
 import com.kitsunescan.engine.renderer.PageFilter
 import kotlinx.coroutines.launch
 
+enum class SettingsStart { HOME, LOCAL_AI, MODELS }
+
 private enum class SettingsPage(@StringRes val title: Int) {
     HOME(R.string.settings), APPEARANCE(R.string.settings_appearance), LANGUAGE(R.string.settings_language),
     SCANNER(R.string.settings_scanner), EDITOR(R.string.settings_editor),
@@ -37,14 +39,19 @@ private enum class SettingsPage(@StringRes val title: Int) {
 }
 
 @Composable
-fun SettingsScreen(activity: Activity, close: () -> Unit) {
+fun SettingsScreen(activity: Activity, start: SettingsStart = SettingsStart.HOME, close: () -> Unit) {
     val prefs = LocalUiPreferences.current
     val settings = prefs.settings
     val scope = rememberCoroutineScope()
     val snackbarHostState = remember { SnackbarHostState() }
-    var pageName by rememberSaveable { mutableStateOf(SettingsPage.HOME.name) }
-    var modelsReturnPage by rememberSaveable { mutableStateOf(SettingsPage.HOME.name) }
-    var selectedModelId by rememberSaveable { mutableStateOf<String?>(null) }
+    val initialPage = when (start) {
+        SettingsStart.HOME -> SettingsPage.HOME
+        SettingsStart.LOCAL_AI -> SettingsPage.LOCAL_AI
+        SettingsStart.MODELS -> SettingsPage.MODELS
+    }
+    var pageName by rememberSaveable(start) { mutableStateOf(initialPage.name) }
+    var modelsReturnPage by rememberSaveable(start) { mutableStateOf(initialPage.name) }
+    var selectedModelId by rememberSaveable(start) { mutableStateOf<String?>(null) }
     var scanData by remember { mutableStateOf<ScanData?>(null) }
     val page = SettingsPage.valueOf(pageName)
 
@@ -58,8 +65,15 @@ fun SettingsScreen(activity: Activity, close: () -> Unit) {
             SettingsPage.HOME -> close()
             SettingsPage.LICENSES -> navigate(SettingsPage.ABOUT)
             SettingsPage.MODEL_DETAIL -> navigate(SettingsPage.MODELS)
-            SettingsPage.MODELS -> navigate(SettingsPage.valueOf(modelsReturnPage))
-            else -> navigate(SettingsPage.HOME)
+            SettingsPage.MODELS -> {
+                if (start == SettingsStart.MODELS) close()
+                else navigate(SettingsPage.valueOf(modelsReturnPage))
+            }
+            SettingsPage.LOCAL_AI -> {
+                if (start == SettingsStart.LOCAL_AI) close()
+                else navigate(SettingsPage.HOME)
+            }
+            else -> if (start == SettingsStart.HOME) navigate(SettingsPage.HOME) else close()
         }
     }
     BackHandler { back() }
@@ -68,7 +82,14 @@ fun SettingsScreen(activity: Activity, close: () -> Unit) {
         topBar = {
             ScanTopBar(
                 title = { Text(stringResource(page.title)) },
-                navigationIcon = { ScanIconButton(ScanIcon.BACK, stringResource(R.string.back), ::back) }
+                navigationIcon = {
+                    ScanIconButton(
+                        ScanIcon.BACK,
+                        stringResource(R.string.back),
+                        ::back,
+                        Modifier.testTag("settings-back")
+                    )
+                }
             )
         }
     ) { padding ->

@@ -3,6 +3,7 @@ package com.kitsunescan.engine.ai
 import android.graphics.Bitmap
 import com.kitsunescan.core.data.DocumentRepository
 import com.kitsunescan.core.data.EditDraftRow
+import com.kitsunescan.core.data.MaskRow
 import com.kitsunescan.core.data.RenderSnapshot
 import com.kitsunescan.core.data.RestorationRow
 import com.kitsunescan.engine.renderer.PageRenderer
@@ -82,6 +83,6 @@ class RestorationCoordinator internal constructor(
         }
     }
 
-    suspend fun apply(candidate: RestorationCandidate): EditDraftRow =
-        repository.applyRestorationCandidate(candidate.draft, candidate.inputRevisionId, candidate.row)
+    suspend fun apply(candidate: RestorationCandidate, mask: MaskRow? = null): EditDraftRow =
+        repository.applyRestorationCandidate(candidate.draft, candidate.inputRevisionId, candidate.row, mask)
 }
