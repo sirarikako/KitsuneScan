@@ -314,6 +314,8 @@
     <string name="ai_compare_reprocess">重新处理</string>
     <string name="ai_compare_apply">应用结果</string>
     <string name="ai_compare_regions_badge">已选 %1$d 个恢复区域</string>
+    <string name="ai_compare_preview_updating">正在刷新比较预览…</string>
+    <string name="ai_compare_preview_failed">比较预览刷新失败，请重试后再应用结果。</string>
     <string name="region_restore_title">区域恢复</string>
     <string name="region_restore_entry_summary">通过遮罩恢复框选区域的几何原图，不重新运行 AI。</string>
     <string name="region_restore_entry_count">当前已恢复 %1$d 个区域，点击调整。</string>

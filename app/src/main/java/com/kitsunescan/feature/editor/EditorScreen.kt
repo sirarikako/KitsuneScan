@@ -178,9 +178,12 @@ fun EditorScreen(
                 snapshot = snapshot,
                 candidate = candidate,
                 regions = state.candidateMaskRegions,
+                previewUpdating = state.candidatePreviewUpdating,
+                previewFailed = state.candidatePreviewFailed,
                 vm = vm,
                 reject = vm::rejectCandidate,
                 openRegionRestore = { vm.setPanel(EditorPanel.REGION_RESTORE) },
+                retryPreview = vm::retryCandidatePreview,
                 apply = vm::applyCandidate
             )
         }
@@ -804,9 +807,12 @@ private fun CompareScreen(
     snapshot: RenderSnapshot,
     candidate: RestorationCandidate,
     regions: List<MaskRect>,
+    previewUpdating: Boolean,
+    previewFailed: Boolean,
     vm: EditorViewModel,
     reject: () -> Unit,
     openRegionRestore: () -> Unit,
+    retryPreview: () -> Unit,
     apply: () -> Unit
 ) {
     val isMock = candidate.row.actualBackend == "MOCK"
@@ -814,9 +820,9 @@ private fun CompareScreen(
     var split by rememberSaveable(candidate.row.id) { mutableFloatStateOf(.5f) }
     var zoom by remember(candidate.row.id) { mutableFloatStateOf(1f) }
     var offset by remember(candidate.row.id) { mutableStateOf(Offset.Zero) }
-    val native by produceState<Pair<Bitmap, Bitmap>?>(null, candidate.row.id, regions, zoom > 1f) {
+    val native by produceState<Pair<Bitmap, Bitmap>?>(null, candidate.row.id, regions, previewUpdating, previewFailed, zoom > 1f) {
         value = null
-        if (zoom > 1f) {
+        if (zoom > 1f && !previewUpdating && !previewFailed) {
             try { value = vm.renderComparison(snapshot, candidate, regions) }
             catch (e: CancellationException) { throw e }
             catch (_: Exception) { value = null }
@@ -978,7 +984,49 @@ private fun CompareScreen(
                         }
                     }
                 }
-                if (zoom > 1f && native == null) {
+                if (previewUpdating) {
+                    Surface(
+                        Modifier.align(Alignment.Center).padding(ScanSpacing.page).testTag("compare-preview-loading"),
+                        shape = MaterialTheme.shapes.medium,
+                        tonalElevation = 4.dp
+                    ) {
+                        Row(
+                            Modifier.padding(horizontal = ScanSpacing.page, vertical = ScanSpacing.grid),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(ScanSpacing.grid)
+                        ) {
+                            CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
+                            Text(
+                                stringResource(R.string.ai_compare_preview_updating),
+                                style = MaterialTheme.typography.bodySmall
+                            )
+                        }
+                    }
+                } else if (previewFailed) {
+                    Surface(
+                        Modifier.align(Alignment.Center).padding(ScanSpacing.page).testTag("compare-preview-error"),
+                        color = MaterialTheme.colorScheme.errorContainer,
+                        contentColor = MaterialTheme.colorScheme.onErrorContainer,
+                        shape = MaterialTheme.shapes.medium
+                    ) {
+                        Column(
+                            Modifier.padding(ScanSpacing.page),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(ScanSpacing.small)
+                        ) {
+                            Text(
+                                stringResource(R.string.ai_compare_preview_failed),
+                                style = MaterialTheme.typography.bodySmall
+                            )
+                            TextButton(
+                                onClick = retryPreview,
+                                modifier = Modifier.testTag("compare-preview-retry")
+                            ) {
+                                Text(stringResource(R.string.retry))
+                            }
+                        }
+                    }
+                } else if (zoom > 1f && native == null) {
                     Surface(Modifier.align(Alignment.BottomCenter).padding(8.dp)) {
                         Text(
                             stringResource(R.string.editor_compare_hd_pending),
@@ -1007,6 +1055,7 @@ private fun CompareScreen(
             BoxWithConstraints(
                 Modifier.fillMaxWidth().padding(horizontal = ScanSpacing.page, vertical = ScanSpacing.small)
             ) {
+                val applyEnabled = !previewUpdating && !previewFailed
                 val reprocessLabel = stringResource(if (isMock) R.string.editor_discard else R.string.ai_compare_reprocess)
                 val regionLabel = stringResource(R.string.region_restore_title)
                 val applyLabel = stringResource(if (isMock) R.string.mock_apply else R.string.ai_compare_apply)
@@ -1018,10 +1067,12 @@ private fun CompareScreen(
                         ) { Text(reprocessLabel) }
                         FilledTonalButton(
                             onClick = openRegionRestore,
+                            enabled = !previewUpdating,
                             modifier = Modifier.weight(1f).testTag("compare-region-restore")
                         ) { Text(regionLabel) }
                         Button(
                             onClick = apply,
+                            enabled = applyEnabled,
                             modifier = Modifier.weight(1f).testTag("mock-apply")
                         ) { Text(applyLabel) }
                     }
@@ -1034,11 +1085,13 @@ private fun CompareScreen(
                             ) { Text(reprocessLabel) }
                             FilledTonalButton(
                                 onClick = openRegionRestore,
+                                enabled = !previewUpdating,
                                 modifier = Modifier.weight(1f).testTag("compare-region-restore")
                             ) { Text(regionLabel) }
                         }
                         Button(
                             onClick = apply,
+                            enabled = applyEnabled,
                             modifier = Modifier.fillMaxWidth().testTag("mock-apply")
                         ) { Text(applyLabel) }
                     }

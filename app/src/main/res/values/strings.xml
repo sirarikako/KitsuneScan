@@ -314,6 +314,8 @@
     <string name="ai_compare_reprocess">Reprocess</string>
     <string name="ai_compare_apply">Apply result</string>
     <string name="ai_compare_regions_badge">%1$d restored region(s)</string>
+    <string name="ai_compare_preview_updating">Updating comparison preview…</string>
+    <string name="ai_compare_preview_failed">Could not refresh comparison preview. Retry before applying.</string>
     <string name="region_restore_title">Region restore</string>
     <string name="region_restore_entry_summary">Restore original scan pixels inside selected rectangles without re-running AI.</string>
     <string name="region_restore_entry_count">%1$d region(s) currently restored. Tap to edit.</string>

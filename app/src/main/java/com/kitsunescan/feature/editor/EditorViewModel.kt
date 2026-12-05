@@ -43,7 +43,9 @@ data class EditorState(
     val cancelledNonce: Long = 0L,
     val cancelledIsMock: Boolean = false,
     val candidate: RestorationCandidate? = null,
-    val candidateMaskRegions: List<MaskRect> = emptyList()
+    val candidateMaskRegions: List<MaskRect> = emptyList(),
+    val candidatePreviewUpdating: Boolean = false,
+    val candidatePreviewFailed: Boolean = false
 )
 
 class EditorViewModel(app: Application) : AndroidViewModel(app) {
@@ -57,6 +59,7 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
     private var previewJob: Job? = null
     private var restorationJob: Job? = null
     private var candidatePreviewJob: Job? = null
+    private var candidatePreviewGeneration = 0L
     private var modelsObserverJob: Job? = null
     private var prefsObserverJob: Job? = null
     private var stableBitmap: Bitmap? = null
@@ -345,7 +348,12 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
                 ) { event ->
                     _state.value = _state.value.copy(restorationProgress = event)
                 }
-                _state.value = _state.value.copy(candidate = candidate, candidateMaskRegions = emptyList())
+                _state.value = _state.value.copy(
+                    candidate = candidate,
+                    candidateMaskRegions = emptyList(),
+                    candidatePreviewUpdating = false,
+                    candidatePreviewFailed = false
+                )
             } catch (e: CancellationException) {
                 _state.value = _state.value.copy(
                     cancelledNonce = _state.value.cancelledNonce + 1,
@@ -397,7 +405,12 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
                 ) { event ->
                     _state.value = _state.value.copy(restorationProgress = event)
                 }
-                _state.value = _state.value.copy(candidate = candidate, candidateMaskRegions = emptyList())
+                _state.value = _state.value.copy(
+                    candidate = candidate,
+                    candidateMaskRegions = emptyList(),
+                    candidatePreviewUpdating = false,
+                    candidatePreviewFailed = false
+                )
             } catch (e: CancellationException) {
                 _state.value = _state.value.copy(
                     cancelledNonce = _state.value.cancelledNonce + 1,
@@ -439,17 +452,35 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
 
     fun rejectCandidate() {
         if (_state.value.busy) return
+        candidatePreviewGeneration++
         candidatePreviewJob?.cancel()
         candidatePreviewJob = null
-        _state.value = _state.value.copy(candidate = null, candidateMaskRegions = emptyList())
+        _state.value = _state.value.copy(
+            candidate = null,
+            candidateMaskRegions = emptyList(),
+            candidatePreviewUpdating = false,
+            candidatePreviewFailed = false
+        )
     }
 
     fun updateCandidateMaskRegions(regions: List<MaskRect>) {
-        val currentCandidate = _state.value.candidate ?: return
-        val snapshot = _state.value.snapshot ?: return
+        val currentState = _state.value
+        val currentCandidate = currentState.candidate ?: return
+        val snapshot = currentState.snapshot ?: return
         val source = data ?: return
-        _state.value = _state.value.copy(candidateMaskRegions = regions)
+        if (regions == currentState.candidateMaskRegions &&
+            !currentState.candidatePreviewUpdating &&
+            !currentState.candidatePreviewFailed
+        ) {
+            return
+        }
+        val generation = ++candidatePreviewGeneration
         candidatePreviewJob?.cancel()
+        _state.value = currentState.copy(
+            candidateMaskRegions = regions,
+            candidatePreviewUpdating = true,
+            candidatePreviewFailed = false
+        )
         val candidateId = currentCandidate.row.id
         candidatePreviewJob = viewModelScope.launch {
             try {
@@ -460,28 +491,48 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
                     RenderSpec(maxEdge = 1024)
                 )
                 val latest = _state.value.candidate
-                if (latest != null && latest.row.id == candidateId) {
-                    _state.value = _state.value.copy(candidate = latest.copy(after = updatedAfter))
+                if (generation == candidatePreviewGeneration && latest != null && latest.row.id == candidateId) {
+                    _state.value = _state.value.copy(
+                        candidate = latest.copy(after = updatedAfter),
+                        candidatePreviewUpdating = false,
+                        candidatePreviewFailed = false
+                    )
                 } else {
                     updatedAfter.recycle()
                 }
             } catch (e: CancellationException) {
                 throw e
             } catch (_: Exception) {
-                // Keep previous preview if transient render fails.
+                val latest = _state.value.candidate
+                if (generation == candidatePreviewGeneration && latest != null && latest.row.id == candidateId) {
+                    _state.value = _state.value.copy(
+                        candidatePreviewUpdating = false,
+                        candidatePreviewFailed = true
+                    )
+                }
             }
         }
     }
 
+    fun retryCandidatePreview() {
+        val current = _state.value
+        if (current.candidate == null || !current.candidatePreviewFailed) return
+        updateCandidateMaskRegions(current.candidateMaskRegions)
+    }
+
     fun applyCandidate() {
-        val candidate = _state.value.candidate ?: return
-        val regions = _state.value.candidateMaskRegions
-        if (_state.value.busy || _state.value.closed) return
+        val current = _state.value
+        val candidate = current.candidate ?: return
+        val regions = current.candidateMaskRegions
+        if (current.busy || current.closed || current.candidatePreviewUpdating || current.candidatePreviewFailed) return
+        candidatePreviewGeneration++
         candidatePreviewJob?.cancel()
         candidatePreviewJob = null
-        _state.value = _state.value.copy(
+        _state.value = current.copy(
             candidate = null,
             candidateMaskRegions = emptyList(),
+            candidatePreviewUpdating = false,
+            candidatePreviewFailed = false,
             panel = EditorPanel.MAIN
         )
         operation { source, active ->
