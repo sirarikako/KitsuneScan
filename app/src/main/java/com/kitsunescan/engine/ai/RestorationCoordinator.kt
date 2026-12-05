@@ -57,15 +57,19 @@ class RestorationCoordinator internal constructor(
                 }
             }
         } finally {
-            withContext(NonCancellable) { engine.release() }
+            if (!engine.managesSessionLifecycle) {
+                withContext(NonCancellable) { engine.release() }
+            }
         }
         currentCoroutineContext().ensureActive()
         val output = checkNotNull(result) { "Engine did not complete" }
         require(output.jobId == request.jobId && output.geometryRevisionId == request.geometryRevisionId &&
             output.outputTargetId == request.outputTargetId && output.aligned)
+        val actualBackend = output.execution?.actualBackend ?: config.backend
+        val persistedConfigJson = output.execution?.configJson ?: config.serializedParameters
         val row = RestorationRow(UUID.randomUUID().toString(), snapshot.geometry.id, request.inputAssetId,
             checkNotNull(output.outputAssetId), model.id, model.version, model.sha256,
-            config.serializedParameters, config.backend, snapshot.geometry.width, snapshot.geometry.height, true)
+            persistedConfigJson, actualBackend, snapshot.geometry.width, snapshot.geometry.height, true)
         // Compare against geometry baseline, retaining the same global adjustment.
         val baseline = snapshot.copy(restoration = null, mask = null)
         val before = renderer.render(baseline, RenderSpec(maxEdge = 1024))

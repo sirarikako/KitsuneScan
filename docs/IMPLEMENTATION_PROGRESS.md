@@ -96,3 +96,11 @@ PR #12 Review 修正：校准预览与 PDF 共用 CalibrationArtwork（PDF pt �
 基于 main `48895a0`（已合并 PR #12）。检查了开放 PR #13 与未建 PR 的临时引擎计划分支；两者未修改应用标识、版本号、签名、Room Schema 或本次新增测试。测试计划在前部维护共通门禁，保留 #13 在文末追加的引擎验收位置。本次限于协作规约、测试与 APK 交付，不改变现行设计基线及阶段。
 
 固定签名工作流在普通 CI 门禁通过后验签，并加入 API 36 模拟器 Debug → Release → Debug 数据保留测试。授权分支沿用 Android 工作流，在普通门禁通过后使用单个仓库级 Secret 签名。经维护者确认，本次建立 KitsuneScan 专用固定测试证书基线，证书指纹固定在 Android 工作流中。Actions 签名构建、覆盖安装及 A12 真机验收待验证。配置与安装规则见 [阶段 01 验收](PHASE_01_ACCEPTANCE.md#固定签名-apk-交付)。
+
+## 阶段 03-1：`:engine` 子模块接入、薄适配层与协调器改造（候选联调）
+
+基于 main `d677d69`（已合并 PR #13、#14；检查未建 PR 分支 `docs/tmp-engine-integration-plan` 仅含临时文档，不影响 Room、应用标识、签名或版本号）。通过 `external/engine`（`git submodule`）固定引用 `KitsuneScan.Lab.Android` 候选提交 `fe36dce`（已包含 PR #10 契约加固），`settings.gradle.kts` 仅挂载 `external/engine/engine-android` 为 `:engine`，主仓通过 `missingDimensionStrategy("runtime", "standard")` 固定消费合规变体且不启用 `@ExperimentalRestorationApi`。
+
+新增薄适配层 `LocalRestorationAdapter`（L1 原尺寸几何输入、超 `OutputGrid.MAX_INFERENCE_PIXELS` 显式失败、后台单线程串行推理、无重入进度转发、安全取消不发布、模型兼容性验证 `validateModel`、生命周期信号转发及 `RuntimeConfig.cacheDir` 隔离）；扩展 `RestorationResult` 携带版本化 `configJson` 与实际执行元数据，改造 `RestorationCoordinator` 对声明管理 Session 生命周期的引擎不再逐次 `release()`，并在 `RestorationRow` 持久化真实 `actualBackend` 与 `configJson`（保留旧 Mock 回归，不修改 Room Schema 或 UI）。CI 增加子模块拉取、NDK `27.2.12479018`/CMake `3.22.1`、合成 ONNX 夹具生成、`:engine` 单测/Lint、APK 16 KiB 与非 QNN 检查以及 API 36 模拟器端到端真实合成推理测试（`LocalRestorationIntegrationTest`）。
+
+待完成：ARM64 真机画质/性能/连续运行验收及 `engine-v1.0.0` 不可变 tag 与 `docs/releases/engine-v1.0.0.md` 验收档案（正式合入发布门禁切换为 tag 强校验）、QNN HTP 许可与实机验证、阶段 03 后续的模型管理持久化与 S18/S19/S20/S11/S12/S13/S31 UI。

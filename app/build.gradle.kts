@@ -4,6 +4,8 @@ plugins {
     alias(libs.plugins.ksp)
     alias(libs.plugins.room)
 }
+val arm64Only = providers.gradleProperty("arm64Only").orNull == "true"
+
 android {
     namespace = "com.kitsunescan"
     compileSdk {
@@ -17,6 +19,10 @@ android {
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         versionCode = 1
         versionName = "0.1.0-dev"
+        missingDimensionStrategy("runtime", "standard")
+        ndk {
+            abiFilters += if (arm64Only) listOf("arm64-v8a") else listOf("arm64-v8a", "x86_64")
+        }
     }
     sourceSets["androidTest"].assets.srcDir("$projectDir/schemas")
     buildFeatures.compose = true
@@ -30,6 +36,7 @@ kotlin {
 }
 room { schemaDirectory("$projectDir/schemas") }
 dependencies {
+    implementation(project(":engine"))
     implementation(libs.room.runtime)
     implementation(libs.mlkit.scanner)
     implementation(libs.lifecycle.viewmodel)
