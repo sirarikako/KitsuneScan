@@ -177,7 +177,7 @@ class BatchRestorationManager internal constructor(
         if (job.status != BatchJobStatus.PAUSED_INTERRUPTED && job.status != BatchJobStatus.QUEUED) {
             return@withTransaction false
         }
-        val installed = models.getModel(job.modelId)
+        val installed = models.modelById(job.modelId)
         if (installed == null || installed.version != job.modelVersion || installed.sha256 != job.modelSha256) {
             dao.updateJob(
                 jobId = job.id,
@@ -210,7 +210,7 @@ class BatchRestorationManager internal constructor(
         if (job.status != BatchJobStatus.PARTIAL_FAILED && job.status != BatchJobStatus.FAILED) {
             return@withTransaction false
         }
-        val installed = models.getModel(job.modelId)
+        val installed = models.modelById(job.modelId)
         if (installed == null || installed.version != job.modelVersion || installed.sha256 != job.modelSha256) {
             dao.updateJob(
                 jobId = job.id,
@@ -298,7 +298,7 @@ class BatchRestorationManager internal constructor(
 
         try {
             currentCoroutineContext().ensureActive()
-            val installedModel = models.getModel(initialJob.modelId)
+            val installedModel = models.modelById(initialJob.modelId)
             if (installedModel == null ||
                 installedModel.version != initialJob.modelVersion ||
                 installedModel.sha256 != initialJob.modelSha256
