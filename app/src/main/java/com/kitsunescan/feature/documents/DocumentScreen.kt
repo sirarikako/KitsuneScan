@@ -61,26 +61,37 @@ import com.google.mlkit.vision.documentscanner.GmsDocumentScanning
 import com.google.mlkit.vision.documentscanner.GmsDocumentScanningResult
 import com.kitsunescan.R
 import com.kitsunescan.core.designsystem.*
+import com.kitsunescan.feature.batch.BatchAiSheet
+import com.kitsunescan.feature.batch.BatchProgressScreen
+import com.kitsunescan.feature.batch.RecoveryCenterDialog
 import com.kitsunescan.feature.settings.SettingsScreen
 import com.kitsunescan.feature.settings.SettingsStart
 import com.kitsunescan.feature.editor.EditorScreen
 import com.kitsunescan.feature.output.OutputScreen
 import com.kitsunescan.engine.renderer.RenderSpec
+import com.kitsunescan.core.data.BatchJobStatus
 import com.kitsunescan.core.data.DocumentRow
 import com.kitsunescan.core.data.PageRow
 import com.kitsunescan.core.data.ScanData
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.launch
 import java.io.File
 import java.util.UUID
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun DocumentScreen(activity: Activity, vm: DocumentsViewModel = viewModel()) {
+fun DocumentScreen(
+    activity: Activity,
+    pendingJobId: String? = null,
+    onPendingJobConsumed: () -> Unit = {},
+    vm: DocumentsViewModel = viewModel()
+) {
     val data by vm.data.collectAsStateWithLifecycle()
     val busy by vm.busy.collectAsStateWithLifecycle()
     val message by vm.message.collectAsStateWithLifecycle()
     val selected by vm.selected.collectAsStateWithLifecycle()
     val prefs = LocalUiPreferences.current
+    val scope = rememberCoroutineScope()
     var settingsStart by rememberSaveable { mutableStateOf<String?>(null) }
     var requestTarget by rememberSaveable { mutableStateOf<String?>(null) }
     var cameraPath by rememberSaveable { mutableStateOf<String?>(null) }
@@ -236,7 +247,25 @@ fun DocumentScreen(activity: Activity, vm: DocumentsViewModel = viewModel()) {
     var editorPage by rememberSaveable { mutableStateOf<String?>(null) }
     var editorSession by rememberSaveable { mutableStateOf("") }
     var showRecovery by rememberSaveable { mutableStateOf(false) }
+    var batchSheetOpen by rememberSaveable { mutableStateOf(false) }
+    var batchSheetSelection by rememberSaveable { mutableStateOf(arrayListOf<String>()) }
+    var activeBatchJobId by rememberSaveable { mutableStateOf<String?>(null) }
     val recoverable by remember(source) { source.documents.observeRecoverableDrafts() }.collectAsStateWithLifecycle(emptyList())
+    val activeOrInterruptedJobs by remember(source) { source.batch.observeActiveOrInterruptedJobs() }.collectAsStateWithLifecycle(emptyList())
+    val runningBatchJob = remember(activeOrInterruptedJobs) {
+        activeOrInterruptedJobs.firstOrNull {
+            it.status == BatchJobStatus.RUNNING || it.status == BatchJobStatus.QUEUED
+        }
+    }
+    val interruptedBatchJobs = remember(activeOrInterruptedJobs) {
+        activeOrInterruptedJobs.filter { it.status == BatchJobStatus.PAUSED_INTERRUPTED }
+    }
+    LaunchedEffect(pendingJobId) {
+        if (!pendingJobId.isNullOrBlank()) {
+            activeBatchJobId = pendingJobId
+            onPendingJobConsumed()
+        }
+    }
     var outputMode by rememberSaveable { mutableIntStateOf(-1) }
     var outputSelection by rememberSaveable { mutableStateOf(arrayListOf<String>()) }
     var outputDocuments by rememberSaveable { mutableStateOf(arrayListOf<String>()) }
@@ -248,6 +277,16 @@ fun DocumentScreen(activity: Activity, vm: DocumentsViewModel = viewModel()) {
     val activeSettingsStart = settingsStart?.let { SettingsStart.valueOf(it) }
     if (activeSettingsStart != null) {
         SettingsScreen(activity, start = activeSettingsStart) { settingsStart = null }
+        return
+    }
+    val viewingBatchJob = activeBatchJobId
+    if (viewingBatchJob != null) {
+        BatchProgressScreen(
+            activity = activity,
+            source = source,
+            jobId = viewingBatchJob,
+            onClose = { activeBatchJobId = null }
+        )
         return
     }
     val outputDocument = document ?: documents.firstOrNull { it.id == outputDocuments.firstOrNull() }
@@ -274,24 +313,37 @@ fun DocumentScreen(activity: Activity, vm: DocumentsViewModel = viewModel()) {
         return
     }
     val recoverableScope = recoverable.filter { document == null || it.documentId == document.id }
-    if (showRecovery && recoverableScope.isNotEmpty()) {
-        ScanDialog(onDismissRequest = { showRecovery = false },
-            title = { Text(stringResource(R.string.recover_drafts)) },
-            text = {
-                LazyColumn(Modifier.heightIn(max = 320.dp)) {
-                    items(recoverableScope, key = { it.pageId }) { item ->
-                        TextButton(onClick = {
-                            vm.select(item.documentId)
-                            showRecovery = false
-                            editorSession = UUID.randomUUID().toString()
-                            editorPage = item.pageId
-                        }, modifier = Modifier.fillMaxWidth()) {
-                            Text(item.name + " · " + stringResource(R.string.page_number, item.position + 1))
-                        }
+    val recoverableJobsScope = interruptedBatchJobs.filter { document == null || it.documentId == document.id }
+    if (showRecovery && (recoverableScope.isNotEmpty() || recoverableJobsScope.isNotEmpty())) {
+        RecoveryCenterDialog(
+            drafts = recoverableScope,
+            jobs = recoverableJobsScope,
+            onDismiss = { showRecovery = false },
+            onOpenDraft = { item ->
+                vm.select(item.documentId)
+                showRecovery = false
+                editorSession = UUID.randomUUID().toString()
+                editorPage = item.pageId
+            },
+            onOpenJob = { job ->
+                showRecovery = false
+                activeBatchJobId = job.id
+            },
+            onResumeJob = { job ->
+                showRecovery = false
+                scope.launch {
+                    if (source.batch.prepareResume(job.id)) {
+                        source.batch.startInForeground(activity, job.id)
                     }
+                    activeBatchJobId = job.id
                 }
             },
-            confirmButton = { TextButton(onClick = { showRecovery = false }) { Text(stringResource(R.string.close)) } })
+            onCancelJob = { job ->
+                scope.launch {
+                    source.batch.cancelJob(job.id)
+                }
+            }
+        )
     }
     var renameId by rememberSaveable { mutableStateOf<String?>(null) }
     var renameText by rememberSaveable { mutableStateOf("") }
@@ -390,6 +442,15 @@ fun DocumentScreen(activity: Activity, vm: DocumentsViewModel = viewModel()) {
                     title = { Text(stringResource(R.string.selected_count, active.size)) },
                     navigationIcon = { ScanIconButton(ScanIcon.CLOSE, stringResource(R.string.cancel), { chosen = arrayListOf() }, Modifier.testTag("selection-close")) },
                     actions = {
+                        if (document != null) {
+                            ScanIconButton(
+                                ScanIcon.AI,
+                                stringResource(R.string.editor_tool_ai),
+                                { batchSheetSelection = ArrayList(active); batchSheetOpen = true },
+                                Modifier.testTag("selection-ai"),
+                                !blocked && runningBatchJob == null
+                            )
+                        }
                         ScanIconButton(ScanIcon.EXPORT, stringResource(R.string.output_export), { openOutput(active, false) }, Modifier.testTag("selection-export"), !blocked)
                         if (document != null) ScanIconButton(ScanIcon.PRINT, stringResource(R.string.output_print), { openOutput(active, true) }, Modifier.testTag("selection-print"), !blocked)
                         ScanIconButton(ScanIcon.DELETE, stringResource(R.string.delete), { askDelete(active, document == null) }, Modifier.testTag("selection-delete"), !blocked)
@@ -421,6 +482,13 @@ fun DocumentScreen(activity: Activity, vm: DocumentsViewModel = viewModel()) {
         bottomBar = {
             if (document != null && active.isEmpty()) BottomAppBar(
                 actions = {
+                    ScanTool(
+                        ScanIcon.AI,
+                        stringResource(R.string.editor_tool_ai),
+                        { batchSheetSelection = arrayListOf(); batchSheetOpen = true },
+                        Modifier.weight(1f).testTag("document-ai"),
+                        !blocked && pages.isNotEmpty() && runningBatchJob == null
+                    )
                     ScanTool(ScanIcon.EXPORT, stringResource(R.string.output_export), { openOutput(emptySet(), false) },
                         Modifier.weight(1f).testTag("document-export"), !blocked && pages.isNotEmpty())
                     ScanTool(ScanIcon.PRINT, stringResource(R.string.output_print), { openOutput(emptySet(), true) },
@@ -444,10 +512,34 @@ fun DocumentScreen(activity: Activity, vm: DocumentsViewModel = viewModel()) {
             if (blocked) LinearProgressIndicator(Modifier.fillMaxWidth())
             if (failedCount > 0) Text(stringResource(R.string.failed_imports, failedCount),
                 color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(vertical = ScanSpacing.small))
-            if (document == null && recoverable.isNotEmpty() && active.isEmpty()) {
+            if (runningBatchJob != null && active.isEmpty()) {
+                FilledTonalButton(
+                    onClick = { activeBatchJobId = runningBatchJob.id },
+                    modifier = Modifier.fillMaxWidth().padding(bottom = ScanSpacing.small).testTag("batch-status-banner")
+                ) {
+                    Text(
+                        stringResource(
+                            R.string.batch_banner_running,
+                            runningBatchJob.documentName,
+                            runningBatchJob.completedItems + runningBatchJob.failedItems,
+                            runningBatchJob.totalItems
+                        ),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+            val totalRecoverableCount = recoverableScope.size + recoverableJobsScope.size
+            if (document == null && totalRecoverableCount > 0 && active.isEmpty()) {
                 FilledTonalButton(onClick = { showRecovery = true }, enabled = !blocked,
                     modifier = Modifier.fillMaxWidth().testTag("recover-drafts")) {
-                    Text(stringResource(R.string.recover_drafts_count, recoverable.size))
+                    Text(
+                        if (recoverableJobsScope.isNotEmpty()) {
+                            stringResource(R.string.recover_center_count, totalRecoverableCount)
+                        } else {
+                            stringResource(R.string.recover_drafts_count, recoverableScope.size)
+                        }
+                    )
                 }
             }
             if (document == null) {
@@ -478,8 +570,17 @@ fun DocumentScreen(activity: Activity, vm: DocumentsViewModel = viewModel()) {
                 Row(Modifier.fillMaxWidth().padding(vertical = ScanSpacing.grid), verticalAlignment = Alignment.CenterVertically) {
                     Text(stringResource(R.string.page_count, pages.size) + " · " + sizeText,
                         Modifier.weight(1f), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    if (recoverable.any { it.documentId == document.id } || document.draft) {
-                        TextButton(onClick = { showRecovery = true }, enabled = recoverable.any { it.documentId == document.id }) { Text(stringResource(R.string.import_draft)) }
+                    if (recoverableScope.isNotEmpty() || recoverableJobsScope.isNotEmpty() || document.draft) {
+                        TextButton(
+                            onClick = { showRecovery = true },
+                            enabled = recoverableScope.isNotEmpty() || recoverableJobsScope.isNotEmpty(),
+                            modifier = Modifier.testTag("detail-recover")
+                        ) {
+                            Text(
+                                if (recoverableJobsScope.isNotEmpty()) stringResource(R.string.recover_center_count, totalRecoverableCount)
+                                else stringResource(R.string.import_draft)
+                            )
+                        }
                     } else if (!blocked) {
                         ScanGlyph(ScanIcon.CHECK, tint = MaterialTheme.colorScheme.primary)
                         Text(stringResource(R.string.document_saved), style = MaterialTheme.typography.bodySmall)
@@ -490,6 +591,38 @@ fun DocumentScreen(activity: Activity, vm: DocumentsViewModel = viewModel()) {
                 }
             }
         }
+    }
+    if (batchSheetOpen && document != null) {
+        val selectedIds = batchSheetSelection.filter { id -> pages.any { it.id == id } }.toSet()
+        val targetPages = if (selectedIds.isEmpty()) pages else pages.filter { it.id in selectedIds }
+        val draftIdsInScope = recoverable.filter { it.documentId == document.id }.map { it.pageId }.toSet()
+        val draftCountInScope = targetPages.count { it.id in draftIdsInScope }
+        val batchStartFailedText = stringResource(R.string.batch_start_failed)
+        BatchAiSheet(
+            source = source,
+            totalTargetPages = targetPages.size,
+            isSelectionScope = selectedIds.isNotEmpty(),
+            draftCountInScope = draftCountInScope,
+            hasActiveBatchJob = runningBatchJob != null,
+            onDismiss = { batchSheetOpen = false },
+            onOpenSettings = { start -> settingsStart = start.name },
+            onStartBatch = {
+                batchSheetOpen = false
+                chosen = arrayListOf()
+                scope.launch {
+                    try {
+                        val job = source.batch.createJob(
+                            documentId = document.id,
+                            selectedPageIds = selectedIds.takeIf { it.isNotEmpty() }
+                        )
+                        source.batch.startInForeground(activity, job.id)
+                        activeBatchJobId = job.id
+                    } catch (_: Exception) {
+                        snack.showSnackbar(batchStartFailedText)
+                    }
+                }
+            }
+        )
     }
 }
 
