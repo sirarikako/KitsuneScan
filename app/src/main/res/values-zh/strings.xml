@@ -287,5 +287,8 @@
     <string name="model_detail_license_unverified">用户自行导入权重（未确认公开再分发许可）</string>
     <string name="model_detail_advanced">技术参数</string>
     <string name="model_detail_color_space">输入前处理</string>
+    <string name="model_detail_htp">NPU（QNN HTP）能力声明</string>
+    <string name="model_detail_htp_supported">已声明支持</string>
+    <string name="model_detail_htp_unverified">未验证（裸 ONNX 导入，验证前不启用 HTP）</string>
     <string name="model_detail_storage">本地存储文件</string>
 </resources>

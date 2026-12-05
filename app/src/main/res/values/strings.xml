@@ -287,5 +287,8 @@
     <string name="model_detail_license_unverified">User-imported weights (redistribution license unverified)</string>
     <string name="model_detail_advanced">Technical parameters</string>
     <string name="model_detail_color_space">Input preprocessing</string>
+    <string name="model_detail_htp">NPU (QNN HTP) capability</string>
+    <string name="model_detail_htp_supported">Declared supported</string>
+    <string name="model_detail_htp_unverified">Unverified (raw ONNX import; CPU only until verified)</string>
     <string name="model_detail_storage">Storage file</string>
 </resources>

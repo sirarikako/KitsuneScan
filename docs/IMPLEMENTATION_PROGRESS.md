@@ -111,4 +111,6 @@ PR #15 Review 修正：修复原 `invokeOnCompletion` 默认在协程彻底结�
 
 按 `docs/UI_DESIGN.md`（S15/S18/S19/S20）与 `02-restoration-models.svg` 接入设置入口：S15「扫描与编辑」新增「本地 AI」与「模型管理」；S18 提供默认模型入口、自动/NPU/CPU 后端单选及真实设备可用性说明、只读推荐配置、默认折叠高级设置与引擎诊断/手动释放 Session；S19 提供空态、多模型卡片（默认项 `primaryContainer`）、更多菜单（设默认/删除）与系统文件选择导入（隐藏未授权在线下载）；S20 提供完整元数据、折叠技术参数、设默认及二次确认删除。
 
-测试覆盖：`ModelRepositoryUnitTest`（JVM）、`DatabaseMigrationTest`（v1→v3 与 v2→v3 显式迁移）、`ModelRepositoryIntegrationTest`（API 36 模拟器真实合成 256/512 ONNX 导入、损坏/重复保留旧模型、删除后历史复原可读可渲染）、`LocalAiSettingsTest`（S15→S18→S19→S20 Compose 交互与重建持久化）。待完成：真机视觉/大字体/窄屏截图验收、阶段 03-3 编辑器去手写真实入口（S11/S12/S13/S31）及真机验收冻结 `engine-v1.0.0` tag。
+测试覆盖：`ModelRepositoryUnitTest`（JVM）、`DatabaseMigrationTest`（v1→v3 与 v2→v3 显式迁移）、`ModelRepositoryIntegrationTest`（API 36 模拟器真实合成 256/512 ONNX 导入、损坏/重复保留旧模型、启动恢复清理未登记孤儿 `.onnx`、删除后历史复原可读可渲染）、`LocalAiSettingsTest`（S15→S18→S19→S20 Compose 交互、不可用 NPU 禁用断言与重建持久化）。
+
+PR #16 Review 修正：S18 在 NPU 不可用时禁用选择并保留原因说明（引擎层手动 NPU 不静默回退约束不变）；`ModelRepository.recoverStaging()` 启动恢复时额外清理专用 `models/` 目录中未被 `model_packages` 登记的孤儿 `.onnx` 文件（不触碰文档/复原资产目录）；裸 `.onnx` 手动导入明确写入 `supportsHtp = false` 并在 S20 技术参数如实展示未验证状态（零 Room Schema 变更）。当前阶段 03-2 支持裸 `.onnx` 手动导入并自动识别 STRnet2 256/512 分块与基础元数据，完整 ONNX+JSON 模型配置包解析留待多模型阶段。待完成：真机视觉/大字体/窄屏截图验收、阶段 03-3 编辑器去手写真实入口（S11/S12/S13/S31）及真机验收冻结 `engine-v1.0.0` tag。

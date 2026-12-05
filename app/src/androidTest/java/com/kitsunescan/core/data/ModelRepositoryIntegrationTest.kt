@@ -78,6 +78,7 @@ class ModelRepositoryIntegrationTest {
         }
         assertEquals("strnet2-256", first.displayName)
         assertEquals(256, first.tile)
+        assertFalse("Raw ONNX import must not claim unverified HTP support", first.supportsHtp)
         assertTrue(first.isDefault)
         assertTrue(models.modelFile(first).isFile)
 
@@ -165,5 +166,26 @@ class ModelRepositoryIntegrationTest {
         } finally {
             rendered.recycle()
         }
+    }
+
+    @Test
+    fun recoverStagingCleansOrphanModelFilesWithoutTouchingRegisteredModels() = runBlocking {
+        val installed = models.importModel("strnet2-256.onnx") {
+            inst.context.assets.open("generated/strnet2-256.onnx")
+        }
+        val modelsDir = File(root, "models")
+        val stagingFile = File(File(modelsDir, ".staging").apply { mkdirs() }, "interrupted.pending").apply {
+            writeBytes(byteArrayOf(1, 2, 3))
+        }
+        val orphanOnnx = File(modelsDir, "orphan-unregistered.onnx").apply {
+            writeBytes(byteArrayOf(4, 5, 6))
+        }
+
+        models.recoverStaging()
+
+        assertFalse("Stale staging file must be deleted on recovery", stagingFile.exists())
+        assertFalse("Unregistered orphan .onnx file must be deleted on recovery", orphanOnnx.exists())
+        assertTrue("Registered model file must remain intact", models.modelFile(installed).isFile)
+        assertEquals(installed.id, models.defaultModel()?.id)
     }
 }

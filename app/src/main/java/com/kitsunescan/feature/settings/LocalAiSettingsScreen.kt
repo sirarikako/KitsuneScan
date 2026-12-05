@@ -87,6 +87,7 @@ internal fun LocalAiSettingsContent(
                 if (npuAvailable) R.string.ai_backend_npu_available else R.string.ai_backend_npu_unavailable
             ),
             selected = params.backend == LocalBackendChoice.NPU,
+            enabled = npuAvailable,
             onSelect = { data.aiPreferences.update { it.copy(backend = LocalBackendChoice.NPU) } },
             modifier = Modifier.testTag("choice-backend-NPU")
         )
@@ -224,23 +225,33 @@ private fun BackendOptionRow(
     description: String,
     selected: Boolean,
     onSelect: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true
 ) {
     Row(
         modifier = modifier
             .fillMaxWidth()
-            .selectable(selected = selected, onClick = onSelect, role = Role.RadioButton)
+            .selectable(
+                selected = selected,
+                enabled = enabled,
+                onClick = onSelect,
+                role = Role.RadioButton
+            )
             .padding(horizontal = ScanSpacing.page, vertical = 12.dp),
         verticalAlignment = Alignment.Top,
         horizontalArrangement = Arrangement.spacedBy(ScanSpacing.page)
     ) {
-        RadioButton(selected = selected, onClick = null)
+        RadioButton(selected = selected, onClick = null, enabled = enabled)
         Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            Text(title, style = MaterialTheme.typography.bodyLarge)
+            Text(
+                title,
+                style = MaterialTheme.typography.bodyLarge,
+                color = if (enabled) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.38f)
+            )
             Text(
                 description,
                 style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
+                color = if (enabled) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f)
             )
         }
     }
@@ -534,6 +545,10 @@ internal fun ModelDetailsContent(
     )
     if (showTechnical) {
         DetailRow(stringResource(R.string.model_detail_color_space), ModelCapabilities.SUPPORTED_INPUT_COLOR_SPACE)
+        DetailRow(
+            stringResource(R.string.model_detail_htp),
+            stringResource(if (model.supportsHtp) R.string.model_detail_htp_supported else R.string.model_detail_htp_unverified)
+        )
         DetailRow(stringResource(R.string.model_detail_storage), model.fileName)
     }
 

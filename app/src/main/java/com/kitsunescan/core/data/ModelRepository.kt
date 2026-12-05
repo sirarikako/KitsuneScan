@@ -70,6 +70,12 @@ class ModelRepository internal constructor(
             if (stagingDir.isDirectory) {
                 stagingDir.listFiles()?.forEach { it.deleteRecursively() }
             }
+            val registered = dao.all().mapTo(HashSet()) { it.fileName }
+            modelsDir.listFiles()?.forEach { entry ->
+                if (entry.isFile && entry.name.endsWith(".onnx", ignoreCase = true) && entry.name !in registered) {
+                    entry.delete()
+                }
+            }
         }
     }
 
@@ -130,7 +136,7 @@ class ModelRepository internal constructor(
                         precision = "FP32",
                         source = "LOCAL_IMPORT",
                         licenseSummary = "USER_IMPORTED_UNVERIFIED",
-                        supportsHtp = true,
+                        supportsHtp = false,
                         isDefault = makeDefault,
                         installedAt = now
                     )
@@ -214,7 +220,8 @@ class ModelRepository internal constructor(
                 version = "1",
                 sha256 = sha256,
                 file = stagedFile,
-                tile = tile
+                tile = tile,
+                supportsHtp = false
             )
             when (val result = validator(candidate)) {
                 is ModelValidationResult.Valid -> return result.tile

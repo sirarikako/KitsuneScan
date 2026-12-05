@@ -46,6 +46,10 @@ class LocalAiSettingsTest {
     fun localAiSettingsPersistsBackendAndAdvancedOptions() {
         click("settings-open")
         scrollClick("settings-local-ai")
+        ui.waitUntil(20_000) { ui.onAllNodesWithTag("choice-backend-NPU").fetchSemanticsNodes().isNotEmpty() }
+        ui.onNodeWithTag("choice-backend-NPU").performScrollTo().assertIsNotEnabled()
+        assertEquals(LocalBackendChoice.AUTO, LocalAiPreferences(context).current.backend)
+
         scrollClick("choice-backend-CPU")
         ui.onNodeWithTag("choice-backend-CPU").assertIsSelected()
         assertEquals(LocalBackendChoice.CPU, LocalAiPreferences(context).current.backend)
