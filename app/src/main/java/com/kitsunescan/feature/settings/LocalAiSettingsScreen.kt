@@ -254,7 +254,7 @@ internal fun ModelManagementContent(
     onMessage: (String) -> Unit
 ) {
     val scope = rememberCoroutineScope()
-    val models by data.models.observeModels().collectAsStateWithLifecycle(initialValue = emptyList())
+    val loadedModels by data.models.observeModels().collectAsStateWithLifecycle(initialValue = null)
     var importing by remember { mutableStateOf(false) }
     var deleteTarget by remember { mutableStateOf<ModelPackageRow?>(null) }
 
@@ -329,7 +329,10 @@ internal fun ModelManagementContent(
         }
     }
 
-    if (models.isEmpty()) {
+    val models = loadedModels
+    if (models == null) {
+        LinearProgressIndicator(Modifier.fillMaxWidth().padding(horizontal = ScanSpacing.page))
+    } else if (models.isEmpty()) {
         Card(
             modifier = Modifier
                 .fillMaxWidth()
@@ -464,15 +467,18 @@ internal fun ModelDetailsContent(
     onDeleted: () -> Unit
 ) {
     val scope = rememberCoroutineScope()
-    val models by data.models.observeModels().collectAsStateWithLifecycle(initialValue = emptyList())
-    val model = models.firstOrNull { it.id == modelId }
+    val loadedModels by data.models.observeModels().collectAsStateWithLifecycle(initialValue = null)
     var showTechnical by rememberSaveable(modelId) { mutableStateOf(false) }
     var confirmDelete by remember { mutableStateOf(false) }
 
+    val models = loadedModels
+    if (models == null) {
+        LinearProgressIndicator(Modifier.fillMaxWidth().padding(ScanSpacing.page))
+        return
+    }
+    val model = models.firstOrNull { it.id == modelId }
     if (model == null) {
-        LaunchedEffect(modelId, models) {
-            if (models.none { it.id == modelId }) onDeleted()
-        }
+        LaunchedEffect(modelId, models) { onDeleted() }
         return
     }
 
