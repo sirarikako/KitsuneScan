@@ -95,4 +95,4 @@ PR #12 Review 修正：校准预览与 PDF 共用 CalibrationArtwork（PDF pt �
 
 基于 main `48895a0`（已合并 PR #12）。检查了开放 PR #13 与未建 PR 的临时引擎计划分支；两者未修改应用标识、版本号、签名、Room Schema 或本次新增测试。测试计划在前部维护共通门禁，保留 #13 在文末追加的引擎验收位置。本次限于协作规约、测试与 APK 交付，不改变现行设计基线及阶段。
 
-固定签名工作流在普通 CI 门禁通过后验签，并加入 API 36 模拟器 Debug → Release → Debug 数据保留测试。仓库尚无签名 Environment；固定证书、签名构建、覆盖安装及 A12 真机验收待执行。配置与安装规则见 [阶段 01 验收](PHASE_01_ACCEPTANCE.md#固定签名-apk-交付)。
+固定签名工作流在普通 CI 门禁通过后验签，并加入 API 36 模拟器 Debug → Release → Debug 数据保留测试。授权分支沿用 Android 工作流，在普通门禁通过后使用单个仓库级 Secret 签名。经维护者确认，本次建立 KitsuneScan 专用固定测试证书基线，证书指纹固定在 Android 工作流中。Actions 签名构建、覆盖安装及 A12 真机验收待验证。配置与安装规则见 [阶段 01 验收](PHASE_01_ACCEPTANCE.md#固定签名-apk-交付)。
