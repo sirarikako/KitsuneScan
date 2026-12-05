@@ -13,3 +13,12 @@ P1 备份：版本化 ZIP + 校验清单，数据库一致性快照和持久化�
 单进程唯一 ScanData 持有数据库及 AssetStore，启动恢复后开放 Repository。资产路径由 UUID 生成，不接受外部路径；WRITING/PREPARED/READY/BROKEN 持久化，临时数据写完同步及记录 SHA256 后原子移动，PREPARED 恢复时核对哈希；READY 启动检查长度，读取时校验哈希。未知/损坏正式文件保留，不自动回收。现阶段资产和页面关联分开提交，因此未引用的 READY 资产保留，未来通过导入任务事务或恢复关联；暂不提供删除/GC。文件内容语义验证由后续导入器负责。文件同步不等于断电时目录和数据库的联合事务。
 
 PageHead 独立存储当前快照和 generation；草稿含唯一 token、base generation 和工作版本，自动保存/完成/取消均验证 token 与 generation，防止延迟写入及 ABA 冲突。草稿工作版本不可变，保留历史。当前持久化 API 已实现，UI 防抖/自动提交与 undo/redo 操作栈后续接入。Room schema 生成于 app/schemas，首次 CI 生成的 v1 schema 已复核并提交；禁止 destructive migration。
+
+## V0.2.1 复原执行元数据及阶段 03 衔接
+
+RestorationRevision 继续关联锁定的输入资产、几何版本、输出资产/尺寸及对齐状态；实际执行信息由引擎返回并在原子发布复原版本时保存。不能将请求侧 config.backend 或 serializedParameters 当作实际执行结果。
+
+- 扩展阶段 01 的 RestorationResult（保留 job/geometry/output 关联及提交校验），携带实际执行元数据：engineId、engineVersion、pipelineVersion、pipelineVariant（标准实现为空；实验实现记录基础规范及变体，尚无冻结规范则 pipelineVersion 为空）、模型 ID/version/SHA256、profileId、profileVersion、各配置对象的 schemaVersion（分别记录，不与 configJson 自身 schemaVersion 混淆）、完整实际生效参数（含实际放大倍率、尺寸/坐标映射、前后处理及保护策略/版本、运行精度、tile/halo/blend 等）、actualBackend、实际 EP、整次后端回退及原因、部分算子混合执行信息和验证采样范围（首块/已验证 Session 缓存等，不推断全页）、耗时。区分请求与实际结果；无适用项或不可确认的信息明确为空/未知，不伪造。错误或取消任务记录真实状态，不冒充成功复原。
+- 优先使用现有 RestorationRow 字段及 configJson 承载信息；configJson 采用 schemaVersion 的版本化结构，区分 requestedConfig 与 effectiveConfig/执行元数据，已有独立字段与 JSON 不得矛盾。兼容旧 Mock/旧格式，缺失的历史信息保持未知，不将 Mock 标记为真实 AI。不要求逐像素可复现，但保证追溯实际版本和策略。
+- 已提交历史结果独立于当前模型包/库版本及配置；删除模型不删除复原资产，升级不自动重跑旧页。未完成任务恢复必须校验冻结的输入、模型及配置/引擎兼容性，不可无提示替换执行版本；已提交页面不重复推理。临时中间图不作为正式资产，按 staging 生命周期回收。
+- 本次 V0.2.1 仅补充设计，不修改 Room Schema。阶段 03 按 V0.2 既有范围实现尚缺的 ModelPackage、ProcessingJob、ProcessingJobItem 等持久化实体及必要的契约扩展；根据实际需要进行非破坏性 Room 迁移、提交 schema 并测试旧数据及异常恢复，不将本次“不改库”解释为阶段 03 禁止迁移。

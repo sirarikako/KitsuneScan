@@ -3,7 +3,7 @@ package com.kitsunescan.feature
 import android.graphics.Bitmap
 import android.graphics.Color
 import androidx.compose.ui.test.*
-import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import com.kitsunescan.MainActivity
@@ -26,6 +26,8 @@ import java.util.UUID
 /** Uses real UI, Room, asset storage and renderer; seeds an image instead of driving an external picker. */
 @RunWith(AndroidJUnit4::class)
 class PhaseOneFlowTest {
+    // v2 queues composition coroutines instead of resuming them inline during measure/layout.
+    // Keep the existing semantic waits and assertions; do not retry layout exceptions.
     @get:Rule val ui = createAndroidComposeRule<MainActivity>()
     private var documentId: String? = null
     private fun data() = runBlocking {
