@@ -21,4 +21,4 @@ JDK 21、Android SDK 37（当前构建使用 37.1 minor platform）、Build Tool
 - 启动 API 36 模拟器或连接合适的专用测试机后，运行 `./gradlew :app:connectedDebugAndroidTest` 执行普通仪器测试。普通 Debug 使用临时调试证书，避免在存有旧数据的日用设备上安装。
 当前工程具备扫描、图片/PDF 导入、文档浏览、非破坏性编辑及 Debug AI 模拟处理的基础实现，处于阶段 01 验收准备；真实 AI 和打印尚未实现。
 
-授权分支推送或手动运行 Android 工作流，普通 CI 通过后自动进入固定签名与覆盖安装验收。日用优先下载通过验收的 Release，调试使用同次运行的 Debug。唯一需要配置的仓库 Secret 为 `KITSUNESCAN_TEST_KEYSTORE_BASE64`，密钥兼容及下载规则见[阶段 01 验收](docs/PHASE_01_ACCEPTANCE.md#固定签名-apk-交付)。
+在 PR 合并前，可从授权开发分支的 Android Actions 运行下载通过固定签名及覆盖安装验证的 APK。日常安装验证优先使用 Release，调试使用同次运行的 Debug。分支授权和下载方式见[阶段 01 验收](docs/PHASE_01_ACCEPTANCE.md#固定签名-apk-交付)。

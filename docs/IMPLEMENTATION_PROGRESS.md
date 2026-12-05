@@ -95,7 +95,7 @@ PR #12 Review 修正：校准预览与 PDF 共用 CalibrationArtwork（PDF pt �
 
 基于 main `48895a0`（已合并 PR #12）。检查了开放 PR #13 与未建 PR 的临时引擎计划分支；两者未修改应用标识、版本号、签名、Room Schema 或本次新增测试。测试计划在前部维护共通门禁，保留 #13 在文末追加的引擎验收位置。本次限于协作规约、测试与 APK 交付，不改变现行设计基线及阶段。
 
-固定签名工作流在普通 CI 门禁通过后验签，并加入 API 36 模拟器 Debug → Release → Debug 数据保留测试。授权分支沿用 Android 工作流，在普通门禁通过后使用单个仓库级 Secret 签名。经维护者确认，本次建立 KitsuneScan 专用固定测试证书基线，证书指纹固定在 Android 工作流中。Actions 签名构建、覆盖安装及 A12 真机验收待验证。配置与安装规则见 [阶段 01 验收](PHASE_01_ACCEPTANCE.md#固定签名-apk-交付)。
+PR #14 建立 KitsuneScan 固定测试证书基线。[Android 运行 #56](https://github.com/sirarikako/KitsuneScan/actions/runs/47508189254) 验证了该证书及 API 36 模拟器 Debug → Release → Debug 覆盖安装的数据保留。A12 真机验收另行记录。现行流程见[固定签名 APK 交付](PHASE_01_ACCEPTANCE.md#固定签名-apk-交付)。
 
 ## 阶段 03-1：`:engine` 子模块接入、薄适配层与协调器改造（候选联调）
 
@@ -127,3 +127,9 @@ PR #16 Review 修正：S18 在 NPU 不可用时禁用选择并保留原因说明
 测试覆盖：`MaskRegionsTest`（JVM 坐标校验、边界钳制、四角缩放与 JSON 往返）与 `EditorLocalAiAndRegionRestoreTest`（API 36 模拟器端到端：空模型直达 S19 并返回、草稿旋转后真实合成 ONNX 推理→S13 比较→S31 添加/撤销/应用矩形→原子提交与渲染验证、编辑器直入 S31 黑白滤镜提示与撤销/重做回归），并保持既有全部单测、Lint、Schema 及仪器测试通过。本环境无本地 Android SDK/真机，未执行本地 Gradle 与真机截图；待 GitHub Actions CI 验证及后续阶段 03-4（多页批量前台服务/中断恢复）与真机视觉/性能验收。
 
 PR #17 Review 修正（P2-01）：从 S31 返回 S13 刷新候选比较预览期间，显式展示加载态并禁用「应用结果」按钮；若刷新失败则明确报错并提供重试，不再静默保留旧图并允许确认。
+
+## Android 合并前 APK 交付
+
+基于 main `733e14b`（PR #17 已合并），参照 KitsuneApp main `2be779f` 的精确分支授权，把触发与签名授权纳入 Android 开发任务。现行规则见[固定签名 APK 交付](PHASE_01_ACCEPTANCE.md#固定签名-apk-交付)。本次仅调整 Android 工作流与交付文档。
+
+自动验收应核对[本次分支运行](https://github.com/sirarikako/KitsuneScan/actions/workflows/android.yml?query=branch%3Achore%2Fandroid-premerge-apk)：推送运行须通过完整 CI、证书和覆盖安装数据保留验证，再上传 Release 与 Debug；PR 运行须通过普通 CI 并跳过签名。具体运行及产物记录在本次 PR。A12 真机验收单独记录。
