@@ -110,8 +110,13 @@ fun ScanDialog(onDismissRequest: () -> Unit, title: @Composable () -> Unit,
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun ScanSheet(onDismissRequest: () -> Unit, content: @Composable ColumnScope.() -> Unit) {
-    ModalBottomSheet(onDismissRequest = onDismissRequest, content = content)
+fun ScanSheet(
+    onDismissRequest: () -> Unit,
+    skipPartiallyExpanded: Boolean = false,
+    content: @Composable ColumnScope.() -> Unit
+) {
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = skipPartiallyExpanded)
+    ModalBottomSheet(onDismissRequest = onDismissRequest, sheetState = sheetState, content = content)
 }
 
 @Composable

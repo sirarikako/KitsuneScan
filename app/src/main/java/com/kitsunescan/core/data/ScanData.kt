@@ -47,7 +47,9 @@ class ScanData private constructor(
                     context = appContext,
                     assets = store,
                     renderer = renderer,
-                    snapshotResolver = { pageId, _ -> repository.renderSnapshot(pageId) },
+                    snapshotResolver = { pageId, geometryRevisionId ->
+                        repository.renderSnapshotForGeometry(pageId, geometryRevisionId)
+                    },
                     modelResolver = { ref -> modelRepository.resolveDescriptor(ref) }
                 )
                 localEngine = engine

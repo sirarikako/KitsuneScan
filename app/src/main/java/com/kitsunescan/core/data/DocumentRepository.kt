@@ -150,6 +150,22 @@ class DocumentRepository internal constructor(private val db: ScanDatabase, priv
             revision.adjustmentId?.let { checkNotNull(dao.adjustment(it)) },initial.width,initial.height)
     }
 
+    /** Resolve a render snapshot matching [geometryRevisionId], preferring an active draft revision. */
+    suspend fun renderSnapshotForGeometry(pageId: String, geometryRevisionId: String): RenderSnapshot = db.withTransaction {
+        val activeDraft = dao.draft(pageId)
+        if (activeDraft != null) {
+            val draftRevision = dao.revision(activeDraft.workingRevisionId)
+            if (draftRevision != null && draftRevision.geometryId == geometryRevisionId) {
+                return@withTransaction renderSnapshot(pageId, draftRevision.id)
+            }
+        }
+        val headSnapshot = renderSnapshot(pageId)
+        require(headSnapshot.geometry.id == geometryRevisionId) {
+            "Snapshot geometry revision mismatch"
+        }
+        headSnapshot
+    }
+
     /** Capture only committed revisions, in document order, as one transaction. */
     suspend fun outputSnapshots(documentId:String,selected:Set<String>?=null):List<RenderSnapshot> = db.withTransaction {
         checkNotNull(dao.document(documentId))
@@ -211,15 +227,41 @@ class DocumentRepository internal constructor(private val db: ScanDatabase, priv
         }
 
     /** Confirm a result against the exact draft that initiated processing, atomically. */
-    suspend fun applyRestorationCandidate(draft: EditDraftRow, expectedRevisionId: String, row: RestorationRow): EditDraftRow =
+    suspend fun applyRestorationCandidate(
+        draft: EditDraftRow,
+        expectedRevisionId: String,
+        row: RestorationRow,
+        mask: MaskRow? = null
+    ): EditDraftRow =
         db.withTransaction {
             val active = requireDraft(draft.pageId, draft.token, draft.generation)
             if (active.workingRevisionId != expectedRevisionId) throw EditConflictException()
             val prior = checkNotNull(dao.revision(active.workingRevisionId))
             if (prior.geometryId != row.geometryId || !row.aligned) throw EditConflictException()
+            if (mask != null) {
+                require(mask.geometryId == prior.geometryId) { "Mask geometry does not match restoration geometry" }
+                addMask(mask)
+            }
             addRestoration(row)
             saveDraft(active.pageId, active.token, active.generation, prior.geometryId,
-                row.id, null, prior.adjustmentId)
+                row.id, mask?.id, prior.adjustmentId)
+        }
+
+    /** Persist or clear an L3 recovery mask against the active draft's aligned restoration. */
+    suspend fun saveMaskChange(draft: EditDraftRow, mask: MaskRow?): EditDraftRow =
+        db.withTransaction {
+            val active = requireDraft(draft.pageId, draft.token, draft.generation)
+            val prior = checkNotNull(dao.revision(active.workingRevisionId))
+            val restoration = prior.restorationId?.let { dao.restoration(it) }
+            if (restoration == null || !restoration.aligned || restoration.geometryId != prior.geometryId) {
+                throw EditConflictException()
+            }
+            if (mask != null) {
+                require(mask.geometryId == prior.geometryId) { "Mask geometry does not match active geometry" }
+                addMask(mask)
+            }
+            saveDraft(active.pageId, active.token, active.generation, prior.geometryId,
+                prior.restorationId, mask?.id, prior.adjustmentId)
         }
 
     suspend fun selectDraftRevision(draft: EditDraftRow, revisionId: String): EditDraftRow = db.withTransaction {

@@ -62,6 +62,7 @@ import com.google.mlkit.vision.documentscanner.GmsDocumentScanningResult
 import com.kitsunescan.R
 import com.kitsunescan.core.designsystem.*
 import com.kitsunescan.feature.settings.SettingsScreen
+import com.kitsunescan.feature.settings.SettingsStart
 import com.kitsunescan.feature.editor.EditorScreen
 import com.kitsunescan.feature.output.OutputScreen
 import com.kitsunescan.engine.renderer.RenderSpec
@@ -80,7 +81,7 @@ fun DocumentScreen(activity: Activity, vm: DocumentsViewModel = viewModel()) {
     val message by vm.message.collectAsStateWithLifecycle()
     val selected by vm.selected.collectAsStateWithLifecycle()
     val prefs = LocalUiPreferences.current
-    var settingsOpen by rememberSaveable { mutableStateOf(false) }
+    var settingsStart by rememberSaveable { mutableStateOf<String?>(null) }
     var requestTarget by rememberSaveable { mutableStateOf<String?>(null) }
     var cameraPath by rememberSaveable { mutableStateOf<String?>(null) }
     var pdfDpi by rememberSaveable { mutableIntStateOf(prefs.settings.pdfDpi) }
@@ -244,8 +245,9 @@ fun DocumentScreen(activity: Activity, vm: DocumentsViewModel = viewModel()) {
     var search by rememberSaveable { mutableStateOf("") }
     var grid by rememberSaveable { mutableStateOf(true) }
     var sortName by rememberSaveable { mutableStateOf(false) }
-    if (settingsOpen) {
-        SettingsScreen(activity) { settingsOpen = false }
+    val activeSettingsStart = settingsStart?.let { SettingsStart.valueOf(it) }
+    if (activeSettingsStart != null) {
+        SettingsScreen(activity, start = activeSettingsStart) { settingsStart = null }
         return
     }
     val outputDocument = document ?: documents.firstOrNull { it.id == outputDocuments.firstOrNull() }
@@ -259,10 +261,16 @@ fun DocumentScreen(activity: Activity, vm: DocumentsViewModel = viewModel()) {
     }
     val editing = editorPage
     if (editing != null) {
-        EditorScreen(editing, editorSession, { target ->
-            if (target != null) editorSession = UUID.randomUUID().toString()
-            editorPage = target
-        }, viewModel(key = "page-editor"))
+        EditorScreen(
+            pageId = editing,
+            session = editorSession,
+            close = { target ->
+                if (target != null) editorSession = UUID.randomUUID().toString()
+                editorPage = target
+            },
+            openSettings = { start -> settingsStart = start.name },
+            vm = viewModel(key = "page-editor")
+        )
         return
     }
     val recoverableScope = recoverable.filter { document == null || it.documentId == document.id }
@@ -404,7 +412,7 @@ fun DocumentScreen(activity: Activity, vm: DocumentsViewModel = viewModel()) {
                             size = if (pages.isNotEmpty() && pageInfo.all { it != null }) ({ onlyUnknown = true; sizeOpen = true }) else null)
                         else {
                             ScanIconButton(ScanIcon.SEARCH, stringResource(R.string.search), { searchOpen = true }, Modifier.testTag("search-open"), !blocked)
-                            ScanIconButton(ScanIcon.SETTINGS, stringResource(R.string.settings), { settingsOpen = true }, Modifier.testTag("settings-open"), !blocked)
+                            ScanIconButton(ScanIcon.SETTINGS, stringResource(R.string.settings), { settingsStart = SettingsStart.HOME.name }, Modifier.testTag("settings-open"), !blocked)
                         }
                     })
             }

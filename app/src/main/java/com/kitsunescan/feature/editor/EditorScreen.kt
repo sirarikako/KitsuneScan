@@ -3,8 +3,8 @@ package com.kitsunescan.feature.editor
 import android.graphics.Bitmap
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.*
-import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.material3.*
@@ -13,35 +13,45 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.graphics.asImageBitmap
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.clipRect
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.IntOffset
-import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
-import kotlin.math.roundToInt
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.kitsunescan.R
-import com.kitsunescan.core.designsystem.*
 import com.kitsunescan.core.data.RenderSnapshot
-import com.kitsunescan.engine.renderer.*
-import com.kitsunescan.engine.output.MmSize
-import com.kitsunescan.feature.output.PhysicalSizeDialog
-import com.kitsunescan.engine.ai.RestorationEvent
+import com.kitsunescan.core.designsystem.*
+import com.kitsunescan.engine.ai.LocalBackendChoice
 import com.kitsunescan.engine.ai.RestorationCandidate
+import com.kitsunescan.engine.ai.RestorationEvent
+import com.kitsunescan.engine.output.MmSize
+import com.kitsunescan.engine.renderer.*
+import com.kitsunescan.feature.output.PhysicalSizeDialog
+import com.kitsunescan.feature.settings.SettingsStart
 import kotlinx.coroutines.CancellationException
+import kotlin.math.roundToInt
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun EditorScreen(pageId: String, session: String, close: (String?) -> Unit, vm: EditorViewModel) {
+fun EditorScreen(
+    pageId: String,
+    session: String,
+    close: (String?) -> Unit,
+    openSettings: (SettingsStart) -> Unit = {},
+    vm: EditorViewModel
+) {
     val state by vm.state.collectAsStateWithLifecycle()
     LaunchedEffect(pageId, session) { vm.open(pageId, session) }
     var destination by rememberSaveable(session) { mutableStateOf<String?>(null) }
@@ -53,12 +63,22 @@ fun EditorScreen(pageId: String, session: String, close: (String?) -> Unit, vm: 
     val snapshot = state.snapshot
     val enabled = !state.busy && snapshot != null && !state.closed && state.candidate == null
     val snack = remember { SnackbarHostState() }
-    val error = stringResource(R.string.editor_error)
+    val genericError = stringResource(R.string.editor_error)
     val recovered = stringResource(R.string.editor_recovered)
-    val cancelled = stringResource(R.string.mock_cancelled)
-    LaunchedEffect(state.error) { if (state.error) snack.showSnackbar(error) }
+    val mockCancelledText = stringResource(R.string.mock_cancelled)
+    val aiCancelledText = stringResource(R.string.ai_cancelled)
+    val specificErrorText = state.errorMessage?.let { stringResource(R.string.ai_failed_reason, it) }
+    LaunchedEffect(state.errorNonce) {
+        if (state.errorNonce > 0L) {
+            snack.showSnackbar(specificErrorText ?: genericError)
+        }
+    }
     LaunchedEffect(state.recovered) { if (state.recovered) snack.showSnackbar(recovered) }
-    LaunchedEffect(state.mockCancelled) { if (state.mockCancelled) snack.showSnackbar(cancelled) }
+    LaunchedEffect(state.cancelledNonce) {
+        if (state.cancelledNonce > 0L) {
+            snack.showSnackbar(if (state.cancelledIsMock) mockCancelledText else aiCancelledText)
+        }
+    }
 
     fun leave(target: String?) {
         if (state.busy) return
@@ -67,6 +87,7 @@ fun EditorScreen(pageId: String, session: String, close: (String?) -> Unit, vm: 
         else if (state.dirty) askExit = true
         else vm.finish(false)
     }
+
     fun closePanel(cancel: Boolean) {
         if (state.busy) return
         if (panel == EditorPanel.ADJUST) {
@@ -74,134 +95,481 @@ fun EditorScreen(pageId: String, session: String, close: (String?) -> Unit, vm: 
         }
         vm.setPanel(EditorPanel.MAIN)
     }
+
     fun back() {
-        if (state.mockRunning) { vm.cancelMock(); return }
-        if (state.candidate != null) { vm.rejectMock(); return }
+        if (state.restorationRunning) { vm.cancelRestoration(); return }
+        if (state.candidate != null) {
+            if (panel == EditorPanel.REGION_RESTORE) vm.setPanel(EditorPanel.AI)
+            else vm.rejectCandidate()
+            return
+        }
         if (panel != EditorPanel.MAIN) { closePanel(true); return }
         leave(null)
     }
+
     BackHandler { back() }
-    if (state.mockRunning) MockProgressDialog(state.mockProgress, vm::cancelMock)
-    if (askExit) ScanDialog(onDismissRequest = { askExit = false; destination = null },
-        title = { Text(stringResource(R.string.editor_exit)) },
-        text = { Text(stringResource(R.string.editor_exit_message)) },
-        confirmButton = { TextButton(onClick = { askExit = false; vm.finish(true) }, modifier = Modifier.testTag("editor-save")) { Text(stringResource(R.string.save)) } },
-        dismissButton = { Row {
-            TextButton(onClick = { askExit = false; destination = null }, modifier = Modifier.testTag("editor-continue")) { Text(stringResource(R.string.editor_continue)) }
-            TextButton(onClick = { askExit = false; vm.finish(false) },
-                modifier = Modifier.testTag("editor-discard")) { Text(stringResource(R.string.editor_discard)) }
-        } })
+
+    if (state.restorationRunning) {
+        RestorationProgressDialog(
+            event = state.restorationProgress,
+            isMock = state.restorationIsMock,
+            modelName = state.restorationModelName,
+            cancel = vm::cancelRestoration
+        )
+    }
+
+    if (askExit) {
+        ScanDialog(
+            onDismissRequest = { askExit = false; destination = null },
+            title = { Text(stringResource(R.string.editor_exit)) },
+            text = { Text(stringResource(R.string.editor_exit_message)) },
+            confirmButton = {
+                TextButton(
+                    onClick = { askExit = false; vm.finish(true) },
+                    modifier = Modifier.testTag("editor-save")
+                ) { Text(stringResource(R.string.save)) }
+            },
+            dismissButton = {
+                Row {
+                    TextButton(
+                        onClick = { askExit = false; destination = null },
+                        modifier = Modifier.testTag("editor-continue")
+                    ) { Text(stringResource(R.string.editor_continue)) }
+                    TextButton(
+                        onClick = { askExit = false; vm.finish(false) },
+                        modifier = Modifier.testTag("editor-discard")
+                    ) { Text(stringResource(R.string.editor_discard)) }
+                }
+            }
+        )
+    }
+
     if (sizeOpen && snapshot != null) {
         val g = snapshot.geometry
-        PhysicalSizeDialog(runCatching { g.physicalWidthMm?.let { MmSize(it, checkNotNull(g.physicalHeightMm)) } }.getOrNull(),
-            g.width.toDouble() / g.height, stringResource(R.string.output_original_size), { sizeOpen = false }) {
-            sizeOpen = false; vm.physicalSize(it)
+        PhysicalSizeDialog(
+            runCatching { g.physicalWidthMm?.let { MmSize(it, checkNotNull(g.physicalHeightMm)) } }.getOrNull(),
+            g.width.toDouble() / g.height,
+            stringResource(R.string.output_original_size),
+            { sizeOpen = false }
+        ) {
+            sizeOpen = false
+            vm.physicalSize(it)
         }
     }
+
     val candidate = state.candidate
     val editorBitmap = state.bitmap
     if (candidate != null && snapshot != null) {
-        CompareScreen(snapshot, candidate, vm, { vm.rejectMock() }, {
-            vm.applyMock()
-            vm.setPanel(EditorPanel.MAIN)
-        })
+        if (panel == EditorPanel.REGION_RESTORE) {
+            RegionRestoreScreen(
+                snapshot = snapshot.copy(restoration = null, mask = null),
+                restoration = candidate.row,
+                initialRegions = state.candidateMaskRegions,
+                initialBitmap = candidate.after,
+                vm = vm,
+                onClose = { vm.setPanel(EditorPanel.AI) },
+                onApply = { updatedRegions ->
+                    vm.updateCandidateMaskRegions(updatedRegions)
+                    vm.setPanel(EditorPanel.AI)
+                }
+            )
+        } else {
+            CompareScreen(
+                snapshot = snapshot,
+                candidate = candidate,
+                regions = state.candidateMaskRegions,
+                vm = vm,
+                reject = vm::rejectCandidate,
+                openRegionRestore = { vm.setPanel(EditorPanel.REGION_RESTORE) },
+                apply = vm::applyCandidate
+            )
+        }
+    } else if (panel == EditorPanel.REGION_RESTORE && snapshot != null && vm.hasAlignedRestoration(snapshot)) {
+        val restoration = checkNotNull(snapshot.restoration)
+        val initialRegions = remember(snapshot.mask?.id, snapshot.mask?.regionsJson) {
+            runCatching { MaskRegions.parse(snapshot.mask?.regionsJson) }.getOrDefault(emptyList())
+        }
+        RegionRestoreScreen(
+            snapshot = snapshot,
+            restoration = restoration,
+            initialRegions = initialRegions,
+            initialBitmap = editorBitmap,
+            vm = vm,
+            onClose = { vm.setPanel(EditorPanel.MAIN) },
+            onApply = { updatedRegions ->
+                vm.setPanel(EditorPanel.MAIN)
+                vm.applyEditorMaskRegions(updatedRegions)
+            }
+        )
     } else if (panel == EditorPanel.GEOMETRY && snapshot != null && editorBitmap != null) {
         GeometryScreen(snapshot, editorBitmap, vm, { vm.setPanel(EditorPanel.MAIN) }) { geometry ->
             vm.setPanel(EditorPanel.MAIN)
             vm.geometry { geometry }
         }
     } else {
-    val index = state.pageIds.indexOf(pageId)
-    Scaffold(snackbarHost = { SnackbarHost(snack) },
-        topBar = { ScanTopBar(title = { Text(stringResource(R.string.editor_title), maxLines = 1) },
-            navigationIcon = { ScanIconButton(ScanIcon.BACK, stringResource(R.string.back), { back() },
-                Modifier.testTag("editor-back"), !state.busy) },
-            actions = {
-                ScanIconButton(ScanIcon.UNDO, stringResource(R.string.action_undo), vm::undo,
-                    Modifier.testTag("editor-undo"), enabled && state.canUndo && panel == EditorPanel.MAIN)
-                ScanIconButton(ScanIcon.REDO, stringResource(R.string.action_redo), vm::redo,
-                    Modifier.testTag("editor-redo"), enabled && state.canRedo && panel == EditorPanel.MAIN)
-                ScanIconButton(ScanIcon.CHECK, stringResource(R.string.editor_done), { destination = null; vm.finish(true) },
-                    Modifier.testTag("editor-done"), enabled && panel == EditorPanel.MAIN)
-            }) }) { padding ->
-        Column(Modifier.fillMaxSize().padding(padding)) {
-            if (snapshot?.restoration?.actualBackend == "MOCK")
-                Text(stringResource(R.string.mock_applied), color = MaterialTheme.colorScheme.error,
-                    modifier = Modifier.padding(horizontal = 8.dp), style = MaterialTheme.typography.labelSmall)
-            if (snapshot != null) {
-                ZoomCanvas(snapshot.revision.id, state.bitmap, state.busy, panel == EditorPanel.MAIN,
-                    Modifier.weight(1f).fillMaxWidth()) { vm.renderNative(snapshot) }
-            } else {
-                Box(Modifier.weight(1f).fillMaxWidth().background(LocalCanvasTone.current.color),
-                    contentAlignment = Alignment.Center) {
-                    if (state.busy) CircularProgressIndicator()
-                    else Surface { Text(stringResource(R.string.preview_failed), Modifier.padding(8.dp)) }
-                }
+        val index = state.pageIds.indexOf(pageId)
+        Scaffold(
+            snackbarHost = { SnackbarHost(snack) },
+            topBar = {
+                ScanTopBar(
+                    title = { Text(stringResource(R.string.editor_title), maxLines = 1) },
+                    navigationIcon = {
+                        ScanIconButton(
+                            ScanIcon.BACK,
+                            stringResource(R.string.back),
+                            { back() },
+                            Modifier.testTag("editor-back"),
+                            !state.busy
+                        )
+                    },
+                    actions = {
+                        ScanIconButton(
+                            ScanIcon.UNDO,
+                            stringResource(R.string.action_undo),
+                            vm::undo,
+                            Modifier.testTag("editor-undo"),
+                            enabled && state.canUndo && panel == EditorPanel.MAIN
+                        )
+                        ScanIconButton(
+                            ScanIcon.REDO,
+                            stringResource(R.string.action_redo),
+                            vm::redo,
+                            Modifier.testTag("editor-redo"),
+                            enabled && state.canRedo && panel == EditorPanel.MAIN
+                        )
+                        ScanIconButton(
+                            ScanIcon.CHECK,
+                            stringResource(R.string.editor_done),
+                            { destination = null; vm.finish(true) },
+                            Modifier.testTag("editor-done"),
+                            enabled && panel == EditorPanel.MAIN
+                        )
+                    }
+                )
             }
-            if (snapshot != null) {
-                when (panel) {
-                    EditorPanel.ADJUST -> AdjustmentPanel(Adjustment.parse(snapshot.adjustment?.parametersJson), enabled, vm,
-                        { closePanel(true) }, { closePanel(false) })
-                    EditorPanel.FILTER -> FilterPanel(snapshot, enabled, vm) { closePanel(false) }
-                    else -> {
-                        Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).padding(horizontal = 8.dp),
-                            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
-                            ScanIconButton(ScanIcon.PREVIOUS, stringResource(R.string.action_previous),
-                                { leave(state.pageIds.getOrNull(index - 1)) }, Modifier.testTag("editor-previous"),
-                                enabled && index > 0)
-                            Box {
-                                TextButton(enabled = enabled, onClick = { pageMenu = true }, modifier = Modifier.testTag("editor-page-count")) {
-                                    Text(stringResource(R.string.editor_page_count, (index + 1).coerceAtLeast(1), state.pageIds.size.coerceAtLeast(1)))
+        ) { padding ->
+            Column(Modifier.fillMaxSize().padding(padding)) {
+                if (snapshot?.restoration?.actualBackend == "MOCK") {
+                    Text(
+                        stringResource(R.string.mock_applied),
+                        color = MaterialTheme.colorScheme.error,
+                        modifier = Modifier.padding(horizontal = 8.dp),
+                        style = MaterialTheme.typography.labelSmall
+                    )
+                }
+                if (snapshot != null) {
+                    ZoomCanvas(
+                        snapshot.revision.id,
+                        state.bitmap,
+                        state.busy,
+                        panel == EditorPanel.MAIN,
+                        Modifier.weight(1f).fillMaxWidth()
+                    ) { vm.renderNative(snapshot) }
+                } else {
+                    Box(
+                        Modifier.weight(1f).fillMaxWidth().background(LocalCanvasTone.current.color),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        if (state.busy) CircularProgressIndicator()
+                        else Surface { Text(stringResource(R.string.preview_failed), Modifier.padding(8.dp)) }
+                    }
+                }
+                if (snapshot != null) {
+                    when (panel) {
+                        EditorPanel.ADJUST -> AdjustmentPanel(
+                            Adjustment.parse(snapshot.adjustment?.parametersJson),
+                            enabled,
+                            vm,
+                            { closePanel(true) },
+                            { closePanel(false) }
+                        )
+                        EditorPanel.FILTER -> FilterPanel(snapshot, enabled, vm) { closePanel(false) }
+                        else -> {
+                            Row(
+                                Modifier.fillMaxWidth().heightIn(min = 48.dp).padding(horizontal = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                ScanIconButton(
+                                    ScanIcon.PREVIOUS,
+                                    stringResource(R.string.action_previous),
+                                    { leave(state.pageIds.getOrNull(index - 1)) },
+                                    Modifier.testTag("editor-previous"),
+                                    enabled && index > 0
+                                )
+                                Box {
+                                    TextButton(
+                                        enabled = enabled,
+                                        onClick = { pageMenu = true },
+                                        modifier = Modifier.testTag("editor-page-count")
+                                    ) {
+                                        Text(
+                                            stringResource(
+                                                R.string.editor_page_count,
+                                                (index + 1).coerceAtLeast(1),
+                                                state.pageIds.size.coerceAtLeast(1)
+                                            )
+                                        )
+                                    }
+                                    DropdownMenu(expanded = pageMenu, onDismissRequest = { pageMenu = false }) {
+                                        DropdownMenuItem(
+                                            text = { Text(stringResource(R.string.output_original_size)) },
+                                            onClick = { pageMenu = false; sizeOpen = true },
+                                            modifier = Modifier.testTag("editor-size")
+                                        )
+                                    }
                                 }
-                                DropdownMenu(expanded = pageMenu, onDismissRequest = { pageMenu = false }) {
-                                    DropdownMenuItem(text = { Text(stringResource(R.string.output_original_size)) },
-                                        onClick = { pageMenu = false; sizeOpen = true }, modifier = Modifier.testTag("editor-size"))
-                                }
+                                ScanIconButton(
+                                    ScanIcon.NEXT,
+                                    stringResource(R.string.action_next),
+                                    { leave(state.pageIds.getOrNull(index + 1)) },
+                                    Modifier.testTag("editor-next"),
+                                    enabled && index >= 0 && index < state.pageIds.lastIndex
+                                )
                             }
-                            ScanIconButton(ScanIcon.NEXT, stringResource(R.string.action_next),
-                                { leave(state.pageIds.getOrNull(index + 1)) }, Modifier.testTag("editor-next"),
-                                enabled && index >= 0 && index < state.pageIds.lastIndex)
-                        }
-                        Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                            ScanTool(ScanIcon.CROP, stringResource(R.string.editor_crop),
-                                { vm.setPanel(EditorPanel.GEOMETRY) },
-                                Modifier.weight(1f).testTag("editor-tab-0"), enabled && editorBitmap != null)
-                            ScanTool(ScanIcon.ADJUST, stringResource(R.string.editor_adjust),
-                                { vm.beginAdjustmentPanel(); vm.setPanel(EditorPanel.ADJUST) },
-                                Modifier.weight(1f).testTag("editor-tab-1"), enabled && editorBitmap != null)
-                            ScanTool(ScanIcon.PALETTE, stringResource(R.string.editor_filters),
-                                { vm.setPanel(EditorPanel.FILTER) },
-                                Modifier.weight(1f).testTag("editor-tab-2"), enabled && editorBitmap != null)
-                            if (vm.mockAvailable) ScanTool(ScanIcon.AI, stringResource(R.string.editor_tool_ai),
-                                { vm.setPanel(EditorPanel.MOCK) },
-                                Modifier.weight(1f).testTag("editor-tab-3"), enabled && editorBitmap != null)
+                            Row(
+                                Modifier.fillMaxWidth().padding(horizontal = 8.dp),
+                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                ScanTool(
+                                    ScanIcon.CROP,
+                                    stringResource(R.string.editor_crop),
+                                    { vm.setPanel(EditorPanel.GEOMETRY) },
+                                    Modifier.weight(1f).testTag("editor-tab-0"),
+                                    enabled && editorBitmap != null
+                                )
+                                ScanTool(
+                                    ScanIcon.ADJUST,
+                                    stringResource(R.string.editor_adjust),
+                                    { vm.beginAdjustmentPanel(); vm.setPanel(EditorPanel.ADJUST) },
+                                    Modifier.weight(1f).testTag("editor-tab-1"),
+                                    enabled && editorBitmap != null
+                                )
+                                ScanTool(
+                                    ScanIcon.PALETTE,
+                                    stringResource(R.string.editor_filters),
+                                    { vm.setPanel(EditorPanel.FILTER) },
+                                    Modifier.weight(1f).testTag("editor-tab-2"),
+                                    enabled && editorBitmap != null
+                                )
+                                ScanTool(
+                                    ScanIcon.AI,
+                                    stringResource(R.string.editor_tool_ai),
+                                    { vm.setPanel(EditorPanel.AI) },
+                                    Modifier.weight(1f).testTag("editor-tab-3"),
+                                    enabled && editorBitmap != null
+                                )
+                            }
                         }
                     }
                 }
             }
         }
-    }
-    if (panel == EditorPanel.MOCK && vm.mockAvailable && !state.mockRunning && state.candidate == null) ScanSheet(onDismissRequest = { vm.setPanel(EditorPanel.MAIN) }) {
-        Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(24.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text(stringResource(R.string.editor_tool_ai), style = MaterialTheme.typography.titleLarge)
-            Text(stringResource(R.string.mock_notice), color = MaterialTheme.colorScheme.error)
-            Button(enabled = enabled, onClick = { vm.startMock() }, modifier = Modifier.fillMaxWidth().testTag("mock-run")) {
-                Text(stringResource(R.string.mock_run))
-            }
-            OutlinedButton(enabled = enabled, onClick = { vm.startMock(true) }, modifier = Modifier.fillMaxWidth()) {
-                Text(stringResource(R.string.mock_fail))
-            }
+        if (panel == EditorPanel.AI && !state.restorationRunning && state.candidate == null && snapshot != null) {
+            AiMethodSheet(
+                state = state,
+                snapshot = snapshot,
+                enabled = enabled,
+                mockAvailable = vm.mockAvailable,
+                canRegionRestore = vm.hasAlignedRestoration(snapshot),
+                onDismiss = { vm.setPanel(EditorPanel.MAIN) },
+                onStartLocalAi = vm::startLocalAi,
+                onOpenModels = { openSettings(SettingsStart.MODELS) },
+                onOpenLocalAiSettings = { openSettings(SettingsStart.LOCAL_AI) },
+                onOpenRegionRestore = { vm.setPanel(EditorPanel.REGION_RESTORE) },
+                onStartMock = { fail -> vm.startMock(fail) }
+            )
         }
     }
+}
+
+@Composable
+private fun AiMethodSheet(
+    state: EditorState,
+    snapshot: RenderSnapshot,
+    enabled: Boolean,
+    mockAvailable: Boolean,
+    canRegionRestore: Boolean,
+    onDismiss: () -> Unit,
+    onStartLocalAi: () -> Unit,
+    onOpenModels: () -> Unit,
+    onOpenLocalAiSettings: () -> Unit,
+    onOpenRegionRestore: () -> Unit,
+    onStartMock: (Boolean) -> Unit
+) {
+    val defaultModel = state.defaultModel
+    val backendLabel = when (state.aiParams.backend) {
+        LocalBackendChoice.AUTO -> stringResource(R.string.ai_backend_auto)
+        LocalBackendChoice.NPU -> stringResource(R.string.ai_backend_npu)
+        LocalBackendChoice.CPU -> stringResource(R.string.ai_backend_cpu)
+    }
+    val existingRegionCount = remember(snapshot.mask?.id, snapshot.mask?.regionsJson) {
+        runCatching { MaskRegions.parse(snapshot.mask?.regionsJson).size }.getOrDefault(0)
+    }
+
+    ScanSheet(onDismissRequest = onDismiss, skipPartiallyExpanded = true) {
+        Column(
+            Modifier
+                .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = ScanSpacing.section, vertical = 4.dp)
+                .padding(bottom = ScanSpacing.page),
+            verticalArrangement = Arrangement.spacedBy(ScanSpacing.small)
+        ) {
+            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(stringResource(R.string.ai_sheet_title), style = MaterialTheme.typography.titleLarge)
+                Text(
+                    stringResource(R.string.ai_sheet_scope_current),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+
+            if (defaultModel != null) {
+                Card(
+                    colors = CardDefaults.cardColors(
+                        containerColor = MaterialTheme.colorScheme.primaryContainer,
+                        contentColor = MaterialTheme.colorScheme.onPrimaryContainer
+                    ),
+                    modifier = Modifier.fillMaxWidth().testTag("ai-local-card")
+                ) {
+                    Row(
+                        Modifier.fillMaxWidth().padding(horizontal = ScanSpacing.page, vertical = ScanSpacing.grid),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(ScanSpacing.grid)
+                    ) {
+                        ScanGlyph(ScanIcon.AI)
+                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Text(
+                                stringResource(R.string.ai_local_title),
+                                style = MaterialTheme.typography.titleMedium
+                            )
+                            Text(
+                                stringResource(R.string.ai_local_offline_summary, defaultModel.displayName),
+                                style = MaterialTheme.typography.bodySmall
+                            )
+                        }
+                        ScanGlyph(ScanIcon.CHECK)
+                    }
+                }
+            } else {
+                OutlinedCard(modifier = Modifier.fillMaxWidth().testTag("ai-no-model-card")) {
+                    Column(
+                        Modifier.fillMaxWidth().padding(ScanSpacing.grid),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Text(
+                            stringResource(R.string.models_empty_title),
+                            style = MaterialTheme.typography.titleSmall
+                        )
+                        Text(
+                            stringResource(R.string.ai_no_model_sheet_desc),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        FilledTonalButton(
+                            onClick = onOpenModels,
+                            enabled = enabled,
+                            modifier = Modifier.testTag("ai-import-model")
+                        ) {
+                            Text(stringResource(R.string.ai_import_model_cta))
+                        }
+                    }
+                }
+            }
+
+            SettingsEntry(
+                icon = ScanIcon.SETTINGS,
+                title = stringResource(R.string.ai_processing_settings),
+                summary = stringResource(R.string.ai_processing_summary, backendLabel),
+                onClick = onOpenLocalAiSettings,
+                modifier = Modifier.testTag("ai-open-settings")
+            )
+
+            Button(
+                enabled = enabled && defaultModel != null,
+                onClick = onStartLocalAi,
+                modifier = Modifier.fillMaxWidth().testTag("ai-run")
+            ) {
+                Text(stringResource(R.string.ai_start_processing))
+            }
+
+            val disabledColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.38f)
+            ListItem(
+                headlineContent = { Text(stringResource(R.string.region_restore_title)) },
+                supportingContent = {
+                    Text(
+                        when {
+                            !canRegionRestore -> stringResource(R.string.region_restore_disabled_reason)
+                            existingRegionCount > 0 -> stringResource(R.string.region_restore_entry_count, existingRegionCount)
+                            else -> stringResource(R.string.region_restore_entry_summary)
+                        }
+                    )
+                },
+                leadingContent = {
+                    ScanGlyph(ScanIcon.CROP, tint = if (canRegionRestore) LocalContentColor.current else disabledColor)
+                },
+                trailingContent = {
+                    ScanGlyph(ScanIcon.NEXT, tint = if (canRegionRestore) LocalContentColor.current else disabledColor)
+                },
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable(enabled = enabled && canRegionRestore, role = Role.Button, onClick = onOpenRegionRestore)
+                    .testTag("editor-region-restore"),
+                colors = ListItemDefaults.colors(
+                    containerColor = Color.Transparent,
+                    headlineColor = if (canRegionRestore) MaterialTheme.colorScheme.onSurface else disabledColor,
+                    supportingColor = if (canRegionRestore) MaterialTheme.colorScheme.onSurfaceVariant else disabledColor
+                )
+            )
+
+            if (mockAvailable) {
+                HorizontalDivider()
+                Text(
+                    stringResource(R.string.ai_debug_simulation_section),
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.error
+                )
+                Text(
+                    stringResource(R.string.mock_notice),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Row(
+                    Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(ScanSpacing.small)
+                ) {
+                    OutlinedButton(
+                        enabled = enabled,
+                        onClick = { onStartMock(false) },
+                        modifier = Modifier.weight(1f).testTag("mock-run")
+                    ) {
+                        Text(stringResource(R.string.mock_run))
+                    }
+                    TextButton(
+                        enabled = enabled,
+                        onClick = { onStartMock(true) },
+                        modifier = Modifier.weight(1f).testTag("mock-fail")
+                    ) {
+                        Text(stringResource(R.string.mock_fail))
+                    }
+                }
+            }
+        }
     }
 }
 
 internal data class NativePreview(val bitmap: Bitmap? = null, val failed: Boolean = false)
 
 @Composable
-internal fun ZoomCanvas(identity: String, preview: Bitmap?, busy: Boolean, nativeEnabled: Boolean,
-    modifier: Modifier = Modifier, render: suspend () -> Bitmap) {
+internal fun ZoomCanvas(
+    identity: String,
+    preview: Bitmap?,
+    busy: Boolean,
+    nativeEnabled: Boolean,
+    modifier: Modifier = Modifier,
+    render: suspend () -> Bitmap
+) {
     var zoom by remember(identity) { mutableFloatStateOf(1f) }
     var offset by remember(identity) { mutableStateOf(Offset.Zero) }
     val detail by produceState(NativePreview(), identity, zoom > 1f && nativeEnabled, preview) {
@@ -212,34 +580,66 @@ internal fun ZoomCanvas(identity: String, preview: Bitmap?, busy: Boolean, nativ
             catch (_: Exception) { value = NativePreview(failed = true) }
         }
     }
-    Box(modifier.clipToBounds().background(LocalCanvasTone.current.color)
-        .pointerInput(identity) {
-            detectTransformGestures { _, pan, scale, _ ->
-                zoom = (zoom * scale).coerceIn(1f, 8f)
-                offset = if (zoom == 1f) Offset.Zero else Offset(
-                    (offset.x + pan.x).coerceIn(-size.width * zoom / 2, size.width * zoom / 2),
-                    (offset.y + pan.y).coerceIn(-size.height * zoom / 2, size.height * zoom / 2))
+    Box(
+        modifier
+            .clipToBounds()
+            .background(LocalCanvasTone.current.color)
+            .pointerInput(identity) {
+                detectTransformGestures { _, pan, scale, _ ->
+                    zoom = (zoom * scale).coerceIn(1f, 8f)
+                    offset = if (zoom == 1f) Offset.Zero else Offset(
+                        (offset.x + pan.x).coerceIn(-size.width * zoom / 2, size.width * zoom / 2),
+                        (offset.y + pan.y).coerceIn(-size.height * zoom / 2, size.height * zoom / 2)
+                    )
+                }
             }
-        }.pointerInput(identity) {
-            detectTapGestures(onDoubleTap = { zoom = if (zoom > 1f) 1f else 2.5f; offset = Offset.Zero })
-        }.testTag("editor-canvas"), contentAlignment = Alignment.Center) {
+            .pointerInput(identity) {
+                detectTapGestures(onDoubleTap = { zoom = if (zoom > 1f) 1f else 2.5f; offset = Offset.Zero })
+            }
+            .testTag("editor-canvas"),
+        contentAlignment = Alignment.Center
+    ) {
         val bitmap = detail.bitmap ?: preview
-        if (bitmap != null) Image(bitmap.asImageBitmap(), stringResource(R.string.preview),
-            Modifier.fillMaxSize().padding(8.dp).testTag(if (detail.bitmap != null) "editor-native-${bitmap.width}x${bitmap.height}" else "editor-preview").graphicsLayer {
-                scaleX = zoom; scaleY = zoom; translationX = offset.x; translationY = offset.y
-            }, contentScale = ContentScale.Fit)
-        else if (!busy) Surface { Text(stringResource(R.string.preview_failed), Modifier.padding(8.dp)) }
+        if (bitmap != null) {
+            Image(
+                bitmap.asImageBitmap(),
+                stringResource(R.string.preview),
+                Modifier
+                    .fillMaxSize()
+                    .padding(8.dp)
+                    .testTag(if (detail.bitmap != null) "editor-native-${bitmap.width}x${bitmap.height}" else "editor-preview")
+                    .graphicsLayer {
+                        scaleX = zoom
+                        scaleY = zoom
+                        translationX = offset.x
+                        translationY = offset.y
+                    },
+                contentScale = ContentScale.Fit
+            )
+        } else if (!busy) {
+            Surface { Text(stringResource(R.string.preview_failed), Modifier.padding(8.dp)) }
+        }
         if (busy) CircularProgressIndicator()
-        if (zoom > 1f && nativeEnabled && detail.bitmap == null && preview != null)
+        if (zoom > 1f && nativeEnabled && detail.bitmap == null && preview != null) {
             Surface(Modifier.align(Alignment.BottomCenter).padding(8.dp), shape = MaterialTheme.shapes.small) {
-                Text(stringResource(if (detail.failed) R.string.editor_hd_unavailable else R.string.editor_hd_loading),
-                    Modifier.padding(8.dp), style = MaterialTheme.typography.labelSmall)
+                Text(
+                    stringResource(if (detail.failed) R.string.editor_hd_unavailable else R.string.editor_hd_loading),
+                    Modifier.padding(8.dp),
+                    style = MaterialTheme.typography.labelSmall
+                )
             }
+        }
     }
 }
 
 @Composable
-private fun AdjustmentPanel(value: Adjustment, enabled: Boolean, vm: EditorViewModel, cancel: () -> Unit, done: () -> Unit) {
+private fun AdjustmentPanel(
+    value: Adjustment,
+    enabled: Boolean,
+    vm: EditorViewModel,
+    cancel: () -> Unit,
+    done: () -> Unit
+) {
     Column(Modifier.fillMaxWidth().heightIn(max = 300.dp).verticalScroll(rememberScrollState()).padding(horizontal = 16.dp)) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             Text(stringResource(R.string.editor_adjust), Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
@@ -247,25 +647,48 @@ private fun AdjustmentPanel(value: Adjustment, enabled: Boolean, vm: EditorViewM
                 Text(stringResource(R.string.editor_reset))
             }
         }
-        AdjustmentSlider(R.string.editor_brightness, value.brightness, -100..100, enabled,
-            { vm.previewAdjustment(value.copy(brightness = it)) }) { vm.adjustment(value.copy(brightness = it)) }
-        AdjustmentSlider(R.string.editor_contrast, value.contrast, -100..100, enabled,
-            { vm.previewAdjustment(value.copy(contrast = it)) }) { vm.adjustment(value.copy(contrast = it)) }
-        AdjustmentSlider(R.string.editor_sharpen, value.sharpen, 0..100, enabled,
-            { vm.previewAdjustment(value.copy(sharpen = it)) }) { vm.adjustment(value.copy(sharpen = it)) }
+        AdjustmentSlider(
+            R.string.editor_brightness, value.brightness, -100..100, enabled,
+            { vm.previewAdjustment(value.copy(brightness = it)) }
+        ) { vm.adjustment(value.copy(brightness = it)) }
+        AdjustmentSlider(
+            R.string.editor_contrast, value.contrast, -100..100, enabled,
+            { vm.previewAdjustment(value.copy(contrast = it)) }
+        ) { vm.adjustment(value.copy(contrast = it)) }
+        AdjustmentSlider(
+            R.string.editor_sharpen, value.sharpen, 0..100, enabled,
+            { vm.previewAdjustment(value.copy(sharpen = it)) }
+        ) { vm.adjustment(value.copy(sharpen = it)) }
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-            TextButton(enabled = enabled, onClick = cancel, modifier = Modifier.testTag("adjust-cancel")) { Text(stringResource(R.string.cancel)) }
-            Button(enabled = enabled, onClick = done, modifier = Modifier.testTag("adjust-done")) { Text(stringResource(R.string.editor_apply)) }
+            TextButton(enabled = enabled, onClick = cancel, modifier = Modifier.testTag("adjust-cancel")) {
+                Text(stringResource(R.string.cancel))
+            }
+            Button(enabled = enabled, onClick = done, modifier = Modifier.testTag("adjust-done")) {
+                Text(stringResource(R.string.editor_apply))
+            }
         }
     }
 }
 
-@Composable private fun AdjustmentSlider(label: Int, value: Int, range: IntRange, enabled: Boolean, preview: (Int) -> Unit, save: (Int) -> Unit) {
+@Composable
+private fun AdjustmentSlider(
+    label: Int,
+    value: Int,
+    range: IntRange,
+    enabled: Boolean,
+    preview: (Int) -> Unit,
+    save: (Int) -> Unit
+) {
     var current by remember(value) { mutableFloatStateOf(value.toFloat()) }
     Text(stringResource(label) + "  " + current.toInt(), style = MaterialTheme.typography.labelMedium)
-    Slider(current, { current = it; preview(it.toInt()) }, enabled = enabled,
+    Slider(
+        current,
+        { current = it; preview(it.toInt()) },
+        enabled = enabled,
         modifier = Modifier.testTag("adjust-slider-$label"),
-        valueRange = range.first.toFloat()..range.last.toFloat(), onValueChangeFinished = { save(current.toInt()) })
+        valueRange = range.first.toFloat()..range.last.toFloat(),
+        onValueChangeFinished = { save(current.toInt()) }
+    )
 }
 
 @Composable
@@ -277,94 +700,214 @@ private fun FilterPanel(snapshot: RenderSnapshot, enabled: Boolean, vm: EditorVi
             Text(stringResource(R.string.editor_filters), Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
             ScanIconButton(ScanIcon.CHECK, stringResource(R.string.editor_done), close, enabled = enabled)
         }
-        Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Row(
+            Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
             PageFilter.entries.forEachIndexed { i, filter ->
-                val thumb by produceState<Bitmap?>(null, snapshot.geometry.id, snapshot.restoration?.id, value.copy(filter = filter)) {
+                val thumb by produceState<Bitmap?>(
+                    null,
+                    snapshot.geometry.id,
+                    snapshot.restoration?.id,
+                    snapshot.mask?.id,
+                    value.copy(filter = filter)
+                ) {
                     try { this.value = vm.renderFilter(snapshot, filter) }
                     catch (e: CancellationException) { throw e }
                     catch (_: Exception) { this.value = null }
                 }
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                    Box(Modifier.size(width = 72.dp, height = 84.dp).background(LocalCanvasTone.current.color),
-                        contentAlignment = Alignment.Center) {
+                    Box(
+                        Modifier.size(width = 72.dp, height = 84.dp).background(LocalCanvasTone.current.color),
+                        contentAlignment = Alignment.Center
+                    ) {
                         thumb?.let { Image(it.asImageBitmap(), null, Modifier.fillMaxSize(), contentScale = ContentScale.Fit) }
                     }
-                    FilterChip(selected = value.filter == filter, enabled = enabled,
+                    FilterChip(
+                        selected = value.filter == filter,
+                        enabled = enabled,
                         onClick = { vm.adjustment(value.copy(filter = filter)) },
                         modifier = Modifier.testTag("filter-${filter.name}"),
                         label = { Text(stringResource(labels[i])) },
-                        leadingIcon = if (value.filter == filter) { { ScanGlyph(ScanIcon.CHECK) } } else null)
+                        leadingIcon = if (value.filter == filter) { { ScanGlyph(ScanIcon.CHECK) } } else null
+                    )
                 }
             }
         }
     }
 }
 
-@Composable private fun MockProgressDialog(event:RestorationEvent?,cancel:()->Unit){
-    ScanDialog(onDismissRequest=cancel,title={Text(stringResource(R.string.mock_title))},
-        text={Column(verticalArrangement=Arrangement.spacedBy(12.dp)){
-            Text(stringResource(R.string.mock_notice))
-            when(event){
-                is RestorationEvent.Progress->{
-                    LinearProgressIndicator(progress={event.completed.toFloat()/event.total},modifier=Modifier.fillMaxWidth())
-                    Text(stringResource(R.string.mock_progress,event.completed,event.total))
+@Composable
+private fun RestorationProgressDialog(
+    event: RestorationEvent?,
+    isMock: Boolean,
+    modelName: String?,
+    cancel: () -> Unit
+) {
+    ScanDialog(
+        onDismissRequest = cancel,
+        title = {
+            Text(stringResource(if (isMock) R.string.mock_title else R.string.ai_progress_title))
+        },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                if (isMock) {
+                    Text(stringResource(R.string.mock_notice), color = MaterialTheme.colorScheme.error)
+                } else if (!modelName.isNullOrBlank()) {
+                    Text(
+                        stringResource(R.string.ai_progress_page, modelName),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
                 }
-                else->{
-                    LinearProgressIndicator(modifier=Modifier.fillMaxWidth())
-                    Text(stringResource(when(event){
-                        RestorationEvent.LoadingModel->R.string.mock_loading
-                        RestorationEvent.Saving->R.string.mock_saving
-                        else->R.string.mock_preparing
-                    }))
+                when (event) {
+                    is RestorationEvent.Progress -> {
+                        val total = event.total.coerceAtLeast(1)
+                        val fraction = (event.completed.toFloat() / total).coerceIn(0f, 1f)
+                        LinearProgressIndicator(progress = { fraction }, modifier = Modifier.fillMaxWidth())
+                        Text(
+                            stringResource(
+                                if (isMock) R.string.mock_progress else R.string.ai_progress_tiles,
+                                event.completed,
+                                event.total
+                            )
+                        )
+                    }
+                    else -> {
+                        LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                        Text(
+                            stringResource(
+                                when (event) {
+                                    RestorationEvent.LoadingModel ->
+                                        if (isMock) R.string.mock_loading else R.string.ai_progress_loading
+                                    RestorationEvent.Saving ->
+                                        if (isMock) R.string.mock_saving else R.string.ai_progress_saving
+                                    else ->
+                                        if (isMock) R.string.mock_preparing else R.string.ai_progress_preparing
+                                }
+                            )
+                        )
+                    }
                 }
             }
-        }},
-        confirmButton={TextButton(onClick=cancel){Text(stringResource(R.string.cancel))}})
+        },
+        confirmButton = {
+            TextButton(onClick = cancel, modifier = Modifier.testTag("ai-cancel")) {
+                Text(stringResource(R.string.cancel))
+            }
+        }
+    )
 }
 
-
 @Composable
-private fun CompareScreen(snapshot: RenderSnapshot, candidate: RestorationCandidate, vm: EditorViewModel,
-    reject: () -> Unit, apply: () -> Unit) {
+private fun CompareScreen(
+    snapshot: RenderSnapshot,
+    candidate: RestorationCandidate,
+    regions: List<MaskRect>,
+    vm: EditorViewModel,
+    reject: () -> Unit,
+    openRegionRestore: () -> Unit,
+    apply: () -> Unit
+) {
+    val isMock = candidate.row.actualBackend == "MOCK"
     var mode by rememberSaveable(candidate.row.id) { mutableIntStateOf(0) }
     var split by rememberSaveable(candidate.row.id) { mutableFloatStateOf(.5f) }
     var zoom by remember(candidate.row.id) { mutableFloatStateOf(1f) }
     var offset by remember(candidate.row.id) { mutableStateOf(Offset.Zero) }
-    val native by produceState<Pair<Bitmap, Bitmap>?>(null, candidate.row.id, zoom > 1f) {
+    val native by produceState<Pair<Bitmap, Bitmap>?>(null, candidate.row.id, regions, zoom > 1f) {
         value = null
-        if (zoom > 1f) try { value = vm.renderComparison(snapshot, candidate) }
-        catch (e: CancellationException) { throw e }
-        catch (_: Exception) { value = null }
+        if (zoom > 1f) {
+            try { value = vm.renderComparison(snapshot, candidate, regions) }
+            catch (e: CancellationException) { throw e }
+            catch (_: Exception) { value = null }
+        }
     }
     val before = (native?.first ?: candidate.before).asImageBitmap()
     val after = (native?.second ?: candidate.after).asImageBitmap()
+    val afterLabel = stringResource(if (isMock) R.string.mock_after else R.string.ai_compare_after)
+
     BackHandler { reject() }
-    Scaffold(topBar = { ScanTopBar(title = { Text(stringResource(R.string.mock_compare), maxLines = 1) },
-        navigationIcon = { ScanIconButton(ScanIcon.BACK, stringResource(R.string.back), reject) }) }) { padding ->
+
+    Scaffold(
+        topBar = {
+            ScanTopBar(
+                title = {
+                    Text(
+                        stringResource(if (isMock) R.string.mock_compare else R.string.ai_compare_title),
+                        maxLines = 1
+                    )
+                },
+                navigationIcon = {
+                    ScanIconButton(
+                        ScanIcon.BACK,
+                        stringResource(R.string.back),
+                        reject,
+                        Modifier.testTag("compare-back")
+                    )
+                }
+            )
+        }
+    ) { padding ->
         Column(Modifier.fillMaxSize().padding(padding)) {
-            Text(stringResource(R.string.mock_notice), color = MaterialTheme.colorScheme.error,
-                modifier = Modifier.padding(8.dp), style = MaterialTheme.typography.bodySmall)
-            Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 8.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                listOf(R.string.mock_split, R.string.mock_before, R.string.mock_after, R.string.mock_side).forEachIndexed { i, label ->
-                    FilterChip(selected = mode == i, onClick = { mode = i }, label = { Text(stringResource(label)) })
+            if (isMock) {
+                Text(
+                    stringResource(R.string.mock_notice),
+                    color = MaterialTheme.colorScheme.error,
+                    modifier = Modifier.padding(horizontal = ScanSpacing.page, vertical = ScanSpacing.small)
+                        .testTag("compare-mock-banner"),
+                    style = MaterialTheme.typography.bodySmall
+                )
+            }
+            Row(
+                Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 8.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                val labels = listOf(
+                    R.string.mock_split,
+                    R.string.mock_before,
+                    if (isMock) R.string.mock_after else R.string.ai_compare_after,
+                    R.string.mock_side
+                )
+                labels.forEachIndexed { i, label ->
+                    FilterChip(
+                        selected = mode == i,
+                        onClick = { mode = i },
+                        label = { Text(stringResource(label)) }
+                    )
                 }
             }
-            BoxWithConstraints(Modifier.weight(1f).fillMaxWidth().clipToBounds().background(LocalCanvasTone.current.color)
-                .pointerInput(candidate.row.id) {
-                    detectTransformGestures { _, pan, scale, _ ->
-                        zoom = (zoom * scale).coerceIn(1f, 8f)
-                        offset = if (zoom == 1f) Offset.Zero else offset + pan
+            BoxWithConstraints(
+                Modifier
+                    .weight(1f)
+                    .fillMaxWidth()
+                    .clipToBounds()
+                    .background(LocalCanvasTone.current.color)
+                    .pointerInput(candidate.row.id) {
+                        detectTransformGestures { _, pan, scale, _ ->
+                            zoom = (zoom * scale).coerceIn(1f, 8f)
+                            offset = if (zoom == 1f) Offset.Zero else offset + pan
+                        }
                     }
-                }.pointerInput(candidate.row.id) {
-                    detectTapGestures(onDoubleTap = { zoom = if (zoom > 1f) 1f else 2.5f; offset = Offset.Zero })
-                }, contentAlignment = Alignment.Center) {
+                    .pointerInput(candidate.row.id) {
+                        detectTapGestures(onDoubleTap = { zoom = if (zoom > 1f) 1f else 2.5f; offset = Offset.Zero })
+                    },
+                contentAlignment = Alignment.Center
+            ) {
                 val transform = Modifier.fillMaxSize().graphicsLayer {
-                    scaleX = zoom; scaleY = zoom; translationX = offset.x; translationY = offset.y
+                    scaleX = zoom
+                    scaleY = zoom
+                    translationX = offset.x
+                    translationY = offset.y
                 }
-                if (mode == 3) Row(Modifier.fillMaxSize(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Box(Modifier.weight(1f).fillMaxHeight().clipToBounds()) { Image(before, null, transform, contentScale = ContentScale.Fit) }
-                    Box(Modifier.weight(1f).fillMaxHeight().clipToBounds()) { Image(after, null, transform, contentScale = ContentScale.Fit) }
+                if (mode == 3) {
+                    Row(Modifier.fillMaxSize(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Box(Modifier.weight(1f).fillMaxHeight().clipToBounds()) {
+                            Image(before, null, transform, contentScale = ContentScale.Fit)
+                        }
+                        Box(Modifier.weight(1f).fillMaxHeight().clipToBounds()) {
+                            Image(after, null, transform, contentScale = ContentScale.Fit)
+                        }
+                    }
                 } else {
                     Image(if (mode == 2) after else before, null, transform, contentScale = ContentScale.Fit)
                     if (mode == 0) {
@@ -382,47 +925,124 @@ private fun CompareScreen(snapshot: RenderSnapshot, candidate: RestorationCandid
                         val handleY = (top + imageH / 2).coerceIn(0f, viewportH)
                         val handleRadius = with(density) { 24.dp.toPx() }
                         val latestWidth by rememberUpdatedState(imageW)
-                        Box(Modifier.fillMaxSize().drawWithContent {
-                            clipRect(left = left, top = top, right = x, bottom = top + imageH) {
-                                this@drawWithContent.drawContent()
+                        Box(
+                            Modifier.fillMaxSize().drawWithContent {
+                                clipRect(left = left, top = top, right = x, bottom = top + imageH) {
+                                    this@drawWithContent.drawContent()
+                                }
                             }
-                        }) { Image(after, null, transform, contentScale = ContentScale.Fit) }
+                        ) { Image(after, null, transform, contentScale = ContentScale.Fit) }
                         Canvas(Modifier.fillMaxSize()) {
                             val visibleTop = top.coerceAtLeast(0f)
                             val visibleBottom = (top + imageH).coerceAtMost(size.height)
-                            if (visibleBottom > visibleTop)
-                                drawLine(androidx.compose.ui.graphics.Color.White, Offset(x, visibleTop),
-                                    Offset(x, visibleBottom), 2.dp.toPx())
+                            if (visibleBottom > visibleTop) {
+                                drawLine(
+                                    Color.White,
+                                    Offset(x, visibleTop),
+                                    Offset(x, visibleBottom),
+                                    2.dp.toPx()
+                                )
+                            }
                         }
                         if (x in 0f..viewportW && top < viewportH && top + imageH > 0f) {
                             val description = stringResource(R.string.editor_compare_handle)
-                            Box(Modifier.align(Alignment.TopStart).offset {
-                                IntOffset((x - handleRadius).roundToInt(), (handleY - handleRadius).roundToInt())
-                            }.size(48.dp).testTag("compare-handle")
-                                .semantics { contentDescription = description }
-                                .pointerInput(candidate.row.id) {
-                                    detectDragGestures { change, delta ->
-                                        change.consume()
-                                        if (latestWidth > 0f) split = (split + delta.x / latestWidth).coerceIn(0f, 1f)
+                            Box(
+                                Modifier
+                                    .align(Alignment.TopStart)
+                                    .offset {
+                                        IntOffset((x - handleRadius).roundToInt(), (handleY - handleRadius).roundToInt())
                                     }
-                                }, contentAlignment = Alignment.Center) {
-                                Surface(shape = MaterialTheme.shapes.extraLarge, color = MaterialTheme.colorScheme.primaryContainer) {
-                                    Row(Modifier.padding(2.dp)) { ScanGlyph(ScanIcon.PREVIOUS); ScanGlyph(ScanIcon.NEXT) }
+                                    .size(48.dp)
+                                    .testTag("compare-handle")
+                                    .semantics { contentDescription = description }
+                                    .pointerInput(candidate.row.id) {
+                                        detectDragGestures { change, delta ->
+                                            change.consume()
+                                            if (latestWidth > 0f) {
+                                                split = (split + delta.x / latestWidth).coerceIn(0f, 1f)
+                                            }
+                                        }
+                                    },
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Surface(
+                                    shape = MaterialTheme.shapes.extraLarge,
+                                    color = MaterialTheme.colorScheme.primaryContainer
+                                ) {
+                                    Row(Modifier.padding(2.dp)) {
+                                        ScanGlyph(ScanIcon.PREVIOUS)
+                                        ScanGlyph(ScanIcon.NEXT)
+                                    }
                                 }
                             }
                         }
                     }
                 }
-                if (zoom > 1f && native == null) Surface(Modifier.align(Alignment.BottomCenter).padding(8.dp)) {
-                    Text(stringResource(R.string.editor_compare_hd_pending), Modifier.padding(8.dp), style = MaterialTheme.typography.labelSmall)
+                if (zoom > 1f && native == null) {
+                    Surface(Modifier.align(Alignment.BottomCenter).padding(8.dp)) {
+                        Text(
+                            stringResource(R.string.editor_compare_hd_pending),
+                            Modifier.padding(8.dp),
+                            style = MaterialTheme.typography.labelSmall
+                        )
+                    }
                 }
             }
-            Row(Modifier.fillMaxWidth().padding(8.dp), horizontalArrangement = Arrangement.SpaceBetween) {
-                Text(stringResource(R.string.mock_before)); Text(stringResource(R.string.mock_after))
+            Row(
+                Modifier.fillMaxWidth().padding(horizontal = ScanSpacing.page, vertical = ScanSpacing.small),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(stringResource(R.string.mock_before), style = MaterialTheme.typography.labelMedium)
+                if (regions.isNotEmpty()) {
+                    Text(
+                        stringResource(R.string.ai_compare_regions_badge, regions.size),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.testTag("compare-regions-badge")
+                    )
+                }
+                Text(afterLabel, style = MaterialTheme.typography.labelMedium)
             }
-            Row(Modifier.fillMaxWidth().padding(16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedButton(onClick = reject, modifier = Modifier.weight(1f).testTag("mock-reject")) { Text(stringResource(R.string.editor_discard)) }
-                Button(onClick = apply, modifier = Modifier.weight(1f).testTag("mock-apply")) { Text(stringResource(R.string.mock_apply)) }
+            BoxWithConstraints(
+                Modifier.fillMaxWidth().padding(horizontal = ScanSpacing.page, vertical = ScanSpacing.small)
+            ) {
+                val reprocessLabel = stringResource(if (isMock) R.string.editor_discard else R.string.ai_compare_reprocess)
+                val regionLabel = stringResource(R.string.region_restore_title)
+                val applyLabel = stringResource(if (isMock) R.string.mock_apply else R.string.ai_compare_apply)
+                if (maxWidth >= 480.dp) {
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(ScanSpacing.small)) {
+                        OutlinedButton(
+                            onClick = reject,
+                            modifier = Modifier.weight(1f).testTag("mock-reject")
+                        ) { Text(reprocessLabel) }
+                        FilledTonalButton(
+                            onClick = openRegionRestore,
+                            modifier = Modifier.weight(1f).testTag("compare-region-restore")
+                        ) { Text(regionLabel) }
+                        Button(
+                            onClick = apply,
+                            modifier = Modifier.weight(1f).testTag("mock-apply")
+                        ) { Text(applyLabel) }
+                    }
+                } else {
+                    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(ScanSpacing.small)) {
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(ScanSpacing.small)) {
+                            OutlinedButton(
+                                onClick = reject,
+                                modifier = Modifier.weight(1f).testTag("mock-reject")
+                            ) { Text(reprocessLabel) }
+                            FilledTonalButton(
+                                onClick = openRegionRestore,
+                                modifier = Modifier.weight(1f).testTag("compare-region-restore")
+                            ) { Text(regionLabel) }
+                        }
+                        Button(
+                            onClick = apply,
+                            modifier = Modifier.fillMaxWidth().testTag("mock-apply")
+                        ) { Text(applyLabel) }
+                    }
+                }
             }
         }
     }

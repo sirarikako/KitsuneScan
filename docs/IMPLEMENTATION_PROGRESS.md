@@ -114,3 +114,14 @@ PR #15 Review 修正：修复原 `invokeOnCompletion` 默认在协程彻底结�
 测试覆盖：`ModelRepositoryUnitTest`（JVM）、`DatabaseMigrationTest`（v1→v3 与 v2→v3 显式迁移）、`ModelRepositoryIntegrationTest`（API 36 模拟器真实合成 256/512 ONNX 导入、损坏/重复保留旧模型、启动恢复清理未登记孤儿 `.onnx`、删除后历史复原可读可渲染）、`LocalAiSettingsTest`（S15→S18→S19→S20 Compose 交互、不可用 NPU 禁用断言与重建持久化）。
 
 PR #16 Review 修正：S18 在 NPU 不可用时禁用选择并保留原因说明（引擎层手动 NPU 不静默回退约束不变）；`ModelRepository.recoverStaging()` 启动恢复时额外清理专用 `models/` 目录中未被 `model_packages` 登记的孤儿 `.onnx` 文件（不触碰文档/复原资产目录）；裸 `.onnx` 手动导入明确写入 `supportsHtp = false` 并在 S20 技术参数如实展示未验证状态（零 Room Schema 变更）。当前阶段 03-2 支持裸 `.onnx` 手动导入并自动识别 STRnet2 256/512 分块与基础元数据，完整 ONNX+JSON 模型配置包解析留待多模型阶段。待完成：真机视觉/大字体/窄屏截图验收、阶段 03-3 编辑器去手写真实入口（S11/S12/S13/S31）及真机验收冻结 `engine-v1.0.0` tag。
+
+## 阶段 03-3：编辑器真实本地 AI 入口（S11/S12/S13）与矩形区域恢复（S31）
+
+基于 main `aaee0d9`（PR #16 已合并；无其他开放 PR，Room Schema 保持 v3 不变）。打通编辑器真实本地 AI 去手写全链路与 L3 矩形区域恢复：
+
+- 仓库与适配层修复：`DocumentRepository.renderSnapshotForGeometry` 优先解析活动编辑草稿的当前几何版本，修复用户在编辑器内裁剪/旋转草稿后直接运行真实本地 AI 的快照解析；`applyRestorationCandidate` 支持随复原候选原子写入可选 `MaskRow`；新增 `saveMaskChange` 支持对已有对齐复原结果增删/撤销 L3 遮罩；新增纯 Kotlin `MaskRect` / `MaskRegions` 规范化坐标模型及与 `PageRenderer` 严格一致的 `[[l,t,r,b],...]` JSON 编解码。
+- S11 去手写方式：Release 与 Debug 均开放编辑器底栏「去手写」入口（`editor-tab-3`）；已安装默认模型展示 `primaryContainer` 本地 AI 卡（模型名、无需联网），未安装时展示明确空态并一键直达 S19 导入且返回不丢草稿；提供「处理设置」直达 S18、全宽「开始处理」主按钮、以及「区域恢复」入口（无对齐复原结果时禁用并显示原因）；Debug 构建保留明显分隔的模拟测试区与既有 `PhaseOneFlowTest` 回归兼容。
+- S12 进度与 S13 结果比较：真实 AI 与 Debug Mock 明确区分文案与标识，初始化/加载/保存阶段 indeterminate、分块推理阶段 determinate（`completed / total`）并支持安全取消；S13 支持分割线/处理前/处理后/并排模式、双图同步缩放与高分辨率重载、以及按 S13 顺序排列的「重新处理」「区域恢复」「应用结果」（窄屏两行不截断，真实 AI 不再展示 Mock 警示条）。
+- S31 矩形区域恢复（`RegionRestoreScreen`）：全屏中性灰画布、实时 `PageRenderer` L3 遮罩渲染预览、多矩形添加/点击选中/拖动移动/四角缩放/删除/撤销/应用，取消或返回不修改草稿与正式结果；L4 全局黑白滤镜启用时显示灰度影响提示；支持从 S13 比较页（应用前预编辑）与编辑器已复原页（直接编辑并接入撤销/重做栈）双路径进入。
+
+测试覆盖：`MaskRegionsTest`（JVM 坐标校验、边界钳制、四角缩放与 JSON 往返）与 `EditorLocalAiAndRegionRestoreTest`（API 36 模拟器端到端：空模型直达 S19 并返回、草稿旋转后真实合成 ONNX 推理→S13 比较→S31 添加/撤销/应用矩形→原子提交与渲染验证、编辑器直入 S31 黑白滤镜提示与撤销/重做回归），并保持既有全部单测、Lint、Schema 及仪器测试通过。本环境无本地 Android SDK/真机，未执行本地 Gradle 与真机截图；待 GitHub Actions CI 验证及后续阶段 03-4（多页批量前台服务/中断恢复）与真机视觉/性能验收。
