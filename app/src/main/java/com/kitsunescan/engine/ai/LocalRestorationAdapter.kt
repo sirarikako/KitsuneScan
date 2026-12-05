@@ -32,7 +32,7 @@ import java.io.File
 import java.io.FileOutputStream
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
-import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicReference
 
 enum class LocalBackendChoice {
     AUTO,
@@ -308,12 +308,8 @@ class LocalRestorationAdapter(
     override val managesSessionLifecycle: Boolean = true
 
     override fun process(request: RestorationRequest): Flow<RestorationEvent> = channelFlow {
-        val cancelFlag = AtomicBoolean(false)
-        val completionHandle = coroutineContext.job.invokeOnCompletion { cause ->
-            if (cause is CancellationException) {
-                cancelFlag.set(true)
-            }
-        }
+        val flowJob = coroutineContext.job
+        fun isCancelled(): Boolean = !flowJob.isActive
         try {
             send(RestorationEvent.Preparing)
             val params = LocalRestorationParameters.parse(request.config)
@@ -352,23 +348,33 @@ class LocalRestorationAdapter(
 
                 val profile = params.toProcessingProfile()
                 val runtime = params.toRuntimeConfig(nativeLibraryDir, engineCacheDir)
-                val output = withContext(workerDispatcher) {
-                    engine.restore(
-                        model = modelPackage,
-                        source = sourceBitmap,
-                        profile = profile,
-                        runtime = runtime,
-                        cancelled = { cancelFlag.get() }
-                    ) { done, total ->
-                        if (!cancelFlag.get()) {
-                            trySend(RestorationEvent.Progress(done, total))
-                        }
-                    }
-                }
+                val outputRef = AtomicReference<RestorationOutput?>(null)
                 try {
-                    if (cancelFlag.get() || !currentCoroutineContext().isActive) {
+                    withContext(workerDispatcher) {
+                        val workerJob = coroutineContext.job
+                        val produced = engine.restore(
+                            model = modelPackage,
+                            source = sourceBitmap,
+                            profile = profile,
+                            runtime = runtime,
+                            cancelled = { isCancelled() || !workerJob.isActive }
+                        ) { done, total ->
+                            if (!isCancelled() && workerJob.isActive) {
+                                trySend(RestorationEvent.Progress(done, total))
+                            }
+                        }
+                        if (isCancelled() || !workerJob.isActive) {
+                            if (!produced.bitmap.isRecycled) {
+                                produced.bitmap.recycle()
+                            }
+                            throw CancellationException("Restoration cancelled before publishing output")
+                        }
+                        outputRef.set(produced)
+                    }
+                    if (isCancelled() || !currentCoroutineContext().isActive) {
                         throw CancellationException("Restoration cancelled before publishing output")
                     }
+                    val output = checkNotNull(outputRef.get())
                     check(output.bitmap.width == width && output.bitmap.height == height) {
                         "Engine output dimensions ${output.bitmap.width}×${output.bitmap.height} do not match geometry ${width}×${height}"
                     }
@@ -383,14 +389,14 @@ class LocalRestorationAdapter(
                             }
                             stream.fd.sync()
                         }
-                        if (cancelFlag.get() || !currentCoroutineContext().isActive) {
+                        if (isCancelled() || !currentCoroutineContext().isActive) {
                             throw CancellationException("Restoration cancelled before staging asset")
                         }
                         assets.ingest("RESTORATION") { temp.inputStream() }
                     } finally {
                         temp.delete()
                     }
-                    if (cancelFlag.get() || !currentCoroutineContext().isActive) {
+                    if (isCancelled() || !currentCoroutineContext().isActive) {
                         throw CancellationException("Restoration cancelled before emitting completion")
                     }
                     val executionInfo = LocalRestorationMetadata.buildExecutionInfo(request.config, output)
@@ -407,8 +413,10 @@ class LocalRestorationAdapter(
                         )
                     )
                 } finally {
-                    if (!output.bitmap.isRecycled) {
-                        output.bitmap.recycle()
+                    outputRef.getAndSet(null)?.bitmap?.let { bitmap ->
+                        if (!bitmap.isRecycled) {
+                            bitmap.recycle()
+                        }
                     }
                 }
             } finally {
@@ -420,8 +428,6 @@ class LocalRestorationAdapter(
             throw cancelled
         } catch (error: Exception) {
             send(RestorationEvent.Failed(error.message ?: error.javaClass.simpleName))
-        } finally {
-            completionHandle.dispose()
         }
     }
 

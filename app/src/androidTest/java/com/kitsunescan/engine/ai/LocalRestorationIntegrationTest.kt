@@ -347,7 +347,12 @@ class LocalRestorationIntegrationTest {
     @Test
     fun cancellationStopsSafelyWithoutPublishingOutput() = runBlocking {
         val descriptor = copySyntheticModel()
-        val page = importSyntheticPage()
+        // 1200x1200 with tile=256 (step=192) yields 7x7 = 49 tiles so mid-page cancellation is observable.
+        val doc = repo.createDocument("cancel-multi-tile-doc")
+        ImportCoordinator(db, store, repo).import(doc.id, "IMAGE") {
+            ByteArrayInputStream(solidPng(1200, 1200, Color.WHITE))
+        }
+        val page = repo.observePages(doc.id).first().single()
         val draft = repo.beginDraft(page.id)
         val snapshot = repo.renderSnapshot(page.id, draft.workingRevisionId)
         val modelRef = ModelReference(descriptor.id, descriptor.version, descriptor.sha256)
@@ -370,17 +375,28 @@ class LocalRestorationIntegrationTest {
                 outputTargetId = "target"
             )
             var completedEmitted = false
+            var totalTiles = 0
+            var maxCompleted = 0
             val job = launch {
                 adapter.process(request).collect { event ->
-                    if (event is RestorationEvent.Progress) {
-                        cancel()
-                    } else if (event is RestorationEvent.Completed) {
-                        completedEmitted = true
+                    when (event) {
+                        is RestorationEvent.Progress -> {
+                            totalTiles = event.total
+                            maxCompleted = maxOf(maxCompleted, event.completed)
+                            cancel()
+                        }
+                        is RestorationEvent.Completed -> completedEmitted = true
+                        else -> Unit
                     }
                 }
             }
             job.join()
+            assertTrue("Expected multi-tile workload (>25 tiles), got $totalTiles", totalTiles >= 25)
+            assertTrue("Engine should stop early after cancellation ($maxCompleted/$totalTiles)", maxCompleted < totalTiles)
             assertFalse("Cancelled restoration must never emit Completed", completedEmitted)
+            // When engine.restore aborts mid-page via cancelled(), SessionCache closes the session;
+            // if it had silently run to completion, the verified session would remain cached.
+            assertFalse("Aborted mid-page inference must close session rather than finish all tiles", adapter.hasCachedSession())
             assertNull(repo.renderSnapshot(page.id, draft.workingRevisionId).restoration)
         } finally {
             adapter.close()
