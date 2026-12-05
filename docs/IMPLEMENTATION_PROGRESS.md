@@ -104,3 +104,11 @@ PR #12 Review 修正：校准预览与 PDF 共用 CalibrationArtwork（PDF pt �
 新增薄适配层 `LocalRestorationAdapter`（L1 原尺寸几何输入、超 `OutputGrid.MAX_INFERENCE_PIXELS` 显式失败、后台单线程串行推理、无重入进度转发、基于实时 `Job.isActive` 的安全取消检查点与 `AtomicReference` 输出 Bitmap 零泄漏回收、模型兼容性验证 `validateModel`、生命周期信号转发及 `RuntimeConfig.cacheDir` 隔离）；扩展 `RestorationResult` 携带版本化 `configJson` 与实际执行元数据，改造 `RestorationCoordinator` 对声明管理 Session 生命周期的引擎不再逐次 `release()`，并在 `RestorationRow` 持久化真实 `actualBackend` 与 `configJson`（保留旧 Mock 回归，不修改 Room Schema 或 UI）。CI 增加子模块拉取、NDK `27.2.12479018`/CMake `3.22.1`、合成 ONNX 夹具生成、`:engine` 单测/Lint、APK 16 KiB 与非 QNN 检查以及 API 36 模拟器端到端真实合成推理测试（`LocalRestorationIntegrationTest`，含 49 块多分块提前终止取消回归）。
 
 PR #15 Review 修正：修复原 `invokeOnCompletion` 默认在协程彻底结束后才置位导致取消无法实时透传引擎及 `withContext` 返回瞬间可能漏回收输出 Bitmap 的 P1-01 问题；经维护者明确批准本次采用方案 A（候选联调例外，允许固定候选提交 `fe36dce` 先行合入 `main` 以推进 03-2/03-3 联调，但不放宽正式发布基线）。待完成：ARM64 真机画质/性能/连续运行验收及 `engine-v1.0.0` 不可变 tag 与 `docs/releases/engine-v1.0.0.md` 验收档案（正式交付前切至不可变 tag 并启用 CI tag 强校验）、QNN HTP 许可与实机验证、阶段 03 后续的模型管理持久化与 S18/S19/S20/S11/S12/S13/S31 UI。
+
+## 阶段 03-2：模型包持久化（Room v2→v3）与 S18/S19/S20 设置 UI
+
+基于 main `be3524e`（PR #15 已合并；未建 PR 分支 `docs/tmp-engine-integration-plan` 无代码/Room 冲突）。新增 Room 实体 `ModelPackageRow`（表 `model_packages`，唯一索引 `(sha256, tile)`）、`ModelPackageDao` 与显式非破坏性迁移 `MIGRATION_2_3`（保留 v1/v2 历史快照与既有文档/复原记录）；实现 `ModelRepository`（独立 `models/` 与 `.staging/` 原子落盘、导入时调用 `:engine` `validateModel` 自动识别 512/256 分块并校验 SHA-256 与 STRnet2 契约、失败/重复保留已有模型、删除模型清理二进制并自动补位默认模型但不影响历史复原图片）和 `LocalAiPreferences`（持久化 S18 后端与高级选项，不改动历史版本）。
+
+按 `docs/UI_DESIGN.md`（S15/S18/S19/S20）与 `02-restoration-models.svg` 接入设置入口：S15「扫描与编辑」新增「本地 AI」与「模型管理」；S18 提供默认模型入口、自动/NPU/CPU 后端单选及真实设备可用性说明、只读推荐配置、默认折叠高级设置与引擎诊断/手动释放 Session；S19 提供空态、多模型卡片（默认项 `primaryContainer`）、更多菜单（设默认/删除）与系统文件选择导入（隐藏未授权在线下载）；S20 提供完整元数据、折叠技术参数、设默认及二次确认删除。
+
+测试覆盖：`ModelRepositoryUnitTest`（JVM）、`DatabaseMigrationTest`（v1→v3 与 v2→v3 显式迁移）、`ModelRepositoryIntegrationTest`（API 36 模拟器真实合成 256/512 ONNX 导入、损坏/重复保留旧模型、删除后历史复原可读可渲染）、`LocalAiSettingsTest`（S15→S18→S19→S20 Compose 交互与重建持久化）。待完成：真机视觉/大字体/窄屏截图验收、阶段 03-3 编辑器去手写真实入口（S11/S12/S13/S31）及真机验收冻结 `engine-v1.0.0` tag。

@@ -1,0 +1,108 @@
+package com.kitsunescan.feature
+
+import androidx.compose.ui.test.*
+import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.platform.app.InstrumentationRegistry
+import com.kitsunescan.MainActivity
+import com.kitsunescan.core.data.LocalAiPreferences
+import com.kitsunescan.core.data.ScanData
+import com.kitsunescan.engine.ai.LocalBackendChoice
+import kotlinx.coroutines.runBlocking
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+
+@RunWith(AndroidJUnit4::class)
+class LocalAiSettingsTest {
+    @get:Rule val ui = createAndroidComposeRule<MainActivity>()
+    private val inst get() = InstrumentationRegistry.getInstrumentation()
+    private val context get() = inst.targetContext
+
+    @After
+    fun cleanup() = runBlocking {
+        LocalAiPreferences(context).resetDefaults()
+        val data = ScanData.get(context)
+        for (model in data.models.listModels()) {
+            data.models.deleteModel(model.id)
+        }
+    }
+
+    private fun click(tag: String) {
+        ui.waitUntil(20_000) { ui.onAllNodes(hasTestTag(tag) and isEnabled()).fetchSemanticsNodes().isNotEmpty() }
+        ui.onNodeWithTag(tag).performClick()
+    }
+
+    private fun scrollClick(tag: String) {
+        ui.waitUntil(20_000) { ui.onAllNodesWithTag(tag).fetchSemanticsNodes().isNotEmpty() }
+        ui.onNodeWithTag(tag).performScrollTo().performClick()
+    }
+
+    @Test
+    fun localAiSettingsPersistsBackendAndAdvancedOptions() {
+        click("settings-open")
+        scrollClick("settings-local-ai")
+        scrollClick("choice-backend-CPU")
+        ui.onNodeWithTag("choice-backend-CPU").assertIsSelected()
+        assertEquals(LocalBackendChoice.CPU, LocalAiPreferences(context).current.backend)
+
+        scrollClick("local-ai-advanced-toggle")
+        scrollClick("ai-threads-2")
+        assertEquals(2, LocalAiPreferences(context).current.threads)
+
+        ui.activityRule.scenario.recreate()
+        ui.waitUntil(15_000) { ui.onAllNodesWithTag("choice-backend-CPU").fetchSemanticsNodes().isNotEmpty() }
+        ui.onNodeWithTag("choice-backend-CPU").assertIsSelected()
+        assertEquals(LocalBackendChoice.CPU, LocalAiPreferences(context).current.backend)
+        assertEquals(2, LocalAiPreferences(context).current.threads)
+
+        scrollClick("ai-reset-defaults")
+        assertEquals(LocalBackendChoice.AUTO, LocalAiPreferences(context).current.backend)
+        assertEquals(4, LocalAiPreferences(context).current.threads)
+    }
+
+    @Test
+    fun modelManagementShowsEmptyStateInstalledModelsDetailsSwitchDefaultAndDelete() {
+        click("settings-open")
+        scrollClick("settings-models")
+        ui.waitUntil(20_000) { ui.onAllNodesWithTag("models-empty").fetchSemanticsNodes().isNotEmpty() }
+        ui.onNodeWithTag("models-import-button").assertExists()
+
+        val (first, second) = runBlocking {
+            val data = ScanData.get(context)
+            val m1 = data.models.importModel("strnet2-256.onnx") {
+                inst.context.assets.open("generated/strnet2-256.onnx")
+            }
+            val m2 = data.models.importModel("strnet2-512.onnx") {
+                inst.context.assets.open("generated/strnet2-512.onnx")
+            }
+            m1 to m2
+        }
+
+        ui.waitUntil(15_000) {
+            ui.onAllNodesWithTag("model-card-${first.id}").fetchSemanticsNodes().isNotEmpty() &&
+                ui.onAllNodesWithTag("model-card-${second.id}").fetchSemanticsNodes().isNotEmpty()
+        }
+
+        // Open S20 details for non-default second model, set it as default, then delete it.
+        scrollClick("model-detail-${second.id}")
+        scrollClick("model-detail-set-default")
+        ui.waitUntil(10_000) {
+            runBlocking { ScanData.get(context).models.defaultModel()?.id == second.id }
+        }
+        assertTrue(runBlocking { ScanData.get(context).models.defaultModel()?.id == second.id })
+
+        scrollClick("model-detail-delete")
+        click("model-detail-delete-confirm")
+        ui.waitUntil(10_000) {
+            ui.onAllNodesWithTag("model-card-${first.id}").fetchSemanticsNodes().isNotEmpty() &&
+                ui.onAllNodesWithTag("model-card-${second.id}").fetchSemanticsNodes().isEmpty()
+        }
+        assertFalse(runBlocking { ScanData.get(context).models.listModels().any { it.id == second.id } })
+        assertEquals(first.id, runBlocking { ScanData.get(context).models.defaultModel()?.id })
+    }
+}

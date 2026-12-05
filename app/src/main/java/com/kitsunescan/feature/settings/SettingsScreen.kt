@@ -24,33 +24,55 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import com.kitsunescan.R
+import com.kitsunescan.core.data.ScanData
 import com.kitsunescan.core.designsystem.*
 import com.kitsunescan.engine.renderer.PageFilter
+import kotlinx.coroutines.launch
 
 private enum class SettingsPage(@StringRes val title: Int) {
     HOME(R.string.settings), APPEARANCE(R.string.settings_appearance), LANGUAGE(R.string.settings_language),
-    SCANNER(R.string.settings_scanner), EDITOR(R.string.settings_editor), ABOUT(R.string.settings_about),
-    LICENSES(R.string.settings_licenses)
+    SCANNER(R.string.settings_scanner), EDITOR(R.string.settings_editor),
+    LOCAL_AI(R.string.settings_local_ai), MODELS(R.string.settings_models), MODEL_DETAIL(R.string.model_detail_title),
+    ABOUT(R.string.settings_about), LICENSES(R.string.settings_licenses)
 }
 
 @Composable
 fun SettingsScreen(activity: Activity, close: () -> Unit) {
     val prefs = LocalUiPreferences.current
     val settings = prefs.settings
+    val scope = rememberCoroutineScope()
+    val snackbarHostState = remember { SnackbarHostState() }
     var pageName by rememberSaveable { mutableStateOf(SettingsPage.HOME.name) }
+    var modelsReturnPage by rememberSaveable { mutableStateOf(SettingsPage.HOME.name) }
+    var selectedModelId by rememberSaveable { mutableStateOf<String?>(null) }
+    var scanData by remember { mutableStateOf<ScanData?>(null) }
     val page = SettingsPage.valueOf(pageName)
+
+    LaunchedEffect(activity) {
+        scanData = runCatching { ScanData.get(activity.applicationContext) }.getOrNull()
+    }
+
     fun navigate(target: SettingsPage) { pageName = target.name }
     fun back() {
         when (page) {
             SettingsPage.HOME -> close()
             SettingsPage.LICENSES -> navigate(SettingsPage.ABOUT)
+            SettingsPage.MODEL_DETAIL -> navigate(SettingsPage.MODELS)
+            SettingsPage.MODELS -> navigate(SettingsPage.valueOf(modelsReturnPage))
             else -> navigate(SettingsPage.HOME)
         }
     }
     BackHandler { back() }
-    Scaffold(topBar = { ScanTopBar(title = { Text(stringResource(page.title)) },
-        navigationIcon = { ScanIconButton(ScanIcon.BACK, stringResource(R.string.back), ::back) }) }) { padding ->
-        key(page) {
+    Scaffold(
+        snackbarHost = { SnackbarHost(snackbarHostState) },
+        topBar = {
+            ScanTopBar(
+                title = { Text(stringResource(page.title)) },
+                navigationIcon = { ScanIconButton(ScanIcon.BACK, stringResource(R.string.back), ::back) }
+            )
+        }
+    ) { padding ->
+        key(page, selectedModelId) {
             Column(Modifier.fillMaxSize().padding(padding).verticalScroll(rememberScrollState())) {
                 when (page) {
                     SettingsPage.HOME -> {
@@ -65,6 +87,13 @@ fun SettingsScreen(activity: Activity, close: () -> Unit) {
                             { navigate(SettingsPage.SCANNER) }, Modifier.testTag("settings-scanner"))
                         SettingsEntry(ScanIcon.ADJUST, stringResource(R.string.settings_editor),
                             { navigate(SettingsPage.EDITOR) }, Modifier.testTag("settings-editor"))
+                        SettingsEntry(ScanIcon.AI, stringResource(R.string.settings_local_ai),
+                            { navigate(SettingsPage.LOCAL_AI) }, Modifier.testTag("settings-local-ai"),
+                            stringResource(R.string.settings_local_ai_summary))
+                        SettingsEntry(ScanIcon.BOOKMARK, stringResource(R.string.settings_models),
+                            { modelsReturnPage = SettingsPage.HOME.name; navigate(SettingsPage.MODELS) },
+                            Modifier.testTag("settings-models"),
+                            stringResource(R.string.settings_models_summary))
                         SettingsGroup(stringResource(R.string.settings_other))
                         SettingsEntry(ScanIcon.INFO, stringResource(R.string.settings_about),
                             { navigate(SettingsPage.ABOUT) })
@@ -104,6 +133,53 @@ fun SettingsScreen(activity: Activity, close: () -> Unit) {
                         Box(Modifier.padding(16.dp).fillMaxWidth().height(128.dp)
                             .background(settings.canvas.color, MaterialTheme.shapes.medium), contentAlignment = Alignment.Center) {
                             Box(Modifier.size(width = 65.dp, height = 92.dp).background(Color.White))
+                        }
+                    }
+                    SettingsPage.LOCAL_AI -> {
+                        val loaded = scanData
+                        if (loaded == null) {
+                            LinearProgressIndicator(Modifier.fillMaxWidth().padding(ScanSpacing.page))
+                        } else {
+                            LocalAiSettingsContent(
+                                data = loaded,
+                                openModels = {
+                                    modelsReturnPage = SettingsPage.LOCAL_AI.name
+                                    navigate(SettingsPage.MODELS)
+                                },
+                                onMessage = { msg -> scope.launch { snackbarHostState.showSnackbar(msg) } }
+                            )
+                        }
+                    }
+                    SettingsPage.MODELS -> {
+                        val loaded = scanData
+                        if (loaded == null) {
+                            LinearProgressIndicator(Modifier.fillMaxWidth().padding(ScanSpacing.page))
+                        } else {
+                            ModelManagementContent(
+                                activity = activity,
+                                data = loaded,
+                                openDetail = { id ->
+                                    selectedModelId = id
+                                    navigate(SettingsPage.MODEL_DETAIL)
+                                },
+                                onMessage = { msg -> scope.launch { snackbarHostState.showSnackbar(msg) } }
+                            )
+                        }
+                    }
+                    SettingsPage.MODEL_DETAIL -> {
+                        val loaded = scanData
+                        val targetId = selectedModelId
+                        if (loaded == null || targetId == null) {
+                            LinearProgressIndicator(Modifier.fillMaxWidth().padding(ScanSpacing.page))
+                        } else {
+                            ModelDetailsContent(
+                                data = loaded,
+                                modelId = targetId,
+                                onDeleted = {
+                                    selectedModelId = null
+                                    navigate(SettingsPage.MODELS)
+                                }
+                            )
                         }
                     }
                     SettingsPage.ABOUT -> {

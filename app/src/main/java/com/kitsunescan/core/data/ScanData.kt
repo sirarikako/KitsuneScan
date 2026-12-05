@@ -5,30 +5,69 @@ import com.kitsunescan.core.storage.AssetStore
 import com.kitsunescan.feature.importing.ImportCoordinator
 import com.kitsunescan.engine.renderer.PageRenderer
 import com.kitsunescan.core.designsystem.persistedDefaultFilter
+import com.kitsunescan.engine.ai.LocalRestorationAdapter
 import com.kitsunescan.engine.ai.RestorationCoordinator
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import java.io.File
 
 /** Process-wide data owner: startup recovery precedes exposing repositories. */
-class ScanData private constructor(val assets: AssetStore, val documents: DocumentRepository, val importer: ImportCoordinator, val renderer: PageRenderer, val restoration: RestorationCoordinator, val outputPreferences: OutputPreferences) {
+class ScanData private constructor(
+    val assets: AssetStore,
+    val documents: DocumentRepository,
+    val importer: ImportCoordinator,
+    val renderer: PageRenderer,
+    val restoration: RestorationCoordinator,
+    val outputPreferences: OutputPreferences,
+    val aiPreferences: LocalAiPreferences,
+    val models: ModelRepository,
+    val localEngine: LocalRestorationAdapter
+) {
     companion object {
         private val lock = Mutex()
         private var instance: ScanData? = null
 
         suspend fun get(context: Context): ScanData = lock.withLock {
             instance?.let { return@withLock it }
-            val db = ScanDatabase.open(context)
+            val appContext = context.applicationContext
+            val db = ScanDatabase.open(appContext)
+            var localEngine: LocalRestorationAdapter? = null
             try {
-                val store = AssetStore(db, File(context.applicationContext.filesDir, "scan-data"))
+                val root = File(appContext.filesDir, "scan-data")
+                val store = AssetStore(db, root)
                 store.recover()
-                val outputPreferences = OutputPreferences(context)
+                val outputPreferences = OutputPreferences(appContext)
+                val aiPreferences = LocalAiPreferences(appContext)
                 val repository = DocumentRepository(db, outputPreferences::documentDefault)
-                val importer = ImportCoordinator(db, store, repository) { persistedDefaultFilter(context.applicationContext) }
+                val importer = ImportCoordinator(db, store, repository) { persistedDefaultFilter(appContext) }
                 importer.recoverPending()
                 val renderer = PageRenderer(store)
-                ScanData(store, repository, importer, renderer, RestorationCoordinator(repository, renderer), outputPreferences).also { instance = it }
+                lateinit var modelRepository: ModelRepository
+                val engine = LocalRestorationAdapter(
+                    context = appContext,
+                    assets = store,
+                    renderer = renderer,
+                    snapshotResolver = { pageId, _ -> repository.renderSnapshot(pageId) },
+                    modelResolver = { ref -> modelRepository.resolveDescriptor(ref) }
+                )
+                localEngine = engine
+                modelRepository = ModelRepository(db, File(root, "models")) { descriptor ->
+                    engine.validateModel(descriptor)
+                }
+                modelRepository.recoverStaging()
+                ScanData(
+                    assets = store,
+                    documents = repository,
+                    importer = importer,
+                    renderer = renderer,
+                    restoration = RestorationCoordinator(repository, renderer),
+                    outputPreferences = outputPreferences,
+                    aiPreferences = aiPreferences,
+                    models = modelRepository,
+                    localEngine = engine
+                ).also { instance = it }
             } catch (error: Throwable) {
+                runCatching { localEngine?.close() }
                 db.close()
                 throw error
             }
