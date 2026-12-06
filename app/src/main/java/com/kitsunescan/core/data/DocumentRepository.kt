@@ -96,20 +96,59 @@ class DocumentRepository internal constructor(private val db: ScanDatabase, priv
     suspend fun deletePages(documentId: String, pageIds: Set<String>) = db.withTransaction {
         require(pageIds.isNotEmpty())
         checkNotNull(dao.document(documentId))
+        if (db.jobs().activeJobsForDocument(documentId).isNotEmpty()) throw EditConflictException()
         val pages = dao.pages(documentId)
         require(pageIds.all { id -> pages.any { it.id == id } })
-        for (page in pages.filter { it.id in pageIds }) removePageGraph(page.id)
+        val affectedJobIds = db.jobs().jobIdsForPages(pageIds)
+        for (page in pages.filter { it.id in pageIds }) {
+            db.jobs().deleteInactiveItemsForPage(page.id)
+            removePageGraph(page.id)
+        }
+        val timestamp = now()
+        for (jobId in affectedJobIds) {
+            val job = db.jobs().getJob(jobId) ?: continue
+            val remaining = db.jobs().items(jobId)
+            if (remaining.isEmpty()) {
+                db.jobs().deleteJob(jobId)
+                continue
+            }
+            val total = remaining.size
+            val completed = remaining.count { it.status == BatchItemStatus.COMPLETED }
+            val failed = remaining.count {
+                it.status == BatchItemStatus.FAILED || it.status == BatchItemStatus.SKIPPED_CONFLICT
+            }
+            val pending = remaining.count { it.status == BatchItemStatus.PENDING }
+            val nextStatus = when (job.status) {
+                BatchJobStatus.PAUSED_INTERRUPTED -> when {
+                    pending > 0 -> BatchJobStatus.PAUSED_INTERRUPTED
+                    failed > 0 && completed > 0 -> BatchJobStatus.PARTIAL_FAILED
+                    failed > 0 -> BatchJobStatus.FAILED
+                    completed > 0 -> BatchJobStatus.COMPLETED
+                    else -> BatchJobStatus.CANCELLED
+                }
+                BatchJobStatus.PARTIAL_FAILED, BatchJobStatus.FAILED -> when {
+                    failed == 0 && completed > 0 -> BatchJobStatus.COMPLETED
+                    failed > 0 && completed > 0 -> BatchJobStatus.PARTIAL_FAILED
+                    failed > 0 -> BatchJobStatus.FAILED
+                    else -> job.status
+                }
+                else -> job.status
+            }
+            db.jobs().updateJobSummary(jobId, nextStatus, total, completed, failed, timestamp)
+        }
         // Existing positions are nonnegative; compact in ascending order without collisions.
         dao.pages(documentId).forEachIndexed { index, page ->
             if (page.position != index) dao.setPosition(page.id, index)
         }
-        dao.touch(documentId, now())
+        dao.touch(documentId, timestamp)
     }
 
     suspend fun deleteDocuments(documentIds: Set<String>) = db.withTransaction {
         require(documentIds.isNotEmpty())
         for (documentId in documentIds) {
             checkNotNull(dao.document(documentId))
+            if (db.jobs().activeJobsForDocument(documentId).isNotEmpty()) throw EditConflictException()
+            db.jobs().deleteInactiveJobsForDocument(documentId)
             db.imports().deleteForDocument(documentId)
             for (page in dao.pages(documentId)) removePageGraph(page.id)
             check(dao.removeDocument(documentId) == 1)
@@ -263,6 +302,46 @@ class DocumentRepository internal constructor(private val db: ScanDatabase, priv
             saveDraft(active.pageId, active.token, active.generation, prior.geometryId,
                 prior.restorationId, mask?.id, prior.adjustmentId)
         }
+
+    suspend fun document(documentId: String): DocumentRow? = dao.document(documentId)
+    suspend fun pages(documentId: String): List<PageRow> = dao.pages(documentId)
+    suspend fun hasActiveDraft(pageId: String): Boolean = dao.draft(pageId) != null
+
+    /**
+     * Atomically publish a single batch-restored page against its frozen committed head and geometry.
+     * Rejects with [EditConflictException] if an active edit draft exists or the page head/geometry changed.
+     */
+    suspend fun commitBatchRestoration(
+        pageId: String,
+        expectedHeadRevisionId: String,
+        expectedHeadGeneration: Long,
+        row: RestorationRow
+    ): EditRevisionRow = db.withTransaction {
+        if (dao.draft(pageId) != null) throw EditConflictException()
+        val head = dao.head(pageId) ?: throw EditConflictException()
+        if (head.revisionId != expectedHeadRevisionId || head.generation != expectedHeadGeneration) {
+            throw EditConflictException()
+        }
+        val prior = checkNotNull(dao.revision(head.revisionId))
+        if (prior.geometryId != row.geometryId || !row.aligned) throw EditConflictException()
+        addRestoration(row)
+        val revision = EditRevisionRow(
+            id = id(),
+            pageId = pageId,
+            geometryId = prior.geometryId,
+            restorationId = row.id,
+            maskId = null,
+            adjustmentId = prior.adjustmentId,
+            createdAt = now()
+        )
+        validate(revision)
+        dao.insertRevision(revision)
+        if (dao.advanceHead(pageId, expectedHeadGeneration, revision.id) != 1) {
+            throw EditConflictException()
+        }
+        dao.touch(checkNotNull(dao.page(pageId)).documentId, now())
+        revision
+    }
 
     suspend fun selectDraftRevision(draft: EditDraftRow, revisionId: String): EditDraftRow = db.withTransaction {
         val active = requireDraft(draft.pageId, draft.token, draft.generation)

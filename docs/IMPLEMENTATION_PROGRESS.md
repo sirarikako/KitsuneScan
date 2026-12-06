@@ -133,3 +133,15 @@ PR #17 Review 修正（P2-01）：从 S31 返回 S13 刷新候选比较预览期
 基于 main `733e14b`（PR #17 已合并），参照 KitsuneApp main `2be779f` 的精确分支授权，把触发与签名授权纳入 Android 开发任务。现行规则见[固定签名 APK 交付](PHASE_01_ACCEPTANCE.md#固定签名-apk-交付)。本次仅调整 Android 工作流与交付文档。
 
 自动验收应核对[本次分支运行](https://github.com/sirarikako/KitsuneScan/actions/workflows/android.yml?query=branch%3Achore%2Fandroid-premerge-apk)：推送运行须通过完整 CI、证书和覆盖安装数据保留验证，再上传 Release 与 Debug；PR 运行须通过普通 CI 并跳过签名。具体运行及产物记录在本次 PR。A12 真机验收单独记录。
+
+## 阶段 03-4：多页批量本地 AI 处理、前台服务（`mediaProcessing`）与中断恢复（Room v3→v4）
+
+基于 main `9f1e0a6`（PR #17、#18 已合并；无其他开放 PR，本次在 `android.yml` 授权 `feat/phase-03-batch-processing-fgs` 合并前产出固定签名 Release/Debug APK）。实现多页批量去手写、持久化任务队列、前台服务通知与启动中断恢复：
+
+- Room v3→v4 非破坏性迁移：新增 `ProcessingJobRow`（`processing_jobs`）与 `ProcessingJobItemRow`（`processing_job_items`，级联外键），`ProcessingJobDao` 及显式 `MIGRATION_3_4`（保留 v1/v2/v3 历史 Schema 与数据，不清空数据库）；创建任务时冻结默认模型身份（ID/版本/SHA-256）、后端/参数配置以及每页已提交的 `PageHead`（`revisionId`/`generation`）与 `geometryId`。
+- 串行批量协调与前台服务：实现 `BatchRestorationManager` 与 `BatchRestorationService`（`FOREGROUND_SERVICE_MEDIA_PROCESSING`），跨页复用引擎 Session，逐页经 `DocumentRepository.commitBatchRestoration` 原子发布新版本；存在活动编辑草稿或几何/版本变更的页面标记 `SKIPPED_CONFLICT` 自动跳过，绝不覆盖未保存草稿；支持通知栏实时页/分块进度、通知点击重入 S12、通知/页面取消（保留已完成页）、Android 15+ `onTimeout` 优雅暂停为 `PAUSED_INTERRUPTED`，以及 `ScanData` 启动恢复与冻结模型一致性校验（恢复时不重复推理已完成页，模型被删除时不静默替换）。
+- UI（S04 / S11 / S12 / S34）：S04 底栏按设计顺序开放「去手写 / 导出 / 打印」+ 嵌入添加页 FAB，多选顶栏同步支持所选页批量去手写；S11 批量弹层展示范围页数、本地 AI 模型卡、处理设置入口、逐页自动保存确认与草稿跳过提示；S12 展示总进度、实时分块进度、逐页状态列表及「后台运行 / 取消 / 继续未完成页 / 重试失败页」动作；S01/S04 统一 S34 恢复中心同时覆盖未提交草稿与中断批量任务，运行中展示可点击重入横幅。
+
+测试覆盖：`DatabaseMigrationTest`（v1→v4、v2→v4、v3→v4 显式迁移及级联删除）、`BatchRestorationIntegrationTest`（API 36 模拟器多页真实合成 ONNX 批量原子提交、草稿冲突跳过与仅重试失败页、模拟中断启动恢复且不重跑已完成页、冻结模型缺失拒绝静默替换与取消保留已完成页）与 `BatchProcessingUiTest`（S04→S11→真实 `BatchRestorationService`→S12 全流程与 S01→S34 恢复继续端到端 Compose 测试）。本环境无本地 Android SDK/真机，未执行本地 Gradle 与真机截图；待 GitHub Actions CI、Room v4 Schema 核对、固定签名 APK 覆盖安装验证及真机验收。
+
+PR #19 Review 修正（3 P1 + 1 P2，零 Room Schema 变更）：① 扩展 `observeActiveOrInterruptedJobs` 包含 `PARTIAL_FAILED` / `FAILED`，在 S34 恢复中心开放「查看 / 重试」与「清除记录」，解决后台失败后无法重入 S12 重试失败页的问题；② 新增 `BatchRestorationManager.launchJobInForeground` 与 `ensureJobNotStuckActive`，统一捕获首次启动/继续/重试时的前台服务启动及执行异常，立即转回可恢复状态并提示错误，防止任务滞留 `QUEUED`/`RUNNING` 阻塞后续任务；③ `DocumentRepository.deletePages` 事务内同步重算受影响批量任务的 `totalItems`/`completedItems`/`failedItems`/`status` 并清理空任务；④ 仅当显式调用 `cancelJob` 时写入 `CANCELLED`，系统超时与 `Service.onDestroy()` 协程取消统一转为 `PAUSED_INTERRUPTED` 保持可恢复。补充上述场景的数据集成与 Compose UI 回归测试。
