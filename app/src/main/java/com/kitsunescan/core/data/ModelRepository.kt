@@ -42,6 +42,7 @@ class ModelImportException(
 class ModelRepository internal constructor(
     private val db: ScanDatabase,
     private val modelsDir: File,
+    private val onDefaultModelChanged: suspend () -> Unit = {},
     private val validator: suspend (LocalModelDescriptor) -> ModelValidationResult
 ) {
     private val dao = db.models()
@@ -157,15 +158,21 @@ class ModelRepository internal constructor(
     }
 
     suspend fun setDefault(id: String): ModelPackageRow = withContext(Dispatchers.IO) {
-        lock.withLock {
+        val (updated, changed) = lock.withLock {
             val row = requireNotNull(dao.get(id)) { "Model not found: $id" }
             require(modelFile(row).isFile) { "Model file missing on disk: ${row.displayName}" }
-            db.withTransaction {
+            val wasDefault = row.isDefault
+            val saved = db.withTransaction {
                 dao.clearDefault()
                 check(dao.markDefault(id) == 1)
                 checkNotNull(dao.get(id))
             }
+            saved to !wasDefault
         }
+        if (changed) {
+            onDefaultModelChanged()
+        }
+        updated
     }
 
     /**
@@ -173,7 +180,7 @@ class ModelRepository internal constructor(
      * any historical RestorationRow records or committed restoration output assets.
      */
     suspend fun deleteModel(id: String): Unit = withContext(Dispatchers.IO) {
-        lock.withLock {
+        val removedWasDefault = lock.withLock {
             val removed = db.withTransaction {
                 val target = dao.get(id) ?: return@withTransaction null
                 check(dao.delete(id) == 1)
@@ -189,6 +196,10 @@ class ModelRepository internal constructor(
             if (removed != null) {
                 modelFile(removed).delete()
             }
+            removed?.isDefault == true
+        }
+        if (removedWasDefault) {
+            onDefaultModelChanged()
         }
     }
 

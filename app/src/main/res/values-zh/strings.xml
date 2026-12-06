@@ -370,4 +370,26 @@
     <string name="batch_view_or_retry">查看 / 重试</string>
     <string name="batch_dismiss">清除记录</string>
     <string name="batch_fgs_start_failed">后台服务启动失败，未完成页面已暂停并保留，可稍后继续。</string>
+    <string name="history_title">历史版本</string>
+    <string name="history_empty_notice">当前仅有一个版本。后续编辑与 AI 去手写会自动在此记录历史版本。</string>
+    <string name="history_current_badge">当前版本</string>
+    <string name="history_official_badge">已提交版本</string>
+    <string name="history_incompatible_geometry">几何版本不兼容（裁剪或旋转与当前不同）</string>
+    <string name="history_incompatible_detail">该版本的裁剪或旋转与当前几何不同。确认切换将恢复该时刻的完整编辑快照（含几何、去手写、遮罩与调整），不会把不兼容的 AI 结果直接应用到当前几何。</string>
+    <string name="history_kind_ai">本地 AI（%1$s）</string>
+    <string name="history_kind_mock">开发模拟</string>
+    <string name="history_kind_adjusted">手动调整 / 滤镜</string>
+    <string name="history_kind_original">原图 / 几何版本</string>
+    <string name="history_mask_suffix"> · %1$d 个恢复区域</string>
+    <string name="history_switch_action">切换到此版本</string>
+    <string name="history_detail_title">版本预览与详情</string>
+    <string name="history_delete_title">清理历史版本？</string>
+    <string name="history_delete_message">确定移除这条未使用的历史版本记录？原始扫描图和当前使用版本不受影响。</string>
+    <string name="history_delete_failed">无法清理当前正在使用的版本。</string>
+    <string name="history_unavailable_title">不可用版本</string>
+    <string name="history_unavailable_badge">版本不可用（文件丢失或损坏）</string>
+    <string name="history_unavailable_detail">该历史版本关联的文件丢失或损坏，无法预览或切换。如不再使用，可在列表中安全清理。</string>
+    <string name="history_preview_failed">预览加载失败</string>
+    <string name="history_preview_failed_detail">无法渲染该历史版本的预览图，关联文件可能已丢失或损坏，已禁用切换到此版本。</string>
+    <string name="history_load_failed">无法加载历史版本列表。</string>
 </resources>

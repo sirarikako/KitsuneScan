@@ -370,4 +370,26 @@
     <string name="batch_view_or_retry">View / Retry</string>
     <string name="batch_dismiss">Dismiss</string>
     <string name="batch_fgs_start_failed">Could not start background service. Unfinished pages were paused for recovery.</string>
+    <string name="history_title">Version history</string>
+    <string name="history_empty_notice">Only the current version exists. Future edits and AI restorations will be recorded here.</string>
+    <string name="history_current_badge">Current version</string>
+    <string name="history_official_badge">Committed version</string>
+    <string name="history_incompatible_geometry">Different geometry (crop or rotation differs from current version)</string>
+    <string name="history_incompatible_detail">This snapshot uses a different crop or rotation geometry. Switching will restore the complete snapshot (geometry, AI restoration, mask, and adjustments) without grafting an incompatible AI result onto the current crop.</string>
+    <string name="history_kind_ai">Local AI (%1$s)</string>
+    <string name="history_kind_mock">Mock simulation</string>
+    <string name="history_kind_adjusted">Manual adjustments</string>
+    <string name="history_kind_original">Original / Geometry</string>
+    <string name="history_mask_suffix"> · %1$d restored region(s)</string>
+    <string name="history_switch_action">Switch to this version</string>
+    <string name="history_detail_title">Version preview</string>
+    <string name="history_delete_title">Remove historical version?</string>
+    <string name="history_delete_message">Remove this unused historical snapshot record? The original scan and currently active version will not be affected.</string>
+    <string name="history_delete_failed">Cannot remove a version that is currently in use.</string>
+    <string name="history_unavailable_title">Unavailable version</string>
+    <string name="history_unavailable_badge">Unavailable (file missing or corrupted)</string>
+    <string name="history_unavailable_detail">This historical snapshot cannot be previewed or restored because its associated file is missing or corrupted. If unused, you can safely remove it from the list.</string>
+    <string name="history_preview_failed">Preview failed</string>
+    <string name="history_preview_failed_detail">Unable to render a preview for this snapshot. Switching is disabled because its underlying file may be missing or corrupted.</string>
+    <string name="history_load_failed">Unable to load version history.</string>
 </resources>

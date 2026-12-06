@@ -6,6 +6,7 @@ import com.kitsunescan.feature.importing.ImportCoordinator
 import com.kitsunescan.engine.renderer.PageRenderer
 import com.kitsunescan.core.designsystem.persistedDefaultFilter
 import com.kitsunescan.engine.ai.BatchRestorationManager
+import com.kitsunescan.engine.ai.EngineLifecycleEvent
 import com.kitsunescan.engine.ai.LocalRestorationAdapter
 import com.kitsunescan.engine.ai.RestorationCoordinator
 import kotlinx.coroutines.sync.Mutex
@@ -27,7 +28,10 @@ class ScanData private constructor(
 ) {
     companion object {
         private val lock = Mutex()
-        private var instance: ScanData? = null
+        @Volatile private var instance: ScanData? = null
+
+        /** Returns the already-initialized [ScanData] without triggering cold database startup. */
+        fun peek(): ScanData? = instance
 
         suspend fun get(context: Context): ScanData = lock.withLock {
             instance?.let { return@withLock it }
@@ -52,12 +56,19 @@ class ScanData private constructor(
                     snapshotResolver = { pageId, geometryRevisionId ->
                         repository.renderSnapshotForGeometry(pageId, geometryRevisionId)
                     },
-                    modelResolver = { ref -> modelRepository.resolveDescriptor(ref) }
+                    modelResolver = { ref -> modelRepository.resolveDescriptor(ref) },
+                    isAppInBackground = { com.kitsunescan.KitsuneScanApplication.isInBackground }
                 )
                 localEngine = engine
-                modelRepository = ModelRepository(db, File(root, "models")) { descriptor ->
-                    engine.validateModel(descriptor)
-                }
+                modelRepository = ModelRepository(
+                    db = db,
+                    modelsDir = File(root, "models"),
+                    onDefaultModelChanged = {
+                        // Deferred automatically if single-page or batch inference is active, then flushed once idle.
+                        runCatching { engine.onLifecycle(EngineLifecycleEvent.MODEL_SWITCHED) }
+                    },
+                    validator = { descriptor -> engine.validateModel(descriptor) }
+                )
                 modelRepository.recoverStaging()
                 val batchManager = BatchRestorationManager(
                     db = db,

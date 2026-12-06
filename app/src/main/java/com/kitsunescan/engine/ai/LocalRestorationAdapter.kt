@@ -19,6 +19,7 @@ import com.kitsunescan.restoration.ProcessingProfile
 import com.kitsunescan.restoration.RestorationOutput
 import com.kitsunescan.restoration.RuntimeConfig
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
@@ -294,7 +295,8 @@ class LocalRestorationAdapter(
     private val renderer: PageRenderer,
     private val snapshotResolver: suspend (pageId: String, geometryRevisionId: String) -> RenderSnapshot,
     private val modelResolver: suspend (ModelReference) -> LocalModelDescriptor,
-    idleTimeoutMs: Long = 120_000L
+    idleTimeoutMs: Long = 120_000L,
+    private val isAppInBackground: () -> Boolean = { false }
 ) : RestorationEngine, Closeable {
     private val appContext = context.applicationContext
     private val nativeLibraryDir: String = appContext.applicationInfo.nativeLibraryDir.orEmpty()
@@ -304,12 +306,20 @@ class LocalRestorationAdapter(
         Thread(task, "kitsunescan-local-ai").apply { isDaemon = true }
     }
     private val workerDispatcher = executor.asCoroutineDispatcher()
+    private val lifecycleLock = Any()
+    private var activeSingleCount = 0
+    private var activeBatchCount = 0
+    private var pendingLifecycleEvent: EngineLifecycleEvent? = null
+
+    val isProcessing: Boolean
+        get() = synchronized(lifecycleLock) { activeSingleCount > 0 || activeBatchCount > 0 }
 
     override val managesSessionLifecycle: Boolean = true
 
     override fun process(request: RestorationRequest): Flow<RestorationEvent> = channelFlow {
         val flowJob = coroutineContext.job
         fun isCancelled(): Boolean = !flowJob.isActive
+        synchronized(lifecycleLock) { activeSingleCount++ }
         try {
             send(RestorationEvent.Preparing)
             val params = LocalRestorationParameters.parse(request.config)
@@ -428,6 +438,20 @@ class LocalRestorationAdapter(
             throw cancelled
         } catch (error: Exception) {
             send(RestorationEvent.Failed(error.message ?: error.javaClass.simpleName))
+        } finally {
+            val shouldFlush = synchronized(lifecycleLock) {
+                activeSingleCount = (activeSingleCount - 1).coerceAtLeast(0)
+                val idle = activeSingleCount == 0 && activeBatchCount == 0
+                if (idle && isAppInBackground()) {
+                    pendingLifecycleEvent = mergeEvent(pendingLifecycleEvent, EngineLifecycleEvent.BACKGROUND_IDLE)
+                }
+                idle && pendingLifecycleEvent != null
+            }
+            if (shouldFlush) {
+                withContext(NonCancellable) {
+                    runCatching { flushPendingLifecycle() }
+                }
+            }
         }
     }
 
@@ -446,14 +470,84 @@ class LocalRestorationAdapter(
             engine.hasCachedSession()
         }
 
-    override suspend fun onLifecycle(event: EngineLifecycleEvent) {
-        val signal = when (event) {
-            EngineLifecycleEvent.BACKGROUND_IDLE -> LifecycleSignal.BACKGROUND_IDLE
-            EngineLifecycleEvent.MEMORY_PRESSURE -> LifecycleSignal.MEMORY_PRESSURE
-            EngineLifecycleEvent.MODEL_SWITCHED -> LifecycleSignal.MODEL_SWITCHED
+    private fun priorityOf(event: EngineLifecycleEvent): Int = when (event) {
+        EngineLifecycleEvent.BACKGROUND_IDLE -> 1
+        EngineLifecycleEvent.MODEL_SWITCHED -> 2
+        EngineLifecycleEvent.MEMORY_PRESSURE -> 3
+    }
+
+    private fun mergeEvent(current: EngineLifecycleEvent?, incoming: EngineLifecycleEvent): EngineLifecycleEvent =
+        if (current == null || priorityOf(incoming) >= priorityOf(current)) incoming else current
+
+    /**
+     * Record a lifecycle signal. Returns true if the engine is currently idle and ready to flush via
+     * [flushPendingLifecycle]; returns false when single-page or batch inference is active so the
+     * signal is preserved and flushed immediately once idle.
+     */
+    fun scheduleLifecycle(event: EngineLifecycleEvent): Boolean = synchronized(lifecycleLock) {
+        pendingLifecycleEvent = mergeEvent(pendingLifecycleEvent, event)
+        activeSingleCount == 0 && activeBatchCount == 0
+    }
+
+    /**
+     * Clear a deferred [EngineLifecycleEvent.BACKGROUND_IDLE] when returning to the foreground so a
+     * running batch keeps its warm session if it finishes in the foreground. Higher-priority signals
+     * ([EngineLifecycleEvent.MODEL_SWITCHED], [EngineLifecycleEvent.MEMORY_PRESSURE]) are retained.
+     */
+    fun clearPendingBackgroundIdle() {
+        synchronized(lifecycleLock) {
+            if (pendingLifecycleEvent == EngineLifecycleEvent.BACKGROUND_IDLE) {
+                pendingLifecycleEvent = null
+            }
         }
+    }
+
+    /** Mark the start of a multi-page batch session so mid-batch lifecycle signals are deferred. */
+    fun beginBatch() {
+        synchronized(lifecycleLock) {
+            activeBatchCount++
+        }
+    }
+
+    /** Mark the end of a multi-page batch session and immediately flush any pending or background-idle release. */
+    suspend fun endBatch() {
+        val shouldFlush = synchronized(lifecycleLock) {
+            activeBatchCount = (activeBatchCount - 1).coerceAtLeast(0)
+            val idle = activeSingleCount == 0 && activeBatchCount == 0
+            if (idle && isAppInBackground()) {
+                pendingLifecycleEvent = mergeEvent(pendingLifecycleEvent, EngineLifecycleEvent.BACKGROUND_IDLE)
+            }
+            idle && pendingLifecycleEvent != null
+        }
+        if (shouldFlush) {
+            withContext(NonCancellable) {
+                runCatching { flushPendingLifecycle() }
+            }
+        }
+    }
+
+    suspend fun flushPendingLifecycle() {
         withContext(workerDispatcher) {
+            val event = synchronized(lifecycleLock) {
+                if (activeSingleCount > 0 || activeBatchCount > 0) {
+                    return@withContext
+                }
+                val next = pendingLifecycleEvent ?: return@withContext
+                pendingLifecycleEvent = null
+                next
+            }
+            val signal = when (event) {
+                EngineLifecycleEvent.BACKGROUND_IDLE -> LifecycleSignal.BACKGROUND_IDLE
+                EngineLifecycleEvent.MEMORY_PRESSURE -> LifecycleSignal.MEMORY_PRESSURE
+                EngineLifecycleEvent.MODEL_SWITCHED -> LifecycleSignal.MODEL_SWITCHED
+            }
             engine.signal(signal)
+        }
+    }
+
+    override suspend fun onLifecycle(event: EngineLifecycleEvent) {
+        if (scheduleLifecycle(event)) {
+            flushPendingLifecycle()
         }
     }
 

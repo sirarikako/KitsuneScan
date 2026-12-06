@@ -17,7 +17,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import java.util.UUID
 
-enum class EditorPanel { MAIN, GEOMETRY, ADJUST, FILTER, AI, REGION_RESTORE }
+enum class EditorPanel { MAIN, GEOMETRY, ADJUST, FILTER, AI, REGION_RESTORE, HISTORY }
 
 data class EditorState(
     val busy: Boolean = true,
@@ -555,6 +555,49 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
         undo.addLast(active.workingRevisionId)
         redo.clear()
         refresh()
+    }
+
+    suspend fun loadRevisionHistory(): List<PageRevisionEntry> {
+        val source = data ?: return emptyList()
+        val snapshot = _state.value.snapshot ?: return emptyList()
+        return source.documents.pageRevisionHistory(
+            pageId = snapshot.page.id,
+            currentRevisionId = snapshot.revision.id,
+            currentGeometryId = snapshot.geometry.id
+        )
+    }
+
+    suspend fun renderHistoryThumbnail(snapshot: RenderSnapshot): Bitmap =
+        checkNotNull(data).renderer.render(snapshot, RenderSpec(maxEdge = 180))
+
+    suspend fun renderHistoryPreview(snapshot: RenderSnapshot): Bitmap =
+        checkNotNull(data).renderer.render(snapshot, RenderSpec(maxEdge = 1024))
+
+    fun switchToRevision(revisionId: String) = operation { source, active ->
+        if (active.workingRevisionId == revisionId) return@operation
+        draft = source.documents.selectDraftRevision(active, revisionId)
+        undo.addLast(active.workingRevisionId)
+        redo.clear()
+        refresh()
+    }
+
+    suspend fun deleteHistoricalRevision(revisionId: String): Boolean {
+        val source = data ?: return false
+        val active = draft ?: return false
+        return try {
+            source.documents.deleteHistoricalRevision(active.pageId, revisionId)
+            undo.removeAll { it == revisionId }
+            redo.removeAll { it == revisionId }
+            _state.value = _state.value.copy(
+                canUndo = undo.isNotEmpty(),
+                canRedo = redo.isNotEmpty()
+            )
+            true
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            false
+        }
     }
 
     fun physicalSize(size: MmSize?) = operation { source, active ->

@@ -4,6 +4,8 @@ import androidx.room.withTransaction
 import com.kitsunescan.engine.output.MmSize
 import com.kitsunescan.engine.renderer.Adjustment
 import com.kitsunescan.engine.renderer.PageFilter
+import com.kitsunescan.engine.renderer.Quad
+import kotlinx.coroutines.CancellationException
 import java.util.UUID
 
 class EditConflictException : IllegalStateException("The page or draft has changed")
@@ -178,12 +180,16 @@ class DocumentRepository internal constructor(private val db: ScanDatabase, priv
     fun observeHead(pageId: String) = dao.observeHead(pageId)
 
     suspend fun renderSnapshot(pageId: String, revisionId: String? = null): RenderSnapshot = db.withTransaction {
+        loadRenderSnapshotInTx(pageId, revisionId)
+    }
+
+    private suspend fun loadRenderSnapshotInTx(pageId: String, revisionId: String? = null): RenderSnapshot {
         val page = checkNotNull(dao.page(pageId))
         val revision = checkNotNull(dao.revision(revisionId ?: checkNotNull(dao.head(pageId)).revisionId))
         require(revision.pageId == pageId)
         validate(revision)
         val initial=checkNotNull(dao.initialGeometry(pageId))
-        RenderSnapshot(page, revision, checkNotNull(dao.geometry(revision.geometryId)),
+        return RenderSnapshot(page, revision, checkNotNull(dao.geometry(revision.geometryId)),
             revision.restorationId?.let { checkNotNull(dao.restoration(it)) },
             revision.maskId?.let { checkNotNull(dao.mask(it)) },
             revision.adjustmentId?.let { checkNotNull(dao.adjustment(it)) },initial.width,initial.height)
@@ -440,6 +446,71 @@ class DocumentRepository internal constructor(private val db: ScanDatabase, priv
 
     suspend fun head(pageId: String): PageHeadRow = checkNotNull(dao.head(pageId))
 
+    /** Load all retained edit revisions for a page with pixel-geometry compatibility, availability, and deletion safety flags. */
+    suspend fun pageRevisionHistory(
+        pageId: String,
+        currentRevisionId: String,
+        currentGeometryId: String
+    ): List<PageRevisionEntry> = db.withTransaction {
+        val head = dao.head(pageId)
+        val draft = dao.draft(pageId)
+        val currentGeometry = dao.geometry(currentGeometryId)
+        val revisions = dao.revisions(pageId)
+        val canRemoveAny = revisions.size > 1
+        revisions.map { rev ->
+            val geometry = dao.geometry(rev.geometryId)
+            var snapshot: RenderSnapshot? = null
+            var unavailableReason: String? = null
+            try {
+                snapshot = loadRenderSnapshotInTx(pageId, rev.id)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                unavailableReason = e.message?.takeIf { it.isNotBlank() } ?: e.javaClass.simpleName
+            }
+            val isCurrentWorking = rev.id == currentRevisionId
+            val isCommittedHead = rev.id == head?.revisionId
+            val isDraftBase = draft != null && rev.id == draft.baseRevisionId
+            val referencedByBatch = db.jobs().countActiveItemsReferencingRevision(rev.id) > 0
+            val geometryCompatible = when {
+                rev.geometryId == currentGeometryId -> true
+                geometry != null && currentGeometry != null -> geometry.hasSamePixelGeometry(currentGeometry)
+                else -> false
+            }
+            PageRevisionEntry(
+                revision = rev,
+                geometry = geometry,
+                snapshot = snapshot,
+                isCurrentWorking = isCurrentWorking,
+                isCommittedHead = isCommittedHead,
+                isDraftBase = isDraftBase,
+                geometryCompatible = geometryCompatible,
+                canDelete = canRemoveAny && !isCurrentWorking && !isCommittedHead && !isDraftBase && !referencedByBatch,
+                unavailableReason = unavailableReason
+            )
+        }
+    }
+
+    /**
+     * Delete an unused historical revision metadata entry only.
+     * Source assets, committed head, active draft base/working revisions, and active batch targets are never deleted.
+     */
+    suspend fun deleteHistoricalRevision(pageId: String, revisionId: String) = db.withTransaction {
+        val rev = checkNotNull(dao.revision(revisionId)) { "Revision not found" }
+        require(rev.pageId == pageId) { "Revision does not belong to page" }
+        val head = dao.head(pageId)
+        require(head?.revisionId != revisionId) { "Cannot delete currently committed version" }
+        val draft = dao.draft(pageId)
+        require(draft == null || (draft.baseRevisionId != revisionId && draft.workingRevisionId != revisionId)) {
+            "Cannot delete active draft version"
+        }
+        require(db.jobs().countActiveItemsReferencingRevision(revisionId) == 0) {
+            "Cannot delete revision referenced by an active batch task"
+        }
+        require(dao.revisions(pageId).size > 1) { "Cannot delete the only version" }
+        check(dao.removeRevision(revisionId) == 1)
+    }
+
     private suspend fun requireDraft(page: String, token: String, generation: Long): EditDraftRow {
         val draft = dao.draft(page) ?: throw EditConflictException()
         if (draft.token != token || draft.generation != generation) throw EditConflictException()
@@ -465,4 +536,26 @@ class DocumentRepository internal constructor(private val db: ScanDatabase, priv
         }
         revision.adjustmentId?.let { require(checkNotNull(dao.adjustment(it)).pageId == page.id) }
     }
+}
+
+internal fun GeometryRow.hasSamePixelGeometry(other: GeometryRow): Boolean {
+    if (width != other.width || height != other.height) return false
+    if (transformJson == other.transformJson) return true
+    val current = runCatching { Quad.parse(transformJson) }.getOrNull() ?: return false
+    val target = runCatching { Quad.parse(other.transformJson) }.getOrNull() ?: return false
+    return current == target
+}
+
+data class PageRevisionEntry(
+    val revision: EditRevisionRow,
+    val geometry: GeometryRow?,
+    val snapshot: RenderSnapshot?,
+    val isCurrentWorking: Boolean,
+    val isCommittedHead: Boolean,
+    val isDraftBase: Boolean,
+    val geometryCompatible: Boolean,
+    val canDelete: Boolean,
+    val unavailableReason: String? = null
+) {
+    val isAvailable: Boolean get() = snapshot != null && unavailableReason == null
 }

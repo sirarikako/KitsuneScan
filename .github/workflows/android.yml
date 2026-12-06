@@ -5,7 +5,7 @@ on:
     paths-ignore: ['**/*.md', 'docs/ui-prototypes/**']
   push:
     # Add each authorized development branch here and in sign-and-verify below.
-    branches: [main, chore/android-premerge-apk, feat/phase-03-batch-processing-fgs]
+    branches: [main, feat/phase-03-history-and-lifecycle]
     paths-ignore: ['**/*.md', 'docs/ui-prototypes/**']
   workflow_dispatch:
 permissions:
@@ -110,8 +110,7 @@ jobs:
       github.repository == 'sirarikako/KitsuneScan' &&
       (github.event_name == 'push' || github.event_name == 'workflow_dispatch') &&
       (github.ref == 'refs/heads/main' ||
-       github.ref == 'refs/heads/chore/android-premerge-apk' ||
-       github.ref == 'refs/heads/feat/phase-03-batch-processing-fgs')
+       github.ref == 'refs/heads/feat/phase-03-history-and-lifecycle')
     needs: verify
     runs-on: ubuntu-latest
     env:

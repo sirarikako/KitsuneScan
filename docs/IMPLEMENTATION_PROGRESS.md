@@ -4,9 +4,9 @@
 
 | 阶段 | 范围 | 状态 |
 |---|---|---|
-| 01 | 基础框架、M3、Room/资产提交、草稿、扫描/PDF 导入、四层编辑、统一渲染、AI Mock | 实施中：01-1 已合并，01-2 已合并，01-3 已合并，01-4 已合并，01-5 已合并，01-6 验收准备中 |
-| 02 | 原件尺寸、PDF 输出、精准打印、安全边距、校准、预设 | 整体初版实施，待 CI / Lab / 真机验收 |
-| 03 | 真实本地 AI、模型、前台服务、任务恢复、比较及矩形恢复 | 未开始 |
+| 01 | 基础框架、M3、Room/资产提交、草稿、扫描/PDF 导入、四层编辑、统一渲染、AI Mock | 01-1～01-6 及 UI 整改已合并，待真机/视觉验收 |
+| 02 | 原件尺寸、PDF 输出、精准打印、安全边距、校准、预设 | 已合并（含 S09/S10/S28–S30 UI），待真机打印与实测验收 |
+| 03 | 真实本地 AI、模型、前台服务、任务恢复、比较、矩形恢复及历史版本 | 代码实现收尾中（03-1～03-4 已合并，03-5 S14 历史版本与生命周期接线待合并）；待真机验收与 `engine-v1.0.0` 正式 tag 冻结 |
 | 04 | 外部 AI、备份、存储管理、自由笔刷 | 未开始 |
 | 05 | 文件夹/标签、OCR、CameraX、局部 AI、多图拼版及适配 | 未开始 |
 
@@ -145,3 +145,15 @@ PR #17 Review 修正（P2-01）：从 S31 返回 S13 刷新候选比较预览期
 测试覆盖：`DatabaseMigrationTest`（v1→v4、v2→v4、v3→v4 显式迁移及级联删除）、`BatchRestorationIntegrationTest`（API 36 模拟器多页真实合成 ONNX 批量原子提交、草稿冲突跳过与仅重试失败页、模拟中断启动恢复且不重跑已完成页、冻结模型缺失拒绝静默替换与取消保留已完成页）与 `BatchProcessingUiTest`（S04→S11→真实 `BatchRestorationService`→S12 全流程与 S01→S34 恢复继续端到端 Compose 测试）。本环境无本地 Android SDK/真机，未执行本地 Gradle 与真机截图；待 GitHub Actions CI、Room v4 Schema 核对、固定签名 APK 覆盖安装验证及真机验收。
 
 PR #19 Review 修正（3 P1 + 1 P2，零 Room Schema 变更）：① 扩展 `observeActiveOrInterruptedJobs` 包含 `PARTIAL_FAILED` / `FAILED`，在 S34 恢复中心开放「查看 / 重试」与「清除记录」，解决后台失败后无法重入 S12 重试失败页的问题；② 新增 `BatchRestorationManager.launchJobInForeground` 与 `ensureJobNotStuckActive`，统一捕获首次启动/继续/重试时的前台服务启动及执行异常，立即转回可恢复状态并提示错误，防止任务滞留 `QUEUED`/`RUNNING` 阻塞后续任务；③ `DocumentRepository.deletePages` 事务内同步重算受影响批量任务的 `totalItems`/`completedItems`/`failedItems`/`status` 并清理空任务；④ 仅当显式调用 `cancelJob` 时写入 `CANCELLED`，系统超时与 `Service.onDestroy()` 协程取消统一转为 `PAUSED_INTERRUPTED` 保持可恢复。补充上述场景的数据集成与 Compose UI 回归测试。
+
+## 阶段 03-5：S14 历史版本、引擎生命周期信号接线与阶段 03 代码收尾
+
+基于 main `df570b4`（PR #19 已合并，Room Schema 保持 v4 不变）。补齐阶段 03 最后两项主 App 代码能力并清理工作流/进度表：
+
+- **S14 历史版本（`VersionHistoryScreen`）**：在编辑器页码菜单新增「历史版本」（`editor-history`）；新增 `DocumentRepository.pageRevisionHistory` 与 `deleteHistoricalRevision`（零 Schema 变更）；按时间倒序展示单页所有保留的不可变快照（缩略图、时间、分辨率、处理方式/实际后端、恢复区域数、当前/已提交标记），对与当前几何不同的历史快照显式标注「几何版本不兼容」；点击预览完整快照并确认切换（恢复完整快照而非套用不兼容 AI 结果，且纳入编辑撤销栈）；仅允许清理未被当前工作草稿、已提交版本、草稿基线或活动批量任务引用的历史记录，绝不删除原图与在用资产；仅单版本时显示清晰空历史提示。
+- **引擎生命周期信号接线**：新增 `KitsuneScanApplication`（注册于 `AndroidManifest.xml`）与 `ScanData.peek()`，在退后台（`ActivityLifecycleCallbacks` / `TRIM_MEMORY_UI_HIDDEN`）与内存压力（`TRIM_MEMORY_BACKGROUND`）时向 `LocalRestorationAdapter.onLifecycle` 转发 `BACKGROUND_IDLE` / `MEMORY_PRESSURE`；在 `ModelRepository` 切换或删除默认模型时转发 `MODEL_SWITCHED`；在 `LocalRestorationAdapter` 维护 `isProcessing` 并联动 `BatchRestorationManager.liveProgress`，确保运行中的单页或批量推理绝不释放活跃 Session。
+- **工作流与进度表整理**：清理 `android.yml` 已合并的旧分支授权条目并授权 `feat/phase-03-history-and-lifecycle` 合并前固定签名验证；同步更新本文档顶部阶段状态总表。
+
+测试覆盖：`VersionHistoryAndLifecycleTest`（API 36 模拟器：空历史保护当前版本不可删、旋转后标注几何不兼容并确认切换回完整 AI 快照、安全清理未用历史且保留原图与当前版本、单个损坏快照不拖垮历史列表且可安全清理、仅改打印物理尺寸不误报几何不兼容、默认模型切换与 `TRIM_MEMORY_BACKGROUND` 释放空闲缓存 Session、以及批量推理期间退后台延迟至任务完成后立即释放 Session 验证）。本环境无真机与本地 Android SDK，未获取真机截图；待 GitHub Actions CI、合并前固定签名 APK 验证以及后续真机实测与 Lab `engine-v1.0.0` 正式 tag 冻结。
+
+PR #20 Review 修正（4 P2，零 Room Schema 变更）：① `DocumentRepository.pageRevisionHistory` 改为逐版本容错读取（抽离 `loadRenderSnapshotInTx` 避免嵌套事务污染），单个历史快照文件丢失/损坏时不再导致整页历史列表为空或误显「仅有一个版本」，S14 继续展示全部可读版本并将损坏条目标记为「版本不可用」、禁止切换且在满足安全条件时允许清理；② `LocalRestorationAdapter` 维护待处理生命周期信号与单页/批量活跃计数（`beginBatch`/`endBatch`/`scheduleLifecycle`/`clearPendingBackgroundIdle`），联动 `KitsuneScanApplication.isInBackground` 与 `BatchRestorationManager.runJob`，推理或批量任务期间收到的退后台/内存压力/切换模型信号不再丢弃，而在任务结束且空闲时立即执行释放（退后台信号若期间返回前台则清除）；③ 几何兼容性判断改为基于实际像素几何（`width`/`height` 与归一化 `Quad` 变换）而非仅比较 `geometryId`，仅修改实际打印物理尺寸不再误报裁剪或旋转不兼容；④ S14 版本详情弹窗以显式 `HistoryPreviewState` 区分加载中/成功/失败，运行期预览渲染失败时停止转圈、显示明确错误提示、禁用「切换到此版本」按钮并刷新历史列表使新检测到的损坏版本立即可安全清理。

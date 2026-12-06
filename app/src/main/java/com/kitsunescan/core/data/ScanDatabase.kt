@@ -72,6 +72,12 @@ internal interface DocumentDao {
     @Query("SELECT * FROM masks WHERE id = :id") suspend fun mask(id: String): MaskRow?
     @Query("SELECT * FROM adjustments WHERE id = :id") suspend fun adjustment(id: String): AdjustmentRow?
     @Query("SELECT * FROM edit_revisions WHERE id = :id") suspend fun revision(id: String): EditRevisionRow?
+    @Query("SELECT * FROM edit_revisions WHERE pageId = :pageId ORDER BY createdAt DESC, id DESC")
+    suspend fun revisions(pageId: String): List<EditRevisionRow>
+    @Query("SELECT * FROM edit_revisions WHERE pageId = :pageId ORDER BY createdAt DESC, id DESC")
+    fun observeRevisions(pageId: String): Flow<List<EditRevisionRow>>
+    @Query("DELETE FROM edit_revisions WHERE id = :revisionId")
+    suspend fun removeRevision(revisionId: String): Int
     @Query("SELECT * FROM page_heads WHERE pageId = :id") suspend fun head(id: String): PageHeadRow?
     @Query("SELECT * FROM page_heads WHERE pageId = :id") fun observeHead(id: String): Flow<PageHeadRow?>
     @Query("SELECT * FROM edit_drafts WHERE pageId = :id") suspend fun draft(id: String): EditDraftRow?
@@ -156,6 +162,9 @@ internal interface ProcessingJobDao {
 
     @Query("SELECT DISTINCT jobId FROM processing_job_items WHERE pageId IN (:pageIds)")
     suspend fun jobIdsForPages(pageIds: Set<String>): List<String>
+
+    @Query("SELECT COUNT(*) FROM processing_job_items WHERE expectedHeadRevisionId = :revisionId AND status IN ('PENDING', 'RUNNING')")
+    suspend fun countActiveItemsReferencingRevision(revisionId: String): Int
 
     @Query("SELECT * FROM processing_job_items WHERE jobId = :jobId ORDER BY position")
     fun observeItems(jobId: String): Flow<List<ProcessingJobItemRow>>

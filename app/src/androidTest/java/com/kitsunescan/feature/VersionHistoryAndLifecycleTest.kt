@@ -1,0 +1,383 @@
+package com.kitsunescan.feature
+
+import android.content.ComponentCallbacks2
+import android.graphics.Bitmap
+import android.graphics.Color
+import androidx.compose.ui.test.*
+import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.platform.app.InstrumentationRegistry
+import com.kitsunescan.KitsuneScanApplication
+import com.kitsunescan.MainActivity
+import com.kitsunescan.core.data.LocalAiPreferences
+import com.kitsunescan.core.data.ScanData
+import com.kitsunescan.engine.output.MmSize
+import com.kitsunescan.engine.renderer.RenderSpec
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.runBlocking
+import org.junit.After
+import org.junit.Assert.*
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import java.io.ByteArrayInputStream
+import java.io.ByteArrayOutputStream
+import java.io.File
+import java.util.UUID
+
+/**
+ * End-to-end API 36 tests for Phase 03-5:
+ * S14 Version History (empty notice, incompatible geometry warning, complete snapshot switch,
+ * safe unused revision deletion protecting active/committed/source assets) and Application
+ * lifecycle signal wiring (MODEL_SWITCHED, MEMORY_PRESSURE).
+ */
+@RunWith(AndroidJUnit4::class)
+class VersionHistoryAndLifecycleTest {
+    @get:Rule val ui = createAndroidComposeRule<MainActivity>()
+
+    private val inst get() = InstrumentationRegistry.getInstrumentation()
+    private val context get() = inst.targetContext
+    private var documentId: String? = null
+
+    private fun data() = runBlocking { ScanData.get(context) }
+
+    private fun seedPage(width: Int = 96, height: Int = 128): Pair<String, String> = runBlocking {
+        val d = data()
+        val doc = d.documents.createDocument("Hist-" + UUID.randomUUID())
+        documentId = doc.id
+        val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+        bitmap.eraseColor(Color.WHITE)
+        val bytes = ByteArrayOutputStream().use {
+            bitmap.compress(Bitmap.CompressFormat.PNG, 100, it)
+            bitmap.recycle()
+            it.toByteArray()
+        }
+        d.importer.import(doc.id, "IMAGE") { ByteArrayInputStream(bytes) }
+        val pageId = d.documents.observePages(doc.id).first().first().id
+        doc.id to pageId
+    }
+
+    private fun importModel(asset: String, name: String) = runBlocking {
+        data().models.importModel(name) { inst.context.assets.open(asset) }
+    }
+
+    private fun clearModels() = runBlocking {
+        val d = data()
+        for (model in d.models.listModels()) {
+            d.models.deleteModel(model.id)
+        }
+    }
+
+    private fun dumpTree(): String =
+        ui.onAllNodes(isRoot(), useUnmergedTree = true).printToString()
+
+    private fun awaitTag(tag: String, timeoutMs: Long = 30_000, useUnmergedTree: Boolean = false) {
+        try {
+            ui.waitUntil(timeoutMs) {
+                ui.onAllNodesWithTag(tag, useUnmergedTree = useUnmergedTree).fetchSemanticsNodes().isNotEmpty()
+            }
+        } catch (e: ComposeTimeoutException) {
+            throw AssertionError("Timed out waiting for tag $tag\n" + dumpTree(), e)
+        }
+    }
+
+    private fun awaitEnabled(tag: String, timeoutMs: Long = 30_000) {
+        try {
+            ui.waitUntil(timeoutMs) {
+                ui.onAllNodes(hasTestTag(tag) and isEnabled()).fetchSemanticsNodes().isNotEmpty()
+            }
+        } catch (e: ComposeTimeoutException) {
+            throw AssertionError("Timed out waiting for enabled $tag\n" + dumpTree(), e)
+        }
+    }
+
+    private fun click(tag: String, timeoutMs: Long = 30_000) {
+        awaitEnabled(tag, timeoutMs)
+        ui.onNodeWithTag(tag).performClick()
+    }
+
+    @After
+    fun cleanup() = runBlocking {
+        val d = data()
+        for (job in d.batch.observeJobs().first()) {
+            d.batch.cancelJob(job.id)
+            d.batch.dismissJob(job.id)
+        }
+        documentId?.let { id -> runCatching { d.documents.deleteDocuments(setOf(id)) } }
+        clearModels()
+        LocalAiPreferences(context).resetDefaults()
+    }
+
+    @Test
+    fun emptyHistoryShowsNoticeAndProtectsCurrentRevision() {
+        val (docId, pageId) = seedPage()
+        val initialRevId = runBlocking { data().documents.renderSnapshot(pageId).revision.id }
+
+        click("document-$docId")
+        click("page-$pageId")
+        awaitEnabled("editor-done")
+
+        click("editor-page-count")
+        click("editor-history")
+        awaitTag("history-empty-notice")
+        ui.onNodeWithTag("history-item-$initialRevId").assertExists()
+        ui.onNodeWithTag("history-delete-$initialRevId").assertDoesNotExist()
+
+        // Repository guard must reject deleting the committed/only revision.
+        var rejected = false
+        runBlocking {
+            try {
+                data().documents.deleteHistoricalRevision(pageId, initialRevId)
+            } catch (_: IllegalArgumentException) {
+                rejected = true
+            }
+        }
+        assertTrue(rejected)
+    }
+
+    @Test
+    fun historyMarksIncompatibleGeometrySwitchesCompleteSnapshotAndSafelyDeletesUnusedRevision() {
+        clearModels()
+        importModel("generated/strnet2-256.onnx", "strnet2-256.onnx")
+        val (docId, pageId) = seedPage(width = 96, height = 128)
+        val rev1Id = runBlocking { data().documents.renderSnapshot(pageId).revision.id }
+
+        // Create Revision 2 via real local AI batch on 96x128 geometry.
+        val rev2Id = runBlocking {
+            val d = data()
+            val job = d.batch.createJob(docId)
+            d.batch.runJob(job.id)
+            d.batch.dismissJob(job.id)
+            val snap = d.documents.renderSnapshot(pageId)
+            assertEquals("CPU", snap.restoration?.actualBackend)
+            snap.revision.id
+        }
+
+        // Open Editor, rotate to 128x96 (Revision 3, different geometry), confirm AI-invalidation dialog, and commit.
+        click("document-$docId")
+        click("page-$pageId")
+        click("editor-tab-0")
+        click("editor-rotate")
+        click("geometry-apply")
+        click("geometry-confirm-invalidate")
+        awaitEnabled("editor-undo")
+        click("editor-done")
+        awaitEnabled("page-$pageId")
+        assertEquals(128, runBlocking { data().documents.renderSnapshot(pageId).geometry.width })
+
+        // Re-open Editor -> S14 Version history: rev2 has incompatible geometry; switch back to rev2 complete snapshot.
+        click("page-$pageId")
+        click("editor-page-count")
+        click("editor-history")
+        awaitTag("history-incompatible-$rev2Id", useUnmergedTree = true)
+        click("history-item-$rev2Id")
+        awaitTag("history-incompatible-warning")
+        click("history-switch-confirm")
+        awaitEnabled("editor-undo")
+        click("editor-done")
+        awaitEnabled("page-$pageId")
+
+        val restoredSnap = runBlocking { data().documents.renderSnapshot(pageId) }
+        assertEquals(rev2Id, restoredSnap.revision.id)
+        assertEquals(96, restoredSnap.geometry.width)
+        assertEquals("CPU", restoredSnap.restoration?.actualBackend)
+
+        // Re-open S14 and safely delete unused Revision 1; committed rev2 and source scan stay intact.
+        click("page-$pageId")
+        click("editor-page-count")
+        click("editor-history")
+        click("history-delete-$rev1Id")
+        click("history-delete-confirm")
+        ui.waitUntil(15_000) {
+            ui.onAllNodesWithTag("history-item-$rev1Id").fetchSemanticsNodes().isEmpty()
+        }
+        val rendered = runBlocking { data().renderer.render(restoredSnap, RenderSpec(maxEdge = 256)) }
+        try {
+            assertEquals(96, rendered.width)
+            assertEquals(128, rendered.height)
+        } finally {
+            rendered.recycle()
+        }
+    }
+
+    @Test
+    fun lifecycleSignalsReleaseIdleSessionOnModelSwitchAndMemoryPressure() {
+        clearModels()
+        importModel("generated/strnet2-256.onnx", "strnet2-256.onnx")
+        val model2 = importModel("generated/strnet2-512.onnx", "strnet2-512.onnx")
+        val (docId, _) = seedPage(width = 96, height = 96)
+
+        // Run real inference with default model 1 -> cached session becomes active.
+        runBlocking {
+            val d = data()
+            val job = d.batch.createJob(docId)
+            d.batch.runJob(job.id)
+            d.batch.dismissJob(job.id)
+            assertTrue(d.localEngine.hasCachedSession())
+
+            // Switching default model while idle triggers MODEL_SWITCHED and releases old cached session.
+            d.models.setDefault(model2.id)
+            assertFalse(d.localEngine.hasCachedSession())
+
+            // Re-warm cached session with model 2.
+            val job2 = d.batch.createJob(docId)
+            d.batch.runJob(job2.id)
+            d.batch.dismissJob(job2.id)
+            assertTrue(d.localEngine.hasCachedSession())
+        }
+
+        // Dispatch TRIM_MEMORY_BACKGROUND to KitsuneScanApplication -> releases idle cached session.
+        val app = context.applicationContext as KitsuneScanApplication
+        @Suppress("DEPRECATION")
+        app.onTrimMemory(ComponentCallbacks2.TRIM_MEMORY_BACKGROUND)
+
+        ui.waitUntil(15_000) {
+            runBlocking { !data().localEngine.hasCachedSession() }
+        }
+        assertFalse(runBlocking { data().localEngine.hasCachedSession() })
+    }
+
+    @Test
+    fun corruptedSnapshotAndPhysicalSizeOnlyChangeWorkCorrectlyInHistory() {
+        clearModels()
+        importModel("generated/strnet2-256.onnx", "strnet2-256.onnx")
+        val (docId, pageId) = seedPage(width = 96, height = 128)
+        val rev1Id = runBlocking { data().documents.renderSnapshot(pageId).revision.id }
+
+        // Create Revision 2 via real local AI batch, then Revision 3 changing ONLY physical print size from rev1.
+        val (rev2Id, rev3Id) = runBlocking {
+            val d = data()
+            val job = d.batch.createJob(docId)
+            d.batch.runJob(job.id)
+            d.batch.dismissJob(job.id)
+            val rev2Snap = d.documents.renderSnapshot(pageId)
+            val brokenAssetId = checkNotNull(rev2Snap.restoration?.outputAssetId)
+
+            val draft = d.documents.beginDraft(pageId)
+            val atRev1 = d.documents.selectDraftRevision(draft, rev1Id)
+            val sized = d.documents.savePhysicalSize(atRev1, MmSize(210.0, 297.0))
+            val committed = d.documents.commitDraft(pageId, sized.token, sized.generation)
+
+            // Simulate missing/corrupted restoration file for unused Revision 2 and run AssetStore recovery.
+            val assetFile = File(File(context.filesDir, "scan-data/assets"), brokenAssetId)
+            assertTrue(assetFile.delete())
+            d.assets.recover()
+
+            rev2Snap.revision.id to committed.id
+        }
+
+        // Open S14 on Revision 3: valid versions load, physical-size-only rev1 is compatible, broken rev2 is marked unavailable and removable.
+        click("document-$docId")
+        click("page-$pageId")
+        click("editor-page-count")
+        click("editor-history")
+
+        awaitTag("history-item-$rev3Id")
+        awaitTag("history-item-$rev1Id")
+        awaitTag("history-unavailable-$rev2Id", useUnmergedTree = true)
+        ui.onNodeWithTag("history-empty-notice").assertDoesNotExist()
+        ui.onNodeWithTag("history-incompatible-$rev1Id", useUnmergedTree = true).assertDoesNotExist()
+
+        // Inspect broken Revision 2 -> shows unavailable detail and blocks switching.
+        click("history-item-$rev2Id")
+        awaitTag("history-unavailable-detail")
+        ui.onNodeWithTag("history-switch-confirm").assertDoesNotExist()
+        click("history-detail-close")
+
+        // Broken unused Revision 2 can still be safely removed.
+        click("history-delete-$rev2Id")
+        click("history-delete-confirm")
+        ui.waitUntil(15_000) {
+            ui.onAllNodesWithTag("history-item-$rev2Id").fetchSemanticsNodes().isEmpty()
+        }
+        ui.onNodeWithTag("history-item-$rev3Id").assertExists()
+        ui.onNodeWithTag("history-item-$rev1Id").assertExists()
+    }
+
+    @Test
+    fun deferredBackgroundSignalFlushesWhenBatchCompletes() {
+        clearModels()
+        importModel("generated/strnet2-256.onnx", "strnet2-256.onnx")
+        val (docId, _) = seedPage(width = 96, height = 96)
+        val app = context.applicationContext as KitsuneScanApplication
+
+        runBlocking {
+            val d = data()
+            // Warm session via real local AI batch.
+            val job = d.batch.createJob(docId)
+            d.batch.runJob(job.id)
+            d.batch.dismissJob(job.id)
+            assertTrue(d.localEngine.hasCachedSession())
+
+            // Background event arriving during an active batch is deferred (not dropped), keeping session alive until batch ends.
+            d.localEngine.beginBatch()
+            @Suppress("DEPRECATION")
+            app.onTrimMemory(ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN)
+            assertTrue(d.localEngine.hasCachedSession())
+
+            // When the batch ends while still in background, the deferred release executes immediately.
+            d.localEngine.endBatch()
+            assertFalse(d.localEngine.hasCachedSession())
+
+            // If the user returns to the foreground before the batch finishes, deferred BACKGROUND_IDLE is cleared.
+            val job2 = d.batch.createJob(docId)
+            d.batch.runJob(job2.id)
+            d.batch.dismissJob(job2.id)
+            assertTrue(d.localEngine.hasCachedSession())
+
+            d.localEngine.beginBatch()
+            @Suppress("DEPRECATION")
+            app.onTrimMemory(ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN)
+            d.localEngine.clearPendingBackgroundIdle()
+            d.localEngine.endBatch()
+            assertTrue(d.localEngine.hasCachedSession())
+        }
+    }
+
+    @Test
+    fun previewFailureShowsErrorAndDisablesSwitch() {
+        clearModels()
+        importModel("generated/strnet2-256.onnx", "strnet2-256.onnx")
+        val (docId, pageId) = seedPage(width = 96, height = 128)
+        val rev1Id = runBlocking { data().documents.renderSnapshot(pageId).revision.id }
+
+        // Create Revision 2 via real local AI batch, then commit Revision 3 from rev1 (without recovery on broken asset).
+        val rev2Id = runBlocking {
+            val d = data()
+            val job = d.batch.createJob(docId)
+            d.batch.runJob(job.id)
+            d.batch.dismissJob(job.id)
+            val rev2Snap = d.documents.renderSnapshot(pageId)
+            val assetId = checkNotNull(rev2Snap.restoration?.outputAssetId)
+
+            val draft = d.documents.beginDraft(pageId)
+            val atRev1 = d.documents.selectDraftRevision(draft, rev1Id)
+            val sized = d.documents.savePhysicalSize(atRev1, MmSize(210.0, 297.0))
+            d.documents.commitDraft(pageId, sized.token, sized.generation)
+
+            // Delete the file on disk WITHOUT running AssetStore.recover(), so DB still reports READY when S14 opens.
+            val assetFile = File(File(context.filesDir, "scan-data/assets"), assetId)
+            assertTrue(assetFile.delete())
+            rev2Snap.revision.id
+        }
+
+        click("document-$docId")
+        click("page-$pageId")
+        click("editor-page-count")
+        click("editor-history")
+
+        awaitTag("history-item-$rev2Id")
+        click("history-item-$rev2Id")
+        awaitTag("history-preview-failed")
+        ui.onNodeWithTag("history-switch-confirm").assertIsNotEnabled()
+        click("history-detail-close")
+
+        // Background refresh triggered on preview failure now marks the broken revision unavailable and safely removable.
+        awaitTag("history-unavailable-$rev2Id", useUnmergedTree = true)
+        click("history-delete-$rev2Id")
+        click("history-delete-confirm")
+        ui.waitUntil(15_000) {
+            ui.onAllNodesWithTag("history-item-$rev2Id").fetchSemanticsNodes().isEmpty()
+        }
+    }
+}
