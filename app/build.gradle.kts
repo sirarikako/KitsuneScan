@@ -11,11 +11,11 @@ val ciGitSha = providers.gradleProperty("ciGitSha").orNull?.trim()?.take(7)?.tak
 val baseVersionCode = 1
 val baseVersionName = "0.1.0-dev"
 val resolvedVersionCode = ciBuildNumber?.let { baseVersionCode + it * 10 + (ciBuildAttempt - 1) } ?: baseVersionCode
-val resolvedVersionName = if (ciBuildNumber != null) {
+val ciVersionBuildMetadata = if (ciBuildNumber != null) {
     val buildTag = if (ciBuildAttempt > 1) "b$ciBuildNumber.$ciBuildAttempt" else "b$ciBuildNumber"
-    if (ciGitSha != null) "$baseVersionName+$buildTag.${ciGitSha.lowercase()}" else "$baseVersionName+$buildTag"
+    if (ciGitSha != null) "+$buildTag.${ciGitSha.lowercase()}" else "+$buildTag"
 } else {
-    baseVersionName
+    ""
 }
 
 android {
@@ -30,13 +30,14 @@ android {
         targetSdk = 37
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         versionCode = resolvedVersionCode
-        versionName = resolvedVersionName
+        versionName = baseVersionName
     }
     flavorDimensions += "runtime"
     productFlavors {
         create("standard") {
             dimension = "runtime"
             isDefault = true
+            versionNameSuffix = "-standard$ciVersionBuildMetadata"
             ndk {
                 abiFilters += if (arm64Only) listOf("arm64-v8a") else listOf("arm64-v8a", "x86_64")
             }
@@ -44,6 +45,7 @@ android {
         create("qnn") {
             dimension = "runtime"
             matchingFallbacks += listOf("qnnExperimental")
+            versionNameSuffix = "-qnn$ciVersionBuildMetadata"
             ndk {
                 abiFilters += listOf("arm64-v8a")
             }

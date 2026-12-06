@@ -6,11 +6,11 @@
 |---|---|---|
 | 01 | 基础框架、M3、Room/资产提交、草稿、扫描/PDF 导入、四层编辑、统一渲染、AI Mock | 01-1～01-6 及 UI 整改已合并，待真机/视觉验收 |
 | 02 | 原件尺寸、PDF 输出、精准打印、安全边距、校准、预设 | 已合并（含 S09/S10/S28–S30 UI），待真机打印与实测验收 |
-| 03 | 真实本地 AI、模型、前台服务、任务恢复、比较、矩形恢复及历史版本 | 代码实现已合入 `main`（03-1～03-5 已合并）；个人 QNN 变体与私有交付接入已合并（PR #23）；待真机验收（含 QNN HTP 推理、性能与画质复测）与 `engine-v1.0.0` 正式 tag 冻结 |
-| 下一批：核心功能补完 | 自由恢复笔刷（原 04）、局部 AI（原 05）、新增自由擦除笔刷 | 功能与交互设计已记录，Android 待实现 |
-| 随后：集中改善 | 阶段 01～03 及核心功能补完三项的 UI、操作流程、潜在 BUG、回归与真机验收 | 待核心功能补完后开展 |
+| 03 | 真实本地 AI、模型、前台服务、任务恢复、比较、矩形恢复及历史版本 | 代码实现已合入 `main`（03-1～03-5 已合并）；个人 QNN 变体与私有交付接入已合并（PR #23）；`external/engine` 钉死冻结 tag `engine-v1.0.0-rc1`，真机 QNN HTP 冒烟可用；待正式量化基准与全量 UI/打印实机验收 |
+| 下一批：核心功能补完 | 自由恢复笔刷、自由擦除笔刷 | 需求与交互已记录，Lab 接口与 Android 待实现 |
+| 随后：集中改善 | 阶段 01～03 及两支笔刷的 UI、操作流程、问题修正、回归与真机验收 | 待核心功能补完后开展 |
 | 原 04 剩余范围 | 外部 AI、备份、存储管理 | 暂缓，需求保留 |
-| 原 05 剩余范围 | 文件夹/收藏/标签、OCR、CameraX、多图拼版及其余专项适配 | 暂缓，需求保留；既有功能必要适配与验收不延期 |
+| 原 05 剩余范围 | 局部 AI、文件夹/收藏/标签、OCR、CameraX、多图拼版及其余专项适配 | 暂缓，局部 AI 保留为 P1。已有功能按计划适配与验收。 |
 
 01-1：工程骨架、V0.2 文档、M3 空态、版本契约和测试 Mock 已合并（PR #1，CI 通过）。
 01-2：Room 十个核心实体、文档/页面及草稿仓库、资产写入日志和异常恢复、校验读取、编辑快照冲突检查；新增 API 36 数据库/文件仪器测试和 schema artifact。首轮 CI #47278179694 已通过（含 API 36 仪器测试）；实际生成的 schema v1 已纳入版本管理，最终 CI #47279082416 通过，PR #2 已合并。
@@ -175,20 +175,28 @@ PR #20 Review 修正（4 P2，零 Room Schema 变更）：① `DocumentRepositor
 - **双 `runtime` Product Flavor**：`app/build.gradle.kts` 拆分为 `standard`（默认，CPU/模拟器回归、`arm64-v8a`+`x86_64`、未压缩 16 KiB 对齐）与 `qnn`（`matchingFallbacks += "qnnExperimental"`，仅 `arm64-v8a`，启用 `jniLibs.useLegacyPackaging = true`），两者共用 `applicationId = "com.kitsunescan"` 与固定签名证书以支持无缝覆盖安装；新增 `app/src/qnn/AndroidManifest.xml` 声明 `android:largeHeap="true"` 及可选厂商库 `libOpenCL.so` / `libcdsprpc.so`。
 - **CI 自动递增版本号**：`app/build.gradle.kts` 支持 `-PciBuildNumber` / `-PciBuildAttempt` / `-PciGitSha`，CI 构建自动生成单调递增 `versionCode = 1 + run_number * 10 + (run_attempt - 1)` 与 `versionName = 0.1.0-dev+b<run_number>[.<attempt>].<7位SHA>`，本地默认构建保持不变。
 - **自包含 QNN 构建、固定签名与私有 Release 交付**：`.github/workflows/android.yml` 保留原有 `standard` 的 `verify` + `sign-and-verify`（含 API 36 模拟器仪器测试与 Debug → Release → Debug 覆盖安装数据一致性验证）并授权当前开发分支；新增独立单 Job `qnn-verify-and-private-release`（按目标渠道 `private-release-app-qnn-main` / `private-release-app-qnn-dev` 串行化，绝不上传任何 QNN 公开 Artifact），在同仓 PR、主分支合并及手动触发时使用固定证书签名并通过 `scripts/private_release.py`（强校验私有仓库、单调 `versionCode` 防降级、先传资产后改说明、双 SHA 记录、缺失配置/非固定签名报错拦截）推送至 `sirarikako/KitsuneScan.PrivateReleases`（`app-qnn-dev` / `app-qnn-main`）。
-- **验证与未验收事项**：`scripts/test_private_release.py` 本地单测全绿；`standard` 全量 CI + 模拟器覆盖安装及 `qnn` 编译/单测/Lint/16 KiB 宿主 ELF 校验/私有 Release 推送由 GitHub Actions 自动验证；真机实测确认 QNN 变体可识别 `Backend.NPU`，并暴露出旧版裸 ONNX 导入默认写死 `supportsHtp = false` 导致手选 NPU 报 `Requested backend NPU unavailable or incompatible with model` 的缺陷；本次已修正为通过 STRnet2 契约校验的本地导入模型默认允许运行时首块验证 HTP（零 Schema 变更，并增加一次性既有 `LOCAL_IMPORT` 行修复及 S20 单模型 NPU 开关），待真机覆盖安装复测 QNN HTP 推理与耗时/画质，随后冻结 Lab `engine-v1.0.0` 验收档案与 tag。
+- **验证与未验收事项**：`scripts/test_private_release.py` 本地单测全绿；`standard` 全量 CI + 模拟器覆盖安装及 `qnn` 编译/单测/Lint/16 KiB 宿主 ELF 校验/私有 Release 推送由 GitHub Actions 自动验证；真机实测确认 QNN 变体可识别 `Backend.NPU`，并暴露出旧版裸 ONNX 导入默认写死 `supportsHtp = false` 导致手选 NPU 报 `Requested backend NPU unavailable or incompatible with model` 的缺陷；本次已修正为通过 STRnet2 契约校验的本地导入模型默认允许运行时首块验证 HTP（零 Schema 变更，并增加一次性既有 `LOCAL_IMPORT` 行修复及 S20 单模型 NPU 开关），PR #23 已合入 `main`（`9ae84e6`）。开发者已在真机安装 `0.1.0-dev+b97.007beb8`（`vc971`，`kitsunescan-qnn-release.apk`）并确认 QNN HTP NPU 推理可用且既有数据保留。
 
 ## 2026-12-06 后续开发路线调整
 
-按开发者确认，阶段 01～03 代码开发完成，下一批先补完自由恢复笔刷、局部 AI、新增自由擦除笔刷，随后集中优化阶段 01～03 及新增三项功能的 UI、操作流程并排查潜在 BUG。剩余原阶段 04/05 功能暂缓而非取消，Lab 的既有算法品质及性能实验可并行。具体路线以 [功能需求](REQUIREMENTS.md) 为准。
+阶段 01～03 代码开发完成后，先开展核心功能补完，再集中改善 UI、操作流程和品质。原阶段 04/05 剩余功能延期保留，Lab 的既有算法品质和性能实验可并行。核心功能补完的当前范围见下方设计及 [功能需求](REQUIREMENTS.md)。
 
-此次仅调整范围与实施顺序；三项功能的详细设计、技术方案、任务拆分与验收规格留待 Plan 研讨确认，未开始代码开发。保留阶段 01～03 已登记的实机、视觉、打印、QNN 及引擎 tag 等未验收事项，不将开发完成等同于验收通过。不修改 Android 代码、Room、构建或工作流，不需要 Android 构建及 APK 交付。
+阶段 01～03 已登记的实机、视觉、打印、QNN 及引擎 tag 验收按各专项记录。
+
+## 2026-12-06 冻结并钉死 Lab 引擎基线 `engine-v1.0.0-rc1`
+
+基于 main `9ae84e6`（已同步合并 `db66ceb`；零 Room Schema 变更，保持 v4；不修改业务代码、模型管理或 UI 布局）：
+
+- **子模块固定到不可变冻结 tag**：`external/engine` 从候选提交 `fe36dce` 升级并钉死为 `KitsuneScan.Lab.Android` 不可变注释 tag `engine-v1.0.0-rc1`（提交 `0fd17d2`，档案 `external/engine/docs/releases/engine-v1.0.0-rc1.md`，Lab 引擎版本基线 `1.0.0-rc1`），隔离后续 Lab 实验迭代，避免影响主 App 稳定构建。
+- **CI 强制校验冻结 tag 与档案**：`.github/workflows/android.yml` 在 `verify` 与并行的 `qnn-verify-and-private-release` 两个 Job 的 Gradle 构建前均新增 `git -C external/engine describe --tags --exact-match --match 'engine-v*'` 与 `external/engine/docs/releases/${engine_tag}.md` 存在性检查，防止误将主 App 指向未冻结分支提交或绕过 `verify` 提前发布至私有 Release；同时将 `push.branches` 与 `sign-and-verify` 授权分支切换为 `chore/pin-engine-v1.0.0-rc1`。
+- **版本号显式区分运行变体**：`app/build.gradle.kts` 通过 `versionNameSuffix` 为 `standard` 与 `qnn` 变体分别追加 `-standard` / `-qnn`（CI 输出 `0.1.0-dev-standard+b<N>.<SHA>` 与 `0.1.0-dev-qnn+b<N>.<SHA>`），便于在「关于 KitsuneScan」直接核对当前安装变体，避免覆盖安装时混淆。
+- **验证状态与未验收事项**：本环境无本地 Android SDK/真机，由 GitHub Actions 执行 `standard` 全量校验（构建/单测/Lint/API 36 模拟器回归与 Debug → Release → Debug 覆盖安装）及 `qnn` 编译/单测/Lint/16 KiB 宿主 ELF 校验/私有 Release 交付验证；前期真机实测已确认同源引擎的 QNN HTP 冒烟可用，正式 10 轮量化延迟/画质/内存基准及全量 UI/打印真机验收仍独立保留待执行。
 
 ## 核心功能补完详细设计
 
-设计已记录在 [功能需求](REQUIREMENTS.md#核心功能补完ai-结果的局部修整)、[S36](UI_DESIGN.md#s36-局部修整p1) 和 [图像流水线](IMAGE_PIPELINE.md#核心功能补完局部修整)。实施按以下依赖拆分。
+本批集中交付自由恢复笔刷和自由擦除笔刷。局部 AI 保留为 P1 暂缓需求，可调参数、模型重跑与拼接在后续单独设计。当前设计见 [功能需求](REQUIREMENTS.md#核心功能补完ai-结果的局部修整)、[S36](UI_DESIGN.md#s36-局部修整p1) 和 [图像流水线](IMAGE_PIPELINE.md#核心功能补完局部修整)。实施分两步。
 
-1. Lab 引擎与 App 复原接入。定义正式二值化参照输出，验证对齐和白底语义。单页及批量结果保存参照及版本信息。
-2. App 局部修整与两支笔刷。接通编辑器及对照入口，实现笔迹、两种像素合成、撤销重做、草稿保存和统一渲染。
-3. Lab 局部推理与 App 补丁接入。验证原图选区的上下文和边缘拼接，交付对应引擎版本。App 实现选区、预览、取消及应用，再执行 [专项验收](TEST_PLAN.md#核心功能补完专项验收)。
+1. Lab `:engine-android` 提供正式的单通道无损二值化参照和显式白底值，验证回映射、画质和内存。主 App 接入单页及批量整页结果的参照图和版本保存。
+2. 主 App 实现 S11/S13 至 S36 的两支笔刷、对照手势、增量预览、撤销重做、物理尺寸继承及统一渲染，并执行 [专项验收](TEST_PLAN.md#核心功能补完专项验收)。
 
-本次交付为设计文档。已检查链接、跨文档语义及改动范围。Android 实现、引擎接口、模拟器及真机验收待开发后开展。
+本次交付为设计文档。已检查链接、跨文档语义及改动范围。引擎接口、Android 实现、模拟器及真机验收待开发后开展。
