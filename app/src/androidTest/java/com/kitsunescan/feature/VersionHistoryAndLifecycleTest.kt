@@ -67,12 +67,12 @@ class VersionHistoryAndLifecycleTest {
     }
 
     private fun dumpTree(): String =
-        ui.onAllNodes(isRoot()).printToString()
+        ui.onAllNodes(isRoot(), useUnmergedTree = true).printToString()
 
-    private fun awaitTag(tag: String, timeoutMs: Long = 30_000) {
+    private fun awaitTag(tag: String, timeoutMs: Long = 30_000, useUnmergedTree: Boolean = false) {
         try {
             ui.waitUntil(timeoutMs) {
-                ui.onAllNodesWithTag(tag).fetchSemanticsNodes().isNotEmpty()
+                ui.onAllNodesWithTag(tag, useUnmergedTree = useUnmergedTree).fetchSemanticsNodes().isNotEmpty()
             }
         } catch (e: ComposeTimeoutException) {
             throw AssertionError("Timed out waiting for tag $tag\n" + dumpTree(), e)
@@ -167,7 +167,7 @@ class VersionHistoryAndLifecycleTest {
         click("page-$pageId")
         click("editor-page-count")
         click("editor-history")
-        awaitTag("history-incompatible-$rev2Id")
+        awaitTag("history-incompatible-$rev2Id", useUnmergedTree = true)
         click("history-item-$rev2Id")
         awaitTag("history-incompatible-warning")
         click("history-switch-confirm")
