@@ -87,7 +87,12 @@ internal fun BrushEditorScreen(session: BrushSession, busy: Boolean, vm: EditorV
     val view = if (holdingOriginal) BrushView.ORIGINAL else viewport.view
     val added = session.added
     val regions = remember(snapshot.mask?.regionsJson) { MaskRegions.parse(snapshot.mask?.regionsJson) }
-    val overlap = remember(added, regions) { added.any { stroke -> regions.any { stroke.overlaps(it, snapshot.geometry.width, snapshot.geometry.height) } } }
+    val existingStrokes = remember(snapshot.mask?.strokesJson) { BrushStrokes.parse(snapshot.mask?.strokesJson) }
+    val overlap = remember(added, regions, existingStrokes) {
+        (existingStrokes + added).any { stroke ->
+            regions.any { stroke.overlaps(it, snapshot.geometry.width, snapshot.geometry.height) }
+        }
+    }
     var failed by remember(snapshot) { mutableStateOf(false) }
     var lowResolution by remember(snapshot) { mutableStateOf<BrushImages?>(null) }
     var highResolution by remember(snapshot) { mutableStateOf<BrushImages?>(null) }
@@ -266,10 +271,11 @@ internal fun BrushEditorScreen(session: BrushSession, busy: Boolean, vm: EditorV
                         val density = LocalDensity.current
                         val gap = with(density) { 4.dp.toPx() }
                         val radius = with(density) { 24.dp.toPx() }
-                        val uiLayout = BrushLayout(Rect(0f, 0f, constraints.maxWidth.toFloat(), constraints.maxHeight.toFloat()),
+                        val canvasSize = constraints.maxWidth to constraints.maxHeight
+                        val uiLayout = BrushLayout(Rect(0f, 0f, canvasSize.first.toFloat(), canvasSize.second.toFloat()),
                             after.width, after.height, viewport, view, gap, radius)
                         Canvas(
-                            Modifier.fillMaxSize().testTag("brush-canvas").pointerInput(snapshot, busy, before, after) {
+                            Modifier.fillMaxSize().testTag("brush-canvas").pointerInput(snapshot, busy, before, after, canvasSize) {
                                 var lastTapTime = 0L
                                 var lastTapPosition = Offset.Unspecified
                                 val densityGap = 4.dp.toPx()
