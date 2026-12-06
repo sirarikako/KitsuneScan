@@ -148,6 +148,12 @@ class LocalRestorationIntegrationTest {
                 assertEquals(snapshot.geometry.width, candidate.row.width)
                 assertEquals(snapshot.geometry.height, candidate.row.height)
                 assertTrue(candidate.row.aligned)
+                assertEquals(255, candidate.row.whiteBackground)
+                val reference = store.openVerified(checkNotNull(candidate.row.binaryReferenceAssetId)).use {
+                    com.kitsunescan.restoration.BinaryReference.read(it, candidate.row.width, candidate.row.height)
+                }
+                assertEquals(candidate.row.width, reference.width)
+                assertEquals(candidate.row.height, reference.height)
 
                 val json = JSONObject(candidate.row.configJson)
                 assertEquals(1, json.getInt("schemaVersion"))

@@ -392,4 +392,25 @@
     <string name="history_preview_failed">Preview failed</string>
     <string name="history_preview_failed_detail">Unable to render a preview for this snapshot. Switching is disabled because its underlying file may be missing or corrupted.</string>
     <string name="history_load_failed">Unable to load version history.</string>
+    <string name="brush_title">Local touch-up</string>
+    <string name="brush_entry_summary">Paint back binary details or erase to white</string>
+    <string name="brush_region_summary">Use rectangles to restore original scan pixels</string>
+    <string name="brush_region_summary_count">Use rectangles to restore original scan pixels · %1$d</string>
+    <string name="brush_original_hint">Switch to the result to paint.</string>
+    <string name="brush_original">Original</string>
+    <string name="brush_result">Result</string>
+    <string name="brush_hold_original">Hold for original</string>
+    <string name="brush_restore">Restore</string>
+    <string name="brush_erase">Erase</string>
+    <string name="brush_restore_label">Restore brush</string>
+    <string name="brush_erase_label">Erase brush</string>
+    <string name="brush_size">Brush size</string>
+    <string name="brush_percent">%1$d%%</string>
+    <string name="brush_missing_reference">Binary reference unavailable. Reprocess the full page.</string>
+    <string name="brush_missing_white">White background value unavailable. Reprocess the full page.</string>
+    <string name="brush_adjustment_hint">Page adjustments affect the edited tones.</string>
+    <string name="brush_overlap">Brush strokes take priority where they overlap recovery rectangles.</string>
+    <string name="brush_exit_title">Unapplied touch-up</string>
+    <string name="brush_exit_message">Apply these brush strokes before returning?</string>
+    <string name="brush_apply">Apply touch-up</string>
 </resources>

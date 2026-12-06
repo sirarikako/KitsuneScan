@@ -17,6 +17,25 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import java.util.UUID
 
+internal enum class BrushView { RESULT, ORIGINAL, SLIDE, SIDE }
+
+internal data class BrushViewport(
+    val view: BrushView = BrushView.RESULT,
+    val split: Float = .5f,
+    val handleY: Float = .5f,
+    val zoom: Float = 1f,
+    val pan: androidx.compose.ui.geometry.Offset = androidx.compose.ui.geometry.Offset.Zero
+)
+
+internal data class BrushSession(
+    val snapshot: RenderSnapshot,
+    val draft: EditDraftRow,
+    val candidateId: String?,
+    val viewport: BrushViewport,
+    val added: List<BrushStroke> = emptyList(),
+    val undone: List<BrushStroke> = emptyList()
+)
+
 enum class EditorPanel { MAIN, GEOMETRY, ADJUST, FILTER, AI, REGION_RESTORE, HISTORY }
 
 data class EditorState(
@@ -51,6 +70,9 @@ data class EditorState(
 class EditorViewModel(app: Application) : AndroidViewModel(app) {
     private val _state = MutableStateFlow(EditorState())
     val state = _state.asStateFlow()
+    private val _brushSession = MutableStateFlow<BrushSession?>(null)
+    internal val brushSession = _brushSession.asStateFlow()
+    private var candidateStrokes = emptyList<BrushStroke>()
     private var data: ScanData? = null
     private var draft: EditDraftRow? = null
     private var sessionId: String? = null
@@ -128,14 +150,92 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
         )
     }
 
+    internal fun openBrush(viewport: BrushViewport? = null) {
+        val current = _state.value
+        val snap = current.snapshot ?: return
+        val active = draft ?: return
+        val candidate = current.candidate
+        if (current.busy || current.closed || current.candidatePreviewUpdating || current.candidatePreviewFailed) return
+        val input = if (candidate == null) snap else snap.copy(
+            restoration = candidate.row,
+            mask = BrushStrokes.mask(candidate.row.geometryId, current.candidateMaskRegions, candidateStrokes)
+        )
+        if (!hasAlignedRestoration(input)) return
+        _brushSession.value = BrushSession(input, active, candidate?.row?.id, viewport ?: BrushViewport())
+    }
+
+    internal fun addBrushStroke(stroke: BrushStroke) {
+        val session = _brushSession.value ?: return
+        _brushSession.value = session.copy(added = session.added + stroke, undone = emptyList())
+    }
+
+    internal fun undoBrushStroke() {
+        val session = _brushSession.value ?: return
+        val stroke = session.added.lastOrNull() ?: return
+        _brushSession.value = session.copy(added = session.added.dropLast(1), undone = session.undone + stroke)
+    }
+
+    internal fun redoBrushStroke() {
+        val session = _brushSession.value ?: return
+        val stroke = session.undone.lastOrNull() ?: return
+        _brushSession.value = session.copy(added = session.added + stroke, undone = session.undone.dropLast(1))
+    }
+
+    internal fun closeBrush() {
+        _brushSession.value = null
+    }
+
+    internal fun applyBrush() {
+        val session = _brushSession.value ?: return
+        if (session.added.isEmpty()) return
+        val current = _state.value
+        if (current.busy || current.closed || current.snapshot?.revision?.id != session.snapshot.revision.id ||
+            draft != session.draft || current.candidate?.row?.id != session.candidateId) return
+        val row = checkNotNull(session.snapshot.restoration)
+        val strokes = BrushStrokes.parse(session.snapshot.mask?.strokesJson) + session.added
+        if (session.candidateId != null) {
+            closeBrush()
+            updateCandidateEdits(current.candidateMaskRegions, strokes)
+            return
+        }
+        operation { source, active ->
+            if (active != session.draft) throw EditConflictException()
+            val regions = MaskRegions.parse(session.snapshot.mask?.regionsJson)
+            val mask = BrushStrokes.mask(row.geometryId, regions, strokes)
+            draft = source.documents.saveMaskChange(active, mask, expectedRestorationId = row.id)
+            closeBrush()
+            _state.value = _state.value.copy(panel = EditorPanel.MAIN)
+            undo.addLast(active.workingRevisionId)
+            redo.clear()
+            refresh()
+        }
+    }
+
+    internal suspend fun prepareBrushPreview(snapshot: RenderSnapshot, maxEdge: Int?) =
+        checkNotNull(data).renderer.prepareBrushPreview(snapshot, maxEdge)
+
+    internal suspend fun renderBrushPatch(
+        preview: PageRenderer.BrushPreview,
+        strokes: List<BrushStroke>,
+        area: android.graphics.Rect
+    ) = checkNotNull(data).renderer.brushPreviewPatch(preview, strokes, area)
+
+    internal suspend fun renderBrushOriginal(snapshot: RenderSnapshot, maxEdge: Int?): Bitmap =
+        checkNotNull(data).renderer.render(snapshot.copy(restoration = null, mask = null, adjustment = null),
+            RenderSpec(maxEdge = maxEdge))
+
+    internal fun strokesForRegionScreen(snapshot: RenderSnapshot, restoration: RestorationRow): List<BrushStroke> =
+        if (_state.value.candidate?.row?.id == restoration.id) candidateStrokes
+        else BrushStrokes.parse(snapshot.mask?.strokesJson)
+
     suspend fun renderComparison(
         snapshot: RenderSnapshot,
         candidate: RestorationCandidate,
         regions: List<MaskRect> = emptyList()
     ): Pair<Bitmap, Bitmap> {
         val baseline = snapshot.copy(restoration = null, mask = null)
-        val maskRow = MaskRegions.toMaskRowOrNull(candidate.row.geometryId, regions, id = "compare-mask-preview")
-        val before = renderNative(baseline)
+        val maskRow = BrushStrokes.mask(candidate.row.geometryId, regions, candidateStrokes, id = "compare-mask-preview")
+        val before = renderNative(baseline.copy(adjustment = null))
         try {
             return before to renderNative(baseline.copy(restoration = candidate.row, mask = maskRow))
         } catch (e: Throwable) {
@@ -150,7 +250,8 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
         regions: List<MaskRect>,
         maxEdge: Int = 1440
     ): Bitmap {
-        val maskRow = MaskRegions.toMaskRowOrNull(restoration.geometryId, regions, id = "region-mask-preview")
+        val strokes = strokesForRegionScreen(snapshot, restoration)
+        val maskRow = BrushStrokes.mask(restoration.geometryId, regions, strokes, id = "region-mask-preview")
         return checkNotNull(data).renderer.render(
             snapshot.copy(restoration = restoration, mask = maskRow),
             RenderSpec(maxEdge = maxEdge)
@@ -174,6 +275,8 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
 
     fun open(id: String, session: String) {
         if (sessionId == session || _state.value.restorationRunning) return
+        closeBrush()
+        candidateStrokes = emptyList()
         sessionId = session
         cancelPreview()
         stopObservers()
@@ -452,6 +555,9 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
 
     fun rejectCandidate() {
         if (_state.value.busy) return
+        val reference = _state.value.candidate?.row?.binaryReferenceAssetId
+        val assets = data?.assets
+        candidateStrokes = emptyList()
         candidatePreviewGeneration++
         candidatePreviewJob?.cancel()
         candidatePreviewJob = null
@@ -461,19 +567,25 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
             candidatePreviewUpdating = false,
             candidatePreviewFailed = false
         )
+        if (reference != null && assets != null) viewModelScope.launch {
+            runCatching { assets.discardBinaryReference(reference) }
+        }
     }
 
-    fun updateCandidateMaskRegions(regions: List<MaskRect>) {
+    fun updateCandidateMaskRegions(regions: List<MaskRect>) = updateCandidateEdits(regions, candidateStrokes)
+
+    private fun updateCandidateEdits(regions: List<MaskRect>, strokes: List<BrushStroke>) {
         val currentState = _state.value
         val currentCandidate = currentState.candidate ?: return
         val snapshot = currentState.snapshot ?: return
         val source = data ?: return
-        if (regions == currentState.candidateMaskRegions &&
+        if (regions == currentState.candidateMaskRegions && strokes == candidateStrokes &&
             !currentState.candidatePreviewUpdating &&
             !currentState.candidatePreviewFailed
         ) {
             return
         }
+        candidateStrokes = strokes
         val generation = ++candidatePreviewGeneration
         candidatePreviewJob?.cancel()
         _state.value = currentState.copy(
@@ -485,7 +597,7 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
         candidatePreviewJob = viewModelScope.launch {
             try {
                 val baseline = snapshot.copy(restoration = null, mask = null)
-                val maskRow = MaskRegions.toMaskRowOrNull(currentCandidate.row.geometryId, regions, id = "candidate-mask-preview")
+                val maskRow = BrushStrokes.mask(currentCandidate.row.geometryId, regions, strokes, id = "candidate-mask-preview")
                 val updatedAfter = source.renderer.render(
                     baseline.copy(restoration = currentCandidate.row, mask = maskRow),
                     RenderSpec(maxEdge = 1024)
@@ -537,7 +649,8 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
         )
         operation { source, active ->
             if (active != candidate.draft) throw EditConflictException()
-            val maskRow = MaskRegions.toMaskRowOrNull(candidate.row.geometryId, regions)
+            val maskRow = BrushStrokes.mask(candidate.row.geometryId, regions, candidateStrokes)
+            candidateStrokes = emptyList()
             draft = source.restoration.apply(candidate, maskRow)
             undo.addLast(active.workingRevisionId)
             redo.clear()
@@ -550,7 +663,7 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
         require(hasAlignedRestoration(snapshot)) { "Region restore requires an aligned restoration" }
         val existing = MaskRegions.parse(snapshot.mask?.regionsJson)
         if (existing == regions) return@operation
-        val maskRow = MaskRegions.toMaskRowOrNull(snapshot.geometry.id, regions)
+        val maskRow = BrushStrokes.mask(snapshot.geometry.id, regions, BrushStrokes.parse(snapshot.mask?.strokesJson))
         draft = source.documents.saveMaskChange(active, maskRow)
         undo.addLast(active.workingRevisionId)
         redo.clear()

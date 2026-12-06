@@ -7,6 +7,7 @@ import com.kitsunescan.core.storage.AssetStore
 import com.kitsunescan.engine.renderer.PageRenderer
 import com.kitsunescan.engine.renderer.RenderSpec
 import com.kitsunescan.restoration.AndroidRestorationEngine
+import com.kitsunescan.restoration.BinaryReference
 import com.kitsunescan.restoration.Backend
 import com.kitsunescan.restoration.BackendCapability
 import com.kitsunescan.restoration.BackendSelection
@@ -201,6 +202,14 @@ internal object LocalRestorationMetadata {
             append(",\"pipelineVariant\":").append(quote(output.pipelineVariant))
             append(",\"experimental\":").append(output.experimental)
             append('}')
+            output.binaryReference?.let { reference ->
+                append(",\"binaryReference\":{")
+                append("\"formatVersion\":").append(BinaryReference.FORMAT_VERSION)
+                append(",\"gridMapping\":").append(quote(BinaryReference.GRID_MAPPING))
+                append(",\"width\":").append(reference.width)
+                append(",\"height\":").append(reference.height)
+                append('}')
+            }
             append(",\"model\":{")
             append("\"id\":").append(quote(output.modelId))
             append(",\"version\":").append(quote(output.modelVersion))
@@ -359,6 +368,7 @@ class LocalRestorationAdapter(
                 val profile = params.toProcessingProfile()
                 val runtime = params.toRuntimeConfig(nativeLibraryDir, engineCacheDir)
                 val outputRef = AtomicReference<RestorationOutput?>(null)
+                var unpublishedReference: String? = null
                 try {
                     withContext(workerDispatcher) {
                         val workerJob = coroutineContext.job
@@ -389,6 +399,14 @@ class LocalRestorationAdapter(
                         "Engine output dimensions ${output.bitmap.width}×${output.bitmap.height} do not match geometry ${width}×${height}"
                     }
                     send(RestorationEvent.Saving)
+                    val reference = checkNotNull(output.binaryReference) { "Engine did not produce a binary reference" }
+                    val white = checkNotNull(output.whiteBackground) { "Engine did not report a white background" }
+                    check(reference.width == width && reference.height == height)
+                    val referenceAsset = assets.ingest("BINARY_REFERENCE") { reference.openStream() }
+                    unpublishedReference = referenceAsset.id
+                    assets.verifiedFile(referenceAsset.id).inputStream().buffered().use {
+                        BinaryReference.read(it, width, height)
+                    }
 
                     engineCacheDir.mkdirs()
                     val temp = File.createTempFile("local-restoration-", ".png", engineCacheDir)
@@ -418,11 +436,15 @@ class LocalRestorationAdapter(
                                 outputTargetId = request.outputTargetId,
                                 aligned = true,
                                 outputAssetId = asset.id,
-                                execution = executionInfo
+                                execution = executionInfo,
+                                binaryReferenceAssetId = referenceAsset.id,
+                                whiteBackground = white
                             )
                         )
                     )
+                    unpublishedReference = null
                 } finally {
+                    unpublishedReference?.let { id -> runCatching { assets.discardBinaryReference(id) } }
                     outputRef.getAndSet(null)?.bitmap?.let { bitmap ->
                         if (!bitmap.isRecycled) {
                             bitmap.recycle()

@@ -5,7 +5,7 @@ on:
     paths-ignore: ['**/*.md', 'docs/ui-prototypes/**']
   push:
     # Add each authorized development branch here and in sign-and-verify below.
-    branches: [main, chore/pin-engine-v1.0.0-rc1]
+    branches: [main, chore/pin-engine-v1.0.0-rc1, feat/pr26-local-editing]
     paths-ignore: ['**/*.md', 'docs/ui-prototypes/**']
   workflow_dispatch:
 permissions:
@@ -132,7 +132,8 @@ jobs:
       github.repository == 'sirarikako/KitsuneScan' &&
       (github.event_name == 'push' || github.event_name == 'workflow_dispatch') &&
       (github.ref == 'refs/heads/main' ||
-       github.ref == 'refs/heads/chore/pin-engine-v1.0.0-rc1')
+       github.ref == 'refs/heads/chore/pin-engine-v1.0.0-rc1' ||
+       github.ref == 'refs/heads/feat/pr26-local-editing')
     needs: verify
     runs-on: ubuntu-latest
     env:

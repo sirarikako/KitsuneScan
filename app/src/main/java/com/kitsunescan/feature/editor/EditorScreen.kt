@@ -9,7 +9,9 @@ import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.listSaver
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
@@ -53,6 +55,8 @@ fun EditorScreen(
     vm: EditorViewModel
 ) {
     val state by vm.state.collectAsStateWithLifecycle()
+    val brushes by vm.brushSession.collectAsStateWithLifecycle()
+    val compareState = rememberSaveableStateHolder()
     LaunchedEffect(pageId, session) { vm.open(pageId, session) }
     var destination by rememberSaveable(session) { mutableStateOf<String?>(null) }
     LaunchedEffect(state.closed) { if (state.closed && vm.state.value.closed) close(destination) }
@@ -159,7 +163,10 @@ fun EditorScreen(
 
     val candidate = state.candidate
     val editorBitmap = state.bitmap
-    if (candidate != null && snapshot != null) {
+    val brushSession = brushes
+    if (brushSession != null) {
+        BrushEditorScreen(brushSession, state.busy, vm, snack)
+    } else if (candidate != null && snapshot != null) {
         if (panel == EditorPanel.REGION_RESTORE) {
             RegionRestoreScreen(
                 snapshot = snapshot.copy(restoration = null, mask = null),
@@ -174,18 +181,21 @@ fun EditorScreen(
                 }
             )
         } else {
-            CompareScreen(
-                snapshot = snapshot,
-                candidate = candidate,
-                regions = state.candidateMaskRegions,
-                previewUpdating = state.candidatePreviewUpdating,
-                previewFailed = state.candidatePreviewFailed,
-                vm = vm,
-                reject = vm::rejectCandidate,
-                openRegionRestore = { vm.setPanel(EditorPanel.REGION_RESTORE) },
-                retryPreview = vm::retryCandidatePreview,
-                apply = vm::applyCandidate
-            )
+            compareState.SaveableStateProvider(candidate.row.id) {
+                CompareScreen(
+                    snapshot = snapshot,
+                    candidate = candidate,
+                    regions = state.candidateMaskRegions,
+                    previewUpdating = state.candidatePreviewUpdating,
+                    previewFailed = state.candidatePreviewFailed,
+                    vm = vm,
+                    reject = vm::rejectCandidate,
+                    openBrush = vm::openBrush,
+                    openRegionRestore = { vm.setPanel(EditorPanel.REGION_RESTORE) },
+                    retryPreview = vm::retryCandidatePreview,
+                    apply = vm::applyCandidate
+                )
+            }
         }
     } else if (panel == EditorPanel.REGION_RESTORE && snapshot != null && vm.hasAlignedRestoration(snapshot)) {
         val restoration = checkNotNull(snapshot.restoration)
@@ -394,6 +404,7 @@ fun EditorScreen(
                 onStartLocalAi = vm::startLocalAi,
                 onOpenModels = { openSettings(SettingsStart.MODELS) },
                 onOpenLocalAiSettings = { openSettings(SettingsStart.LOCAL_AI) },
+                onOpenBrush = { vm.openBrush() },
                 onOpenRegionRestore = { vm.setPanel(EditorPanel.REGION_RESTORE) },
                 onStartMock = { fail -> vm.startMock(fail) }
             )
@@ -412,6 +423,7 @@ private fun AiMethodSheet(
     onStartLocalAi: () -> Unit,
     onOpenModels: () -> Unit,
     onOpenLocalAiSettings: () -> Unit,
+    onOpenBrush: () -> Unit,
     onOpenRegionRestore: () -> Unit,
     onStartMock: (Boolean) -> Unit
 ) {
@@ -514,13 +526,33 @@ private fun AiMethodSheet(
 
             val disabledColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.38f)
             ListItem(
+                headlineContent = { Text(stringResource(R.string.brush_title)) },
+                supportingContent = {
+                    Text(stringResource(if (canRegionRestore) R.string.brush_entry_summary else R.string.region_restore_disabled_reason))
+                },
+                leadingContent = {
+                    ScanGlyph(ScanIcon.ADJUST, tint = if (canRegionRestore) LocalContentColor.current else disabledColor)
+                },
+                trailingContent = {
+                    ScanGlyph(ScanIcon.NEXT, tint = if (canRegionRestore) LocalContentColor.current else disabledColor)
+                },
+                modifier = Modifier.fillMaxWidth()
+                    .clickable(enabled = enabled && canRegionRestore, role = Role.Button, onClick = onOpenBrush)
+                    .testTag("editor-local-brush"),
+                colors = ListItemDefaults.colors(
+                    containerColor = Color.Transparent,
+                    headlineColor = if (canRegionRestore) MaterialTheme.colorScheme.onSurface else disabledColor,
+                    supportingColor = if (canRegionRestore) MaterialTheme.colorScheme.onSurfaceVariant else disabledColor
+                )
+            )
+            ListItem(
                 headlineContent = { Text(stringResource(R.string.region_restore_title)) },
                 supportingContent = {
                     Text(
                         when {
                             !canRegionRestore -> stringResource(R.string.region_restore_disabled_reason)
-                            existingRegionCount > 0 -> stringResource(R.string.region_restore_entry_count, existingRegionCount)
-                            else -> stringResource(R.string.region_restore_entry_summary)
+                            existingRegionCount > 0 -> stringResource(R.string.brush_region_summary_count, existingRegionCount)
+                            else -> stringResource(R.string.brush_region_summary)
                         }
                     )
                 },
@@ -826,6 +858,7 @@ private fun CompareScreen(
     previewFailed: Boolean,
     vm: EditorViewModel,
     reject: () -> Unit,
+    openBrush: (BrushViewport) -> Unit,
     openRegionRestore: () -> Unit,
     retryPreview: () -> Unit,
     apply: () -> Unit
@@ -833,8 +866,12 @@ private fun CompareScreen(
     val isMock = candidate.row.actualBackend == "MOCK"
     var mode by rememberSaveable(candidate.row.id) { mutableIntStateOf(0) }
     var split by rememberSaveable(candidate.row.id) { mutableFloatStateOf(.5f) }
-    var zoom by remember(candidate.row.id) { mutableFloatStateOf(1f) }
-    var offset by remember(candidate.row.id) { mutableStateOf(Offset.Zero) }
+    var zoom by rememberSaveable(candidate.row.id) { mutableFloatStateOf(1f) }
+    var handlePosition by rememberSaveable(candidate.row.id) { mutableFloatStateOf(.5f) }
+    var offset by rememberSaveable(candidate.row.id, stateSaver = listSaver<Offset, Float>(
+        save = { listOf(it.x, it.y) },
+        restore = { Offset(it[0], it[1]) }
+    )) { mutableStateOf(Offset.Zero) }
     val native by produceState<Pair<Bitmap, Bitmap>?>(null, candidate.row.id, regions, previewUpdating, previewFailed, zoom > 1f) {
         value = null
         if (zoom > 1f && !previewUpdating && !previewFailed) {
@@ -845,7 +882,10 @@ private fun CompareScreen(
     }
     val before = (native?.first ?: candidate.before).asImageBitmap()
     val after = (native?.second ?: candidate.after).asImageBitmap()
-    val afterLabel = stringResource(if (isMock) R.string.mock_after else R.string.ai_compare_after)
+    val beforeLabel = stringResource(if (isMock) R.string.mock_before else R.string.brush_original)
+    val afterLabel = stringResource(if (isMock) R.string.mock_after else R.string.brush_result)
+    var moreOpen by remember { mutableStateOf(false) }
+    val editsEnabled = !previewUpdating && !previewFailed
 
     BackHandler { reject() }
 
@@ -865,6 +905,19 @@ private fun CompareScreen(
                         reject,
                         Modifier.testTag("compare-back")
                     )
+                },
+                actions = {
+                    Box {
+                        ScanIconButton(ScanIcon.MORE, stringResource(R.string.more_actions),
+                            { moreOpen = true }, Modifier.testTag("compare-more"), editsEnabled)
+                        DropdownMenu(expanded = moreOpen, onDismissRequest = { moreOpen = false }) {
+                            DropdownMenuItem(
+                                text = { Text(stringResource(R.string.region_restore_title)) },
+                                onClick = { moreOpen = false; openRegionRestore() },
+                                modifier = Modifier.testTag("compare-region-restore")
+                            )
+                        }
+                    }
                 }
             )
         }
@@ -885,8 +938,8 @@ private fun CompareScreen(
             ) {
                 val labels = listOf(
                     R.string.mock_split,
-                    R.string.mock_before,
-                    if (isMock) R.string.mock_after else R.string.ai_compare_after,
+                    if (isMock) R.string.mock_before else R.string.brush_original,
+                    if (isMock) R.string.mock_after else R.string.brush_result,
                     R.string.mock_side
                 )
                 labels.forEachIndexed { i, label ->
@@ -943,12 +996,16 @@ private fun CompareScreen(
                         val left = (viewportW - imageW) / 2 + offset.x
                         val top = (viewportH - imageH) / 2 + offset.y
                         val x = left + imageW * split
-                        val handleY = (top + imageH / 2).coerceIn(0f, viewportH)
                         val handleRadius = with(density) { 24.dp.toPx() }
+                        val visibleTop = maxOf(0f, top)
+                        val visibleBottom = minOf(viewportH, top + imageH)
+                        val handleRange = (visibleBottom - visibleTop - 2 * handleRadius).coerceAtLeast(1f)
+                        val handleY = if (visibleBottom - visibleTop > 2 * handleRadius)
+                            visibleTop + handleRadius + handleRange * handlePosition else (visibleTop + visibleBottom) / 2
                         val latestWidth by rememberUpdatedState(imageW)
                         Box(
                             Modifier.fillMaxSize().drawWithContent {
-                                clipRect(left = left, top = top, right = x, bottom = top + imageH) {
+                                clipRect(left = x, top = top, right = left + imageW, bottom = top + imageH) {
                                     this@drawWithContent.drawContent()
                                 }
                             }
@@ -981,6 +1038,7 @@ private fun CompareScreen(
                                             change.consume()
                                             if (latestWidth > 0f) {
                                                 split = (split + delta.x / latestWidth).coerceIn(0f, 1f)
+                                                handlePosition = (handlePosition + delta.y / handleRange).coerceIn(0f, 1f)
                                             }
                                         }
                                     },
@@ -1056,7 +1114,7 @@ private fun CompareScreen(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Text(stringResource(R.string.mock_before), style = MaterialTheme.typography.labelMedium)
+                Text(beforeLabel, style = MaterialTheme.typography.labelMedium)
                 if (regions.isNotEmpty()) {
                     Text(
                         stringResource(R.string.ai_compare_regions_badge, regions.size),
@@ -1070,9 +1128,12 @@ private fun CompareScreen(
             BoxWithConstraints(
                 Modifier.fillMaxWidth().padding(horizontal = ScanSpacing.page, vertical = ScanSpacing.small)
             ) {
-                val applyEnabled = !previewUpdating && !previewFailed
                 val reprocessLabel = stringResource(if (isMock) R.string.editor_discard else R.string.ai_compare_reprocess)
-                val regionLabel = stringResource(R.string.region_restore_title)
+                val brushLabel = stringResource(R.string.brush_title)
+                val editBrush = {
+                    val view = listOf(BrushView.SLIDE, BrushView.ORIGINAL, BrushView.RESULT, BrushView.SIDE)[mode]
+                    openBrush(BrushViewport(view, split, handlePosition, zoom, offset))
+                }
                 val applyLabel = stringResource(if (isMock) R.string.mock_apply else R.string.ai_compare_apply)
                 if (maxWidth >= 480.dp) {
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(ScanSpacing.small)) {
@@ -1081,13 +1142,13 @@ private fun CompareScreen(
                             modifier = Modifier.weight(1f).testTag("mock-reject")
                         ) { Text(reprocessLabel) }
                         FilledTonalButton(
-                            onClick = openRegionRestore,
-                            enabled = !previewUpdating,
-                            modifier = Modifier.weight(1f).testTag("compare-region-restore")
-                        ) { Text(regionLabel) }
+                            onClick = editBrush,
+                            enabled = editsEnabled,
+                            modifier = Modifier.weight(1f).testTag("compare-local-brush")
+                        ) { Text(brushLabel) }
                         Button(
                             onClick = apply,
-                            enabled = applyEnabled,
+                            enabled = editsEnabled,
                             modifier = Modifier.weight(1f).testTag("mock-apply")
                         ) { Text(applyLabel) }
                     }
@@ -1099,14 +1160,14 @@ private fun CompareScreen(
                                 modifier = Modifier.weight(1f).testTag("mock-reject")
                             ) { Text(reprocessLabel) }
                             FilledTonalButton(
-                                onClick = openRegionRestore,
-                                enabled = !previewUpdating,
-                                modifier = Modifier.weight(1f).testTag("compare-region-restore")
-                            ) { Text(regionLabel) }
+                                onClick = editBrush,
+                                enabled = editsEnabled,
+                                modifier = Modifier.weight(1f).testTag("compare-local-brush")
+                            ) { Text(brushLabel) }
                         }
                         Button(
                             onClick = apply,
-                            enabled = applyEnabled,
+                            enabled = editsEnabled,
                             modifier = Modifier.fillMaxWidth().testTag("mock-apply")
                         ) { Text(applyLabel) }
                     }

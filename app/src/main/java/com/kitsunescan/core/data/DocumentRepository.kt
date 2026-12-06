@@ -293,12 +293,17 @@ class DocumentRepository internal constructor(private val db: ScanDatabase, priv
         }
 
     /** Persist or clear an L3 recovery mask against the active draft's aligned restoration. */
-    suspend fun saveMaskChange(draft: EditDraftRow, mask: MaskRow?): EditDraftRow =
+    suspend fun saveMaskChange(
+        draft: EditDraftRow,
+        mask: MaskRow?,
+        expectedRestorationId: String? = null
+    ): EditDraftRow =
         db.withTransaction {
             val active = requireDraft(draft.pageId, draft.token, draft.generation)
             val prior = checkNotNull(dao.revision(active.workingRevisionId))
             val restoration = prior.restorationId?.let { dao.restoration(it) }
-            if (restoration == null || !restoration.aligned || restoration.geometryId != prior.geometryId) {
+            if (restoration == null || !restoration.aligned || restoration.geometryId != prior.geometryId ||
+                (expectedRestorationId != null && restoration.id != expectedRestorationId)) {
                 throw EditConflictException()
             }
             if (mask != null) {
@@ -375,6 +380,10 @@ class DocumentRepository internal constructor(private val db: ScanDatabase, priv
         require(requireReady(row.outputAssetId).kind == "RESTORATION")
         require(row.width > 0 && row.height > 0)
         require(!row.aligned || (row.width == geometry.width && row.height == geometry.height))
+        row.binaryReferenceAssetId?.let {
+            require(row.aligned && requireReady(it).kind == "BINARY_REFERENCE")
+        }
+        require(row.whiteBackground == null || row.whiteBackground in 0..255)
         dao.insertRestoration(row)
     }
 

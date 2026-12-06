@@ -441,7 +441,10 @@ class BatchRestorationManager internal constructor(
                 checkNotInterrupted(jobId)
 
                 val output = result
-                if (failureReason != null || output == null || !output.aligned || output.outputAssetId == null) {
+                if (failureReason != null || output == null || !output.aligned || output.outputAssetId == null ||
+                    output.jobId != request.jobId || output.outputTargetId != request.outputTargetId ||
+                    output.geometryRevisionId != request.geometryRevisionId
+                ) {
                     failedCount++
                     val now = System.currentTimeMillis()
                     db.withTransaction {
@@ -472,7 +475,9 @@ class BatchRestorationManager internal constructor(
                     actualBackend = actualBackend,
                     width = snapshot.geometry.width,
                     height = snapshot.geometry.height,
-                    aligned = true
+                    aligned = true,
+                    binaryReferenceAssetId = output.binaryReferenceAssetId,
+                    whiteBackground = output.whiteBackground
                 )
 
                 try {

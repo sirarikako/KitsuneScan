@@ -158,6 +158,7 @@ class EditorLocalAiAndRegionRestoreTest {
         ui.onNodeWithTag("compare-handle").assertExists()
 
         // Open S31 Region Restore from S13, add 2 rects, undo 1, apply 1 rect.
+        click("compare-more")
         click("compare-region-restore")
         awaitTag("region-canvas")
         ui.onNodeWithTag("region-delete").assertIsNotEnabled()
@@ -213,6 +214,66 @@ class EditorLocalAiAndRegionRestoreTest {
         } finally {
             rendered.recycle()
         }
+    }
+
+    @Test
+    fun legacyResultDisablesBothBrushesAndLeavesCandidateUnchanged() {
+        clearAllModels()
+        val pageId = seedPage()
+        openEditor(pageId)
+        click("editor-tab-3")
+        click("mock-run")
+        click("compare-local-brush")
+        awaitTag("brush-canvas")
+        ui.onNodeWithTag("brush-tool-restore").assertIsNotEnabled()
+        ui.onNodeWithTag("brush-tool-erase").assertIsNotEnabled()
+        ui.onNodeWithTag("brush-apply").assertIsNotEnabled()
+        click("brush-back")
+        click("mock-apply")
+        click("editor-done")
+        awaitEnabled("page-$pageId")
+        val saved = runBlocking { data().documents.renderSnapshot(pageId) }
+        assertEquals("MOCK", saved.restoration?.actualBackend)
+        assertNull(saved.mask)
+    }
+
+    @Test
+    fun brushesInheritComparisonAndOnlyConfirmWithNewStrokes() {
+        clearAllModels()
+        importSyntheticModel()
+        val pageId = seedPage()
+        openEditor(pageId)
+        click("editor-tab-3")
+        click("ai-run")
+        click("compare-local-brush", timeoutMs = 45_000)
+        awaitTag("brush-canvas")
+        ui.onNodeWithTag("brush-view-slide").assertIsSelected()
+        ui.onNodeWithTag("brush-apply").assertIsNotEnabled()
+        click("brush-view-result")
+        click("brush-tool-restore")
+        ui.onNodeWithTag("brush-canvas").performTouchInput { click(center) }
+        awaitEnabled("brush-apply")
+        click("brush-undo")
+        ui.onNodeWithTag("brush-apply").assertIsNotEnabled()
+        click("brush-redo")
+        click("brush-apply")
+        click("mock-apply")
+        awaitEnabled("editor-done")
+        click("editor-done")
+        awaitEnabled("page-$pageId")
+        val committed = runBlocking { data().documents.renderSnapshot(pageId) }
+        assertNotNull(committed.mask?.strokesJson)
+
+        click("page-$pageId")
+        click("editor-tab-3")
+        click("editor-local-brush")
+        awaitTag("brush-canvas")
+        ui.onNodeWithTag("brush-view-result").assertIsSelected()
+        ui.onNodeWithTag("brush-undo").assertIsNotEnabled()
+        ui.onNodeWithTag("brush-apply").assertIsNotEnabled()
+        click("brush-back")
+        awaitTag("editor-local-brush")
+        assertEquals(committed.revision.id, runBlocking { data().documents.renderSnapshot(pageId).revision.id })
     }
 
     @Test

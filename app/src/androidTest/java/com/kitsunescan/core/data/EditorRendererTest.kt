@@ -103,6 +103,57 @@ class EditorRendererTest {
         assertEquals("restore",repo.renderSnapshot(page.id,restored.workingRevisionId).restoration?.id)
     }
 
+    @Test fun brushLayersUseBinaryAndRecordedWhiteAndSurvivePhysicalResize() = runBlocking {
+        val page = page()
+        val original = repo.renderSnapshot(page.id)
+        val geometry = original.geometry
+        val output = store.ingest("RESTORATION") { ByteArrayInputStream(png(fill = Color.GREEN)) }
+        val area = geometry.width * geometry.height
+        val packed = java.nio.ByteBuffer.allocate(12 + (area + 7) / 8)
+            .putInt(0x4b425231).putInt(geometry.width).putInt(geometry.height)
+        // The earliest columns of each row are black, the rest white.
+        val pixels = ByteArray((area + 7) / 8)
+        for (y in 0 until geometry.height) for (x in 0 until 40) {
+            val index = y * geometry.width + x
+            pixels[index / 8] = (pixels[index / 8].toInt() or (1 shl (index % 8))).toByte()
+        }
+        val reference = store.ingest("BINARY_REFERENCE") { ByteArrayInputStream(packed.put(pixels).array()) }
+        val result = RestorationRow("brush-ai", geometry.id, page.sourceAssetId, output.id,
+            "model", "1", "hash", "{}", "CPU", geometry.width, geometry.height, true, reference.id, 241)
+        val draft = repo.beginDraft(page.id)
+        val base = repo.applyRestorationCandidate(draft, draft.workingRevisionId, result)
+        val rect = MaskRect(0f, 0f, .5f, .5f)
+        val pageClip = MaskRect(0f, 0f, 1f, 1f)
+        val restore = BrushStroke(BrushTool.RESTORE, .15f, pageClip,
+            listOf(listOf(BrushPoint(.2f, .25f), BrushPoint(.8f, .25f))))
+        val erase = BrushStroke(BrushTool.ERASE, .06f, pageClip, listOf(listOf(BrushPoint(.2f, .25f))))
+        val strokes = listOf(restore, erase)
+        val mask = BrushStrokes.mask(geometry.id, listOf(rect), strokes)
+        val edited = repo.saveMaskChange(base, mask, expectedRestorationId = result.id)
+        val resized = repo.savePhysicalSize(edited, com.kitsunescan.engine.output.MmSize(100.0, 150.0))
+        val snapshot = repo.renderSnapshot(page.id, resized.workingRevisionId)
+        assertEquals(snapshot.geometry.id, snapshot.restoration?.geometryId)
+        assertEquals(reference.id, snapshot.restoration?.binaryReferenceAssetId)
+        assertEquals(241, snapshot.restoration?.whiteBackground)
+        assertEquals(strokes, BrushStrokes.parse(snapshot.mask?.strokesJson))
+        val bitmap = renderer.render(snapshot, RenderSpec())
+        try {
+            assertEquals(Color.rgb(241, 241, 241), bitmap.getPixel(16, 30))
+            assertEquals(Color.BLACK, bitmap.getPixel(25, 30))
+            assertEquals(Color.WHITE, bitmap.getPixel(51, 30))
+            assertEquals(Color.RED, bitmap.getPixel(10, 10))
+            assertEquals(Color.GREEN, bitmap.getPixel(60, 80))
+        } finally {
+            bitmap.recycle()
+        }
+        store.discardBinaryReference(reference.id)
+        assertEquals(reference.id, db.assets().get(reference.id)?.id)
+        val orphan = store.ingest("BINARY_REFERENCE") { ByteArrayInputStream(packed.array()) }
+        store.recover()
+        assertNull(db.assets().get(orphan.id))
+        assertEquals(reference.id, db.assets().get(reference.id)?.id)
+    }
+
     @Test fun perspectiveRejectsCrossedCornersAndFullSizeDoesNotSilentlyDownscale() {
         try { Quad(listOf(0f,0f,1f,1f,1f,0f,0f,1f));fail("invalid quad") } catch(_:IllegalArgumentException){}
         try { RenderSpec(maxPixels=100).size(100,100);fail("budget exceeded") } catch(_:IllegalArgumentException){}

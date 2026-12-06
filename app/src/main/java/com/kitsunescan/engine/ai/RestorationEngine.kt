@@ -36,7 +36,9 @@ data class RestorationResult(
     val outputTargetId: String,
     val aligned: Boolean,
     val outputAssetId: String? = null,
-    val execution: RestorationExecutionInfo? = null
+    val execution: RestorationExecutionInfo? = null,
+    val binaryReferenceAssetId: String? = null,
+    val whiteBackground: Int? = null
 )
 
 enum class EngineLifecycleEvent {

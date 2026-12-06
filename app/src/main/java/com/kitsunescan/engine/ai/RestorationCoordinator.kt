@@ -70,10 +70,11 @@ class RestorationCoordinator internal constructor(
         val persistedConfigJson = output.execution?.configJson ?: config.serializedParameters
         val row = RestorationRow(UUID.randomUUID().toString(), snapshot.geometry.id, request.inputAssetId,
             checkNotNull(output.outputAssetId), model.id, model.version, model.sha256,
-            persistedConfigJson, actualBackend, snapshot.geometry.width, snapshot.geometry.height, true)
-        // Compare against geometry baseline, retaining the same global adjustment.
+            persistedConfigJson, actualBackend, snapshot.geometry.width, snapshot.geometry.height, true,
+            binaryReferenceAssetId = output.binaryReferenceAssetId, whiteBackground = output.whiteBackground)
+        // Compare the unadjusted L1 against the edited result.
         val baseline = snapshot.copy(restoration = null, mask = null)
-        val before = renderer.render(baseline, RenderSpec(maxEdge = 1024))
+        val before = renderer.render(baseline.copy(adjustment = null), RenderSpec(maxEdge = 1024))
         try {
             val after = renderer.render(baseline.copy(restoration = row), RenderSpec(maxEdge = 1024))
             RestorationCandidate(draft, snapshot.revision.id, row, before, after)
