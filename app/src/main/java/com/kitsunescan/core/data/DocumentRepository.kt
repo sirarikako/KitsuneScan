@@ -440,6 +440,53 @@ class DocumentRepository internal constructor(private val db: ScanDatabase, priv
 
     suspend fun head(pageId: String): PageHeadRow = checkNotNull(dao.head(pageId))
 
+    /** Load all retained edit revisions for a page with geometry compatibility and deletion safety flags. */
+    suspend fun pageRevisionHistory(
+        pageId: String,
+        currentRevisionId: String,
+        currentGeometryId: String
+    ): List<PageRevisionEntry> = db.withTransaction {
+        val head = dao.head(pageId)
+        val draft = dao.draft(pageId)
+        val revisions = dao.revisions(pageId)
+        val canRemoveAny = revisions.size > 1
+        revisions.map { rev ->
+            val snapshot = renderSnapshot(pageId, rev.id)
+            val isCurrentWorking = rev.id == currentRevisionId
+            val isCommittedHead = rev.id == head?.revisionId
+            val isDraftBase = draft != null && rev.id == draft.baseRevisionId
+            val referencedByBatch = db.jobs().countActiveItemsReferencingRevision(rev.id) > 0
+            PageRevisionEntry(
+                snapshot = snapshot,
+                isCurrentWorking = isCurrentWorking,
+                isCommittedHead = isCommittedHead,
+                isDraftBase = isDraftBase,
+                geometryCompatible = rev.geometryId == currentGeometryId,
+                canDelete = canRemoveAny && !isCurrentWorking && !isCommittedHead && !isDraftBase && !referencedByBatch
+            )
+        }
+    }
+
+    /**
+     * Delete an unused historical revision metadata entry only.
+     * Source assets, committed head, active draft base/working revisions, and active batch targets are never deleted.
+     */
+    suspend fun deleteHistoricalRevision(pageId: String, revisionId: String) = db.withTransaction {
+        val rev = checkNotNull(dao.revision(revisionId)) { "Revision not found" }
+        require(rev.pageId == pageId) { "Revision does not belong to page" }
+        val head = dao.head(pageId)
+        require(head?.revisionId != revisionId) { "Cannot delete currently committed version" }
+        val draft = dao.draft(pageId)
+        require(draft == null || (draft.baseRevisionId != revisionId && draft.workingRevisionId != revisionId)) {
+            "Cannot delete active draft version"
+        }
+        require(db.jobs().countActiveItemsReferencingRevision(revisionId) == 0) {
+            "Cannot delete revision referenced by an active batch task"
+        }
+        require(dao.revisions(pageId).size > 1) { "Cannot delete the only version" }
+        check(dao.removeRevision(revisionId) == 1)
+    }
+
     private suspend fun requireDraft(page: String, token: String, generation: Long): EditDraftRow {
         val draft = dao.draft(page) ?: throw EditConflictException()
         if (draft.token != token || draft.generation != generation) throw EditConflictException()
@@ -466,3 +513,12 @@ class DocumentRepository internal constructor(private val db: ScanDatabase, priv
         revision.adjustmentId?.let { require(checkNotNull(dao.adjustment(it)).pageId == page.id) }
     }
 }
+
+data class PageRevisionEntry(
+    val snapshot: RenderSnapshot,
+    val isCurrentWorking: Boolean,
+    val isCommittedHead: Boolean,
+    val isDraftBase: Boolean,
+    val geometryCompatible: Boolean,
+    val canDelete: Boolean
+)

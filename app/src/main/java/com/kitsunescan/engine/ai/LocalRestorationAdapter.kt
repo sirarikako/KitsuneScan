@@ -32,6 +32,7 @@ import java.io.File
 import java.io.FileOutputStream
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
 
 enum class LocalBackendChoice {
@@ -304,12 +305,16 @@ class LocalRestorationAdapter(
         Thread(task, "kitsunescan-local-ai").apply { isDaemon = true }
     }
     private val workerDispatcher = executor.asCoroutineDispatcher()
+    private val processing = AtomicBoolean(false)
+
+    val isProcessing: Boolean get() = processing.get()
 
     override val managesSessionLifecycle: Boolean = true
 
     override fun process(request: RestorationRequest): Flow<RestorationEvent> = channelFlow {
         val flowJob = coroutineContext.job
         fun isCancelled(): Boolean = !flowJob.isActive
+        processing.set(true)
         try {
             send(RestorationEvent.Preparing)
             val params = LocalRestorationParameters.parse(request.config)
@@ -428,6 +433,8 @@ class LocalRestorationAdapter(
             throw cancelled
         } catch (error: Exception) {
             send(RestorationEvent.Failed(error.message ?: error.javaClass.simpleName))
+        } finally {
+            processing.set(false)
         }
     }
 
@@ -447,13 +454,16 @@ class LocalRestorationAdapter(
         }
 
     override suspend fun onLifecycle(event: EngineLifecycleEvent) {
+        if (processing.get()) return
         val signal = when (event) {
             EngineLifecycleEvent.BACKGROUND_IDLE -> LifecycleSignal.BACKGROUND_IDLE
             EngineLifecycleEvent.MEMORY_PRESSURE -> LifecycleSignal.MEMORY_PRESSURE
             EngineLifecycleEvent.MODEL_SWITCHED -> LifecycleSignal.MODEL_SWITCHED
         }
         withContext(workerDispatcher) {
-            engine.signal(signal)
+            if (!processing.get()) {
+                engine.signal(signal)
+            }
         }
     }
 

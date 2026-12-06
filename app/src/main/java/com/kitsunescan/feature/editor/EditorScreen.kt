@@ -204,6 +204,16 @@ fun EditorScreen(
                 vm.applyEditorMaskRegions(updatedRegions)
             }
         )
+    } else if (panel == EditorPanel.HISTORY && snapshot != null) {
+        VersionHistoryScreen(
+            snapshot = snapshot,
+            vm = vm,
+            onClose = { vm.setPanel(EditorPanel.MAIN) },
+            onSwitchRevision = { revisionId ->
+                vm.setPanel(EditorPanel.MAIN)
+                vm.switchToRevision(revisionId)
+            }
+        )
     } else if (panel == EditorPanel.GEOMETRY && snapshot != null && editorBitmap != null) {
         GeometryScreen(snapshot, editorBitmap, vm, { vm.setPanel(EditorPanel.MAIN) }) { geometry ->
             vm.setPanel(EditorPanel.MAIN)
@@ -319,6 +329,11 @@ fun EditorScreen(
                                             text = { Text(stringResource(R.string.output_original_size)) },
                                             onClick = { pageMenu = false; sizeOpen = true },
                                             modifier = Modifier.testTag("editor-size")
+                                        )
+                                        DropdownMenuItem(
+                                            text = { Text(stringResource(R.string.history_title)) },
+                                            onClick = { pageMenu = false; vm.setPanel(EditorPanel.HISTORY) },
+                                            modifier = Modifier.testTag("editor-history")
                                         )
                                     }
                                 }
