@@ -1,5 +1,7 @@
 # 测试计划 V0.2
 
+本项目仅供本人使用；验收针对本人设备及实际功能，内部引擎 tag 和固定签名 APK 用于可追溯个人安装，不是公众发行认证。许可验收针对实际使用、制品及交付渠道，不要求不存在的公开发行许可；真实 HTP、数据保护、CI 和打印质量门禁不变。
+
 ## 共通 CI 与数据回归
 
 - 保留现有 Debug/Release 构建、JVM 单测、lint、Room Schema 核对及 API 36 instrumentation 门禁。工具链和命令见 [README.md](../README.md#开发)。API 37 后续验证及真机测试按阶段和改动范围执行；Native CPU、真实 QNN 与打印仍分别验收。
