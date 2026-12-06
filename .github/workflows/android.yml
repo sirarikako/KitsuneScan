@@ -5,7 +5,7 @@ on:
     paths-ignore: ['**/*.md', 'docs/ui-prototypes/**']
   push:
     # Add each authorized development branch here and in sign-and-verify below.
-    branches: [main, feat/personal-qnn-variant-and-private-delivery]
+    branches: [main, chore/pin-engine-v1.0.0-rc1]
     paths-ignore: ['**/*.md', 'docs/ui-prototypes/**']
   workflow_dispatch:
 permissions:
@@ -35,12 +35,15 @@ jobs:
       - uses: android-actions/setup-android@v3
         with:
           packages: 'platform-tools platforms;android-37.1 build-tools;37.0.0 ndk;27.2.12479018 cmake;3.22.1'
-      - name: Verify engine submodule layout
+      - name: Verify engine submodule layout and pinned engine-v* tag
         run: |
           test -f external/engine/engine-android/build.gradle.kts
           grep -Fq 'project(":engine").projectDir = file("external/engine/engine-android")' settings.gradle.kts
           ! grep -Eq ':(lab-tools|engine-android)' settings.gradle.kts
-          echo "Engine submodule commit: $(git -C external/engine rev-parse HEAD)"
+          git -C external/engine fetch --no-recurse-submodules --tags --force origin
+          engine_tag="$(git -C external/engine describe --tags --exact-match --match 'engine-v*')"
+          test -f "external/engine/docs/releases/${engine_tag}.md"
+          echo "Engine submodule pinned tag: ${engine_tag} ($(git -C external/engine rev-parse HEAD))"
       - name: Generate independent synthetic ONNX fixtures
         run: |
           python -m pip install numpy==1.26.4 Pillow==11.3.0 opencv-python-headless==4.11.0.86 onnx==1.16.2 pyzipper==0.3.6
@@ -129,7 +132,7 @@ jobs:
       github.repository == 'sirarikako/KitsuneScan' &&
       (github.event_name == 'push' || github.event_name == 'workflow_dispatch') &&
       (github.ref == 'refs/heads/main' ||
-       github.ref == 'refs/heads/feat/personal-qnn-variant-and-private-delivery')
+       github.ref == 'refs/heads/chore/pin-engine-v1.0.0-rc1')
     needs: verify
     runs-on: ubuntu-latest
     env:
