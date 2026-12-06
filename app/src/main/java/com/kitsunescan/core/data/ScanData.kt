@@ -70,6 +70,10 @@ class ScanData private constructor(
                     validator = { descriptor -> engine.validateModel(descriptor) }
                 )
                 modelRepository.recoverStaging()
+                if (!aiPreferences.hasMigratedLegacyLocalImportHtp()) {
+                    modelRepository.enableHtpForLegacyLocalImports()
+                    aiPreferences.markLegacyLocalImportHtpMigrated()
+                }
                 val batchManager = BatchRestorationManager(
                     db = db,
                     documents = repository,

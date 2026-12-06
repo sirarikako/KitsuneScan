@@ -5,6 +5,18 @@ plugins {
     alias(libs.plugins.room)
 }
 val arm64Only = providers.gradleProperty("arm64Only").orNull == "true"
+val ciBuildNumber = providers.gradleProperty("ciBuildNumber").orNull?.toIntOrNull()?.takeIf { it > 0 }
+val ciBuildAttempt = providers.gradleProperty("ciBuildAttempt").orNull?.toIntOrNull()?.coerceAtLeast(1) ?: 1
+val ciGitSha = providers.gradleProperty("ciGitSha").orNull?.trim()?.take(7)?.takeIf { it.matches(Regex("[0-9a-fA-F]{7}")) }
+val baseVersionCode = 1
+val baseVersionName = "0.1.0-dev"
+val resolvedVersionCode = ciBuildNumber?.let { baseVersionCode + it * 10 + (ciBuildAttempt - 1) } ?: baseVersionCode
+val resolvedVersionName = if (ciBuildNumber != null) {
+    val buildTag = if (ciBuildAttempt > 1) "b$ciBuildNumber.$ciBuildAttempt" else "b$ciBuildNumber"
+    if (ciGitSha != null) "$baseVersionName+$buildTag.${ciGitSha.lowercase()}" else "$baseVersionName+$buildTag"
+} else {
+    baseVersionName
+}
 
 android {
     namespace = "com.kitsunescan"
@@ -17,11 +29,24 @@ android {
         minSdk = 36
         targetSdk = 37
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
-        versionCode = 1
-        versionName = "0.1.0-dev"
-        missingDimensionStrategy("runtime", "standard")
-        ndk {
-            abiFilters += if (arm64Only) listOf("arm64-v8a") else listOf("arm64-v8a", "x86_64")
+        versionCode = resolvedVersionCode
+        versionName = resolvedVersionName
+    }
+    flavorDimensions += "runtime"
+    productFlavors {
+        create("standard") {
+            dimension = "runtime"
+            isDefault = true
+            ndk {
+                abiFilters += if (arm64Only) listOf("arm64-v8a") else listOf("arm64-v8a", "x86_64")
+            }
+        }
+        create("qnn") {
+            dimension = "runtime"
+            matchingFallbacks += listOf("qnnExperimental")
+            ndk {
+                abiFilters += listOf("arm64-v8a")
+            }
         }
     }
     sourceSets["androidTest"].assets.srcDir("$projectDir/schemas")
@@ -29,6 +54,12 @@ android {
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
+    }
+}
+androidComponents {
+    // QNN requires physical backend libraries under nativeLibraryDir; standard keeps uncompressed 16 KiB ZIP alignment.
+    onVariants(selector().withFlavor("runtime" to "qnn")) { variant ->
+        variant.packaging.jniLibs.useLegacyPackaging.set(true)
     }
 }
 kotlin {

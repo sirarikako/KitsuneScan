@@ -78,9 +78,16 @@ class ModelRepositoryIntegrationTest {
         }
         assertEquals("strnet2-256", first.displayName)
         assertEquals(256, first.tile)
-        assertFalse("Raw ONNX import must not claim unverified HTP support", first.supportsHtp)
+        assertTrue("Validated ONNX import should allow runtime HTP verification", first.supportsHtp)
         assertTrue(first.isDefault)
         assertTrue(models.modelFile(first).isFile)
+
+        // Toggling supportsHtp persists and legacy LOCAL_IMPORT migration restores false -> true.
+        val disabled = models.setSupportsHtp(first.id, false)
+        assertFalse(disabled.supportsHtp)
+        assertFalse(checkNotNull(models.modelById(first.id)).supportsHtp)
+        assertEquals(1, models.enableHtpForLegacyLocalImports())
+        assertTrue(checkNotNull(models.modelById(first.id)).supportsHtp)
 
         // 2. Corrupt import must fail cleanly and leave the existing default model untouched.
         try {

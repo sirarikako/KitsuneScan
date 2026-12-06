@@ -5,7 +5,7 @@ on:
     paths-ignore: ['**/*.md', 'docs/ui-prototypes/**']
   push:
     # Add each authorized development branch here and in sign-and-verify below.
-    branches: [main, feat/phase-03-history-and-lifecycle]
+    branches: [main, feat/personal-qnn-variant-and-private-delivery]
     paths-ignore: ['**/*.md', 'docs/ui-prototypes/**']
   workflow_dispatch:
 permissions:
@@ -13,10 +13,12 @@ permissions:
 concurrency:
   # Keep PR merge checks and branch deliveries separate. Preserve each main commit's delivery.
   group: android-${{ github.ref }}-${{ github.ref == 'refs/heads/main' && github.sha || 'latest' }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 jobs:
   verify:
     runs-on: ubuntu-latest
+    env:
+      SOURCE_SHA: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.sha || github.sha }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -43,13 +45,25 @@ jobs:
         run: |
           python -m pip install numpy==1.26.4 Pillow==11.3.0 opencv-python-headless==4.11.0.86 onnx==1.16.2 pyzipper==0.3.6
           python external/engine/scripts/synthetic_fixtures.py --out app/src/androidTest/assets/generated
-      - run: ./gradlew :engine:testStandardDebugUnitTest :engine:lintStandardDebug :app:assembleDebug :app:assembleRelease :app:testDebugUnitTest :app:lintDebug :app:assembleDebugAndroidTest
+      - name: Build, unit tests and lint (standard flavor)
+        run: |
+          ./gradlew \
+            -PciBuildNumber="${{ github.run_number }}" \
+            -PciBuildAttempt="${{ github.run_attempt }}" \
+            -PciGitSha="$SOURCE_SHA" \
+            :engine:testStandardDebugUnitTest \
+            :engine:lintStandardDebug \
+            :app:assembleStandardDebug \
+            :app:assembleStandardRelease \
+            :app:testStandardDebugUnitTest \
+            :app:lintStandardDebug \
+            :app:assembleStandardDebugAndroidTest
       - name: Verify APK native 16 KiB alignment and standard flavor isolation
         run: |
           python external/engine/scripts/verify_native.py \
-            app/build/outputs/apk/debug/app-debug.apk \
-            app/build/outputs/apk/release/app-release-unsigned.apk
-          for apk in app/build/outputs/apk/debug/app-debug.apk app/build/outputs/apk/release/app-release-unsigned.apk; do
+            app/build/outputs/apk/standard/debug/app-standard-debug.apk \
+            app/build/outputs/apk/standard/release/app-standard-release-unsigned.apk
+          for apk in app/build/outputs/apk/standard/debug/app-standard-debug.apk app/build/outputs/apk/standard/release/app-standard-release-unsigned.apk; do
             unzip -Z1 "$apk" | grep -Fx 'lib/arm64-v8a/librestoration_blend.so'
             unzip -Z1 "$apk" | grep -Fx 'lib/x86_64/librestoration_blend.so'
             ! unzip -Z1 "$apk" | grep -E 'libQnn'
@@ -57,15 +71,15 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: kitsunescan-debug-ci
-          path: app/build/outputs/apk/debug/app-debug.apk
+          path: app/build/outputs/apk/standard/debug/app-standard-debug.apk
           if-no-files-found: error
       - uses: actions/upload-artifact@v4
         if: github.repository == 'sirarikako/KitsuneScan' && github.event_name != 'pull_request'
         with:
           name: kitsunescan-signing-inputs-ci
           path: |
-            app/build/outputs/apk/release/app-release-unsigned.apk
-            app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
+            app/build/outputs/apk/standard/release/app-standard-release-unsigned.apk
+            app/build/outputs/apk/androidTest/standard/debug/app-standard-debug-androidTest.apk
           if-no-files-found: error
       - uses: actions/upload-artifact@v4
         if: always()
@@ -95,7 +109,12 @@ jobs:
           target: google_apis
           profile: pixel_2
           disable-animations: true
-          script: ./gradlew :app:connectedDebugAndroidTest
+          script: >-
+            ./gradlew
+            -PciBuildNumber="${{ github.run_number }}"
+            -PciBuildAttempt="${{ github.run_attempt }}"
+            -PciGitSha="$SOURCE_SHA"
+            :app:connectedStandardDebugAndroidTest
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -110,7 +129,7 @@ jobs:
       github.repository == 'sirarikako/KitsuneScan' &&
       (github.event_name == 'push' || github.event_name == 'workflow_dispatch') &&
       (github.ref == 'refs/heads/main' ||
-       github.ref == 'refs/heads/feat/phase-03-history-and-lifecycle')
+       github.ref == 'refs/heads/feat/personal-qnn-variant-and-private-delivery')
     needs: verify
     runs-on: ubuntu-latest
     env:
@@ -127,7 +146,7 @@ jobs:
       - uses: android-actions/setup-android@9fc6c4e9069bf8d3d10b2204b1fb8f6ef7065407 # v3
         with:
           packages: 'platform-tools build-tools;37.0.0'
-      - name: Sign and verify all APKs with the approved KitsuneScan certificate
+      - name: Sign and verify all standard APKs with the approved KitsuneScan certificate
         env:
           KEYSTORE_B64: ${{ secrets.KITSUNESCAN_TEST_KEYSTORE_BASE64 }}
         shell: bash
@@ -164,9 +183,9 @@ jobs:
             "$tools/zipalign" -c -P 16 4 "$output"
             printf '%s signing certificate SHA-256: %s\n' "$output" "$fingerprint"
           }
-          sign_apk apk-input/app-debug.apk apk-signed/KitsuneScan-debug.apk
-          sign_apk apk-input/release/app-release-unsigned.apk apk-signed/KitsuneScan-release.apk
-          sign_apk apk-input/androidTest/debug/app-debug-androidTest.apk apk-signed/instrumentation.apk
+          sign_apk apk-input/app-standard-debug.apk apk-signed/KitsuneScan-debug.apk
+          sign_apk apk-input/standard/release/app-standard-release-unsigned.apk apk-signed/KitsuneScan-release.apk
+          sign_apk apk-input/androidTest/standard/debug/app-standard-debug-androidTest.apk apk-signed/instrumentation.apk
           rm -f -- "$keystore"
 
           for variant in debug release; do
@@ -183,6 +202,7 @@ jobs:
           diff -u signing-reports/debug.package signing-reports/release.package
           printf 'Ref: %s\nCommit: %s\nCertificate SHA-256: %s\n' \
             "$GITHUB_REF" "$GITHUB_SHA" "$expected_fingerprint" | tee signing-reports/build.txt
+          cat signing-reports/release.package | tee -a signing-reports/build.txt
           sha256sum apk-signed/KitsuneScan-*.apk | tee -a signing-reports/build.txt
 
       - name: Prepare the emulator and data preservation check
@@ -234,3 +254,141 @@ jobs:
           name: kitsunescan-debug-fixed-signature
           path: apk-signed/KitsuneScan-debug.apk
           if-no-files-found: error
+
+  qnn-verify-and-private-release:
+    # Self-contained job: never uploads any QNN APK as a public Actions Artifact.
+    concurrency:
+      group: ${{ github.repository == 'sirarikako/KitsuneScan' && ((github.event_name == 'push' && github.ref == 'refs/heads/main') || github.event_name == 'workflow_dispatch' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository)) && (github.ref == 'refs/heads/main' && 'private-release-app-qnn-main' || 'private-release-app-qnn-dev') || format('app-qnn-verify-{0}-{1}', github.ref, github.run_id) }}
+      cancel-in-progress: false
+    runs-on: ubuntu-latest
+    env:
+      BUILD_TOOLS: '37.0.0'
+      SOURCE_SHA: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.sha || github.sha }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          submodules: true
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - uses: gradle/actions/setup-gradle@v4
+      - uses: android-actions/setup-android@v3
+        with:
+          packages: 'platform-tools platforms;android-37.1 build-tools;37.0.0 ndk;27.2.12479018 cmake;3.22.1'
+      - name: Build, unit tests and lint (qnn flavor)
+        run: |
+          ./gradlew \
+            -PciBuildNumber="${{ github.run_number }}" \
+            -PciBuildAttempt="${{ github.run_attempt }}" \
+            -PciGitSha="$SOURCE_SHA" \
+            :engine:testQnnExperimentalDebugUnitTest \
+            :engine:lintQnnExperimentalDebug \
+            :app:assembleQnnDebug \
+            :app:assembleQnnRelease \
+            :app:testQnnDebugUnitTest \
+            :app:lintQnnDebug
+      - name: Verify QNN ARM64 libraries, 16 KiB host ELF alignment and Room schema
+        run: |
+          debug_apk="app/build/outputs/apk/qnn/debug/app-qnn-debug.apk"
+          release_apk="app/build/outputs/apk/qnn/release/app-qnn-release-unsigned.apk"
+          for apk in "$debug_apk" "$release_apk"; do
+            unzip -Z1 "$apk" | grep '^lib/arm64-v8a/'
+            ! unzip -Z1 "$apk" | grep '^lib/x86_64/'
+            unzip -Z1 "$apk" | grep -Fx 'lib/arm64-v8a/librestoration_blend.so'
+            unzip -Z1 "$apk" | grep -E '^lib/arm64-v8a/libQnn(Gpu|Htp)[.]so$'
+          done
+          python external/engine/scripts/verify_native.py --experimental-qnn-dsp "$debug_apk" "$release_apk"
+          git diff --exit-code -- app/schemas
+          test -z "$(git ls-files --others --exclude-standard -- app/schemas)"
+      - name: Run private release uploader unit tests
+        run: PYTHONPATH=scripts python scripts/test_private_release.py
+      - name: Sign QNN APKs with fixed certificate and publish to private release
+        # Avoid duplicate dev uploads when an authorized branch triggers both push and pull_request.
+        if: >-
+          github.repository == 'sirarikako/KitsuneScan' &&
+          ((github.event_name == 'push' && github.ref == 'refs/heads/main') ||
+           github.event_name == 'workflow_dispatch' ||
+           (github.event_name == 'pull_request' &&
+            github.event.pull_request.head.repo.full_name == github.repository))
+        env:
+          KEYSTORE_B64: ${{ secrets.KITSUNESCAN_TEST_KEYSTORE_BASE64 }}
+          PRIVATE_RELEASE_TOKEN: ${{ secrets.PRIVATE_RELEASE_TOKEN }}
+          PRIVATE_RELEASE_REPO: ${{ secrets.PRIVATE_RELEASE_REPO || vars.PRIVATE_RELEASE_REPO }}
+          SOURCE_REF: "${{ github.event_name == 'pull_request' && format('PR #{0} (refs/heads/{1})', github.event.pull_request.number, github.event.pull_request.head.ref) || github.ref }}"
+        shell: bash
+        run: |
+          set -euo pipefail
+          expected_fingerprint='8ea74975ab005227e1b52eb75c1d0df68a4f140c9172ecea2c3f04148a6337c3'
+          : "${KEYSTORE_B64:?Missing repository secret KITSUNESCAN_TEST_KEYSTORE_BASE64}"
+
+          umask 077
+          keystore="$(mktemp "$RUNNER_TEMP/kitsunescan-qnn-keystore.XXXXXX")"
+          trap 'rm -f -- "$keystore"' EXIT
+          printf '%s' "$KEYSTORE_B64" | base64 --decode > "$keystore"
+          unset KEYSTORE_B64
+          tools="$ANDROID_HOME/build-tools/$BUILD_TOOLS"
+          mkdir -p apk-qnn-signed
+          sign_apk() {
+            local input="$1" output="$2" certificate_log fingerprint
+            "$tools/zipalign" -f -P 16 4 "$input" apk-qnn-signed/aligned.apk
+            "$tools/apksigner" sign --ks "$keystore" --ks-key-alias androiddebugkey \
+              --ks-pass pass:android --key-pass pass:android --v4-signing-enabled false \
+              --in apk-qnn-signed/aligned.apk --out "$output"
+            rm apk-qnn-signed/aligned.apk
+            certificate_log="$("$tools/apksigner" verify --verbose --print-certs "$output")"
+            fingerprint="$(awk '/ certificate SHA-256 digest: / {print tolower($NF)}' <<< "$certificate_log" | sort -u)"
+            if [[ "$fingerprint" != "$expected_fingerprint" ]]; then
+              echo "::error::$output does not match the approved KitsuneScan certificate"
+              exit 1
+            fi
+            "$tools/zipalign" -c -P 16 4 "$output"
+            printf '%s signing certificate SHA-256: %s\n' "$output" "$fingerprint"
+          }
+          sign_apk app/build/outputs/apk/qnn/debug/app-qnn-debug.apk apk-qnn-signed/KitsuneScan-qnn-debug.apk
+          sign_apk app/build/outputs/apk/qnn/release/app-qnn-release-unsigned.apk apk-qnn-signed/KitsuneScan-qnn-release.apk
+          rm -f -- "$keystore"
+
+          debug_badging="$("$tools/aapt2" dump badging apk-qnn-signed/KitsuneScan-qnn-debug.apk)"
+          release_badging="$("$tools/aapt2" dump badging apk-qnn-signed/KitsuneScan-qnn-release.apk)"
+          grep -Fxq 'application-debuggable' <<< "$debug_badging"
+          if grep -Fxq 'application-debuggable' <<< "$release_badging"; then
+            echo "::error::QNN Release APK is debuggable"
+            exit 1
+          fi
+          debug_pkg="$(grep -m1 -E "^package: name='com\.kitsunescan' versionCode='[0-9]+' versionName='[^']*'" <<< "$debug_badging" | sed -E "s/ platformBuildVersion.*$//")"
+          release_pkg="$(grep -m1 -E "^package: name='com\.kitsunescan' versionCode='[0-9]+' versionName='[^']*'" <<< "$release_badging" | sed -E "s/ platformBuildVersion.*$//")"
+          if [[ -z "$release_pkg" || "$debug_pkg" != "$release_pkg" ]]; then
+            echo "::error::QNN Debug and Release APK package metadata mismatch: $debug_pkg vs $release_pkg"
+            exit 1
+          fi
+          version_code="$(sed -nE "s/.*versionCode='([0-9]+)'.*/\1/p" <<< "$release_pkg")"
+          version_name="$(sed -nE "s/.*versionName='([^']+)'.*/\1/p" <<< "$release_pkg")"
+          if [[ -z "$version_code" || -z "$version_name" ]]; then
+            echo "::error::Failed to parse QNN APK version metadata from: $release_pkg"
+            exit 1
+          fi
+          echo "Verified QNN APK version: versionName=$version_name versionCode=$version_code"
+
+          build_sha="$(git rev-parse HEAD)"
+          python scripts/private_release.py \
+            --release-apk apk-qnn-signed/KitsuneScan-qnn-release.apk \
+            --debug-apk apk-qnn-signed/KitsuneScan-qnn-debug.apk \
+            --tag-prefix "app-qnn" \
+            --title-prefix "KitsuneScan QNN" \
+            --asset-prefix "kitsunescan-qnn" \
+            --source-repo "${{ github.repository }}" \
+            --ref "${{ github.ref }}" \
+            --source-ref "$SOURCE_REF" \
+            --sha "$SOURCE_SHA" \
+            --build-sha "$build_sha" \
+            --run-url "${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}" \
+            --signing-mode "fixed" \
+            --version-name "$version_name" \
+            --version-code "$version_code" \
+            --require-delivery \
+            --require-fixed-signing

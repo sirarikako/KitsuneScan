@@ -6,7 +6,7 @@
 |---|---|---|
 | 01 | 基础框架、M3、Room/资产提交、草稿、扫描/PDF 导入、四层编辑、统一渲染、AI Mock | 01-1～01-6 及 UI 整改已合并，待真机/视觉验收 |
 | 02 | 原件尺寸、PDF 输出、精准打印、安全边距、校准、预设 | 已合并（含 S09/S10/S28–S30 UI），待真机打印与实测验收 |
-| 03 | 真实本地 AI、模型、前台服务、任务恢复、比较、矩形恢复及历史版本 | 代码实现收尾中（03-1～03-4 已合并，03-5 S14 历史版本与生命周期接线待合并）；待真机验收与 `engine-v1.0.0` 正式 tag 冻结 |
+| 03 | 真实本地 AI、模型、前台服务、任务恢复、比较、矩形恢复及历史版本 | 代码实现已合入 `main`（03-1～03-5 已合并）；个人 QNN 变体与私有交付接入中；待真机验收与 `engine-v1.0.0` 正式 tag 冻结 |
 | 04 | 外部 AI、备份、存储管理、自由笔刷 | 未开始 |
 | 05 | 文件夹/标签、OCR、CameraX、局部 AI、多图拼版及适配 | 未开始 |
 
@@ -165,3 +165,12 @@ PR #20 Review 修正（4 P2，零 Room Schema 变更）：① `DocumentRepositor
 ## 2026-12-06 APK 交付回复链接规约补充
 
 更新 `AGENTS.md` 与 `docs/PHASE_01_ACCEPTANCE.md`：明确每次产出 APK 后的最终回复必须包含实际 `versionName`/`versionCode` 以及对应 APK 直接下载链接（公开产物附未过期 Actions Artifact 直链；通过所有者私有仓库 `sirarikako/KitsuneScan.PrivateReleases` 交付的受限个人构建附 Release 页面与 `.apk` 直接下载链接）。仅文档变更，不修改代码、Room、UI 或工作流，不运行 Android 构建。
+
+## 2026-12-06 个人 QNN 变体与私有 Release 交付接入
+
+基于 main `3ea090e`（零 Room Schema 变更，保持 v4；子模块 `external/engine` 保持固定候选提交 `fe36dce`）：
+
+- **双 `runtime` Product Flavor**：`app/build.gradle.kts` 拆分为 `standard`（默认，CPU/模拟器回归、`arm64-v8a`+`x86_64`、未压缩 16 KiB 对齐）与 `qnn`（`matchingFallbacks += "qnnExperimental"`，仅 `arm64-v8a`，启用 `jniLibs.useLegacyPackaging = true`），两者共用 `applicationId = "com.kitsunescan"` 与固定签名证书以支持无缝覆盖安装；新增 `app/src/qnn/AndroidManifest.xml` 声明 `android:largeHeap="true"` 及可选厂商库 `libOpenCL.so` / `libcdsprpc.so`。
+- **CI 自动递增版本号**：`app/build.gradle.kts` 支持 `-PciBuildNumber` / `-PciBuildAttempt` / `-PciGitSha`，CI 构建自动生成单调递增 `versionCode = 1 + run_number * 10 + (run_attempt - 1)` 与 `versionName = 0.1.0-dev+b<run_number>[.<attempt>].<7位SHA>`，本地默认构建保持不变。
+- **自包含 QNN 构建、固定签名与私有 Release 交付**：`.github/workflows/android.yml` 保留原有 `standard` 的 `verify` + `sign-and-verify`（含 API 36 模拟器仪器测试与 Debug → Release → Debug 覆盖安装数据一致性验证）并授权当前开发分支；新增独立单 Job `qnn-verify-and-private-release`（按目标渠道 `private-release-app-qnn-main` / `private-release-app-qnn-dev` 串行化，绝不上传任何 QNN 公开 Artifact），在同仓 PR、主分支合并及手动触发时使用固定证书签名并通过 `scripts/private_release.py`（强校验私有仓库、单调 `versionCode` 防降级、先传资产后改说明、双 SHA 记录、缺失配置/非固定签名报错拦截）推送至 `sirarikako/KitsuneScan.PrivateReleases`（`app-qnn-dev` / `app-qnn-main`）。
+- **验证与未验收事项**：`scripts/test_private_release.py` 本地单测全绿；`standard` 全量 CI + 模拟器覆盖安装及 `qnn` 编译/单测/Lint/16 KiB 宿主 ELF 校验/私有 Release 推送由 GitHub Actions 自动验证；真机实测确认 QNN 变体可识别 `Backend.NPU`，并暴露出旧版裸 ONNX 导入默认写死 `supportsHtp = false` 导致手选 NPU 报 `Requested backend NPU unavailable or incompatible with model` 的缺陷；本次已修正为通过 STRnet2 契约校验的本地导入模型默认允许运行时首块验证 HTP（零 Schema 变更，并增加一次性既有 `LOCAL_IMPORT` 行修复及 S20 单模型 NPU 开关），待真机覆盖安装复测 QNN HTP 推理与耗时/画质，随后冻结 Lab `engine-v1.0.0` 验收档案与 tag。

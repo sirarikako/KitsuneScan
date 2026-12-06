@@ -287,9 +287,9 @@
     <string name="model_detail_license_unverified">用户自行导入权重（未确认公开再分发许可）</string>
     <string name="model_detail_advanced">技术参数</string>
     <string name="model_detail_color_space">输入前处理</string>
-    <string name="model_detail_htp">NPU（QNN HTP）能力声明</string>
-    <string name="model_detail_htp_supported">已声明支持</string>
-    <string name="model_detail_htp_unverified">未验证（裸 ONNX 导入，验证前不启用 HTP）</string>
+    <string name="model_detail_htp">允许使用 NPU（QNN HTP）</string>
+    <string name="model_detail_htp_supported">已允许（运行时首块实测验证 QNN HTP）</string>
+    <string name="model_detail_htp_unverified">已禁用（此模型仅使用 CPU）</string>
     <string name="model_detail_storage">本地存储文件</string>
     <string name="ai_sheet_title">去除手写</string>
     <string name="ai_sheet_scope_current">处理范围：当前页面</string>

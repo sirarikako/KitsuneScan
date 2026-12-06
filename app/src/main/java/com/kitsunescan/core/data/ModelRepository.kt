@@ -137,7 +137,7 @@ class ModelRepository internal constructor(
                         precision = "FP32",
                         source = "LOCAL_IMPORT",
                         licenseSummary = "USER_IMPORTED_UNVERIFIED",
-                        supportsHtp = false,
+                        supportsHtp = true,
                         isDefault = makeDefault,
                         installedAt = now
                     )
@@ -154,6 +154,34 @@ class ModelRepository internal constructor(
                     staged.delete()
                 }
             }
+        }
+    }
+
+    suspend fun setSupportsHtp(id: String, supportsHtp: Boolean): ModelPackageRow = withContext(Dispatchers.IO) {
+        val (updated, shouldResetSession) = lock.withLock {
+            val existing = requireNotNull(dao.get(id)) { "Model not found: $id" }
+            val changed = existing.supportsHtp != supportsHtp
+            val saved = if (changed) {
+                check(dao.updateSupportsHtp(id, supportsHtp) == 1)
+                checkNotNull(dao.get(id))
+            } else {
+                existing
+            }
+            saved to (changed && saved.isDefault)
+        }
+        if (shouldResetSession) {
+            onDefaultModelChanged()
+        }
+        updated
+    }
+
+    /**
+     * One-time fixup for models imported while raw ONNX imports defaulted to supportsHtp = false.
+     * Actual QNN HTP execution is still strictly verified at runtime on the first tile.
+     */
+    suspend fun enableHtpForLegacyLocalImports(): Int = withContext(Dispatchers.IO) {
+        lock.withLock {
+            dao.enableHtpForLocalImports()
         }
     }
 

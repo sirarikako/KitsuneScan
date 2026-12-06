@@ -62,6 +62,13 @@ class LocalAiPreferences(context: Context) {
         )
     }
 
+    fun hasMigratedLegacyLocalImportHtp(): Boolean =
+        prefs.getBoolean(KEY_MIGRATED_LEGACY_LOCAL_HTP, false)
+
+    fun markLegacyLocalImportHtpMigrated() {
+        check(prefs.edit().putBoolean(KEY_MIGRATED_LEGACY_LOCAL_HTP, true).commit())
+    }
+
     companion object {
         private const val PREFS_NAME = "local_ai_settings_v1"
         private const val KEY_BACKEND = "backend"
@@ -70,5 +77,6 @@ class LocalAiPreferences(context: Context) {
         private const val KEY_WINDOW = "window"
         private const val KEY_OFFSET = "offset"
         private const val KEY_REUSE_SESSION = "reuse_session"
+        private const val KEY_MIGRATED_LEGACY_LOCAL_HTP = "migrated_legacy_local_import_htp"
     }
 }
