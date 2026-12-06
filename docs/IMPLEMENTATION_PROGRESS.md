@@ -161,3 +161,7 @@ PR #20 Review 修正（4 P2，零 Room Schema 变更）：① `DocumentRepositor
 ## 2026-12-06 项目定位与个人使用规约调整
 
 确认项目仅供开发者本人使用、不出售、不向他人提供、不公开发行；通用文档工具不按文档内容、类型或目的限制功能及 AI 后端。同步 AGENTS、README、需求、架构、模型管理及个人 APK 交付说明；公众发行及下游许可不再作为当前开发门禁，实际使用许可疑问、制品访问控制、固定签名、数据保护、CI、真实 HTP 验收和内部引擎版本追溯继续保留。同步清理面向特定行业的旧质量目标措辞，以原文档印刷内容和待擦除手写笔迹为通用验收对象；仅文档变更；不改变现行构建、依赖、代码、Room 或 UI，不声明 QNN 已接通或许可疑问已解决。Android 构建/真机验收不在本次范围。
+
+## 2026-12-06 APK 交付回复链接规约补充
+
+更新 `AGENTS.md` 与 `docs/PHASE_01_ACCEPTANCE.md`：明确每次产出 APK 后的最终回复必须包含实际 `versionName`/`versionCode` 以及对应 APK 直接下载链接（公开产物附未过期 Actions Artifact 直链；通过所有者私有仓库 `sirarikako/KitsuneScan.PrivateReleases` 交付的受限个人构建附 Release 页面与 `.apk` 直接下载链接）。仅文档变更，不修改代码、Room、UI 或工作流，不运行 Android 构建。

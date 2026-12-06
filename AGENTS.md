@@ -25,7 +25,7 @@ KitsuneScan 是仅供开发者本人使用的通用 Android 文档扫描及图�
 - 遵循[测试计划](docs/TEST_PLAN.md)，覆盖新行为、异常和回归。每个 PR 更新实施进度，列出检查、报告与未验收事项，分别记录设计完成、Android 实现、CI 验证及真机验收。不得以模拟结果代替真实 AI、实机 NPU 或打印精度验收。
 - Room 变更按测试计划保存已发布 Schema、提供显式迁移并验证真实覆盖安装的数据一致性。不得破坏基准文件或已提交文档版本，不得通过清空数据库、破坏性迁移或卸载重装解决兼容问题。
 - Android 开发、功能变更和修正原则上在合并前交付当前开发分支的固定签名 Release 和 Debug APK，供代码 Review 及必要的真机确认，再由用户确认合并。新建 Android 开发分支时，按[固定签名 APK 交付](docs/PHASE_01_ACCEPTANCE.md#固定签名-apk-交付)在本次任务内完成触发与授权，沿用现有 Secret。纯文档改动仅执行必要文档检查。
-- Android 任务的最终回复提供当前分支、完整提交 SHA、CI 结果及实际 Actions 运行详情，分别记录自动验证和真机验收状态。附本次验证通过的未过期 Artifact 直接下载链接，Release 优先、Debug 随附。交付条件及无法交付时的记录方式见[固定签名 APK 交付](docs/PHASE_01_ACCEPTANCE.md#固定签名-apk-交付)。
+- Android 任务的最终回复提供当前分支、完整提交 SHA、实际 `versionName`/`versionCode`、CI 结果及实际 Actions 运行详情，分别记录自动验证和真机验收状态，并必须附上本次验证通过的 APK 下载链接（Release 优先、Debug 随附）：公开产物附未过期 Artifact 直接下载链接（`https://github.com/sirarikako/KitsuneScan/actions/runs/<run_id>/artifacts/<artifact_id>`）；通过私有 Release 交付的受限个人构建（如未来个人 QNN 变体，目标仓 `sirarikako/KitsuneScan.PrivateReleases`）附对应 Release 页面及 `.apk` 直接下载链接（`https://github.com/sirarikako/KitsuneScan.PrivateReleases/releases/tag/<tag>` 与 `.../releases/download/<tag>/<filename>`）。交付条件及无法交付时的记录方式见[固定签名 APK 交付](docs/PHASE_01_ACCEPTANCE.md#固定签名-apk-交付)。
 
 ## 跨仓协作与隐私
 
