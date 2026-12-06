@@ -6,9 +6,11 @@
 |---|---|---|
 | 01 | 基础框架、M3、Room/资产提交、草稿、扫描/PDF 导入、四层编辑、统一渲染、AI Mock | 01-1～01-6 及 UI 整改已合并，待真机/视觉验收 |
 | 02 | 原件尺寸、PDF 输出、精准打印、安全边距、校准、预设 | 已合并（含 S09/S10/S28–S30 UI），待真机打印与实测验收 |
-| 03 | 真实本地 AI、模型、前台服务、任务恢复、比较、矩形恢复及历史版本 | 代码实现及个人 QNN 私有交付已合入 `main`；`external/engine` 钉死冻结 tag `engine-v1.0.0-rc1`，真机 QNN HTP 冒烟可用；待正式量化基准与全量 UI/打印实机验收 |
-| 04 | 外部 AI、备份、存储管理、自由笔刷 | 未开始 |
-| 05 | 文件夹/标签、OCR、CameraX、局部 AI、多图拼版及适配 | 未开始 |
+| 03 | 真实本地 AI、模型、前台服务、任务恢复、比较、矩形恢复及历史版本 | 代码实现已合入 `main`（03-1～03-5 已合并）；个人 QNN 变体与私有交付接入已合并（PR #23）；`external/engine` 钉死冻结 tag `engine-v1.0.0-rc1`，真机 QNN HTP 冒烟可用；待正式量化基准与全量 UI/打印实机验收 |
+| 下一批：核心功能补完 | 自由恢复笔刷（原 04）、局部 AI（原 05）、新增自由擦除笔刷 | 范围已确认；详细设计待 Plan 研讨，未开始开发 |
+| 随后：集中改善 | 阶段 01～03 及核心功能补完三项的 UI、操作流程、潜在 BUG、回归与真机验收 | 待核心功能补完后开展 |
+| 原 04 剩余范围 | 外部 AI、备份、存储管理 | 暂缓，需求保留 |
+| 原 05 剩余范围 | 文件夹/收藏/标签、OCR、CameraX、多图拼版及其余专项适配 | 暂缓，需求保留；既有功能必要适配与验收不延期 |
 
 01-1：工程骨架、V0.2 文档、M3 空态、版本契约和测试 Mock 已合并（PR #1，CI 通过）。
 01-2：Room 十个核心实体、文档/页面及草稿仓库、资产写入日志和异常恢复、校验读取、编辑快照冲突检查；新增 API 36 数据库/文件仪器测试和 schema artifact。首轮 CI #47278179694 已通过（含 API 36 仪器测试）；实际生成的 schema v1 已纳入版本管理，最终 CI #47279082416 通过，PR #2 已合并。
@@ -175,9 +177,15 @@ PR #20 Review 修正（4 P2，零 Room Schema 变更）：① `DocumentRepositor
 - **自包含 QNN 构建、固定签名与私有 Release 交付**：`.github/workflows/android.yml` 保留原有 `standard` 的 `verify` + `sign-and-verify`（含 API 36 模拟器仪器测试与 Debug → Release → Debug 覆盖安装数据一致性验证）并授权当前开发分支；新增独立单 Job `qnn-verify-and-private-release`（按目标渠道 `private-release-app-qnn-main` / `private-release-app-qnn-dev` 串行化，绝不上传任何 QNN 公开 Artifact），在同仓 PR、主分支合并及手动触发时使用固定证书签名并通过 `scripts/private_release.py`（强校验私有仓库、单调 `versionCode` 防降级、先传资产后改说明、双 SHA 记录、缺失配置/非固定签名报错拦截）推送至 `sirarikako/KitsuneScan.PrivateReleases`（`app-qnn-dev` / `app-qnn-main`）。
 - **验证与未验收事项**：`scripts/test_private_release.py` 本地单测全绿；`standard` 全量 CI + 模拟器覆盖安装及 `qnn` 编译/单测/Lint/16 KiB 宿主 ELF 校验/私有 Release 推送由 GitHub Actions 自动验证；真机实测确认 QNN 变体可识别 `Backend.NPU`，并暴露出旧版裸 ONNX 导入默认写死 `supportsHtp = false` 导致手选 NPU 报 `Requested backend NPU unavailable or incompatible with model` 的缺陷；本次已修正为通过 STRnet2 契约校验的本地导入模型默认允许运行时首块验证 HTP（零 Schema 变更，并增加一次性既有 `LOCAL_IMPORT` 行修复及 S20 单模型 NPU 开关），PR #23 已合入 `main`（`9ae84e6`）。开发者已在真机安装 `0.1.0-dev+b97.007beb8`（`vc971`，`kitsunescan-qnn-release.apk`）并确认 QNN HTP NPU 推理可用且既有数据保留。
 
+## 2026-12-06 后续开发路线调整
+
+按开发者确认，阶段 01～03 代码开发完成，下一批先补完自由恢复笔刷、局部 AI、新增自由擦除笔刷，随后集中优化阶段 01～03 及新增三项功能的 UI、操作流程并排查潜在 BUG。剩余原阶段 04/05 功能暂缓而非取消，Lab 的既有算法品质及性能实验可并行。具体路线以 [功能需求](REQUIREMENTS.md) 为准。
+
+此次仅调整范围与实施顺序；三项功能的详细设计、技术方案、任务拆分与验收规格留待 Plan 研讨确认，未开始代码开发。保留阶段 01～03 已登记的实机、视觉、打印、QNN 及引擎 tag 等未验收事项，不将开发完成等同于验收通过。不修改 Android 代码、Room、构建或工作流，不需要 Android 构建及 APK 交付。
+
 ## 2026-12-06 冻结并钉死 Lab 引擎基线 `engine-v1.0.0-rc1`
 
-基于 main `9ae84e6`（零 Room Schema 变更，保持 v4；不修改业务代码、模型管理或 UI 布局）：
+基于 main `9ae84e6`（已同步合并 `db66ceb`；零 Room Schema 变更，保持 v4；不修改业务代码、模型管理或 UI 布局）：
 
 - **子模块固定到不可变冻结 tag**：`external/engine` 从候选提交 `fe36dce` 升级并钉死为 `KitsuneScan.Lab.Android` 不可变注释 tag `engine-v1.0.0-rc1`（提交 `0fd17d2`，档案 `external/engine/docs/releases/engine-v1.0.0-rc1.md`，Lab 引擎版本基线 `1.0.0-rc1`），隔离后续 Lab 实验迭代，避免影响主 App 稳定构建。
 - **CI 强制校验冻结 tag 与档案**：`.github/workflows/android.yml` 在 `verify` 与并行的 `qnn-verify-and-private-release` 两个 Job 的 Gradle 构建前均新增 `git -C external/engine describe --tags --exact-match --match 'engine-v*'` 与 `external/engine/docs/releases/${engine_tag}.md` 存在性检查，防止误将主 App 指向未冻结分支提交或绕过 `verify` 提前发布至私有 Release；同时将 `push.branches` 与 `sign-and-verify` 授权分支切换为 `chore/pin-engine-v1.0.0-rc1`。

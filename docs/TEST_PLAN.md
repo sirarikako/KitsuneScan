@@ -38,3 +38,7 @@ S25 1200 万像素目标：冷启动 <=20s、复用 <=12s、采样 PSS 尽量 <=
 - Lab 与主仓集成分别验证实际依赖、授权证据及最终 APK；检查所有宿主 ELF 的 `PT_LOAD` 16 KiB 对齐、适用 ZIP 对齐、C++ Runtime 来源/冲突与实际 Native 加载。由 Lab Release/R8 测试与主仓真实集成构建（Debug/Release）直接验证 `consumer-rules.pro` 下的 JNI/反射与真实合成推理，不以未开启混淆的 `assembleRelease` 声称 R8 运行验证通过；真实 16 KiB 设备运行未测则如实记录。
 - 对照 `:engine-android` 的公开 API 测试单页分块进度、App 批量页进度、取消时在途 Native 安全结束且不发布取消结果、不启动后续页面、Session 复用和生命周期信号；放大后的正式输出必须通过 `OutputGrid.restoreToInput` 无条件回归 L1 原尺寸与坐标，推理尺度诊断仅通过 `@ExperimentalRestorationApi` 保持独立。验证请求后端与实际后端不同、整次回退与混合执行及采样范围的准确记录。
 - 首次接入/升级均核对 EngineVersion、PipelineVersion、ProfileId/ProfileVersion、各独立 Schema 兼容声明及实际配置快照，验证旧数据与历史结果。Lab.Android 提供独立真机报告，主 App 记录 IMPLEMENTATION_PROGRESS.md（固定 tag/来源提交、版本、验收报告链接、设备/系统/模型/配置/实际后端、品质及耗时/PSS/连续运行、CI 链接、未验收事项）。CPU 与 QNN 性能分别验收；没有授权及真实 HTP 证据，不得将 CPU 联调标记为 NPU 或正式性能达标。引擎交付测试资源在 Lab.Android 独立维护，不依赖其他实验仓库。
+
+## 核心功能补完后的集中改善
+
+按 [功能需求](REQUIREMENTS.md#2026-12-06-开发路线调整)，在自由恢复笔刷、局部 AI、自由擦除笔刷完成后，针对阶段 01～03 及新增三项开展完整操作流程、UI 一致性、潜在 BUG、回归与真机验收的集中改善。保留现有测试及交付门禁，不以代码完成或模拟器通过替代真机验收；新增功能专项用例、具体改善范围及验收规格在后续 Plan 研讨和实施时确认。原阶段 04/05 暂缓功能不纳入本轮新增开发。
