@@ -66,13 +66,16 @@ class VersionHistoryAndLifecycleTest {
         }
     }
 
+    private fun dumpTree(): String =
+        ui.onAllNodes(isRoot()).printToString()
+
     private fun awaitTag(tag: String, timeoutMs: Long = 30_000) {
         try {
             ui.waitUntil(timeoutMs) {
                 ui.onAllNodesWithTag(tag).fetchSemanticsNodes().isNotEmpty()
             }
         } catch (e: ComposeTimeoutException) {
-            throw AssertionError("Timed out waiting for tag $tag\n" + ui.onRoot().printToString(), e)
+            throw AssertionError("Timed out waiting for tag $tag\n" + dumpTree(), e)
         }
     }
 
@@ -82,7 +85,7 @@ class VersionHistoryAndLifecycleTest {
                 ui.onAllNodes(hasTestTag(tag) and isEnabled()).fetchSemanticsNodes().isNotEmpty()
             }
         } catch (e: ComposeTimeoutException) {
-            throw AssertionError("Timed out waiting for enabled $tag\n" + ui.onRoot().printToString(), e)
+            throw AssertionError("Timed out waiting for enabled $tag\n" + dumpTree(), e)
         }
     }
 
@@ -148,12 +151,14 @@ class VersionHistoryAndLifecycleTest {
             snap.revision.id
         }
 
-        // Open Editor, rotate to 128x96 (Revision 3, different geometry), and commit.
+        // Open Editor, rotate to 128x96 (Revision 3, different geometry), confirm AI-invalidation dialog, and commit.
         click("document-$docId")
         click("page-$pageId")
         click("editor-tab-0")
         click("editor-rotate")
         click("geometry-apply")
+        click("geometry-confirm-invalidate")
+        awaitEnabled("editor-undo")
         click("editor-done")
         awaitEnabled("page-$pageId")
         assertEquals(128, runBlocking { data().documents.renderSnapshot(pageId).geometry.width })
@@ -166,7 +171,7 @@ class VersionHistoryAndLifecycleTest {
         click("history-item-$rev2Id")
         awaitTag("history-incompatible-warning")
         click("history-switch-confirm")
-        awaitEnabled("editor-done")
+        awaitEnabled("editor-undo")
         click("editor-done")
         awaitEnabled("page-$pageId")
 

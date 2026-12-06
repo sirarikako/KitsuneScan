@@ -82,7 +82,7 @@ internal fun GeometryScreen(snapshot: RenderSnapshot, initial: Bitmap, vm: Edito
     if (ask) ScanDialog(onDismissRequest = { ask = false },
         title = { Text(stringResource(R.string.editor_geometry)) },
         text = { Text(stringResource(R.string.editor_geometry_invalidates_ai)) },
-        confirmButton = { TextButton(onClick = { ask = false; pendingGeometry?.let(onApply) }) { Text(stringResource(R.string.editor_apply)) } },
+        confirmButton = { TextButton(onClick = { ask = false; pendingGeometry?.let(onApply) }, modifier = Modifier.testTag("geometry-confirm-invalidate")) { Text(stringResource(R.string.editor_apply)) } },
         dismissButton = { TextButton(onClick = { ask = false }) { Text(stringResource(R.string.cancel)) } })
     Scaffold(topBar = { ScanTopBar(title = { Text(stringResource(R.string.editor_crop)) },
         navigationIcon = { ScanIconButton(ScanIcon.CLOSE, stringResource(R.string.close), onClose, Modifier.testTag("geometry-cancel")) },
