@@ -30,4 +30,4 @@ KitsuneScan 是仅供开发者本人使用的通用 Android 文档扫描及图�
 ## 跨仓协作与隐私
 
 - Lab 和主 App 不重复维护算法；Native 引擎升级按[架构](docs/ARCHITECTURE.md)、[图像流水线](docs/IMAGE_PIPELINE.md)及[模型管理](docs/MODEL_MANAGEMENT.md)记录版本、制品来源和实机验收，遵循原有跨仓交付契约。
-- 不提交 API 凭据、签名私钥、个人扫描素材、未确认再分发许可的模型或 SDK 二进制。测试资料、外部 AI 与日志遵循原有隐私要求，品质和打印精度按[测试计划](docs/TEST_PLAN.md)及[打印设计](docs/PRINT_DESIGN.md)验收。
+- 不提交 API 凭据、签名私钥、个人扫描素材、第三方模型或 SDK 二进制（不在源码仓库分发）。测试资料、外部 AI 与日志遵循原有隐私要求，品质和打印精度按[测试计划](docs/TEST_PLAN.md)及[打印设计](docs/PRINT_DESIGN.md)验收。
