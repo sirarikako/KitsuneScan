@@ -333,4 +333,51 @@ class VersionHistoryAndLifecycleTest {
             assertTrue(d.localEngine.hasCachedSession())
         }
     }
+
+    @Test
+    fun previewFailureShowsErrorAndDisablesSwitch() {
+        clearModels()
+        importModel("generated/strnet2-256.onnx", "strnet2-256.onnx")
+        val (docId, pageId) = seedPage(width = 96, height = 128)
+        val rev1Id = runBlocking { data().documents.renderSnapshot(pageId).revision.id }
+
+        // Create Revision 2 via real local AI batch, then commit Revision 3 from rev1 (without recovery on broken asset).
+        val rev2Id = runBlocking {
+            val d = data()
+            val job = d.batch.createJob(docId)
+            d.batch.runJob(job.id)
+            d.batch.dismissJob(job.id)
+            val rev2Snap = d.documents.renderSnapshot(pageId)
+            val assetId = checkNotNull(rev2Snap.restoration?.outputAssetId)
+
+            val draft = d.documents.beginDraft(pageId)
+            val atRev1 = d.documents.selectDraftRevision(draft, rev1Id)
+            val sized = d.documents.savePhysicalSize(atRev1, MmSize(210.0, 297.0))
+            d.documents.commitDraft(pageId, sized.token, sized.generation)
+
+            // Delete the file on disk WITHOUT running AssetStore.recover(), so DB still reports READY when S14 opens.
+            val assetFile = File(File(context.filesDir, "scan-data/assets"), assetId)
+            assertTrue(assetFile.delete())
+            rev2Snap.revision.id
+        }
+
+        click("document-$docId")
+        click("page-$pageId")
+        click("editor-page-count")
+        click("editor-history")
+
+        awaitTag("history-item-$rev2Id")
+        click("history-item-$rev2Id")
+        awaitTag("history-preview-failed")
+        ui.onNodeWithTag("history-switch-confirm").assertIsNotEnabled()
+        click("history-detail-close")
+
+        // Background refresh triggered on preview failure now marks the broken revision unavailable and safely removable.
+        awaitTag("history-unavailable-$rev2Id", useUnmergedTree = true)
+        click("history-delete-$rev2Id")
+        click("history-delete-confirm")
+        ui.waitUntil(15_000) {
+            ui.onAllNodesWithTag("history-item-$rev2Id").fetchSemanticsNodes().isEmpty()
+        }
+    }
 }

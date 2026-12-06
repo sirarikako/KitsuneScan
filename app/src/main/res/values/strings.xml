@@ -389,5 +389,7 @@
     <string name="history_unavailable_title">Unavailable version</string>
     <string name="history_unavailable_badge">Unavailable (file missing or corrupted)</string>
     <string name="history_unavailable_detail">This historical snapshot cannot be previewed or restored because its associated file is missing or corrupted. If unused, you can safely remove it from the list.</string>
+    <string name="history_preview_failed">Preview failed</string>
+    <string name="history_preview_failed_detail">Unable to render a preview for this snapshot. Switching is disabled because its underlying file may be missing or corrupted.</string>
     <string name="history_load_failed">Unable to load version history.</string>
 </resources>

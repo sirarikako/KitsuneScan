@@ -389,5 +389,7 @@
     <string name="history_unavailable_title">不可用版本</string>
     <string name="history_unavailable_badge">版本不可用（文件丢失或损坏）</string>
     <string name="history_unavailable_detail">该历史版本关联的文件丢失或损坏，无法预览或切换。如不再使用，可在列表中安全清理。</string>
+    <string name="history_preview_failed">预览加载失败</string>
+    <string name="history_preview_failed_detail">无法渲染该历史版本的预览图，关联文件可能已丢失或损坏，已禁用切换到此版本。</string>
     <string name="history_load_failed">无法加载历史版本列表。</string>
 </resources>

@@ -68,15 +68,23 @@ internal fun VersionHistoryScreen(
     val detailEntry = inspecting
     if (detailEntry != null) {
         val detailSnapshot = detailEntry.snapshot
-        val preview by produceState<Bitmap?>(null, detailEntry.revision.id, detailSnapshot != null) {
-            value = null
-            if (detailSnapshot != null) {
-                try {
-                    value = vm.renderHistoryPreview(detailSnapshot)
+        val previewState by produceState<HistoryPreviewState>(
+            if (detailSnapshot == null) HistoryPreviewState.Unavailable else HistoryPreviewState.Loading,
+            detailEntry.revision.id,
+            detailSnapshot != null
+        ) {
+            if (detailSnapshot == null) {
+                value = HistoryPreviewState.Unavailable
+            } else {
+                value = HistoryPreviewState.Loading
+                value = try {
+                    HistoryPreviewState.Ready(vm.renderHistoryPreview(detailSnapshot))
                 } catch (e: CancellationException) {
                     throw e
                 } catch (_: Exception) {
-                    value = null
+                    // Refresh list so any newly detected broken asset is reflected immediately upon closing.
+                    refreshNonce++
+                    HistoryPreviewState.Failed
                 }
             }
         }
@@ -94,20 +102,23 @@ internal fun VersionHistoryScreen(
                             .padding(ScanSpacing.small),
                         contentAlignment = Alignment.Center
                     ) {
-                        val bmp = preview
-                        when {
-                            detailSnapshot == null -> ScanGlyph(
+                        when (val state = previewState) {
+                            HistoryPreviewState.Unavailable,
+                            HistoryPreviewState.Failed -> ScanGlyph(
                                 ScanIcon.INFO,
-                                description = stringResource(R.string.history_unavailable_title),
+                                description = stringResource(
+                                    if (state is HistoryPreviewState.Failed) R.string.history_preview_failed
+                                    else R.string.history_unavailable_title
+                                ),
                                 tint = MaterialTheme.colorScheme.error
                             )
-                            bmp != null -> Image(
-                                bmp.asImageBitmap(),
+                            is HistoryPreviewState.Ready -> Image(
+                                state.bitmap.asImageBitmap(),
                                 contentDescription = stringResource(R.string.preview),
                                 modifier = Modifier.fillMaxSize(),
                                 contentScale = ContentScale.Fit
                             )
-                            else -> CircularProgressIndicator(Modifier.size(28.dp))
+                            HistoryPreviewState.Loading -> CircularProgressIndicator(Modifier.size(28.dp))
                         }
                     }
                     Text(
@@ -141,6 +152,19 @@ internal fun VersionHistoryScreen(
                                 modifier = Modifier.padding(ScanSpacing.small)
                             )
                         }
+                    } else if (previewState is HistoryPreviewState.Failed) {
+                        Surface(
+                            color = MaterialTheme.colorScheme.errorContainer,
+                            contentColor = MaterialTheme.colorScheme.onErrorContainer,
+                            shape = MaterialTheme.shapes.small,
+                            modifier = Modifier.fillMaxWidth().testTag("history-preview-failed")
+                        ) {
+                            Text(
+                                stringResource(R.string.history_preview_failed_detail),
+                                style = MaterialTheme.typography.bodySmall,
+                                modifier = Modifier.padding(ScanSpacing.small)
+                            )
+                        }
                     } else if (!detailEntry.geometryCompatible) {
                         Surface(
                             color = MaterialTheme.colorScheme.errorContainer,
@@ -165,6 +189,7 @@ internal fun VersionHistoryScreen(
                             inspecting = null
                             onSwitchRevision(targetId)
                         },
+                        enabled = previewState is HistoryPreviewState.Ready,
                         modifier = Modifier.testTag("history-switch-confirm")
                     ) {
                         Text(stringResource(R.string.history_switch_action))
@@ -180,7 +205,10 @@ internal fun VersionHistoryScreen(
             },
             dismissButton = if (canSwitch) {
                 {
-                    TextButton(onClick = { inspecting = null }) {
+                    TextButton(
+                        onClick = { inspecting = null },
+                        modifier = Modifier.testTag("history-detail-close")
+                    ) {
                         Text(stringResource(R.string.cancel))
                     }
                 }
@@ -438,3 +466,10 @@ private fun revisionMethodLabel(snapshot: RenderSnapshot): String {
 
 private fun formatRevisionTime(timestamp: Long): String =
     DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.SHORT).format(Date(timestamp))
+
+private sealed interface HistoryPreviewState {
+    data object Unavailable : HistoryPreviewState
+    data object Loading : HistoryPreviewState
+    data class Ready(val bitmap: Bitmap) : HistoryPreviewState
+    data object Failed : HistoryPreviewState
+}
