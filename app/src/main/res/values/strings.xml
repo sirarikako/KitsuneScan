@@ -287,9 +287,9 @@
     <string name="model_detail_license_unverified">User-imported weights (redistribution license unverified)</string>
     <string name="model_detail_advanced">Technical parameters</string>
     <string name="model_detail_color_space">Input preprocessing</string>
-    <string name="model_detail_htp">NPU (QNN HTP) capability</string>
-    <string name="model_detail_htp_supported">Declared supported</string>
-    <string name="model_detail_htp_unverified">Unverified (raw ONNX import; CPU only until verified)</string>
+    <string name="model_detail_htp">Allow NPU (QNN HTP)</string>
+    <string name="model_detail_htp_supported">Allowed (verified at runtime on first tile)</string>
+    <string name="model_detail_htp_unverified">Disabled (CPU only for this model)</string>
     <string name="model_detail_storage">Storage file</string>
     <string name="ai_sheet_title">Remove handwriting</string>
     <string name="ai_sheet_scope_current">Scope: Current page</string>

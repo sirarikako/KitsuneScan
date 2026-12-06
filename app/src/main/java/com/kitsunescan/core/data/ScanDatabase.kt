@@ -133,6 +133,10 @@ internal interface ModelPackageDao {
     suspend fun clearDefault()
     @Query("UPDATE model_packages SET isDefault = 1 WHERE id = :id")
     suspend fun markDefault(id: String): Int
+    @Query("UPDATE model_packages SET supportsHtp = :supportsHtp WHERE id = :id")
+    suspend fun updateSupportsHtp(id: String, supportsHtp: Boolean): Int
+    @Query("UPDATE model_packages SET supportsHtp = 1 WHERE source = 'LOCAL_IMPORT' AND supportsHtp = 0")
+    suspend fun enableHtpForLocalImports(): Int
     @Query("DELETE FROM model_packages WHERE id = :id")
     suspend fun delete(id: String): Int
 }

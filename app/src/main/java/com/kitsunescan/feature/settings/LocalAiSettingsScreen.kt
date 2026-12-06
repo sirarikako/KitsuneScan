@@ -545,9 +545,31 @@ internal fun ModelDetailsContent(
     )
     if (showTechnical) {
         DetailRow(stringResource(R.string.model_detail_color_space), ModelCapabilities.SUPPORTED_INPUT_COLOR_SPACE)
-        DetailRow(
-            stringResource(R.string.model_detail_htp),
-            stringResource(if (model.supportsHtp) R.string.model_detail_htp_supported else R.string.model_detail_htp_unverified)
+        ListItem(
+            headlineContent = { Text(stringResource(R.string.model_detail_htp)) },
+            supportingContent = {
+                Text(
+                    stringResource(
+                        if (model.supportsHtp) R.string.model_detail_htp_supported
+                        else R.string.model_detail_htp_unverified
+                    )
+                )
+            },
+            trailingContent = {
+                Switch(
+                    checked = model.supportsHtp,
+                    onCheckedChange = { enabled ->
+                        scope.launch { data.models.setSupportsHtp(model.id, enabled) }
+                    },
+                    modifier = Modifier.testTag("model-detail-htp-switch")
+                )
+            },
+            modifier = Modifier
+                .fillMaxWidth()
+                .clickable {
+                    scope.launch { data.models.setSupportsHtp(model.id, !model.supportsHtp) }
+                },
+            colors = ListItemDefaults.colors(containerColor = Color.Transparent)
         )
         DetailRow(stringResource(R.string.model_detail_storage), model.fileName)
     }
