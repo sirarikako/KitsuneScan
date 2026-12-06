@@ -180,6 +180,6 @@ PR #20 Review 修正（4 P2，零 Room Schema 变更）：① `DocumentRepositor
 基于 main `9ae84e6`（零 Room Schema 变更，保持 v4；不修改业务代码、模型管理或 UI 布局）：
 
 - **子模块固定到不可变冻结 tag**：`external/engine` 从候选提交 `fe36dce` 升级并钉死为 `KitsuneScan.Lab.Android` 不可变注释 tag `engine-v1.0.0-rc1`（提交 `0fd17d2`，档案 `external/engine/docs/releases/engine-v1.0.0-rc1.md`，Lab 引擎版本基线 `1.0.0-rc1`），隔离后续 Lab 实验迭代，避免影响主 App 稳定构建。
-- **CI 强制校验冻结 tag 与档案**：`.github/workflows/android.yml` 在 `verify` 阶段新增 `git -C external/engine describe --tags --exact-match --match 'engine-v*'` 与 `external/engine/docs/releases/${engine_tag}.md` 存在性检查，防止后续误将主 App 指向未冻结分支提交；同时将 `push.branches` 与 `sign-and-verify` 授权分支切换为 `chore/pin-engine-v1.0.0-rc1`。
+- **CI 强制校验冻结 tag 与档案**：`.github/workflows/android.yml` 在 `verify` 与并行的 `qnn-verify-and-private-release` 两个 Job 的 Gradle 构建前均新增 `git -C external/engine describe --tags --exact-match --match 'engine-v*'` 与 `external/engine/docs/releases/${engine_tag}.md` 存在性检查，防止误将主 App 指向未冻结分支提交或绕过 `verify` 提前发布至私有 Release；同时将 `push.branches` 与 `sign-and-verify` 授权分支切换为 `chore/pin-engine-v1.0.0-rc1`。
 - **版本号显式区分运行变体**：`app/build.gradle.kts` 通过 `versionNameSuffix` 为 `standard` 与 `qnn` 变体分别追加 `-standard` / `-qnn`（CI 输出 `0.1.0-dev-standard+b<N>.<SHA>` 与 `0.1.0-dev-qnn+b<N>.<SHA>`），便于在「关于 KitsuneScan」直接核对当前安装变体，避免覆盖安装时混淆。
 - **验证状态与未验收事项**：本环境无本地 Android SDK/真机，由 GitHub Actions 执行 `standard` 全量校验（构建/单测/Lint/API 36 模拟器回归与 Debug → Release → Debug 覆盖安装）及 `qnn` 编译/单测/Lint/16 KiB 宿主 ELF 校验/私有 Release 交付验证；前期真机实测已确认同源引擎的 QNN HTP 冒烟可用，正式 10 轮量化延迟/画质/内存基准及全量 UI/打印真机验收仍独立保留待执行。

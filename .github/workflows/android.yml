@@ -283,6 +283,15 @@ jobs:
       - uses: android-actions/setup-android@v3
         with:
           packages: 'platform-tools platforms;android-37.1 build-tools;37.0.0 ndk;27.2.12479018 cmake;3.22.1'
+      - name: Verify engine submodule layout and pinned engine-v* tag
+        run: |
+          test -f external/engine/engine-android/build.gradle.kts
+          grep -Fq 'project(":engine").projectDir = file("external/engine/engine-android")' settings.gradle.kts
+          ! grep -Eq ':(lab-tools|engine-android)' settings.gradle.kts
+          git -C external/engine fetch --no-recurse-submodules --tags --force origin
+          engine_tag="$(git -C external/engine describe --tags --exact-match --match 'engine-v*')"
+          test -f "external/engine/docs/releases/${engine_tag}.md"
+          echo "Engine submodule pinned tag: ${engine_tag} ($(git -C external/engine rev-parse HEAD))"
       - name: Build, unit tests and lint (qnn flavor)
         run: |
           ./gradlew \
