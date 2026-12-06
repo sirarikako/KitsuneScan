@@ -157,3 +157,7 @@ PR #19 Review 修正（3 P1 + 1 P2，零 Room Schema 变更）：① 扩展 `obs
 测试覆盖：`VersionHistoryAndLifecycleTest`（API 36 模拟器：空历史保护当前版本不可删、旋转后标注几何不兼容并确认切换回完整 AI 快照、安全清理未用历史且保留原图与当前版本、单个损坏快照不拖垮历史列表且可安全清理、仅改打印物理尺寸不误报几何不兼容、默认模型切换与 `TRIM_MEMORY_BACKGROUND` 释放空闲缓存 Session、以及批量推理期间退后台延迟至任务完成后立即释放 Session 验证）。本环境无真机与本地 Android SDK，未获取真机截图；待 GitHub Actions CI、合并前固定签名 APK 验证以及后续真机实测与 Lab `engine-v1.0.0` 正式 tag 冻结。
 
 PR #20 Review 修正（4 P2，零 Room Schema 变更）：① `DocumentRepository.pageRevisionHistory` 改为逐版本容错读取（抽离 `loadRenderSnapshotInTx` 避免嵌套事务污染），单个历史快照文件丢失/损坏时不再导致整页历史列表为空或误显「仅有一个版本」，S14 继续展示全部可读版本并将损坏条目标记为「版本不可用」、禁止切换且在满足安全条件时允许清理；② `LocalRestorationAdapter` 维护待处理生命周期信号与单页/批量活跃计数（`beginBatch`/`endBatch`/`scheduleLifecycle`/`clearPendingBackgroundIdle`），联动 `KitsuneScanApplication.isInBackground` 与 `BatchRestorationManager.runJob`，推理或批量任务期间收到的退后台/内存压力/切换模型信号不再丢弃，而在任务结束且空闲时立即执行释放（退后台信号若期间返回前台则清除）；③ 几何兼容性判断改为基于实际像素几何（`width`/`height` 与归一化 `Quad` 变换）而非仅比较 `geometryId`，仅修改实际打印物理尺寸不再误报裁剪或旋转不兼容；④ S14 版本详情弹窗以显式 `HistoryPreviewState` 区分加载中/成功/失败，运行期预览渲染失败时停止转圈、显示明确错误提示、禁用「切换到此版本」按钮并刷新历史列表使新检测到的损坏版本立即可安全清理。
+
+## 2026-12-06 项目定位与个人使用规约调整
+
+确认项目仅供开发者本人使用、不出售、不向他人提供、不公开发行；通用文档工具不按文档内容、类型或目的限制功能及 AI 后端。同步 AGENTS、README、需求、架构、模型管理及个人 APK 交付说明；公众发行及下游许可不再作为当前开发门禁，实际使用许可疑问、制品访问控制、固定签名、数据保护、CI、真实 HTP 验收和内部引擎版本追溯继续保留。仅文档变更；不改变现行构建、依赖、代码、Room 或 UI，不声明 QNN 已接通或许可疑问已解决。Android 构建/真机验收不在本次范围。
