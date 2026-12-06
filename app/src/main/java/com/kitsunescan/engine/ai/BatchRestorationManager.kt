@@ -322,7 +322,7 @@ class BatchRestorationManager internal constructor(
             }
         }
 
-        engine.beginBatch()
+        (engine as? LocalRestorationAdapter)?.beginBatch()
         try {
             currentCoroutineContext().ensureActive()
             val installedModel = models.modelById(initialJob.modelId)
@@ -564,7 +564,8 @@ class BatchRestorationManager internal constructor(
                 if (timeoutRequestedJobId == jobId) timeoutRequestedJobId = null
             }
             withContext(NonCancellable) {
-                engine.endBatch()
+                (engine as? LocalRestorationAdapter)?.endBatch()
+                Unit
             }
         }
     }
