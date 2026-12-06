@@ -49,7 +49,6 @@ class ScanData private constructor(
                 importer.recoverPending()
                 val renderer = PageRenderer(store)
                 lateinit var modelRepository: ModelRepository
-                lateinit var batchManager: BatchRestorationManager
                 val engine = LocalRestorationAdapter(
                     context = appContext,
                     assets = store,
@@ -57,22 +56,21 @@ class ScanData private constructor(
                     snapshotResolver = { pageId, geometryRevisionId ->
                         repository.renderSnapshotForGeometry(pageId, geometryRevisionId)
                     },
-                    modelResolver = { ref -> modelRepository.resolveDescriptor(ref) }
+                    modelResolver = { ref -> modelRepository.resolveDescriptor(ref) },
+                    isAppInBackground = { com.kitsunescan.KitsuneScanApplication.isInBackground }
                 )
                 localEngine = engine
                 modelRepository = ModelRepository(
                     db = db,
                     modelsDir = File(root, "models"),
                     onDefaultModelChanged = {
-                        // Do not disturb an active single-page or multi-page batch session.
-                        if (!engine.isProcessing && batchManager.liveProgress.value == null) {
-                            runCatching { engine.onLifecycle(EngineLifecycleEvent.MODEL_SWITCHED) }
-                        }
+                        // Deferred automatically if single-page or batch inference is active, then flushed once idle.
+                        runCatching { engine.onLifecycle(EngineLifecycleEvent.MODEL_SWITCHED) }
                     },
                     validator = { descriptor -> engine.validateModel(descriptor) }
                 )
                 modelRepository.recoverStaging()
-                batchManager = BatchRestorationManager(
+                val batchManager = BatchRestorationManager(
                     db = db,
                     documents = repository,
                     models = modelRepository,

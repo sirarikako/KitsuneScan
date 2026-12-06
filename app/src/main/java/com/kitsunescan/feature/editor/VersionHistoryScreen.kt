@@ -47,27 +47,40 @@ internal fun VersionHistoryScreen(
     val deleteFailedText = stringResource(R.string.history_delete_failed)
     var refreshNonce by remember(snapshot.revision.id) { mutableIntStateOf(0) }
     var entries by remember(snapshot.revision.id) { mutableStateOf<List<PageRevisionEntry>?>(null) }
+    var loadFailed by remember(snapshot.revision.id) { mutableStateOf(false) }
     var inspecting by remember(snapshot.revision.id) { mutableStateOf<PageRevisionEntry?>(null) }
     var confirmingDelete by remember(snapshot.revision.id) { mutableStateOf<PageRevisionEntry?>(null) }
 
     LaunchedEffect(snapshot.revision.id, refreshNonce) {
-        entries = runCatching { vm.loadRevisionHistory() }.getOrDefault(emptyList())
+        loadFailed = false
+        try {
+            entries = vm.loadRevisionHistory()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            loadFailed = true
+            entries = emptyList()
+        }
     }
 
     BackHandler { onClose() }
 
     val detailEntry = inspecting
     if (detailEntry != null) {
-        val preview by produceState<Bitmap?>(null, detailEntry.snapshot.revision.id) {
+        val detailSnapshot = detailEntry.snapshot
+        val preview by produceState<Bitmap?>(null, detailEntry.revision.id, detailSnapshot != null) {
             value = null
-            try {
-                value = vm.renderHistoryPreview(detailEntry.snapshot)
-            } catch (e: CancellationException) {
-                throw e
-            } catch (_: Exception) {
-                value = null
+            if (detailSnapshot != null) {
+                try {
+                    value = vm.renderHistoryPreview(detailSnapshot)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: Exception) {
+                    value = null
+                }
             }
         }
+        val canSwitch = detailSnapshot != null && !detailEntry.isCurrentWorking
         ScanDialog(
             onDismissRequest = { inspecting = null },
             title = { Text(stringResource(R.string.history_detail_title)) },
@@ -82,28 +95,53 @@ internal fun VersionHistoryScreen(
                         contentAlignment = Alignment.Center
                     ) {
                         val bmp = preview
-                        if (bmp != null) {
-                            Image(
+                        when {
+                            detailSnapshot == null -> ScanGlyph(
+                                ScanIcon.INFO,
+                                description = stringResource(R.string.history_unavailable_title),
+                                tint = MaterialTheme.colorScheme.error
+                            )
+                            bmp != null -> Image(
                                 bmp.asImageBitmap(),
                                 contentDescription = stringResource(R.string.preview),
                                 modifier = Modifier.fillMaxSize(),
                                 contentScale = ContentScale.Fit
                             )
-                        } else {
-                            CircularProgressIndicator(Modifier.size(28.dp))
+                            else -> CircularProgressIndicator(Modifier.size(28.dp))
                         }
                     }
                     Text(
-                        revisionMethodLabel(detailEntry.snapshot),
+                        if (detailSnapshot != null) {
+                            revisionMethodLabel(detailSnapshot)
+                        } else {
+                            stringResource(R.string.history_unavailable_title)
+                        },
                         style = MaterialTheme.typography.titleSmall
                     )
                     Text(
-                        "${formatRevisionTime(detailEntry.snapshot.revision.createdAt)} · " +
-                            "${detailEntry.snapshot.geometry.width} × ${detailEntry.snapshot.geometry.height}",
+                        buildString {
+                            append(formatRevisionTime(detailEntry.revision.createdAt))
+                            detailEntry.geometry?.let { g ->
+                                append(" · ${g.width} × ${g.height}")
+                            }
+                        },
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
-                    if (!detailEntry.geometryCompatible) {
+                    if (!detailEntry.isAvailable) {
+                        Surface(
+                            color = MaterialTheme.colorScheme.errorContainer,
+                            contentColor = MaterialTheme.colorScheme.onErrorContainer,
+                            shape = MaterialTheme.shapes.small,
+                            modifier = Modifier.fillMaxWidth().testTag("history-unavailable-detail")
+                        ) {
+                            Text(
+                                stringResource(R.string.history_unavailable_detail),
+                                style = MaterialTheme.typography.bodySmall,
+                                modifier = Modifier.padding(ScanSpacing.small)
+                            )
+                        }
+                    } else if (!detailEntry.geometryCompatible) {
                         Surface(
                             color = MaterialTheme.colorScheme.errorContainer,
                             contentColor = MaterialTheme.colorScheme.onErrorContainer,
@@ -120,10 +158,10 @@ internal fun VersionHistoryScreen(
                 }
             },
             confirmButton = {
-                if (!detailEntry.isCurrentWorking) {
+                if (canSwitch) {
                     Button(
                         onClick = {
-                            val targetId = detailEntry.snapshot.revision.id
+                            val targetId = detailEntry.revision.id
                             inspecting = null
                             onSwitchRevision(targetId)
                         },
@@ -132,12 +170,15 @@ internal fun VersionHistoryScreen(
                         Text(stringResource(R.string.history_switch_action))
                     }
                 } else {
-                    TextButton(onClick = { inspecting = null }) {
+                    TextButton(
+                        onClick = { inspecting = null },
+                        modifier = Modifier.testTag("history-detail-close")
+                    ) {
                         Text(stringResource(R.string.close))
                     }
                 }
             },
-            dismissButton = if (!detailEntry.isCurrentWorking) {
+            dismissButton = if (canSwitch) {
                 {
                     TextButton(onClick = { inspecting = null }) {
                         Text(stringResource(R.string.cancel))
@@ -158,7 +199,7 @@ internal fun VersionHistoryScreen(
             confirmButton = {
                 TextButton(
                     onClick = {
-                        val id = deleteTarget.snapshot.revision.id
+                        val id = deleteTarget.revision.id
                         confirmingDelete = null
                         scope.launch {
                             val deleted = vm.deleteHistoricalRevision(id)
@@ -205,6 +246,25 @@ internal fun VersionHistoryScreen(
             }
             return@Scaffold
         }
+        if (loadFailed) {
+            Box(Modifier.fillMaxSize().padding(padding), contentAlignment = Alignment.Center) {
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(ScanSpacing.small),
+                    modifier = Modifier.padding(ScanSpacing.page)
+                ) {
+                    Text(
+                        stringResource(R.string.history_load_failed),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.error
+                    )
+                    TextButton(onClick = { entries = null; refreshNonce++ }) {
+                        Text(stringResource(R.string.retry))
+                    }
+                }
+            }
+            return@Scaffold
+        }
 
         LazyColumn(
             modifier = Modifier
@@ -226,16 +286,19 @@ internal fun VersionHistoryScreen(
                     }
                 }
             }
-            items(loaded, key = { it.snapshot.revision.id }) { entry ->
-                val revId = entry.snapshot.revision.id
-                val thumb by produceState<Bitmap?>(null, revId) {
+            items(loaded, key = { it.revision.id }) { entry ->
+                val revId = entry.revision.id
+                val entrySnapshot = entry.snapshot
+                val thumb by produceState<Bitmap?>(null, revId, entrySnapshot != null) {
                     value = null
-                    try {
-                        value = vm.renderHistoryThumbnail(entry.snapshot)
-                    } catch (e: CancellationException) {
-                        throw e
-                    } catch (_: Exception) {
-                        value = null
+                    if (entrySnapshot != null) {
+                        try {
+                            value = vm.renderHistoryThumbnail(entrySnapshot)
+                        } catch (e: CancellationException) {
+                            throw e
+                        } catch (_: Exception) {
+                            value = null
+                        }
                     }
                 }
                 val cardColors = if (entry.isCurrentWorking) {
@@ -264,25 +327,41 @@ internal fun VersionHistoryScreen(
                                 .background(LocalCanvasTone.current.color, MaterialTheme.shapes.extraSmall),
                             contentAlignment = Alignment.Center
                         ) {
-                            thumb?.let {
-                                Image(
-                                    it.asImageBitmap(),
-                                    contentDescription = stringResource(R.string.preview),
-                                    modifier = Modifier.fillMaxSize(),
-                                    contentScale = ContentScale.Fit
+                            if (entrySnapshot == null) {
+                                ScanGlyph(
+                                    ScanIcon.INFO,
+                                    description = stringResource(R.string.history_unavailable_title),
+                                    tint = MaterialTheme.colorScheme.error
                                 )
+                            } else {
+                                thumb?.let {
+                                    Image(
+                                        it.asImageBitmap(),
+                                        contentDescription = stringResource(R.string.preview),
+                                        modifier = Modifier.fillMaxSize(),
+                                        contentScale = ContentScale.Fit
+                                    )
+                                }
                             }
                         }
                         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                             Text(
-                                revisionMethodLabel(entry.snapshot),
+                                if (entrySnapshot != null) {
+                                    revisionMethodLabel(entrySnapshot)
+                                } else {
+                                    stringResource(R.string.history_unavailable_title)
+                                },
                                 style = MaterialTheme.typography.titleSmall,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
                             Text(
-                                "${formatRevisionTime(entry.snapshot.revision.createdAt)} · " +
-                                    "${entry.snapshot.geometry.width} × ${entry.snapshot.geometry.height}",
+                                buildString {
+                                    append(formatRevisionTime(entry.revision.createdAt))
+                                    entry.geometry?.let { g ->
+                                        append(" · ${g.width} × ${g.height}")
+                                    }
+                                },
                                 style = MaterialTheme.typography.bodySmall,
                                 color = if (entry.isCurrentWorking) {
                                     MaterialTheme.colorScheme.onPrimaryContainer
@@ -303,7 +382,14 @@ internal fun VersionHistoryScreen(
                                     color = MaterialTheme.colorScheme.secondary
                                 )
                             }
-                            if (!entry.geometryCompatible) {
+                            if (!entry.isAvailable) {
+                                Text(
+                                    stringResource(R.string.history_unavailable_badge),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.error,
+                                    modifier = Modifier.testTag("history-unavailable-$revId")
+                                )
+                            } else if (!entry.geometryCompatible) {
                                 Text(
                                     stringResource(R.string.history_incompatible_geometry),
                                     style = MaterialTheme.typography.labelSmall,

@@ -15,8 +15,16 @@ import java.util.concurrent.atomic.AtomicInteger
 /**
  * Application-wide lifecycle coordinator forwarding background-idle and memory-pressure signals
  * to the local AI restoration engine without interrupting active single-page or batch inference.
+ * Signals received while inference or a batch is active are deferred and flushed as soon as the
+ * engine becomes idle (unless superseded by returning to the foreground for BACKGROUND_IDLE).
  */
 class KitsuneScanApplication : Application() {
+    companion object {
+        @Volatile
+        var isInBackground: Boolean = false
+            private set
+    }
+
     private val appScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private val startedActivities = AtomicInteger(0)
 
@@ -26,6 +34,8 @@ class KitsuneScanApplication : Application() {
             override fun onActivityCreated(activity: Activity, savedInstanceState: Bundle?) = Unit
             override fun onActivityStarted(activity: Activity) {
                 startedActivities.incrementAndGet()
+                isInBackground = false
+                ScanData.peek()?.localEngine?.clearPendingBackgroundIdle()
             }
 
             override fun onActivityResumed(activity: Activity) = Unit
@@ -33,6 +43,7 @@ class KitsuneScanApplication : Application() {
             override fun onActivityStopped(activity: Activity) {
                 val remaining = startedActivities.decrementAndGet().coerceAtLeast(0)
                 if (remaining == 0 && !activity.isChangingConfigurations) {
+                    isInBackground = true
                     dispatchEngineLifecycle(EngineLifecycleEvent.BACKGROUND_IDLE)
                 }
             }
@@ -55,11 +66,9 @@ class KitsuneScanApplication : Application() {
 
     private fun dispatchEngineLifecycle(event: EngineLifecycleEvent) {
         val data = ScanData.peek() ?: return
-        // Never release a session while single-page or background batch restoration is active.
-        if (data.localEngine.isProcessing || data.batch.liveProgress.value != null) return
-        appScope.launch {
-            if (!data.localEngine.isProcessing && data.batch.liveProgress.value == null) {
-                runCatching { data.localEngine.onLifecycle(event) }
+        if (data.localEngine.scheduleLifecycle(event)) {
+            appScope.launch {
+                runCatching { data.localEngine.flushPendingLifecycle() }
             }
         }
     }

@@ -11,6 +11,7 @@ import com.kitsunescan.KitsuneScanApplication
 import com.kitsunescan.MainActivity
 import com.kitsunescan.core.data.LocalAiPreferences
 import com.kitsunescan.core.data.ScanData
+import com.kitsunescan.engine.output.MmSize
 import com.kitsunescan.engine.renderer.RenderSpec
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
@@ -21,6 +22,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
+import java.io.File
 import java.util.UUID
 
 /**
@@ -233,5 +235,102 @@ class VersionHistoryAndLifecycleTest {
             runBlocking { !data().localEngine.hasCachedSession() }
         }
         assertFalse(runBlocking { data().localEngine.hasCachedSession() })
+    }
+
+    @Test
+    fun corruptedSnapshotAndPhysicalSizeOnlyChangeWorkCorrectlyInHistory() {
+        clearModels()
+        importModel("generated/strnet2-256.onnx", "strnet2-256.onnx")
+        val (docId, pageId) = seedPage(width = 96, height = 128)
+        val rev1Id = runBlocking { data().documents.renderSnapshot(pageId).revision.id }
+
+        // Create Revision 2 via real local AI batch, then Revision 3 changing ONLY physical print size from rev1.
+        val (rev2Id, rev3Id) = runBlocking {
+            val d = data()
+            val job = d.batch.createJob(docId)
+            d.batch.runJob(job.id)
+            d.batch.dismissJob(job.id)
+            val rev2Snap = d.documents.renderSnapshot(pageId)
+            val brokenAssetId = checkNotNull(rev2Snap.restoration?.outputAssetId)
+
+            val draft = d.documents.beginDraft(pageId)
+            val atRev1 = d.documents.selectDraftRevision(draft, rev1Id)
+            val sized = d.documents.savePhysicalSize(atRev1, MmSize(210.0, 297.0))
+            val committed = d.documents.commitDraft(pageId, sized.token, sized.generation)
+
+            // Simulate missing/corrupted restoration file for unused Revision 2 and run AssetStore recovery.
+            val assetFile = File(File(context.filesDir, "scan-data/assets"), brokenAssetId)
+            assertTrue(assetFile.delete())
+            d.assets.recover()
+
+            rev2Snap.revision.id to committed.id
+        }
+
+        // Open S14 on Revision 3: valid versions load, physical-size-only rev1 is compatible, broken rev2 is marked unavailable and removable.
+        click("document-$docId")
+        click("page-$pageId")
+        click("editor-page-count")
+        click("editor-history")
+
+        awaitTag("history-item-$rev3Id")
+        awaitTag("history-item-$rev1Id")
+        awaitTag("history-unavailable-$rev2Id", useUnmergedTree = true)
+        ui.onNodeWithTag("history-empty-notice").assertDoesNotExist()
+        ui.onNodeWithTag("history-incompatible-$rev1Id", useUnmergedTree = true).assertDoesNotExist()
+
+        // Inspect broken Revision 2 -> shows unavailable detail and blocks switching.
+        click("history-item-$rev2Id")
+        awaitTag("history-unavailable-detail")
+        ui.onNodeWithTag("history-switch-confirm").assertDoesNotExist()
+        click("history-detail-close")
+
+        // Broken unused Revision 2 can still be safely removed.
+        click("history-delete-$rev2Id")
+        click("history-delete-confirm")
+        ui.waitUntil(15_000) {
+            ui.onAllNodesWithTag("history-item-$rev2Id").fetchSemanticsNodes().isEmpty()
+        }
+        ui.onNodeWithTag("history-item-$rev3Id").assertExists()
+        ui.onNodeWithTag("history-item-$rev1Id").assertExists()
+    }
+
+    @Test
+    fun deferredBackgroundSignalFlushesWhenBatchCompletes() {
+        clearModels()
+        importModel("generated/strnet2-256.onnx", "strnet2-256.onnx")
+        val (docId, _) = seedPage(width = 96, height = 96)
+        val app = context.applicationContext as KitsuneScanApplication
+
+        runBlocking {
+            val d = data()
+            // Warm session via real local AI batch.
+            val job = d.batch.createJob(docId)
+            d.batch.runJob(job.id)
+            d.batch.dismissJob(job.id)
+            assertTrue(d.localEngine.hasCachedSession())
+
+            // Background event arriving during an active batch is deferred (not dropped), keeping session alive until batch ends.
+            d.localEngine.beginBatch()
+            @Suppress("DEPRECATION")
+            app.onTrimMemory(ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN)
+            assertTrue(d.localEngine.hasCachedSession())
+
+            // When the batch ends while still in background, the deferred release executes immediately.
+            d.localEngine.endBatch()
+            assertFalse(d.localEngine.hasCachedSession())
+
+            // If the user returns to the foreground before the batch finishes, deferred BACKGROUND_IDLE is cleared.
+            val job2 = d.batch.createJob(docId)
+            d.batch.runJob(job2.id)
+            d.batch.dismissJob(job2.id)
+            assertTrue(d.localEngine.hasCachedSession())
+
+            d.localEngine.beginBatch()
+            @Suppress("DEPRECATION")
+            app.onTrimMemory(ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN)
+            d.localEngine.clearPendingBackgroundIdle()
+            d.localEngine.endBatch()
+            assertTrue(d.localEngine.hasCachedSession())
+        }
     }
 }

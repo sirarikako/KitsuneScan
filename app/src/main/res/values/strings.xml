@@ -386,4 +386,8 @@
     <string name="history_delete_title">Remove historical version?</string>
     <string name="history_delete_message">Remove this unused historical snapshot record? The original scan and currently active version will not be affected.</string>
     <string name="history_delete_failed">Cannot remove a version that is currently in use.</string>
+    <string name="history_unavailable_title">Unavailable version</string>
+    <string name="history_unavailable_badge">Unavailable (file missing or corrupted)</string>
+    <string name="history_unavailable_detail">This historical snapshot cannot be previewed or restored because its associated file is missing or corrupted. If unused, you can safely remove it from the list.</string>
+    <string name="history_load_failed">Unable to load version history.</string>
 </resources>

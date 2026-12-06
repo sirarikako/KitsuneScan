@@ -4,6 +4,8 @@ import androidx.room.withTransaction
 import com.kitsunescan.engine.output.MmSize
 import com.kitsunescan.engine.renderer.Adjustment
 import com.kitsunescan.engine.renderer.PageFilter
+import com.kitsunescan.engine.renderer.Quad
+import kotlinx.coroutines.CancellationException
 import java.util.UUID
 
 class EditConflictException : IllegalStateException("The page or draft has changed")
@@ -178,12 +180,16 @@ class DocumentRepository internal constructor(private val db: ScanDatabase, priv
     fun observeHead(pageId: String) = dao.observeHead(pageId)
 
     suspend fun renderSnapshot(pageId: String, revisionId: String? = null): RenderSnapshot = db.withTransaction {
+        loadRenderSnapshotInTx(pageId, revisionId)
+    }
+
+    private suspend fun loadRenderSnapshotInTx(pageId: String, revisionId: String? = null): RenderSnapshot {
         val page = checkNotNull(dao.page(pageId))
         val revision = checkNotNull(dao.revision(revisionId ?: checkNotNull(dao.head(pageId)).revisionId))
         require(revision.pageId == pageId)
         validate(revision)
         val initial=checkNotNull(dao.initialGeometry(pageId))
-        RenderSnapshot(page, revision, checkNotNull(dao.geometry(revision.geometryId)),
+        return RenderSnapshot(page, revision, checkNotNull(dao.geometry(revision.geometryId)),
             revision.restorationId?.let { checkNotNull(dao.restoration(it)) },
             revision.maskId?.let { checkNotNull(dao.mask(it)) },
             revision.adjustmentId?.let { checkNotNull(dao.adjustment(it)) },initial.width,initial.height)
@@ -440,7 +446,7 @@ class DocumentRepository internal constructor(private val db: ScanDatabase, priv
 
     suspend fun head(pageId: String): PageHeadRow = checkNotNull(dao.head(pageId))
 
-    /** Load all retained edit revisions for a page with geometry compatibility and deletion safety flags. */
+    /** Load all retained edit revisions for a page with pixel-geometry compatibility, availability, and deletion safety flags. */
     suspend fun pageRevisionHistory(
         pageId: String,
         currentRevisionId: String,
@@ -448,21 +454,39 @@ class DocumentRepository internal constructor(private val db: ScanDatabase, priv
     ): List<PageRevisionEntry> = db.withTransaction {
         val head = dao.head(pageId)
         val draft = dao.draft(pageId)
+        val currentGeometry = dao.geometry(currentGeometryId)
         val revisions = dao.revisions(pageId)
         val canRemoveAny = revisions.size > 1
         revisions.map { rev ->
-            val snapshot = renderSnapshot(pageId, rev.id)
+            val geometry = dao.geometry(rev.geometryId)
+            var snapshot: RenderSnapshot? = null
+            var unavailableReason: String? = null
+            try {
+                snapshot = loadRenderSnapshotInTx(pageId, rev.id)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                unavailableReason = e.message?.takeIf { it.isNotBlank() } ?: e.javaClass.simpleName
+            }
             val isCurrentWorking = rev.id == currentRevisionId
             val isCommittedHead = rev.id == head?.revisionId
             val isDraftBase = draft != null && rev.id == draft.baseRevisionId
             val referencedByBatch = db.jobs().countActiveItemsReferencingRevision(rev.id) > 0
+            val geometryCompatible = when {
+                rev.geometryId == currentGeometryId -> true
+                geometry != null && currentGeometry != null -> geometry.hasSamePixelGeometry(currentGeometry)
+                else -> false
+            }
             PageRevisionEntry(
+                revision = rev,
+                geometry = geometry,
                 snapshot = snapshot,
                 isCurrentWorking = isCurrentWorking,
                 isCommittedHead = isCommittedHead,
                 isDraftBase = isDraftBase,
-                geometryCompatible = rev.geometryId == currentGeometryId,
-                canDelete = canRemoveAny && !isCurrentWorking && !isCommittedHead && !isDraftBase && !referencedByBatch
+                geometryCompatible = geometryCompatible,
+                canDelete = canRemoveAny && !isCurrentWorking && !isCommittedHead && !isDraftBase && !referencedByBatch,
+                unavailableReason = unavailableReason
             )
         }
     }
@@ -514,11 +538,24 @@ class DocumentRepository internal constructor(private val db: ScanDatabase, priv
     }
 }
 
+internal fun GeometryRow.hasSamePixelGeometry(other: GeometryRow): Boolean {
+    if (width != other.width || height != other.height) return false
+    if (transformJson == other.transformJson) return true
+    val current = runCatching { Quad.parse(transformJson) }.getOrNull() ?: return false
+    val target = runCatching { Quad.parse(other.transformJson) }.getOrNull() ?: return false
+    return current == target
+}
+
 data class PageRevisionEntry(
-    val snapshot: RenderSnapshot,
+    val revision: EditRevisionRow,
+    val geometry: GeometryRow?,
+    val snapshot: RenderSnapshot?,
     val isCurrentWorking: Boolean,
     val isCommittedHead: Boolean,
     val isDraftBase: Boolean,
     val geometryCompatible: Boolean,
-    val canDelete: Boolean
-)
+    val canDelete: Boolean,
+    val unavailableReason: String? = null
+) {
+    val isAvailable: Boolean get() = snapshot != null && unavailableReason == null
+}

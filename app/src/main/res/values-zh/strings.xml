@@ -386,4 +386,8 @@
     <string name="history_delete_title">清理历史版本？</string>
     <string name="history_delete_message">确定移除这条未使用的历史版本记录？原始扫描图和当前使用版本不受影响。</string>
     <string name="history_delete_failed">无法清理当前正在使用的版本。</string>
+    <string name="history_unavailable_title">不可用版本</string>
+    <string name="history_unavailable_badge">版本不可用（文件丢失或损坏）</string>
+    <string name="history_unavailable_detail">该历史版本关联的文件丢失或损坏，无法预览或切换。如不再使用，可在列表中安全清理。</string>
+    <string name="history_load_failed">无法加载历史版本列表。</string>
 </resources>
