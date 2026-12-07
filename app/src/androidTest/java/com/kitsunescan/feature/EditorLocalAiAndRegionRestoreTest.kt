@@ -205,6 +205,18 @@ class EditorLocalAiAndRegionRestoreTest {
         systemBack()
         ui.onNodeWithTag("compare-continue").assertDoesNotExist()
         ui.onNodeWithTag("compare-regions-badge").assertExists()
+
+        // Put one S36 edit on top of the existing S31 rectangle before applying.
+        click("compare-local-brush")
+        awaitTag("brush-canvas")
+        click("brush-view-result")
+        click("brush-tool-erase")
+        ui.onNodeWithTag("brush-canvas").performTouchInput { click(center + Offset(18f, 0f)) }
+        click("brush-apply")
+        awaitEnabled("mock-apply")
+        ui.onNodeWithTag("compare-regions-badge").assertExists()
+        click("mock-reject")
+        click("compare-continue")
         click("mock-apply")
         awaitEnabled("editor-undo")
         // Still uncommitted until Done is clicked.
@@ -234,6 +246,7 @@ class EditorLocalAiAndRegionRestoreTest {
 
         val mask = committed.mask
         assertNotNull(mask)
+        assertNotNull(mask?.strokesJson)
         assertEquals(committed.geometry.id, mask!!.geometryId)
         val rects = MaskRegions.parse(mask.regionsJson)
         assertEquals(1, rects.size)
@@ -267,6 +280,35 @@ class EditorLocalAiAndRegionRestoreTest {
         val saved = runBlocking { data().documents.renderSnapshot(pageId) }
         assertEquals("MOCK", saved.restoration?.actualBackend)
         assertNull(saved.mask)
+    }
+
+    @Test
+    fun comparisonModesAndPanelsRemainReachable() {
+        clearAllModels()
+        importSyntheticModel()
+        val pageId = seedPage()
+        openEditor(pageId)
+        click("editor-tab-3")
+        click("ai-run")
+        awaitTag("compare-view-slide", timeoutMs = 45_000)
+        for (mode in listOf("result", "original", "slide", "side")) {
+            ui.onNodeWithTag("compare-view-$mode").assertIsDisplayed().performClick().assertIsSelected()
+        }
+        ui.onNodeWithTag("compare-local-brush").performScrollTo().assertIsDisplayed().performClick()
+        awaitTag("brush-canvas")
+        val canvas = ui.onNodeWithTag("brush-canvas").assertIsDisplayed().fetchSemanticsNode()
+        assertTrue(canvas.boundsInRoot.height > 0f)
+        for (mode in listOf("original", "slide", "side", "result")) {
+            ui.onNodeWithTag("brush-view-$mode").assertIsDisplayed().performClick().assertIsSelected()
+        }
+        ui.onNodeWithTag("brush-tool-restore").performScrollTo().assertIsDisplayed()
+        ui.onNodeWithTag("brush-tool-erase").performScrollTo().assertIsDisplayed()
+        ui.onNodeWithTag("brush-apply").assertIsDisplayed()
+        screenshot("s36-adaptive-layout")
+        click("brush-back")
+        ui.onNodeWithTag("compare-view-side").assertIsSelected()
+        ui.onNodeWithTag("mock-apply").performScrollTo().assertIsDisplayed()
+        screenshot("s13-adaptive-layout")
     }
 
     @Test

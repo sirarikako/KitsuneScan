@@ -140,6 +140,7 @@ internal fun rememberBrushPreview(
     var state by remember(snapshot) { mutableStateOf(BrushPreviewState()) }
     var low by remember(snapshot) { mutableStateOf<BrushImages?>(null) }
     var high by remember(snapshot) { mutableStateOf<BrushImages?>(null) }
+    val displayed = state.displayed?.images
     val wantsHigh by rememberUpdatedState(zoomed)
     val latestAdded by rememberUpdatedState(added)
     fun frame(): BrushFrame {
@@ -162,10 +163,7 @@ internal fun rememberBrushPreview(
         }
     }
     LaunchedEffect(snapshot, zoomed, low) {
-        if (!zoomed) {
-            high = null
-            return@LaunchedEffect
-        }
+        if (!zoomed || high != null) return@LaunchedEffect
         val base = low?.preview?.base ?: return@LaunchedEffect
         if (base.width == snapshot.geometry.width && base.height == snapshot.geometry.height) return@LaunchedEffect
         try {
@@ -179,7 +177,18 @@ internal fun rememberBrushPreview(
         }
     }
 
-    val displayed = state.displayed?.images
+    LaunchedEffect(snapshot, zoomed, displayed) {
+        // Keep HD until low has replaced it so a quick zoom-in can reuse it.
+        if (!zoomed && displayed === low) high = null
+    }
+    fun handlePatchFailure(images: BrushImages) {
+        if (images === high) {
+            high = null
+        } else if (state.displayed == null || state.displayed?.images === images) {
+            state = state.copy(failed = true)
+        }
+    }
+
     LaunchedEffect(snapshot, displayed) {
         val images = displayed ?: return@LaunchedEffect
         var rendered = state.displayed?.takeIf { it.images === images } ?: return@LaunchedEffect
@@ -191,9 +200,9 @@ internal fun rememberBrushPreview(
         } catch (failure: CancellationException) {
             throw failure
         } catch (_: Exception) {
-            if (state.displayed?.images === images) state = state.copy(failed = true)
+            if (state.displayed?.images === images) handlePatchFailure(images)
         } catch (_: OutOfMemoryError) {
-            if (state.displayed?.images === images) state = state.copy(failed = true)
+            if (state.displayed?.images === images) handlePatchFailure(images)
         }
     }
 
@@ -204,17 +213,20 @@ internal fun rememberBrushPreview(
         var rendered = BrushPreviewFrame(images)
         try {
             snapshotFlow { frame() }.conflate().collect { next ->
-                rendered = renderBrushFrame(rendered, next, vm::renderBrushPatch)
-                state = state.publish(rendered, frame(), preferred(), updating = null)
+                // Let the visible renderer follow the ongoing stroke. Rebuild the
+                // other resolution when there is a stable set of committed strokes.
+                if (next.active == null) {
+                    rendered = renderBrushFrame(rendered, next, vm::renderBrushPatch)
+                    val latest = frame()
+                    if (latest.active == null) state = state.publish(rendered, latest, preferred(), updating = null)
+                }
             }
         } catch (failure: CancellationException) {
             throw failure
         } catch (_: Exception) {
-            if (images === high) high = null
-            else if (state.displayed == null) state = state.copy(failed = true)
+            handlePatchFailure(images)
         } catch (_: OutOfMemoryError) {
-            if (images === high) high = null
-            else if (state.displayed == null) state = state.copy(failed = true)
+            handlePatchFailure(images)
         }
     }
     return state

@@ -172,7 +172,7 @@ internal fun BrushEditorScreen(session: BrushSession, busy: Boolean, vm: EditorV
                         Canvas(
                             Modifier.fillMaxSize().testTag("brush-canvas").semantics {
                                 if (active != null && finger != null) stateDescription = magnifying
-                            }.pointerInput(snapshot, busy, canRestore, canErase, canvasSize) {
+                            }.pointerInput(snapshot, busy, failed, canRestore, canErase, canvasSize) {
                                 var lastTapTime = 0L
                                 var lastTapPosition = Offset.Unspecified
                                 val densityGap = 4.dp.toPx()
@@ -180,7 +180,7 @@ internal fun BrushEditorScreen(session: BrushSession, busy: Boolean, vm: EditorV
                                 val widthPx = snapshot.geometry.width
                                 val heightPx = snapshot.geometry.height
                                 val viewportRect = Rect(0f, 0f, size.width.toFloat(), size.height.toFloat())
-                                if (busy) return@pointerInput
+                                if (busy || failed) return@pointerInput
                                 awaitEachGesture {
                                     val down = awaitFirstDown()
                                     val settings = currentViewport

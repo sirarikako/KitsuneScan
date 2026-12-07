@@ -4,12 +4,15 @@ set -euo pipefail
 destination="$1"
 app=com.kitsunescan
 runner="$app.test/androidx.test.runner.AndroidJUnitRunner"
-test_case=com.kitsunescan.feature.EditorLocalAiAndRegionRestoreTest#brushesInheritComparisonAndOnlyConfirmWithNewStrokes
+test_suite=com.kitsunescan.feature.EditorLocalAiAndRegionRestoreTest
 
 restore_display() {
   adb shell wm size reset
   adb shell wm density reset
   adb shell cmd uimode night auto
+  adb shell cmd locale set-app-locales "$app" --user 0
+  adb shell settings delete system font_scale
+  adb shell wm user-rotation free
 }
 trap restore_display EXIT
 
@@ -18,18 +21,31 @@ adb install -r -t app/build/outputs/apk/androidTest/standard/debug/app-standard-
 adb shell wm density 320
 
 capture() {
-  local width="$1" height="$2" night="$3" label="$4"
-  adb shell wm size "${width}x${height}"
-  adb shell cmd uimode night "$night"
+  local label="$1" testcase="$2"
+  shift 2
   mkdir -p "$destination/$label"
-  adb shell am instrument -w -r -e class "$test_case" -e comparisonScreenshots true "$runner" \
+  adb shell am instrument -w -r -e class "$test_suite#$testcase" -e comparisonScreenshots true "$runner" \
     | tee "$destination/$label/instrumentation.txt"
   grep -F 'OK (1 test)' "$destination/$label/instrumentation.txt"
-  for name in s13-slide s13-discard s36-result s36-erase s36-magnifier; do
+  for name in "$@"; do
     adb exec-out run-as "$app" cat "cache/comparison-screenshots/$name.png" > "$destination/$label/$name.png"
     test -s "$destination/$label/$name.png"
   done
 }
 
-capture 720 1560 no light-360dp
-capture 824 1760 yes dark-412dp
+capture_portrait() {
+  local width="$1" height="$2" night="$3" locale="$4" label="$5"
+  adb shell wm size "${width}x${height}"
+  adb shell cmd uimode night "$night"
+  adb shell cmd locale set-app-locales "$app" --user 0 --locales "$locale"
+  capture "$label" brushesInheritComparisonAndOnlyConfirmWithNewStrokes \
+    s13-slide s13-discard s36-result s36-erase s36-magnifier
+}
+
+capture_portrait 720 1560 no en-US light-360dp-en
+capture_portrait 824 1760 yes zh-CN dark-412dp-zh
+
+adb shell settings put system font_scale 2.0
+capture portrait-font-200 comparisonModesAndPanelsRemainReachable s13-adaptive-layout s36-adaptive-layout
+adb shell wm user-rotation lock 1
+capture landscape-font-200 comparisonModesAndPanelsRemainReachable s13-adaptive-layout s36-adaptive-layout
