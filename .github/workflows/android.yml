@@ -4,10 +4,13 @@ on:
     branches: [main]
     paths-ignore: ['**/*.md', 'docs/ui-prototypes/**']
   push:
-    # Add each authorized development branch here and in sign-and-verify below.
-    branches: [main, chore/pin-engine-v1.0.0-rc1, feat/pr26-local-editing]
+    branches: [main]
     paths-ignore: ['**/*.md', 'docs/ui-prototypes/**']
   workflow_dispatch:
+    inputs:
+      upgrade_baseline_run:
+        description: Optional backup main Android run ID overriding automatic cross-version baseline discovery
+        type: string
 permissions:
   contents: read
 concurrency:
@@ -15,7 +18,28 @@ concurrency:
   group: android-${{ github.ref }}-${{ github.ref == 'refs/heads/main' && github.sha || 'latest' }}
   cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 jobs:
+  engine-integration:
+    name: Engine integration provenance
+    runs-on: ubuntu-latest
+    timeout-minutes: 6
+    permissions:
+      actions: read
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Test CI gate scripts
+        run: PYTHONPATH=scripts python3 -m unittest discover -s scripts -p 'test_*.py'
+      - name: Verify the exact Lab gitlink before building
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ENGINE_GATE: ${{ github.ref == 'refs/heads/main' && 'formal' || 'integration' }}
+        shell: bash
+        run: python3 scripts/verify_engine.py "$ENGINE_GATE" | tee -a "$GITHUB_STEP_SUMMARY"
+
   verify:
+    needs: engine-integration
     runs-on: ubuntu-latest
     env:
       SOURCE_SHA: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.sha || github.sha }}
@@ -35,15 +59,10 @@ jobs:
       - uses: android-actions/setup-android@v3
         with:
           packages: 'platform-tools platforms;android-37.1 build-tools;37.0.0 ndk;27.2.12479018 cmake;3.22.1'
-      - name: Verify engine submodule layout and pinned engine-v* tag
+      - name: Verify the gated engine checkout
         run: |
           test -f external/engine/engine-android/build.gradle.kts
-          grep -Fq 'project(":engine").projectDir = file("external/engine/engine-android")' settings.gradle.kts
-          ! grep -Eq ':(lab-tools|engine-android)' settings.gradle.kts
-          git -C external/engine fetch --no-recurse-submodules --tags --force origin
-          engine_tag="$(git -C external/engine describe --tags --exact-match --match 'engine-v*')"
-          test -f "external/engine/docs/releases/${engine_tag}.md"
-          echo "Engine submodule pinned tag: ${engine_tag} ($(git -C external/engine rev-parse HEAD))"
+          test "$(git -C external/engine rev-parse HEAD)" = "$(git rev-parse HEAD:external/engine)"
       - name: Generate independent synthetic ONNX fixtures
         run: |
           python -m pip install numpy==1.26.4 Pillow==11.3.0 opencv-python-headless==4.11.0.86 onnx==1.16.2 pyzipper==0.3.6
@@ -77,7 +96,12 @@ jobs:
           path: app/build/outputs/apk/standard/debug/app-standard-debug.apk
           if-no-files-found: error
       - uses: actions/upload-artifact@v4
-        if: github.repository == 'sirarikako/KitsuneScan' && github.event_name != 'pull_request'
+        if: >-
+          github.repository == 'sirarikako/KitsuneScan' &&
+          ((github.event_name == 'push' && github.ref == 'refs/heads/main') ||
+           github.event_name == 'workflow_dispatch' ||
+           (github.event_name == 'pull_request' &&
+            github.event.pull_request.head.repo.full_name == github.repository))
         with:
           name: kitsunescan-signing-inputs-ci
           path: |
@@ -127,18 +151,43 @@ jobs:
             app/build/outputs/androidTest-results/
 
   sign-and-verify:
-    # Only trusted same-repository refs may reach the signing step. PRs run verify only.
+    # Only trusted same-repository triggers (main push, same-repo PR, workflow_dispatch) may sign APKs. Fork PRs stay isolated.
     if: >-
       github.repository == 'sirarikako/KitsuneScan' &&
-      (github.event_name == 'push' || github.event_name == 'workflow_dispatch') &&
-      (github.ref == 'refs/heads/main' ||
-       github.ref == 'refs/heads/chore/pin-engine-v1.0.0-rc1' ||
-       github.ref == 'refs/heads/feat/pr26-local-editing')
+      ((github.event_name == 'push' && github.ref == 'refs/heads/main') ||
+       github.event_name == 'workflow_dispatch' ||
+       (github.event_name == 'pull_request' &&
+        github.event.pull_request.head.repo.full_name == github.repository))
     needs: verify
     runs-on: ubuntu-latest
+    permissions:
+      actions: read
+      contents: read
     env:
       BUILD_TOOLS: '37.0.0'
+      SOURCE_SHA: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.sha || github.sha }}
+      SOURCE_REF: "${{ github.event_name == 'pull_request' && format('PR #{0} (refs/heads/{1})', github.event.pull_request.number, github.event.pull_request.head.ref) || github.ref }}"
     steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Resolve cross-version Room upgrade baseline
+        id: upgrade_baseline
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EVENT_BEFORE: ${{ github.event.before || '' }}
+          MANUAL_BASELINE_RUN: ${{ github.event_name == 'workflow_dispatch' && inputs.upgrade_baseline_run || '' }}
+        shell: bash
+        run: |
+          python3 scripts/upgrade_baseline.py resolve \
+            --repo "$GITHUB_REPOSITORY" \
+            --event "$GITHUB_EVENT_NAME" \
+            --ref "$GITHUB_REF" \
+            --before "$EVENT_BEFORE" \
+            --current-run-id "$GITHUB_RUN_ID" \
+            --manual-run-id "$MANUAL_BASELINE_RUN" \
+            --github-output "$GITHUB_OUTPUT" | tee -a "$GITHUB_STEP_SUMMARY"
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
           name: kitsunescan-debug-ci
@@ -147,12 +196,42 @@ jobs:
         with:
           name: kitsunescan-signing-inputs-ci
           path: apk-input
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        if: steps.upgrade_baseline.outputs.required == 'true'
+        with:
+          name: kitsunescan-debug-fixed-signature
+          github-token: ${{ github.token }}
+          run-id: ${{ steps.upgrade_baseline.outputs.baseline_run_id }}
+          path: apk-baseline/fixed
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        if: steps.upgrade_baseline.outputs.required == 'true'
+        with:
+          name: kitsunescan-signing-inputs-ci
+          github-token: ${{ github.token }}
+          run-id: ${{ steps.upgrade_baseline.outputs.baseline_run_id }}
+          path: apk-baseline/inputs
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        if: steps.upgrade_baseline.outputs.required == 'true'
+        with:
+          name: room-schema
+          github-token: ${{ github.token }}
+          run-id: ${{ steps.upgrade_baseline.outputs.baseline_run_id }}
+          path: apk-baseline/old-schema
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        if: steps.upgrade_baseline.outputs.required == 'true'
+        with:
+          name: room-schema
+          path: apk-baseline/current-schema
       - uses: android-actions/setup-android@9fc6c4e9069bf8d3d10b2204b1fb8f6ef7065407 # v3
         with:
           packages: 'platform-tools build-tools;37.0.0'
       - name: Sign and verify all standard APKs with the approved KitsuneScan certificate
         env:
           KEYSTORE_B64: ${{ secrets.KITSUNESCAN_TEST_KEYSTORE_BASE64 }}
+          UPGRADE_REQUIRED: ${{ steps.upgrade_baseline.outputs.required }}
+          BASELINE_RUN: ${{ steps.upgrade_baseline.outputs.baseline_run_id }}
+          BASELINE_SHA: ${{ steps.upgrade_baseline.outputs.baseline_sha }}
+          BASELINE_RUN_NUMBER: ${{ steps.upgrade_baseline.outputs.baseline_run_number }}
         shell: bash
         run: |
           set -euo pipefail
@@ -171,13 +250,8 @@ jobs:
           unset KEYSTORE_B64
           tools="$ANDROID_HOME/build-tools/$BUILD_TOOLS"
           mkdir -p apk-signed signing-reports
-          sign_apk() {
-            local input="$1" output="$2" certificate_log fingerprint
-            "$tools/zipalign" -f -P 16 4 "$input" apk-signed/aligned.apk
-            "$tools/apksigner" sign --ks "$keystore" --ks-key-alias androiddebugkey \
-              --ks-pass pass:android --key-pass pass:android --v4-signing-enabled false \
-              --in apk-signed/aligned.apk --out "$output"
-            rm apk-signed/aligned.apk
+          verify_certificate() {
+            local output="$1" certificate_log fingerprint
             certificate_log="$("$tools/apksigner" verify --verbose --print-certs "$output")"
             fingerprint="$(awk '/ certificate SHA-256 digest: / {print tolower($NF)}' <<< "$certificate_log" | sort -u)"
             if [[ "$fingerprint" != "$expected_fingerprint" ]]; then
@@ -187,9 +261,36 @@ jobs:
             "$tools/zipalign" -c -P 16 4 "$output"
             printf '%s signing certificate SHA-256: %s\n' "$output" "$fingerprint"
           }
+          sign_apk() {
+            local input="$1" output="$2"
+            "$tools/zipalign" -f -P 16 4 "$input" apk-signed/aligned.apk
+            "$tools/apksigner" sign --ks "$keystore" --ks-key-alias androiddebugkey \
+              --ks-pass pass:android --key-pass pass:android --v4-signing-enabled false \
+              --in apk-signed/aligned.apk --out "$output"
+            rm apk-signed/aligned.apk
+            verify_certificate "$output"
+          }
           sign_apk apk-input/app-standard-debug.apk apk-signed/KitsuneScan-debug.apk
           sign_apk apk-input/standard/release/app-standard-release-unsigned.apk apk-signed/KitsuneScan-release.apk
           sign_apk apk-input/androidTest/standard/debug/app-standard-debug-androidTest.apk apk-signed/instrumentation.apk
+          if [[ "$UPGRADE_REQUIRED" == "true" ]]; then
+            old_apk=apk-baseline/fixed/KitsuneScan-debug.apk
+            verify_certificate "$old_apk"
+            sign_apk apk-baseline/inputs/androidTest/standard/debug/app-standard-debug-androidTest.apk apk-signed/baseline-instrumentation.apk
+            "$tools/aapt2" dump badging "$old_apk" > "$RUNNER_TEMP/old-apk.badging"
+            "$tools/aapt2" dump badging apk-signed/KitsuneScan-release.apk > "$RUNNER_TEMP/new-apk.badging"
+            "$tools/aapt2" dump badging apk-signed/baseline-instrumentation.apk > "$RUNNER_TEMP/old-test-apk.badging"
+            python3 scripts/upgrade_baseline.py verify-artifacts \
+              --baseline-run-id "$BASELINE_RUN" \
+              --baseline-sha "$BASELINE_SHA" \
+              --baseline-run-number "$BASELINE_RUN_NUMBER" \
+              --old-schema-dir apk-baseline/old-schema \
+              --current-schema-dir apk-baseline/current-schema \
+              --old-apk-badging-file "$RUNNER_TEMP/old-apk.badging" \
+              --new-apk-badging-file "$RUNNER_TEMP/new-apk.badging" \
+              --old-test-apk-badging-file "$RUNNER_TEMP/old-test-apk.badging" | tee signing-reports/baseline.txt
+            sha256sum "$old_apk" >> signing-reports/baseline.txt
+          fi
           rm -f -- "$keystore"
 
           for variant in debug release; do
@@ -204,8 +305,8 @@ jobs:
             fi
           done
           diff -u signing-reports/debug.package signing-reports/release.package
-          printf 'Ref: %s\nCommit: %s\nCertificate SHA-256: %s\n' \
-            "$GITHUB_REF" "$GITHUB_SHA" "$expected_fingerprint" | tee signing-reports/build.txt
+          printf 'Source ref: %s\nSource commit: %s\nBuilt checkout: %s\nCertificate SHA-256: %s\n' \
+            "$SOURCE_REF" "$SOURCE_SHA" "$GITHUB_SHA" "$expected_fingerprint" | tee signing-reports/build.txt
           cat signing-reports/release.package | tee -a signing-reports/build.txt
           sha256sum apk-signed/KitsuneScan-*.apk | tee -a signing-reports/build.txt
 
@@ -225,6 +326,18 @@ jobs:
               com.kitsunescan.test/androidx.test.runner.AndroidJUnitRunner | tee "$report"
             grep -Eq '^[[:space:]]*OK \(1 test\)[[:space:]]*$' "$report"
           }
+          if [[ "${1:-}" == "with-previous" ]]; then
+            adb install apk-baseline/fixed/KitsuneScan-debug.apk
+            adb install -t apk-signed/baseline-instrumentation.apk
+            run_check seed signing-reports/04-previous-version-seed.txt
+            adb install -r apk-signed/KitsuneScan-release.apk
+            adb install -r -t apk-signed/instrumentation.apk
+            run_check verify signing-reports/05-previous-to-current-release.txt
+            adb install -r apk-signed/KitsuneScan-debug.apk
+            run_check verify signing-reports/06-current-release-to-debug.txt
+            adb uninstall com.kitsunescan
+            adb uninstall com.kitsunescan.test
+          fi
           adb install apk-signed/KitsuneScan-debug.apk
           adb install -t apk-signed/instrumentation.apk
           run_check seed signing-reports/01-debug-seed.txt
@@ -234,7 +347,7 @@ jobs:
           run_check verify signing-reports/03-debug-upgrade.txt
           SCRIPT
 
-      - name: Verify API 36 Debug → Release → Debug data preservation
+      - name: Verify API 36 fixed-signature upgrade preservation
         uses: reactivecircus/android-emulator-runner@v2
         with:
           api-level: 36
@@ -242,7 +355,7 @@ jobs:
           target: google_apis
           profile: pixel_2
           disable-animations: true
-          script: bash "$RUNNER_TEMP/kitsunescan-upgrade.sh"
+          script: bash "$RUNNER_TEMP/kitsunescan-upgrade.sh" "${{ steps.upgrade_baseline.outputs.required == 'true' && 'with-previous' || 'same-version' }}"
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -260,6 +373,19 @@ jobs:
           if-no-files-found: error
 
   qnn-verify-and-private-release:
+    # Trusted triggers wait for sign-and-verify (including cross-version Room migration verification) before delivering QNN APKs.
+    # Fork PRs still run QNN build/test/lint/16 KiB checks when sign-and-verify is skipped, while private delivery stays disabled.
+    needs: [verify, sign-and-verify]
+    if: >-
+      !cancelled() &&
+      needs.verify.result == 'success' &&
+      (needs.sign-and-verify.result == 'success' ||
+       (needs.sign-and-verify.result == 'skipped' &&
+        !(github.repository == 'sirarikako/KitsuneScan' &&
+          ((github.event_name == 'push' && github.ref == 'refs/heads/main') ||
+           github.event_name == 'workflow_dispatch' ||
+           (github.event_name == 'pull_request' &&
+            github.event.pull_request.head.repo.full_name == github.repository)))))
     # Self-contained job: never uploads any QNN APK as a public Actions Artifact.
     concurrency:
       group: ${{ github.repository == 'sirarikako/KitsuneScan' && ((github.event_name == 'push' && github.ref == 'refs/heads/main') || github.event_name == 'workflow_dispatch' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository)) && (github.ref == 'refs/heads/main' && 'private-release-app-qnn-main' || 'private-release-app-qnn-dev') || format('app-qnn-verify-{0}-{1}', github.ref, github.run_id) }}
@@ -284,15 +410,10 @@ jobs:
       - uses: android-actions/setup-android@v3
         with:
           packages: 'platform-tools platforms;android-37.1 build-tools;37.0.0 ndk;27.2.12479018 cmake;3.22.1'
-      - name: Verify engine submodule layout and pinned engine-v* tag
+      - name: Verify the gated engine checkout
         run: |
           test -f external/engine/engine-android/build.gradle.kts
-          grep -Fq 'project(":engine").projectDir = file("external/engine/engine-android")' settings.gradle.kts
-          ! grep -Eq ':(lab-tools|engine-android)' settings.gradle.kts
-          git -C external/engine fetch --no-recurse-submodules --tags --force origin
-          engine_tag="$(git -C external/engine describe --tags --exact-match --match 'engine-v*')"
-          test -f "external/engine/docs/releases/${engine_tag}.md"
-          echo "Engine submodule pinned tag: ${engine_tag} ($(git -C external/engine rev-parse HEAD))"
+          test "$(git -C external/engine rev-parse HEAD)" = "$(git rev-parse HEAD:external/engine)"
       - name: Build, unit tests and lint (qnn flavor)
         run: |
           ./gradlew \
