@@ -2,7 +2,6 @@ name: Android
 on:
   pull_request:
     branches: [main]
-    paths-ignore: ['**/*.md', 'docs/ui-prototypes/**']
   push:
     branches: [main]
     paths-ignore: ['**/*.md', 'docs/ui-prototypes/**']
@@ -18,8 +17,32 @@ concurrency:
   group: android-${{ github.ref }}-${{ github.ref == 'refs/heads/main' && github.sha || 'latest' }}
   cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 jobs:
+  detect-changes:
+    name: Detect changed scope
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      docs_only: ${{ steps.scope.outputs.docs_only }}
+      run_android: ${{ steps.scope.outputs.run_android }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - name: Test CI gate scripts
+        run: PYTHONPATH=scripts python3 -m unittest discover -s scripts -p 'test_*.py'
+      - name: Classify PR change scope
+        id: scope
+        shell: bash
+        run: |
+          python3 scripts/ci_scope.py detect \
+            --event "${{ github.event_name }}" \
+            --github-output "$GITHUB_OUTPUT" | tee -a "$GITHUB_STEP_SUMMARY"
+
   engine-integration:
     name: Engine integration provenance
+    needs: detect-changes
+    if: needs.detect-changes.outputs.run_android == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 6
     permissions:
@@ -526,3 +549,35 @@ jobs:
             --version-code "$version_code" \
             --require-delivery \
             --require-fixed-signing
+
+  required-verification:
+    name: Required verification
+    needs:
+      - detect-changes
+      - engine-integration
+      - verify
+      - sign-and-verify
+      - qnn-verify-and-private-release
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Evaluate unified Required verification gate
+        env:
+          TRUSTED_SIGNING: ${{ github.repository == 'sirarikako/KitsuneScan' && ((github.event_name == 'push' && github.ref == 'refs/heads/main') || github.event_name == 'workflow_dispatch' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository)) }}
+        shell: bash
+        run: |
+          python3 scripts/ci_scope.py gate \
+            --event "${{ github.event_name }}" \
+            --detect-result "${{ needs.detect-changes.result }}" \
+            --docs-only "${{ needs.detect-changes.outputs.docs_only }}" \
+            --run-android "${{ needs.detect-changes.outputs.run_android }}" \
+            --trusted-signing "$TRUSTED_SIGNING" \
+            --engine-result "${{ needs.engine-integration.result }}" \
+            --verify-result "${{ needs.verify.result }}" \
+            --sign-result "${{ needs.sign-and-verify.result }}" \
+            --qnn-result "${{ needs.qnn-verify-and-private-release.result }}" | tee -a "$GITHUB_STEP_SUMMARY"
+
