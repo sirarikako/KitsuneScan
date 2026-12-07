@@ -231,6 +231,16 @@ def formal_archive(lab, sha, tag):
     if len(tested) != 1 or len(evidence) != 1:
         raise GateError(f"Record one tested engine SHA and one acceptance evidence reference in {archive}")
     ensure_commit(lab, tested[0])
+    tested_ancestor = subprocess.run(
+        ["git", "-C", str(lab), "merge-base", "--is-ancestor", tested[0], sha],
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+        check=False,
+    )
+    if tested_ancestor.returncode != 0:
+        raise GateError(
+            f"Tested engine commit {tested[0]} must be an ancestor of formal engine tag {tag} ({sha})"
+        )
     compare_engine_inputs(lab, tested[0], sha)
     return archive
 

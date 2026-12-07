@@ -46,9 +46,9 @@
 
 ## 固定签名 APK 交付
 
-开发分支 → 提交 PR → CI 验证 → 固定签名 APK → 代码 Review 及必要的真机确认 → 用户确认合并。`main` 合并后仍自动构建固定签名 APK。日常安装验证优先使用固定签名 Release，调试使用同次运行的固定签名 Debug。
+开发分支 → 提交 PR → CI 验证 → 固定签名 APK → 代码 Review 及按三档规则执行必要的真机确认与合并。`main` 合并后仍自动构建固定签名 APK（纯文档合并通过 `push.paths-ignore` 跳过）。日常安装验证优先使用固定签名 Release，调试使用同次运行的固定签名 Debug。
 
-新建 Android 开发分支并提交同仓 PR 后，[Android 工作流](../.github/workflows/android.yml)自动触发完整 CI：先执行 `Engine integration provenance` 与 `verify`，通过后在同一次运行内自动执行 `sign-and-verify`（生成固定签名 Standard Release/Debug APK 并完成模拟器覆盖安装验证），再执行 `qnn-verify-and-private-release`（推送固定签名 QNN APK 至私有仓库）。不再需要在 `android.yml` 手动维护开发分支白名单，也避免同一提交重复触发 `push` 与 `pull_request` 两轮完整 CI。`main` 合并推送继续自动交付；`workflow_dispatch` 保留为同仓分支手动触发或手动指定基线的备用方式。同一开发分支或 PR 的新运行取消被替代的在途运行。纯文档变更无需额外构建 APK。
+新建 Android 开发分支并提交同仓 PR 后，[Android 工作流](../.github/workflows/android.yml)先由 `Detect changed scope` 基于完整 PR 差异（`HEAD^1..HEAD`）判断范围：纯文档 PR（仅 `**/*.md` 或 `docs/ui-prototypes/**`）自动跳过 Android 构建并仅执行脚本单测与 `Required verification`；代码或引擎引用变更（含无法判断时 fail-closed）自动执行 `Engine integration provenance`、`verify`、`sign-and-verify`（生成固定签名 Standard Release/Debug APK 并完成模拟器覆盖安装验证）及 `qnn-verify-and-private-release`（推送固定签名 QNN APK 至私有仓库），最终由 `Required verification` 统一汇总为 GitHub 必需门禁（`Formal engine for main` 保持独立门禁）。原有 `verify` / `sign-and-verify` 作业名与产物名保持不变，确保 `scripts/upgrade_baseline.py` 跨版本基线检索契约不受破坏。不再需要在 `android.yml` 手动维护开发分支白名单，也避免同一提交重复触发 `push` 与 `pull_request` 两轮完整 CI。`main` 合并推送继续自动交付；`workflow_dispatch` 保留为同仓分支手动触发或手动指定基线的备用方式。同一开发分支或 PR 的新运行取消被替代的在途运行。Review 与必要验收完成前不得开启 GitHub `Auto-merge`；开启后如追加提交须先取消并补做差分 Review。
 
 固定签名作业限 KitsuneScan 同仓可信触发（`main` 推送、同仓 `pull_request` 或 `workflow_dispatch`）。Fork PR 与跨仓触发严格隔离：不上传签名输入、跳过 `sign-and-verify`、不暴露密钥、不推送私有 Release（仅执行普通 `verify` 与 QNN 构建/单测/Lint/16 KiB 检查）。通过 Lab 候选门禁及对应集成验证后，开发分支即可取得固定签名候选包供真机验收。仓库写权限仅授予可信维护者，因为仓库级 Secret 的隔离依赖可信的工作流定义。签名沿用现有仓库 Secret `KITSUNESCAN_TEST_KEYSTORE_BASE64` 及固定私钥和证书，开发分支无需重新配置 Secret。Debug 和 Release 共用 `com.kitsunescan` 与工程配置中的版本号。Release 不可调试。
 

@@ -219,6 +219,35 @@ Acceptance evidence: Main App ARM64 test record
         with self.assertRaisesRegex(GateError, "reachable from Lab main"):
             verify(self.repo, self.freeze(), "formal")
 
+    def test_formal_accepts_same_pr_merge_commit_preserving_tested_ancestor(self):
+        git(self.repo, "switch", "-qc", "feat/pr-freeze")
+        self.write("engine-android/src.txt", "accepted candidate v2\n")
+        self.write(ENGINE_GRADLE, self.VERSION_CONFIG.replace("1.2.3-rc1", "1.2.3-pr"))
+        self.tested_sha = self.commit()
+        # Append acceptance archive + version bump on the same feature PR branch.
+        self.write(ENGINE_GRADLE, self.VERSION_CONFIG.replace("1.2.3-rc1", "1.2.3"))
+        self.write("docs/releases/engine-v1.2.3.md", f"""Owner approval: confirmed
+Personal-use license review: confirmed
+ARM64 real-device acceptance: passed
+Tested engine commit: {self.tested_sha}
+Acceptance evidence: Main App ARM64 test record
+""")
+        self.commit()
+        git(self.repo, "switch", "-q", "main")
+        git(self.repo, "merge", "--no-ff", "-qm", "Merge PR #16", "feat/pr-freeze")
+        merge_sha = git(self.repo, "rev-parse", "HEAD")
+        git(self.repo, "tag", "-a", "engine-v1.2.3", "-m", "Accepted")
+        self.assertIn("formal engine engine-v1.2.3", verify(self.repo, merge_sha, "formal"))
+
+    def test_formal_rejects_tested_commit_not_ancestor_of_formal_tag(self):
+        git(self.repo, "switch", "-qc", "feat/squashed")
+        self.write("engine-android/src.txt", "squashed engine\n")
+        self.tested_sha = self.commit()
+        git(self.repo, "switch", "-q", "main")
+        self.write("engine-android/src.txt", "squashed engine\n")
+        with self.assertRaisesRegex(GateError, "must be an ancestor"):
+            verify(self.repo, self.freeze(), "formal")
+
     def test_integration_rejects_changed_candidate_workflow(self):
         git(self.repo, "switch", "-qc", "unmerged")
         self.write(WORKFLOW_PATH, "new workflow\n")
