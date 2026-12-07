@@ -6,11 +6,13 @@ import android.graphics.Color
 import android.graphics.Paint
 import android.os.ParcelFileDescriptor
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.graphics.toPixelMap
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
+import androidx.compose.ui.unit.dp
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import com.kitsunescan.MainActivity
@@ -148,11 +150,12 @@ class EditorLocalAiAndRegionRestoreTest {
         ui.waitForIdle()
     }
 
-    private fun screenshot(name: String) {
+    private fun screenshot(name: String, captureComposeFrame: Boolean = false) {
         if (InstrumentationRegistry.getArguments().getString("comparisonScreenshots") != "true") return
         ui.waitForIdle()
         val directory = File(context.cacheDir, "comparison-screenshots").apply { mkdirs() }
-        val image = checkNotNull(inst.uiAutomation.takeScreenshot())
+        val image = if (captureComposeFrame) ui.onRoot().captureToImage().asAndroidBitmap()
+            else checkNotNull(inst.uiAutomation.takeScreenshot())
         try {
             File(directory, "$name.png").outputStream().use { image.compress(Bitmap.CompressFormat.PNG, 100, it) }
         } finally {
@@ -336,7 +339,9 @@ class EditorLocalAiAndRegionRestoreTest {
         }
         ui.onNodeWithTag("brush-tool-restore").performScrollTo().assertIsDisplayed()
         ui.onNodeWithTag("brush-tool-erase").performScrollTo().assertIsDisplayed()
-        ui.onNodeWithTag("brush-title").performSemanticsAction(SemanticsActions.GetTextLayoutResult) { readLayout ->
+        val title = ui.onNodeWithTag("brush-title")
+        assertTrue(title.fetchSemanticsNode().boundsInRoot.height <= with(ui.density) { 64.dp.toPx() } + 1)
+        title.performSemanticsAction(SemanticsActions.GetTextLayoutResult) { readLayout ->
             val layouts = mutableListOf<androidx.compose.ui.text.TextLayoutResult>()
             assertTrue(readLayout(layouts))
             assertTrue(layouts.none { it.hasVisualOverflow })
@@ -381,7 +386,10 @@ class EditorLocalAiAndRegionRestoreTest {
         screenshot("s36-erase")
         brushCanvas.performTouchInput { down(center); moveTo(center + Offset(12f, 0f)) }
         brushCanvas.assert(isMagnifying)
-        screenshot("s36-magnifier")
+        ui.onNodeWithTag("brush-magnifier").assertIsDisplayed()
+        // PixelCopy synchronizes with the active Compose frame. The system capture
+        // can still return the previous display frame when this pointer stays down.
+        screenshot("s36-magnifier", captureComposeFrame = true)
         brushCanvas.performTouchInput { down(1, center + Offset(40f, 30f)); move() }
         brushCanvas.assert(!isMagnifying)
         brushCanvas.performTouchInput { up(1); up() }

@@ -128,7 +128,8 @@ internal fun BrushEditorScreen(session: BrushSession, busy: Boolean, vm: EditorV
                     val titleStyle = LocalTextStyle.current
                     Text(
                         stringResource(R.string.brush_title),
-                        modifier = Modifier.testTag("brush-title"),
+                        modifier = Modifier.heightIn(max = TopAppBarDefaults.TopAppBarExpandedHeight)
+                            .testTag("brush-title"),
                         autoSize = TextAutoSize.StepBased(minFontSize = 10.sp, maxFontSize = titleStyle.fontSize),
                         maxLines = 2,
                         style = titleStyle.copy(lineHeight = 1.15.em)
