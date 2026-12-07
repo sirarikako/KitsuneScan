@@ -15,6 +15,10 @@ LAB = "sirarikako/KitsuneScan.Lab.Android"
 LAB_URL = f"https://github.com/{LAB}.git"
 WORKFLOW = "validate.yml"
 WORKFLOW_PATH = f".github/workflows/{WORKFLOW}"
+# This reviewed workflow always checks out the default dispatch SHA. It predates the explicit check.
+LEGACY_DEFAULT_CHECKOUT = "3780de15942b5e35a78f70bbc08a89245bfaa7a8"
+CHECKOUT_STEP = "Run actions/checkout@v4"
+CHECKOUT_PROOF_STEP = "Record the checked-out commit"
 MODULE = "external/engine"
 SHA = re.compile(r"[0-9a-f]{40}")
 TAG = re.compile(r"engine-v\d+\.\d+\.\d+(?:-[0-9A-Za-z][0-9A-Za-z.-]*)?")
@@ -25,6 +29,12 @@ LAB_JOBS = {
     "android-native-smoke",
 }
 ENGINE_BUILD_PATHS = ("engine-android", "gradle", "build.gradle.kts", "gradle.properties", "settings.gradle.kts")
+ENGINE_GRADLE = "engine-android/build.gradle.kts"
+VERSION_DEFAULT = re.compile(
+    r'^(val engineVersion = providers\.gradleProperty\("engineVersion"\)\.orElse\(")'
+    r'[0-9]+\.[0-9]+\.[0-9]+(?:-[A-Za-z0-9.-]+)?("\)\.get\(\))$',
+    re.MULTILINE,
+)
 
 
 class GateError(Exception):
@@ -73,26 +83,76 @@ def github(path):
     return request(headers)
 
 
-def successful_lab_run(sha, api=github):
+def candidate_pr(run, sha):
+    repository = run.get("repository") or {}
+    head_repository = run.get("head_repository") or {}
+    lab_id = repository.get("id")
+    if (not lab_id or repository.get("full_name") != LAB or head_repository.get("full_name") != LAB
+            or head_repository.get("id") != lab_id):
+        return None
+    for pull in run.get("pull_requests", []):
+        base, head = pull["base"], pull["head"]
+        if (base.get("ref") == "main" and (base.get("repo") or {}).get("id") == lab_id
+                and head.get("ref") == run.get("head_branch") and head.get("sha") == sha
+                and (head.get("repo") or {}).get("id") == lab_id):
+            return int(pull["number"])
+    return None
+
+
+def successful_lab_run(sha, require_checkout_proof, api=github):
     filters = urlencode({"head_sha": sha, "event": "workflow_dispatch", "status": "success", "per_page": 100})
     runs = api(f"workflows/{WORKFLOW}/runs?{filters}")["workflow_runs"]
+    checkout_step = CHECKOUT_PROOF_STEP if require_checkout_proof else CHECKOUT_STEP
     for run in runs:
         if not (
             run.get("head_sha") == sha
             and run.get("event") == "workflow_dispatch"
             and run.get("path") == WORKFLOW_PATH
-            and (run.get("head_repository") or {}).get("full_name") == LAB
             and run.get("status") == "completed"
             and run.get("conclusion") == "success"
         ):
             continue
+        pull_number = candidate_pr(run, sha)
+        if pull_number is None:
+            continue
         run_id, attempt = int(run["id"]), int(run["run_attempt"])
         jobs = api(f"runs/{run_id}/attempts/{attempt}/jobs?per_page=100")["jobs"]
         required = [job for job in jobs if job["name"] in LAB_JOBS]
-        if (len(required) == len(LAB_JOBS) and {job["name"] for job in required} == LAB_JOBS
-                and all(job.get("status") == "completed" and job.get("conclusion") == "success" for job in required)):
-            return f"https://github.com/{LAB}/actions/runs/{run_id}/attempts/{attempt}"
-    raise GateError(f"No successful full Lab workflow_dispatch run for exact gitlink {sha}")
+        if len(required) != len(LAB_JOBS) or {job["name"] for job in required} != LAB_JOBS:
+            continue
+        for job in required:
+            successful_steps = {
+                step["name"] for step in job.get("steps", []) if step.get("conclusion") == "success"
+            }
+            if not (
+                job.get("status") == "completed" and job.get("conclusion") == "success"
+                and job.get("run_id") == run_id and job.get("run_attempt") == attempt
+                and job.get("head_sha") == sha and job.get("head_branch") == run.get("head_branch")
+                and checkout_step in successful_steps
+            ):
+                break
+        else:
+            return (
+                f"https://github.com/{LAB}/actions/runs/{run_id}/attempts/{attempt}",
+                f"https://github.com/{LAB}/pull/{pull_number}",
+            )
+    raise GateError(f"No successful full Lab workflow_dispatch run for exact gitlink {sha} and its same-repository PR")
+
+
+def compare_engine_inputs(lab, tested, frozen):
+    changed = git(lab, "diff", "--name-only", tested, frozen, "--", *ENGINE_BUILD_PATHS).splitlines()
+    if not changed:
+        return
+    if changed == [ENGINE_GRADLE]:
+        old = git(lab, "show", f"{tested}:{ENGINE_GRADLE}")
+        new = git(lab, "show", f"{frozen}:{ENGINE_GRADLE}")
+        old_config, old_count = VERSION_DEFAULT.subn(r"\g<1><version>\g<2>", old)
+        new_config, new_count = VERSION_DEFAULT.subn(r"\g<1><version>\g<2>", new)
+        old_mode = git(lab, "ls-tree", tested, "--", ENGINE_GRADLE).split()[0]
+        new_mode = git(lab, "ls-tree", frozen, "--", ENGINE_GRADLE).split()[0]
+        if old != new and old_mode == new_mode and old_count == new_count == 1 and old_config == new_config:
+            return
+    raise GateError(f"The frozen engine source or build inputs differ from the accepted commit: {', '.join(changed)}")
 
 
 def formal_archive(lab, sha, tag):
@@ -124,8 +184,7 @@ def formal_archive(lab, sha, tag):
     if len(tested) != 1 or len(evidence) != 1:
         raise GateError(f"Record one tested engine SHA and one acceptance evidence reference in {archive}")
     ensure_commit(lab, tested[0])
-    if git(lab, "diff", "--name-only", tested[0], sha, "--", *ENGINE_BUILD_PATHS):
-        raise GateError("The frozen engine source or build inputs differ from the accepted commit")
+    compare_engine_inputs(lab, tested[0], sha)
     return archive
 
 
@@ -151,8 +210,9 @@ def verify(lab, sha, mode, api=github):
     base = git(lab, "merge-base", "refs/heads/main", sha)
     if git(lab, "diff", "--name-only", base, sha, "--", WORKFLOW_PATH):
         raise GateError("Merge Lab workflow changes into Lab main before using that workflow as candidate evidence")
-    url = successful_lab_run(sha, api)
-    return f"development engine {sha}, exact Lab CI {url}"
+    workflow_blob = git(lab, "rev-parse", f"{sha}:{WORKFLOW_PATH}")
+    url, pull = successful_lab_run(sha, workflow_blob != LEGACY_DEFAULT_CHECKOUT, api)
+    return f"development engine {sha}, Lab PR {pull}, exact Lab CI {url}"
 
 
 def main():

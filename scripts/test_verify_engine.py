@@ -3,17 +3,29 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from verify_engine import GateError, LAB, LAB_JOBS, WORKFLOW_PATH, git, successful_lab_run, verify
+from verify_engine import (
+    CHECKOUT_PROOF_STEP, CHECKOUT_STEP, ENGINE_GRADLE, GateError, LAB, LAB_JOBS,
+    WORKFLOW_PATH, git, successful_lab_run, verify,
+)
 
 CANDIDATE = "b" * 40
 
 
 class CandidateEvidenceTest(unittest.TestCase):
     def setUp(self):
+        repository = {"id": 42, "full_name": LAB}
+        head = {"ref": "feature", "repo": repository, "sha": CANDIDATE}
+        pull = {"number": 16, "head": head, "base": {"ref": "main", "repo": repository}}
         self.run = dict(id=99, run_attempt=3, head_sha=CANDIDATE, event="workflow_dispatch",
-                        path=WORKFLOW_PATH, head_repository={"full_name": LAB},
+                        path=WORKFLOW_PATH, head_branch="feature", repository=repository,
+                        head_repository=repository, pull_requests=[pull],
                         status="completed", conclusion="success")
-        self.jobs = [dict(name=name, status="completed", conclusion="success") for name in sorted(LAB_JOBS)]
+        self.jobs = [
+            dict(name=name, status="completed", conclusion="success", run_id=99, run_attempt=3,
+                 head_sha=CANDIDATE, head_branch="feature",
+                 steps=[dict(name=CHECKOUT_PROOF_STEP, conclusion="success")])
+            for name in sorted(LAB_JOBS)
+        ]
 
     def api(self, resource):
         if resource.startswith("workflows/validate.yml/runs?"):
@@ -23,7 +35,9 @@ class CandidateEvidenceTest(unittest.TestCase):
         return {"jobs": self.jobs}
 
     def test_uses_exact_dispatch_with_all_jobs(self):
-        self.assertTrue(successful_lab_run(CANDIDATE, self.api).endswith("/99/attempts/3"))
+        run, pull = successful_lab_run(CANDIDATE, True, self.api)
+        self.assertTrue(run.endswith("/99/attempts/3"))
+        self.assertTrue(pull.endswith("/pull/16"))
 
     def test_rejects_wrong_sha_merge_preview_or_fork(self):
         for change in (
@@ -36,16 +50,45 @@ class CandidateEvidenceTest(unittest.TestCase):
                 original = self.run.copy()
                 self.run.update(change)
                 with self.assertRaisesRegex(GateError, "exact gitlink"):
-                    successful_lab_run(CANDIDATE, self.api)
+                    successful_lab_run(CANDIDATE, True, self.api)
                 self.run = original
 
     def test_rejects_skipped_required_job(self):
         self.jobs[0]["conclusion"] = "skipped"
         with self.assertRaisesRegex(GateError, "exact gitlink"):
-            successful_lab_run(CANDIDATE, self.api)
+            successful_lab_run(CANDIDATE, True, self.api)
+
+    def test_rejects_pr_without_same_repository_and_exact_head(self):
+        head = self.run["pull_requests"][0]["head"]
+        for replacement in ({"sha": "d" * 40}, {"repo": {"id": 99}}):
+            with self.subTest(replacement=replacement):
+                previous = head.copy()
+                head.update(replacement)
+                with self.assertRaisesRegex(GateError, "same-repository PR"):
+                    successful_lab_run(CANDIDATE, True, self.api)
+                head.clear()
+                head.update(previous)
+
+    def test_rejects_jobs_from_another_run_attempt_or_checkout(self):
+        job = self.jobs[0]
+        for replacement in ({"run_id": 100}, {"run_attempt": 2}, {"head_sha": "d" * 40}):
+            with self.subTest(replacement=replacement):
+                previous = job.copy()
+                job.update(replacement)
+                with self.assertRaisesRegex(GateError, "exact gitlink"):
+                    successful_lab_run(CANDIDATE, True, self.api)
+                job.update(previous)
+
+    def test_requires_checkout_proof_except_for_reviewed_legacy_workflow(self):
+        for job in self.jobs:
+            job["steps"] = [dict(name=CHECKOUT_STEP, conclusion="success")]
+        with self.assertRaisesRegex(GateError, "exact gitlink"):
+            successful_lab_run(CANDIDATE, True, self.api)
+        self.assertTrue(successful_lab_run(CANDIDATE, False, self.api)[0].endswith("/99/attempts/3"))
 
 
 class FormalGateTest(unittest.TestCase):
+    VERSION_CONFIG = 'val engineVersion = providers.gradleProperty("engineVersion").orElse("1.2.3-rc1").get()\n'
     def setUp(self):
         temporary = tempfile.TemporaryDirectory()
         self.addCleanup(temporary.cleanup)
@@ -54,6 +97,7 @@ class FormalGateTest(unittest.TestCase):
         git(self.repo, "config", "user.name", "Test")
         git(self.repo, "config", "user.email", "test@example.invalid")
         self.write("engine-android/src.txt", "accepted engine\n")
+        self.write(ENGINE_GRADLE, self.VERSION_CONFIG)
         self.tested_sha = self.commit()
 
     def write(self, name, contents):
@@ -89,6 +133,15 @@ Acceptance evidence: Main App ARM64 test record
 
     def test_formal_rejects_changed_engine(self):
         self.write("engine-android/src.txt", "changed after acceptance\n")
+        with self.assertRaisesRegex(GateError, "differ from the accepted commit"):
+            verify(self.repo, self.freeze(), "formal")
+
+    def test_formal_accepts_engine_version_label_only(self):
+        self.write(ENGINE_GRADLE, self.VERSION_CONFIG.replace("1.2.3-rc1", "1.2.3"))
+        self.assertIn("formal engine engine-v1.2.3", verify(self.repo, self.freeze(), "formal"))
+
+    def test_formal_rejects_dependency_change_even_with_version_label(self):
+        self.write(ENGINE_GRADLE, self.VERSION_CONFIG.replace("1.2.3-rc1", "1.2.3") + "dependencies {}\n")
         with self.assertRaisesRegex(GateError, "differ from the accepted commit"):
             verify(self.repo, self.freeze(), "formal")
 

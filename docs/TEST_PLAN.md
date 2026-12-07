@@ -34,7 +34,7 @@ S25 1200 万像素目标：冷启动 <=20s、复用 <=12s、采样 PSS 尽量 <=
 
 ## 阶段 03 跨仓子模块及接入验收
 
-- 开发分支和 PR 的普通 CI 只编译固定 gitlink 的 `:engine`，核对候选 SHA 的 Lab Standard、QNN 与原生模拟器成功记录；覆盖错误 SHA、失败或缺失任务、浮动来源。独立合并检查及主仓 main CI 校验 Lab main 的注释 tag、真实验收档案与实测引擎树。API 36 x86_64 模拟器使用 `standard` 和合成模型。
+- 开发分支和 PR 的普通 CI 只编译固定 gitlink 的 `:engine`，核对同一 Lab PR 和精确 checkout SHA 的 Standard、QNN 与原生模拟器同次运行成功记录；覆盖错误 SHA、其他运行或尝试的任务、失败或缺失任务及浮动来源。独立合并检查及主仓 main CI 校验 Lab main 的注释 tag、真实验收档案与实测引擎树。冻结时，逐项核对 Native、R8 和运行时依赖，只有 `engineVersion` 默认版本字符串允许作为构建输入中的版本标注差异。API 36 x86_64 模拟器使用 `standard` 和合成模型。
 - Lab 与主仓集成分别验证实际依赖、授权证据及最终 APK；检查所有宿主 ELF 的 `PT_LOAD` 16 KiB 对齐、适用 ZIP 对齐、C++ Runtime 来源/冲突与实际 Native 加载。由 Lab Release/R8 测试与主仓真实集成构建（Debug/Release）直接验证 `consumer-rules.pro` 下的 JNI/反射与真实合成推理，不以未开启混淆的 `assembleRelease` 声称 R8 运行验证通过；真实 16 KiB 设备运行未测则如实记录。
 - 对照 `:engine-android` 的公开 API 测试单页分块进度、App 批量页进度、取消时在途 Native 安全结束且不发布取消结果、不启动后续页面、Session 复用和生命周期信号；放大后的正式输出必须通过 `OutputGrid.restoreToInput` 无条件回归 L1 原尺寸与坐标，推理尺度诊断仅通过 `@ExperimentalRestorationApi` 保持独立。验证请求后端与实际后端不同、整次回退与混合执行及采样范围的准确记录。
 - 首次接入或升级均核对 EngineVersion、PipelineVersion、ProfileId/ProfileVersion、Schema 和实际配置快照，验证旧数据及历史结果。在 IMPLEMENTATION_PROGRESS.md 记录候选 SHA／冻结 tag、App 版本、实测设备与后端、测试内容、证据链接和未覆盖项。主 App 的真机结果可作为 Lab 验收证据。影响性能或稳定性时选择相应量化项目，十轮对照按需要安排。

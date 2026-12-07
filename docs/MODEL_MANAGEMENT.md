@@ -30,5 +30,5 @@ S11/S18/S19/S20 保持现有正式 UI 及优先级。普通用户使用默认模
 ## 版本命名及引擎兼容
 
 - engineVersion 为 `:engine-android` 实现版本（候选对应固定提交，正式交付对应固定 `engine-vX.Y.Z` tag）；pipelineVersion 为冻结算法语义版本，pipelineVariant 标识未冻结的实验变体；modelVersion 与 modelSha256 标识实际权重。profileId 标识处理配置，profileVersion 标识该配置的具体修订（例如推荐放大倍率/窗口变化）；schemaVersion 仅标识对应 JSON 对象结构，模型包、处理配置、运行配置、复原记录各自管理，不能以 ProfileVersion 代替 Schema 版本。版本独立演进：实现修复/性能优化更新 engineVersion，改变冻结算法语义更新 pipelineVersion，改变配置内容更新 profileVersion，结构兼容性变化按各自 Schema 规则处理。
-- `:engine-android` 的每个 `engine-vX.Y.Z` 验收版本须声明支持的各独立 `schemaVersion`、已验收 `profileId/profileVersion` 与 `pipelineVersion`；主 App 使用当前固定 gitlink 声明兼容的配置。候选兼容性通过开发 CI 与实际验收核对，正式合并须绑定冻结 tag。正式配置不能伪装成未经冻结/验收的实验变体。effectiveConfig 是实际解析后的完整参数快照，不是配置版本号的替代；明确记录实际策略、后端、回退和混合执行及采样范围。
+- `:engine-android` 的每个 `engine-vX.Y.Z` 验收版本须声明支持的各独立 `schemaVersion`、已验收 `profileId/profileVersion` 与 `pipelineVersion`；主 App 使用当前固定 gitlink 声明兼容的配置。候选兼容性通过开发 CI 与实际验收核对，正式合并须绑定冻结 tag。功能协作冻结可更新引擎 Gradle 的默认 `engineVersion` 字符串，档案同时记录已测候选及最终版本。流水线、后端、Native、R8、依赖及其他运行输入如有变化，须用更新后的候选重新验收。正式配置不能伪装成未经冻结/验收的实验变体。effectiveConfig 是实际解析后的完整参数快照，不是配置版本号的替代；明确记录实际策略、后端、回退和混合执行及采样范围。
 - 运行时依赖及权重是不同授权对象。QNN 可用性以实际构建变体、设备及运行验证为准，不因 UI 或模型声明而假定可用，不依据文档内容、类型或使用目的限制后端；CPU 联调不代表正式 HTP 交付。
