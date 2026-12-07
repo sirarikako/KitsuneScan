@@ -491,7 +491,7 @@ fun DocumentScreen(
                                     contentAlignment = Alignment.Center
                                 ) {
                                     Image(
-                                        painter = painterResource(R.drawable.ic_launcher_foreground),
+                                        painter = painterResource(R.drawable.ic_home_brand_foreground),
                                         contentDescription = null,
                                         modifier = Modifier.requiredSize(67.2.dp)
                                     )
