@@ -4,11 +4,14 @@ import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
+import android.os.ParcelFileDescriptor
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import com.kitsunescan.MainActivity
+import com.kitsunescan.R
 import com.kitsunescan.core.data.LocalAiPreferences
 import com.kitsunescan.core.data.ScanData
 import com.kitsunescan.engine.renderer.MaskRegions
@@ -25,6 +28,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
+import java.io.File
 import java.util.UUID
 
 /**
@@ -105,6 +109,24 @@ class EditorLocalAiAndRegionRestoreTest {
         awaitEnabled("editor-done")
     }
 
+    private fun systemBack() {
+        val result = inst.uiAutomation.executeShellCommand("input keyevent 4")
+        ParcelFileDescriptor.AutoCloseInputStream(result).use { it.readBytes() }
+        ui.waitForIdle()
+    }
+
+    private fun screenshot(name: String) {
+        if (InstrumentationRegistry.getArguments().getString("comparisonScreenshots") != "true") return
+        ui.waitForIdle()
+        val directory = File(context.cacheDir, "comparison-screenshots").apply { mkdirs() }
+        val image = checkNotNull(inst.uiAutomation.takeScreenshot())
+        try {
+            File(directory, "$name.png").outputStream().use { image.compress(Bitmap.CompressFormat.PNG, 100, it) }
+        } finally {
+            image.recycle()
+        }
+    }
+
     @After
     fun cleanup() = runBlocking {
         LocalAiPreferences(context).resetDefaults()
@@ -158,6 +180,10 @@ class EditorLocalAiAndRegionRestoreTest {
         ui.onNodeWithTag("compare-mock-banner").assertDoesNotExist()
         ui.onNodeWithTag("compare-handle").assertExists()
 
+        click("compare-back")
+        click("compare-continue")
+        ui.onNodeWithTag("compare-view-slide").assertIsSelected()
+
         // Open S31 Region Restore from S13, add 2 rects, undo 1, apply 1 rect.
         click("compare-more")
         click("compare-region-restore")
@@ -174,6 +200,11 @@ class EditorLocalAiAndRegionRestoreTest {
 
         // Back on S13 with region badge visible; apply result + mask atomically to draft.
         awaitTag("compare-regions-badge")
+        systemBack()
+        awaitTag("compare-continue")
+        systemBack()
+        ui.onNodeWithTag("compare-continue").assertDoesNotExist()
+        ui.onNodeWithTag("compare-regions-badge").assertExists()
         click("mock-apply")
         awaitEnabled("editor-undo")
         // Still uncommitted until Done is clicked.
@@ -246,18 +277,46 @@ class EditorLocalAiAndRegionRestoreTest {
         openEditor(pageId)
         click("editor-tab-3")
         click("ai-run")
-        click("compare-local-brush", timeoutMs = 45_000)
+        awaitEnabled("compare-local-brush", timeoutMs = 45_000)
+        screenshot("s13-slide")
+        click("compare-back")
+        screenshot("s13-discard")
+        click("compare-continue")
+        click("compare-local-brush")
         awaitTag("brush-canvas")
         ui.onNodeWithTag("brush-view-slide").assertIsSelected()
         ui.onNodeWithTag("brush-apply").assertIsNotEnabled()
         click("brush-view-result")
+        screenshot("s36-result")
+        val brushCanvas = ui.onNodeWithTag("brush-canvas")
+        val isMagnifying = SemanticsMatcher.expectValue(
+            androidx.compose.ui.semantics.SemanticsProperties.StateDescription,
+            context.getString(R.string.brush_lens)
+        )
+        click("brush-tool-erase")
+        screenshot("s36-erase")
+        brushCanvas.performTouchInput { down(center); moveTo(center + Offset(12f, 0f)) }
+        brushCanvas.assert(isMagnifying)
+        screenshot("s36-magnifier")
+        brushCanvas.performTouchInput { down(1, center + Offset(40f, 30f)); move() }
+        brushCanvas.assert(!isMagnifying)
+        brushCanvas.performTouchInput { up(1); up() }
+        ui.onNodeWithTag("brush-apply").assertIsNotEnabled()
+
         click("brush-tool-restore")
-        ui.onNodeWithTag("brush-canvas").performTouchInput { click(center) }
+        brushCanvas.performTouchInput { down(center) }
+        brushCanvas.assert(isMagnifying)
+        brushCanvas.performTouchInput { up() }
+        brushCanvas.assert(!isMagnifying)
         awaitEnabled("brush-apply")
         click("brush-undo")
         ui.onNodeWithTag("brush-apply").assertIsNotEnabled()
         click("brush-redo")
         click("brush-apply")
+        awaitEnabled("mock-apply")
+        ui.onNodeWithTag("compare-view-slide").assertIsSelected()
+        click("mock-reject")
+        click("compare-continue")
         click("mock-apply")
         awaitEnabled("editor-done")
         click("editor-done")

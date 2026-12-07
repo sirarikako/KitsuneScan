@@ -26,6 +26,9 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.ProgressBarRangeInfo
+import androidx.compose.ui.semantics.progressBarRangeInfo
+import androidx.compose.ui.semantics.setProgress
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -102,16 +105,11 @@ fun EditorScreen(
 
     fun back() {
         if (state.restorationRunning) { vm.cancelRestoration(); return }
-        if (state.candidate != null) {
-            if (panel == EditorPanel.REGION_RESTORE) vm.setPanel(EditorPanel.AI)
-            else vm.rejectCandidate()
-            return
-        }
         if (panel != EditorPanel.MAIN) { closePanel(true); return }
         leave(null)
     }
 
-    BackHandler { back() }
+    BackHandler(enabled = state.candidate == null && brushes == null) { back() }
 
     if (state.restorationRunning) {
         RestorationProgressDialog(
@@ -864,7 +862,7 @@ private fun CompareScreen(
     apply: () -> Unit
 ) {
     val isMock = candidate.row.actualBackend == "MOCK"
-    var mode by rememberSaveable(candidate.row.id) { mutableIntStateOf(0) }
+    var mode by rememberSaveable(candidate.row.id) { mutableStateOf(BrushView.SLIDE) }
     var split by rememberSaveable(candidate.row.id) { mutableFloatStateOf(.5f) }
     var zoom by rememberSaveable(candidate.row.id) { mutableFloatStateOf(1f) }
     var handlePosition by rememberSaveable(candidate.row.id) { mutableFloatStateOf(.5f) }
@@ -872,24 +870,70 @@ private fun CompareScreen(
         save = { listOf(it.x, it.y) },
         restore = { Offset(it[0], it[1]) }
     )) { mutableStateOf(Offset.Zero) }
-    val native by produceState<Pair<Bitmap, Bitmap>?>(null, candidate.row.id, regions, previewUpdating, previewFailed, zoom > 1f) {
-        value = null
-        if (zoom > 1f && !previewUpdating && !previewFailed) {
-            try { value = vm.renderComparison(snapshot, candidate, regions) }
-            catch (e: CancellationException) { throw e }
-            catch (_: Exception) { value = null }
+    val editsEnabled = !previewUpdating && !previewFailed
+    // Reset synchronously when the edited preview changes. The previous coroutine's
+    // result may still exist until cancellation has reached the renderer.
+    val native by key(candidate.after, regions, editsEnabled, zoom > 1f) {
+        produceState<Pair<Bitmap, Bitmap>?>(null) {
+            if (zoom > 1f && editsEnabled) {
+                try {
+                    value = vm.renderComparison(snapshot, candidate, regions)
+                } catch (failure: CancellationException) {
+                    throw failure
+                } catch (_: Exception) {
+                    value = null
+                } catch (_: OutOfMemoryError) {
+                    value = null
+                }
+            }
         }
     }
     val before = (native?.first ?: candidate.before).asImageBitmap()
-    val after = (native?.second ?: candidate.after).asImageBitmap()
+    val after = if (editsEnabled) (native?.second ?: candidate.after).asImageBitmap() else null
     val beforeLabel = stringResource(if (isMock) R.string.mock_before else R.string.brush_original)
     val afterLabel = stringResource(if (isMock) R.string.mock_after else R.string.brush_result)
     var moreOpen by remember { mutableStateOf(false) }
-    val editsEnabled = !previewUpdating && !previewFailed
+    var pendingExit by rememberSaveable(candidate.row.id) { mutableStateOf<CompareExit?>(null) }
 
-    BackHandler { reject() }
+    BackHandler { pendingExit = CompareExit.DISCARD }
+    pendingExit?.let { exit ->
+        val reprocess = exit == CompareExit.REPROCESS && !isMock
+        val title = when {
+            isMock -> R.string.compare_mock_discard_title
+            reprocess -> R.string.compare_reprocess_title
+            else -> R.string.compare_discard_title
+        }
+        val message = when {
+            isMock -> R.string.compare_mock_discard_message
+            reprocess -> R.string.compare_reprocess_message
+            else -> R.string.compare_discard_message
+        }
+        ScanDialog(
+            onDismissRequest = { pendingExit = null },
+            title = { Text(stringResource(title)) },
+            text = { Text(stringResource(message)) },
+            confirmButton = {
+                Button(onClick = { pendingExit = null }, modifier = Modifier.testTag("compare-continue")) {
+                    Text(stringResource(R.string.editor_continue))
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = {
+                        pendingExit = null
+                        reject()
+                    },
+                    colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error),
+                    modifier = Modifier.testTag("compare-confirm-discard")
+                ) {
+                    Text(stringResource(if (reprocess) R.string.ai_compare_reprocess else R.string.compare_discard_action))
+                }
+            }
+        )
+    }
 
     Scaffold(
+        contentWindowInsets = WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal),
         topBar = {
             ScanTopBar(
                 title = {
@@ -902,7 +946,7 @@ private fun CompareScreen(
                     ScanIconButton(
                         ScanIcon.BACK,
                         stringResource(R.string.back),
-                        reject,
+                        { pendingExit = CompareExit.DISCARD },
                         Modifier.testTag("compare-back")
                     )
                 },
@@ -922,257 +966,224 @@ private fun CompareScreen(
             )
         }
     ) { padding ->
-        Column(Modifier.fillMaxSize().padding(padding)) {
-            if (isMock) {
-                Text(
-                    stringResource(R.string.mock_notice),
-                    color = MaterialTheme.colorScheme.error,
-                    modifier = Modifier.padding(horizontal = ScanSpacing.page, vertical = ScanSpacing.small)
-                        .testTag("compare-mock-banner"),
-                    style = MaterialTheme.typography.bodySmall
-                )
-            }
-            Row(
-                Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 8.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                val labels = listOf(
-                    R.string.mock_split,
-                    if (isMock) R.string.mock_before else R.string.brush_original,
-                    if (isMock) R.string.mock_after else R.string.brush_result,
-                    R.string.mock_side
-                )
-                labels.forEachIndexed { i, label ->
-                    FilterChip(
-                        selected = mode == i,
-                        onClick = { mode = i },
-                        label = { Text(stringResource(label)) }
+        BoxWithConstraints(Modifier.fillMaxSize().padding(padding).consumeWindowInsets(padding)) {
+            val panelHeight = maxHeight * .44f
+            val wide = maxWidth >= 600.dp && LocalDensity.current.fontScale < 1.5f
+            Column(Modifier.fillMaxSize()) {
+                if (isMock) {
+                    Text(
+                        stringResource(R.string.mock_notice),
+                        color = MaterialTheme.colorScheme.error,
+                        modifier = Modifier.padding(horizontal = ScanSpacing.page, vertical = ScanSpacing.small)
+                            .testTag("compare-mock-banner"),
+                        style = MaterialTheme.typography.bodySmall
                     )
                 }
-            }
-            BoxWithConstraints(
-                Modifier
-                    .weight(1f)
-                    .fillMaxWidth()
-                    .clipToBounds()
-                    .background(LocalCanvasTone.current.color)
-                    .pointerInput(candidate.row.id) {
-                        detectTransformGestures { _, pan, scale, _ ->
-                            zoom = (zoom * scale).coerceIn(1f, 8f)
-                            offset = if (zoom == 1f) Offset.Zero else offset + pan
+                ComparisonModes(mode, { mode = it }, "compare")
+                BoxWithConstraints(
+                    Modifier
+                        .weight(1f)
+                        .fillMaxWidth()
+                        .clipToBounds()
+                        .background(LocalCanvasTone.current.color)
+                        .pointerInput(candidate.row.id) {
+                            detectTransformGestures { _, pan, scale, _ ->
+                                zoom = (zoom * scale).coerceIn(1f, 8f)
+                                offset = if (zoom == 1f) Offset.Zero else offset + pan
+                            }
                         }
+                        .pointerInput(candidate.row.id) {
+                            detectTapGestures(onDoubleTap = { zoom = if (zoom > 1f) 1f else 2.5f; offset = Offset.Zero })
+                        },
+                    contentAlignment = Alignment.Center
+                ) {
+                    val transform = Modifier.fillMaxSize().graphicsLayer {
+                        scaleX = zoom
+                        scaleY = zoom
+                        translationX = offset.x
+                        translationY = offset.y
                     }
-                    .pointerInput(candidate.row.id) {
-                        detectTapGestures(onDoubleTap = { zoom = if (zoom > 1f) 1f else 2.5f; offset = Offset.Zero })
-                    },
-                contentAlignment = Alignment.Center
-            ) {
-                val transform = Modifier.fillMaxSize().graphicsLayer {
-                    scaleX = zoom
-                    scaleY = zoom
-                    translationX = offset.x
-                    translationY = offset.y
-                }
-                if (mode == 3) {
-                    Row(Modifier.fillMaxSize(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                        Box(Modifier.weight(1f).fillMaxHeight().clipToBounds()) {
+                    if (mode == BrushView.SIDE) {
+                        Row(Modifier.fillMaxSize(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Box(Modifier.weight(1f).fillMaxHeight().clipToBounds()) {
+                                Image(before, null, transform, contentScale = ContentScale.Fit)
+                            }
+                            Box(Modifier.weight(1f).fillMaxHeight().clipToBounds()) {
+                                after?.let { Image(it, null, transform, contentScale = ContentScale.Fit) }
+                            }
+                        }
+                    } else {
+                        if (mode == BrushView.RESULT) {
+                            after?.let { Image(it, null, transform, contentScale = ContentScale.Fit) }
+                        } else if (mode == BrushView.ORIGINAL) {
                             Image(before, null, transform, contentScale = ContentScale.Fit)
                         }
-                        Box(Modifier.weight(1f).fillMaxHeight().clipToBounds()) {
-                            Image(after, null, transform, contentScale = ContentScale.Fit)
-                        }
-                    }
-                } else {
-                    Image(if (mode == 2) after else before, null, transform, contentScale = ContentScale.Fit)
-                    if (mode == 0) {
-                        val density = LocalDensity.current
-                        val viewportW = constraints.maxWidth.toFloat()
-                        val viewportH = constraints.maxHeight.toFloat()
-                        val aspect = before.width.toFloat() / before.height
-                        val fittedW = minOf(viewportW, viewportH * aspect)
-                        val fittedH = fittedW / aspect
-                        val imageW = fittedW * zoom
-                        val imageH = fittedH * zoom
-                        val left = (viewportW - imageW) / 2 + offset.x
-                        val top = (viewportH - imageH) / 2 + offset.y
-                        val x = left + imageW * split
-                        val handleRadius = with(density) { 24.dp.toPx() }
-                        val visibleTop = maxOf(0f, top)
-                        val visibleBottom = minOf(viewportH, top + imageH)
-                        val handleRange = (visibleBottom - visibleTop - 2 * handleRadius).coerceAtLeast(1f)
-                        val handleY = if (visibleBottom - visibleTop > 2 * handleRadius)
-                            visibleTop + handleRadius + handleRange * handlePosition else (visibleTop + visibleBottom) / 2
-                        val latestWidth by rememberUpdatedState(imageW)
-                        Box(
-                            Modifier.fillMaxSize().drawWithContent {
-                                clipRect(left = x, top = top, right = left + imageW, bottom = top + imageH) {
-                                    this@drawWithContent.drawContent()
+                        if (mode == BrushView.SLIDE) {
+                            val density = LocalDensity.current
+                            val viewportW = constraints.maxWidth.toFloat()
+                            val viewportH = constraints.maxHeight.toFloat()
+                            val aspect = before.width.toFloat() / before.height
+                            val fittedW = minOf(viewportW, viewportH * aspect)
+                            val fittedH = fittedW / aspect
+                            val imageW = fittedW * zoom
+                            val imageH = fittedH * zoom
+                            val left = (viewportW - imageW) / 2 + offset.x
+                            val top = (viewportH - imageH) / 2 + offset.y
+                            val x = left + imageW * split
+                            val handleRadius = with(density) { 24.dp.toPx() }
+                            val visibleTop = maxOf(0f, top)
+                            val visibleBottom = minOf(viewportH, top + imageH)
+                            val handleRange = (visibleBottom - visibleTop - 2 * handleRadius).coerceAtLeast(1f)
+                            val handleY = if (visibleBottom - visibleTop > 2 * handleRadius)
+                                visibleTop + handleRadius + handleRange * handlePosition else (visibleTop + visibleBottom) / 2
+                            val latestWidth by rememberUpdatedState(imageW)
+                            val latestRange by rememberUpdatedState(handleRange)
+                            Box(
+                                Modifier.fillMaxSize().drawWithContent {
+                                    clipRect(left = left, top = top, right = x, bottom = top + imageH) {
+                                        this@drawWithContent.drawContent()
+                                    }
                                 }
+                            ) { Image(before, null, transform, contentScale = ContentScale.Fit) }
+                            if (after != null) {
+                                Box(
+                                    Modifier.fillMaxSize().drawWithContent {
+                                        clipRect(left = x, top = top, right = left + imageW, bottom = top + imageH) {
+                                            this@drawWithContent.drawContent()
+                                        }
+                                    }
+                                ) { Image(after, null, transform, contentScale = ContentScale.Fit) }
                             }
-                        ) { Image(after, null, transform, contentScale = ContentScale.Fit) }
-                        Canvas(Modifier.fillMaxSize()) {
-                            val visibleTop = top.coerceAtLeast(0f)
-                            val visibleBottom = (top + imageH).coerceAtMost(size.height)
-                            if (visibleBottom > visibleTop) {
-                                drawLine(
-                                    Color.White,
-                                    Offset(x, visibleTop),
-                                    Offset(x, visibleBottom),
-                                    2.dp.toPx()
+                            Canvas(Modifier.fillMaxSize()) { drawComparisonDivider(x, visibleTop, visibleBottom) }
+                            if (x in 0f..viewportW && visibleBottom > visibleTop) {
+                                val description = stringResource(R.string.editor_compare_handle)
+                                ComparisonHandle(
+                                    Modifier.align(Alignment.TopStart)
+                                        .absoluteOffset {
+                                            IntOffset((x - handleRadius).roundToInt(), (handleY - handleRadius).roundToInt())
+                                        }
+                                        .testTag("compare-handle")
+                                        .semantics {
+                                            contentDescription = description
+                                            progressBarRangeInfo = ProgressBarRangeInfo(split, 0f..1f)
+                                            setProgress { split = it.coerceIn(0f, 1f); true }
+                                        }
+                                        .pointerInput(candidate.row.id) {
+                                            detectDragGestures { change, delta ->
+                                                change.consume()
+                                                if (latestWidth > 0f) {
+                                                    split = (split + delta.x / latestWidth).coerceIn(0f, 1f)
+                                                    handlePosition = (handlePosition + delta.y / latestRange).coerceIn(0f, 1f)
+                                                }
+                                            }
+                                        }
                                 )
                             }
                         }
-                        if (x in 0f..viewportW && top < viewportH && top + imageH > 0f) {
-                            val description = stringResource(R.string.editor_compare_handle)
-                            Box(
-                                Modifier
-                                    .align(Alignment.TopStart)
-                                    .offset {
-                                        IntOffset((x - handleRadius).roundToInt(), (handleY - handleRadius).roundToInt())
-                                    }
-                                    .size(48.dp)
-                                    .testTag("compare-handle")
-                                    .semantics { contentDescription = description }
-                                    .pointerInput(candidate.row.id) {
-                                        detectDragGestures { change, delta ->
-                                            change.consume()
-                                            if (latestWidth > 0f) {
-                                                split = (split + delta.x / latestWidth).coerceIn(0f, 1f)
-                                                handlePosition = (handlePosition + delta.y / handleRange).coerceIn(0f, 1f)
-                                            }
-                                        }
-                                    },
-                                contentAlignment = Alignment.Center
+                    }
+                    if (previewUpdating) {
+                        Surface(
+                            Modifier.align(Alignment.Center).padding(ScanSpacing.page).testTag("compare-preview-loading"),
+                            shape = MaterialTheme.shapes.medium,
+                            tonalElevation = 4.dp
+                        ) {
+                            Row(
+                                Modifier.padding(horizontal = ScanSpacing.page, vertical = ScanSpacing.grid),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(ScanSpacing.grid)
                             ) {
-                                Surface(
-                                    shape = MaterialTheme.shapes.extraLarge,
-                                    color = MaterialTheme.colorScheme.primaryContainer
+                                CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
+                                Text(
+                                    stringResource(R.string.ai_compare_preview_updating),
+                                    style = MaterialTheme.typography.bodySmall
+                                )
+                            }
+                        }
+                    } else if (previewFailed) {
+                        Surface(
+                            Modifier.align(Alignment.Center).padding(ScanSpacing.page).testTag("compare-preview-error"),
+                            color = MaterialTheme.colorScheme.errorContainer,
+                            contentColor = MaterialTheme.colorScheme.onErrorContainer,
+                            shape = MaterialTheme.shapes.medium
+                        ) {
+                            Column(
+                                Modifier.padding(ScanSpacing.page),
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(ScanSpacing.small)
+                            ) {
+                                Text(
+                                    stringResource(R.string.ai_compare_preview_failed),
+                                    style = MaterialTheme.typography.bodySmall
+                                )
+                                TextButton(
+                                    onClick = retryPreview,
+                                    modifier = Modifier.testTag("compare-preview-retry")
                                 ) {
-                                    Row(Modifier.padding(2.dp)) {
-                                        ScanGlyph(ScanIcon.PREVIOUS)
-                                        ScanGlyph(ScanIcon.NEXT)
-                                    }
+                                    Text(stringResource(R.string.retry))
                                 }
                             }
                         }
-                    }
-                }
-                if (previewUpdating) {
-                    Surface(
-                        Modifier.align(Alignment.Center).padding(ScanSpacing.page).testTag("compare-preview-loading"),
-                        shape = MaterialTheme.shapes.medium,
-                        tonalElevation = 4.dp
-                    ) {
-                        Row(
-                            Modifier.padding(horizontal = ScanSpacing.page, vertical = ScanSpacing.grid),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(ScanSpacing.grid)
-                        ) {
-                            CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
+                    } else if (zoom > 1f && native == null) {
+                        Surface(Modifier.align(Alignment.BottomCenter).padding(8.dp)) {
                             Text(
-                                stringResource(R.string.ai_compare_preview_updating),
-                                style = MaterialTheme.typography.bodySmall
+                                stringResource(R.string.editor_compare_hd_pending),
+                                Modifier.padding(8.dp),
+                                style = MaterialTheme.typography.labelSmall
                             )
                         }
                     }
-                } else if (previewFailed) {
-                    Surface(
-                        Modifier.align(Alignment.Center).padding(ScanSpacing.page).testTag("compare-preview-error"),
-                        color = MaterialTheme.colorScheme.errorContainer,
-                        contentColor = MaterialTheme.colorScheme.onErrorContainer,
-                        shape = MaterialTheme.shapes.medium
+                }
+                ComparisonPanel(panelHeight) {
+                    Row(
+                        Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(ScanSpacing.small),
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Column(
-                            Modifier.padding(ScanSpacing.page),
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.spacedBy(ScanSpacing.small)
-                        ) {
+                        if (mode != BrushView.RESULT) Text(beforeLabel, style = MaterialTheme.typography.labelMedium)
+                        Spacer(Modifier.weight(1f))
+                        if (regions.isNotEmpty()) {
                             Text(
-                                stringResource(R.string.ai_compare_preview_failed),
-                                style = MaterialTheme.typography.bodySmall
+                                stringResource(R.string.ai_compare_regions_badge, regions.size),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.testTag("compare-regions-badge")
                             )
-                            TextButton(
-                                onClick = retryPreview,
-                                modifier = Modifier.testTag("compare-preview-retry")
-                            ) {
-                                Text(stringResource(R.string.retry))
-                            }
+                            Spacer(Modifier.weight(1f))
+                        }
+                        if (mode != BrushView.ORIGINAL) Text(afterLabel, style = MaterialTheme.typography.labelMedium)
+                    }
+                    val reprocessLabel = stringResource(if (isMock) R.string.editor_discard else R.string.ai_compare_reprocess)
+                    val brushLabel = stringResource(R.string.brush_title)
+                    val editBrush = { openBrush(BrushViewport(mode, split, handlePosition, zoom, offset)) }
+                    val applyLabel = stringResource(if (isMock) R.string.mock_apply else R.string.ai_compare_apply)
+                    val applyButton: @Composable (Modifier) -> Unit = { modifier ->
+                        Button(onClick = apply, enabled = editsEnabled, modifier = modifier.testTag("mock-apply")) {
+                            ComparisonActionLabel(ScanIcon.CHECK, applyLabel)
                         }
                     }
-                } else if (zoom > 1f && native == null) {
-                    Surface(Modifier.align(Alignment.BottomCenter).padding(8.dp)) {
-                        Text(
-                            stringResource(R.string.editor_compare_hd_pending),
-                            Modifier.padding(8.dp),
-                            style = MaterialTheme.typography.labelSmall
-                        )
-                    }
-                }
-            }
-            Row(
-                Modifier.fillMaxWidth().padding(horizontal = ScanSpacing.page, vertical = ScanSpacing.small),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text(beforeLabel, style = MaterialTheme.typography.labelMedium)
-                if (regions.isNotEmpty()) {
-                    Text(
-                        stringResource(R.string.ai_compare_regions_badge, regions.size),
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.testTag("compare-regions-badge")
-                    )
-                }
-                Text(afterLabel, style = MaterialTheme.typography.labelMedium)
-            }
-            BoxWithConstraints(
-                Modifier.fillMaxWidth().padding(horizontal = ScanSpacing.page, vertical = ScanSpacing.small)
-            ) {
-                val reprocessLabel = stringResource(if (isMock) R.string.editor_discard else R.string.ai_compare_reprocess)
-                val brushLabel = stringResource(R.string.brush_title)
-                val editBrush = {
-                    val view = listOf(BrushView.SLIDE, BrushView.ORIGINAL, BrushView.RESULT, BrushView.SIDE)[mode]
-                    openBrush(BrushViewport(view, split, handlePosition, zoom, offset))
-                }
-                val applyLabel = stringResource(if (isMock) R.string.mock_apply else R.string.ai_compare_apply)
-                if (maxWidth >= 480.dp) {
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(ScanSpacing.small)) {
                         OutlinedButton(
-                            onClick = reject,
-                            modifier = Modifier.weight(1f).testTag("mock-reject")
-                        ) { Text(reprocessLabel) }
+                            onClick = { pendingExit = CompareExit.REPROCESS },
+                            modifier = Modifier.weight(1f).testTag("mock-reject"),
+                            contentPadding = PaddingValues(horizontal = ScanSpacing.small, vertical = ScanSpacing.small)
+                        ) {
+                            ComparisonActionLabel(if (isMock) ScanIcon.DELETE else ScanIcon.ROTATE, reprocessLabel)
+                        }
                         FilledTonalButton(
                             onClick = editBrush,
                             enabled = editsEnabled,
-                            modifier = Modifier.weight(1f).testTag("compare-local-brush")
-                        ) { Text(brushLabel) }
-                        Button(
-                            onClick = apply,
-                            enabled = editsEnabled,
-                            modifier = Modifier.weight(1f).testTag("mock-apply")
-                        ) { Text(applyLabel) }
-                    }
-                } else {
-                    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(ScanSpacing.small)) {
-                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(ScanSpacing.small)) {
-                            OutlinedButton(
-                                onClick = reject,
-                                modifier = Modifier.weight(1f).testTag("mock-reject")
-                            ) { Text(reprocessLabel) }
-                            FilledTonalButton(
-                                onClick = editBrush,
-                                enabled = editsEnabled,
-                                modifier = Modifier.weight(1f).testTag("compare-local-brush")
-                            ) { Text(brushLabel) }
+                            modifier = Modifier.weight(1f).testTag("compare-local-brush"),
+                            contentPadding = PaddingValues(horizontal = ScanSpacing.small, vertical = ScanSpacing.small)
+                        ) {
+                            ComparisonActionLabel(ScanIcon.ADJUST, brushLabel)
                         }
-                        Button(
-                            onClick = apply,
-                            enabled = editsEnabled,
-                            modifier = Modifier.fillMaxWidth().testTag("mock-apply")
-                        ) { Text(applyLabel) }
+                        if (wide) applyButton(Modifier.weight(1f))
                     }
+                    if (!wide) applyButton(Modifier.fillMaxWidth())
                 }
             }
         }
     }
 }
+
+private enum class CompareExit { DISCARD, REPROCESS }

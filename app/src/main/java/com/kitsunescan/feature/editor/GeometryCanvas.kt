@@ -197,23 +197,33 @@ private fun DrawScope.drawCornerMagnifier(bitmap: Bitmap, normalized: Matrix, im
         center = geometryLensCenter(size, radius, inset, clearance, corner, touch.finger, preferRight)
     }
     if (radius <= 0f || center == null) return
-    val lensCenter = center
-    val lens = cache.lens.apply {
-        rewind()
-        addOval(Rect(lensCenter, radius))
-    }
-    fun magnify(point: Offset) = lensCenter + (point - corner) * 3f
-    clipPath(lens) {
-        drawCircle(tone, radius, lensCenter)
+    drawEditorMagnifier(center, radius, cache.lens, tone, lineColor) {
+        fun magnify(point: Offset) = center + (point - corner) * 3f
         drawGeometryBitmap(bitmap, normalized, Rect(magnify(image.topLeft), magnify(image.bottomRight)), cache)
         cache.magnifiedFrame.setPolygon(corners.map(::magnify))
         drawPath(cache.magnifiedFrame, lineColor, style = Stroke(2.dp.toPx()))
+    }
+}
+
+internal fun DrawScope.drawEditorMagnifier(
+    center: Offset,
+    radius: Float,
+    lens: Path,
+    tone: Color,
+    lineColor: Color,
+    content: DrawScope.() -> Unit
+) {
+    lens.rewind()
+    lens.addOval(Rect(center, radius))
+    clipPath(lens) {
+        drawCircle(tone, radius, center)
+        content()
         val cross = 10.dp.toPx()
         for (axis in listOf(Offset(cross, 0f), Offset(0f, cross))) {
-            drawLine(Color.Black, lensCenter - axis, lensCenter + axis, 3.dp.toPx())
-            drawLine(Color.White, lensCenter - axis, lensCenter + axis, 1.dp.toPx())
+            drawLine(Color.Black, center - axis, center + axis, 3.dp.toPx())
+            drawLine(Color.White, center - axis, center + axis, 1.dp.toPx())
         }
     }
-    drawCircle(Color.Black, radius, lensCenter, style = Stroke(3.dp.toPx()))
-    drawCircle(lineColor, radius, lensCenter, style = Stroke(1.dp.toPx()))
+    drawCircle(Color.Black, radius, center, style = Stroke(3.dp.toPx()))
+    drawCircle(lineColor, radius, center, style = Stroke(1.dp.toPx()))
 }

@@ -399,13 +399,13 @@
     <string name="brush_original_hint">请切回结果后落笔。</string>
     <string name="brush_original">原图</string>
     <string name="brush_result">结果</string>
-    <string name="brush_hold_original">按住看原图</string>
+    <string name="brush_hold_original">按住原图</string>
     <string name="brush_restore">恢复</string>
     <string name="brush_erase">擦除</string>
     <string name="brush_restore_label">自由恢复笔刷</string>
     <string name="brush_erase_label">自由擦除笔刷</string>
     <string name="brush_size">笔刷大小</string>
-    <string name="brush_percent">%1$d%%</string>
+    <string name="brush_percent">%1$.1f%%</string>
     <string name="brush_missing_reference">缺少可用的二值化参照，可重新整页去手写。</string>
     <string name="brush_missing_white">缺少白底记录，可重新整页去手写。</string>
     <string name="brush_adjustment_hint">页面调整会影响修整后的黑白和底色。</string>
@@ -433,4 +433,16 @@
     <string name="geometry_ratio_exits_perspective">选择比例会保留当前透视校正，并切换为矩形裁剪。</string>
     <string name="geometry_angle_value">%1$.1f°</string>
     <string name="geometry_corner_magnifying">正在放大角点</string>
+    <string name="compare_slide_short">滑动</string>
+    <string name="compare_slide">滑动对照</string>
+    <string name="compare_side_short">双图</string>
+    <string name="compare_side">双图对照</string>
+    <string name="compare_discard_title">放弃本次处理结果？</string>
+    <string name="compare_discard_message">本次 AI 处理结果及局部修整内容尚未应用。返回后，这些内容将被丢弃。</string>
+    <string name="compare_discard_action">放弃结果</string>
+    <string name="compare_reprocess_title">重新处理当前页面？</string>
+    <string name="compare_reprocess_message">重新处理将放弃本次处理结果及局部修整内容。</string>
+    <string name="compare_mock_discard_title">放弃模拟处理结果？</string>
+    <string name="compare_mock_discard_message">模拟处理结果及局部修整内容将被丢弃。</string>
+    <string name="brush_lens">笔刷放大镜</string>
 </resources>

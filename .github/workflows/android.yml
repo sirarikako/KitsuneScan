@@ -169,12 +169,14 @@ jobs:
           target: google_apis
           profile: pixel_2
           disable-animations: true
-          script: >-
-            ./gradlew
-            -PciBuildNumber="${{ github.run_number }}"
-            -PciBuildAttempt="${{ github.run_attempt }}"
-            -PciGitSha="$SOURCE_SHA"
-            :app:connectedStandardDebugAndroidTest
+          script: |
+            ./gradlew -PciBuildNumber="${{ github.run_number }}" -PciBuildAttempt="${{ github.run_attempt }}" -PciGitSha="$SOURCE_SHA" :app:connectedStandardDebugAndroidTest
+            bash scripts/capture_comparison_screenshots.sh app/build/comparison-screenshots
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: comparison-screenshots
+          path: app/build/comparison-screenshots/
       - uses: actions/upload-artifact@v4
         if: always()
         with:
