@@ -12,6 +12,7 @@ import androidx.test.platform.app.InstrumentationRegistry
 import com.kitsunescan.MainActivity
 import com.kitsunescan.R
 import com.kitsunescan.core.data.ScanData
+import com.kitsunescan.core.designsystem.UiPreferences
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import org.junit.After
@@ -54,7 +55,43 @@ class DocumentHomeDetailTest {
     }
 
     @After fun clean() = runBlocking {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        UiPreferences(context).update { it.copy(homeGrid = true, homeSortByName = false) }
         if (ids.isNotEmpty()) data().documents.deleteDocuments(ids.toSet())
+    }
+
+    @Test fun homeRestoresDisplayAndSortPreferences() {
+        val unique = UUID.randomUUID().toString()
+        val (a, _) = seed("Alpha-$unique", 1)
+        val (b, _) = seed("Beta-$unique", 1)
+        await("documents-grid")
+        ui.onNodeWithTag("home-brand-icon").assertIsDisplayed()
+        click("layout-toggle")
+        click("sort-open")
+        ui.onNodeWithText(ui.activity.getString(R.string.sort_name)).performClick()
+
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        with(UiPreferences(context).settings) {
+            assertFalse(homeGrid)
+            assertTrue(homeSortByName)
+        }
+
+        ui.activityRule.scenario.recreate()
+        await("documents-list")
+        ui.onNodeWithTag("documents-grid").assertDoesNotExist()
+        await("document-$a")
+        await("document-$b")
+        val first = ui.onNodeWithTag("document-$a").fetchSemanticsNode().boundsInRoot.top
+        val second = ui.onNodeWithTag("document-$b").fetchSemanticsNode().boundsInRoot.top
+        assertTrue(first < second)
+
+        click("layout-toggle")
+        click("sort-open")
+        ui.onNodeWithText(ui.activity.getString(R.string.sort_recent)).performClick()
+        with(UiPreferences(context).settings) {
+            assertTrue(homeGrid)
+            assertFalse(homeSortByName)
+        }
     }
 
     @Test fun homeSearchHorizontalListAndContextualSelection() {
