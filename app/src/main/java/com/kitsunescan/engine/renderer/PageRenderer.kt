@@ -5,6 +5,8 @@ import android.graphics.pdf.PdfRenderer
 import android.os.ParcelFileDescriptor
 import com.kitsunescan.core.data.RenderSnapshot
 import com.kitsunescan.core.storage.AssetStore
+import com.kitsunescan.restoration.BinaryReference
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.sync.Mutex
@@ -29,7 +31,9 @@ data class RenderSpec(val maxEdge: Int? = null, val maxPixels: Long = 16_000_000
 /** Identical layer ordering and coordinates for all output sizes. Caller owns returned bitmap. */
 class PageRenderer internal constructor(private val store: AssetStore) {
     private val gate = Mutex()
-    suspend fun render(snapshot: RenderSnapshot, spec: RenderSpec): Bitmap = withContext(Dispatchers.IO) {
+    suspend fun render(snapshot: RenderSnapshot, spec: RenderSpec): Bitmap = renderLayers(snapshot, spec, true)
+
+    private suspend fun renderLayers(snapshot: RenderSnapshot, spec: RenderSpec, applyAdjustment: Boolean): Bitmap = withContext(Dispatchers.IO) {
         gate.withLock {
             val g = snapshot.geometry
             val (w,h) = spec.size(g.width,g.height)
@@ -74,11 +78,74 @@ class PageRenderer internal constructor(private val store: AssetStore) {
                         }
                     } finally { bitmap.recycle() }
                 }
-                adjust(out,Adjustment.parse(snapshot.adjustment?.parametersJson))
+                val strokes = BrushStrokes.parse(snapshot.mask?.strokesJson)
+                if (strokes.isNotEmpty()) {
+                    val reference = if (strokes.any { it.tool == BrushTool.RESTORE }) {
+                        checkNotNull(loadReference(snapshot)) { "Brush reference is missing or unreadable" }
+                    } else null
+                    BrushStrokes.paint(out, Rect(0, 0, w, h), w, h, strokes, reference, restored?.whiteBackground)
+                }
+                if (applyAdjustment) adjust(out, Adjustment.parse(snapshot.adjustment?.parametersJson))
                 out
             } catch (e: Throwable) {
                 out.recycle(); throw e
             } finally { source.recycle() }
+        }
+    }
+
+    private suspend fun loadReference(snapshot: RenderSnapshot): BinaryReference? {
+        val row = snapshot.restoration ?: return null
+        val id = row.binaryReferenceAssetId ?: return null
+        if (!row.aligned || row.geometryId != snapshot.geometry.id ||
+            row.width != snapshot.geometry.width || row.height != snapshot.geometry.height) return null
+        return try {
+            withContext(Dispatchers.IO) {
+                store.verifiedFile(id).inputStream().buffered().use { BinaryReference.read(it, row.width, row.height) }
+            }
+        } catch (failure: CancellationException) {
+            throw failure
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    internal class BrushPreview(
+        val base: Bitmap,
+        val reference: BinaryReference?,
+        val white: Int?,
+        val adjustment: Adjustment
+    )
+
+    internal suspend fun prepareBrushPreview(snapshot: RenderSnapshot, maxEdge: Int?): BrushPreview {
+        val reference = loadReference(snapshot)
+        val base = renderLayers(snapshot, RenderSpec(maxEdge = maxEdge), false)
+        return BrushPreview(base, reference, snapshot.restoration?.whiteBackground?.takeIf { it in 0..255 },
+            Adjustment.parse(snapshot.adjustment?.parametersJson))
+    }
+
+    internal suspend fun brushPreviewPatch(
+        preview: BrushPreview,
+        strokes: List<BrushStroke>,
+        area: Rect
+    ): Bitmap = withContext(Dispatchers.IO) {
+        val base = preview.base
+        // Sharpen only samples direct neighbors. Include its halo, then return the requested area.
+        val padding = if (preview.adjustment.sharpen > 0) 1 else 0
+        val padded = Rect(maxOf(0, area.left - padding), maxOf(0, area.top - padding),
+            minOf(base.width, area.right + padding), minOf(base.height, area.bottom + padding))
+        val patch = Bitmap.createBitmap(padded.width(), padded.height(), Bitmap.Config.ARGB_8888)
+        try {
+            Canvas(patch).drawBitmap(base, padded, Rect(0, 0, patch.width, patch.height), null)
+            BrushStrokes.paint(patch, padded, base.width, base.height, strokes, preview.reference, preview.white)
+            adjust(patch, preview.adjustment)
+            if (padded == area) patch else {
+                val cropped = Bitmap.createBitmap(patch, area.left - padded.left, area.top - padded.top, area.width(), area.height())
+                patch.recycle()
+                cropped
+            }
+        } catch (failure: Throwable) {
+            patch.recycle()
+            throw failure
         }
     }
 

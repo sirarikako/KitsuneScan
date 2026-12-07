@@ -13,6 +13,19 @@ import kotlinx.coroutines.flow.Flow
 
 @Dao
 internal interface AssetDao {
+    @Query("""
+        SELECT id FROM assets WHERE kind = 'BINARY_REFERENCE' AND NOT EXISTS (
+            SELECT 1 FROM restorations WHERE binaryReferenceAssetId = assets.id
+        )
+    """)
+    suspend fun orphanedBinaryReferences(): List<String>
+
+    @Query("""
+        DELETE FROM assets WHERE id = :id AND kind = 'BINARY_REFERENCE' AND NOT EXISTS (
+            SELECT 1 FROM restorations WHERE binaryReferenceAssetId = :id
+        )
+    """)
+    suspend fun removeUnreferencedBinaryReference(id: String): Int
     @Insert suspend fun insert(row: AssetRow)
     @Query("SELECT * FROM assets WHERE id = :id") suspend fun get(id: String): AssetRow?
     @Query("SELECT * FROM assets WHERE state IN ('WRITING','PREPARED','READY') ORDER BY createdAt")
@@ -239,7 +252,7 @@ internal interface ProcessingJobDao {
     RestorationRow::class, MaskRow::class, AdjustmentRow::class,
     EditRevisionRow::class, PageHeadRow::class, EditDraftRow::class, PendingImportRow::class,
     ModelPackageRow::class, ProcessingJobRow::class, ProcessingJobItemRow::class
-], version = 4, exportSchema = true)
+], version = 5, exportSchema = true)
 abstract class ScanDatabase : RoomDatabase() {
     internal abstract fun assets(): AssetDao
     internal abstract fun documents(): DocumentDao
@@ -289,9 +302,17 @@ abstract class ScanDatabase : RoomDatabase() {
                 )
             }
         }
+        internal val MIGRATION_4_5 = object : Migration(4, 5) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE restorations ADD COLUMN binaryReferenceAssetId TEXT REFERENCES assets(id)")
+                db.execSQL("CREATE INDEX index_restorations_binaryReferenceAssetId ON restorations (binaryReferenceAssetId)")
+                db.execSQL("ALTER TABLE restorations ADD COLUMN whiteBackground INTEGER")
+                db.execSQL("ALTER TABLE masks ADD COLUMN strokesJson TEXT")
+            }
+        }
         internal fun open(context: Context): ScanDatabase =
             Room.databaseBuilder(context.applicationContext, ScanDatabase::class.java, "kitsunescan.db")
-                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4)
+                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5)
                 .build() // Never silently fall back to destructive migrations.
     }
 }

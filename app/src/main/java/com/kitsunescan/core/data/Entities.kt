@@ -48,20 +48,26 @@ data class GeometryRow(
 @Entity(tableName = "restorations", foreignKeys = [
     ForeignKey(entity = GeometryRow::class, parentColumns = ["id"], childColumns = ["geometryId"]),
     ForeignKey(entity = AssetRow::class, parentColumns = ["id"], childColumns = ["outputAssetId"]),
-    ForeignKey(entity = AssetRow::class, parentColumns = ["id"], childColumns = ["inputAssetId"])
-], indices = [Index("geometryId"), Index("outputAssetId"), Index("inputAssetId")])
+    ForeignKey(entity = AssetRow::class, parentColumns = ["id"], childColumns = ["inputAssetId"]),
+    ForeignKey(entity = AssetRow::class, parentColumns = ["id"], childColumns = ["binaryReferenceAssetId"])
+], indices = [Index("geometryId"), Index("outputAssetId"), Index("inputAssetId"), Index("binaryReferenceAssetId")])
 data class RestorationRow(
     @PrimaryKey val id: String, val geometryId: String,
     val inputAssetId: String, val outputAssetId: String,
     val modelId: String, val modelVersion: String, val modelSha256: String,
     val configJson: String, val actualBackend: String,
-    val width: Int, val height: Int, val aligned: Boolean
+    val width: Int, val height: Int, val aligned: Boolean,
+    val binaryReferenceAssetId: String? = null,
+    val whiteBackground: Int? = null
 )
 
 @Entity(tableName = "masks", foreignKeys = [
     ForeignKey(entity = GeometryRow::class, parentColumns = ["id"], childColumns = ["geometryId"])
 ], indices = [Index("geometryId")])
-data class MaskRow(@PrimaryKey val id: String, val geometryId: String, val regionsJson: String)
+data class MaskRow(
+    @PrimaryKey val id: String, val geometryId: String, val regionsJson: String,
+    val strokesJson: String? = null
+)
 
 @Entity(tableName = "adjustments", foreignKeys = [
     ForeignKey(entity = PageRow::class, parentColumns = ["id"], childColumns = ["pageId"])

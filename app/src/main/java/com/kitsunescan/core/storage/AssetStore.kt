@@ -22,7 +22,7 @@ import java.util.UUID
 /**
  * One owner in the application process. Journal entries precede any file creation.
  * Staging and final paths are on the same private filesystem. Unknown assets are
- * never automatically deleted; only incomplete staging entries can be reclaimed.
+ * retained. Binary references exclusively owned by restoration rows can be reclaimed.
  */
 class AssetStore internal constructor(private val db: ScanDatabase, private val root: File) {
     private val lock = Mutex()
@@ -54,7 +54,7 @@ class AssetStore internal constructor(private val db: ScanDatabase, private val 
         withContext(Dispatchers.IO) {
             lock.withLock {
                 ensureDirectories()
-                require(kind in setOf("IMAGE", "PDF", "RESTORATION"))
+                require(kind in setOf("IMAGE", "PDF", "RESTORATION", "BINARY_REFERENCE"))
                 val id = UUID.randomUUID().toString()
                 db.withTransaction {
                     val now = System.currentTimeMillis()
@@ -130,6 +130,7 @@ class AssetStore internal constructor(private val db: ScanDatabase, private val 
     suspend fun recover(): Unit = withContext(Dispatchers.IO) {
         lock.withLock {
             ensureDirectories()
+            for (id in dao.orphanedBinaryReferences()) deleteUnreferencedBinaryReference(id)
             for (row in dao.recoverable()) {
                 val temp = stage(row.id)
                 val final = finalFile(row.id)
@@ -155,6 +156,21 @@ class AssetStore internal constructor(private val db: ScanDatabase, private val 
                         dao.broken(row.id, "Committed file missing or wrong size")
                     }
                 }
+            }
+        }
+    }
+
+    internal suspend fun discardBinaryReference(id: String) = withContext(Dispatchers.IO + NonCancellable) {
+        lock.withLock { deleteUnreferencedBinaryReference(id) }
+    }
+
+    private suspend fun deleteUnreferencedBinaryReference(id: String) {
+        // Keep the row until file removal succeeds. The DB transaction prevents a concurrent
+        // finalization from binding the reference while it is being discarded.
+        db.withTransaction {
+            if (dao.removeUnreferencedBinaryReference(id) == 1) {
+                Files.deleteIfExists(stage(id).toPath())
+                Files.deleteIfExists(finalFile(id).toPath())
             }
         }
     }

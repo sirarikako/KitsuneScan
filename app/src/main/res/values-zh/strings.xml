@@ -392,4 +392,25 @@
     <string name="history_preview_failed">预览加载失败</string>
     <string name="history_preview_failed_detail">无法渲染该历史版本的预览图，关联文件可能已丢失或损坏，已禁用切换到此版本。</string>
     <string name="history_load_failed">无法加载历史版本列表。</string>
+    <string name="brush_title">局部修整</string>
+    <string name="brush_entry_summary">涂回二值化内容或擦成白底</string>
+    <string name="brush_region_summary">用矩形恢复原图内容</string>
+    <string name="brush_region_summary_count">用矩形恢复原图内容 · %1$d 个区域</string>
+    <string name="brush_original_hint">请切回结果后落笔。</string>
+    <string name="brush_original">原图</string>
+    <string name="brush_result">结果</string>
+    <string name="brush_hold_original">按住看原图</string>
+    <string name="brush_restore">恢复</string>
+    <string name="brush_erase">擦除</string>
+    <string name="brush_restore_label">自由恢复笔刷</string>
+    <string name="brush_erase_label">自由擦除笔刷</string>
+    <string name="brush_size">笔刷大小</string>
+    <string name="brush_percent">%1$d%%</string>
+    <string name="brush_missing_reference">缺少可用的二值化参照，可重新整页去手写。</string>
+    <string name="brush_missing_white">缺少白底记录，可重新整页去手写。</string>
+    <string name="brush_adjustment_hint">页面调整会影响修整后的黑白和底色。</string>
+    <string name="brush_overlap">笔迹与区域恢复矩形重叠时，以笔迹为准。</string>
+    <string name="brush_exit_title">有未应用的修整</string>
+    <string name="brush_exit_message">返回前要应用本次笔迹吗？</string>
+    <string name="brush_apply">应用修整</string>
 </resources>

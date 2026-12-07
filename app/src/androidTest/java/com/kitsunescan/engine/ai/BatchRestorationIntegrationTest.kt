@@ -103,9 +103,14 @@ class BatchRestorationIntegrationTest {
 
         val revPage1BeforeRetry = data.documents.renderSnapshot(pages[0]).revision.id
         val revPage3BeforeRetry = data.documents.renderSnapshot(pages[2]).revision.id
-        assertNotNull(data.documents.renderSnapshot(pages[0]).restoration)
         assertNull(data.documents.renderSnapshot(pages[1]).restoration)
-        assertNotNull(data.documents.renderSnapshot(pages[2]).restoration)
+        for (pageId in listOf(pages[0], pages[2])) {
+            val row = checkNotNull(data.documents.renderSnapshot(pageId).restoration)
+            assertEquals(255, row.whiteBackground)
+            data.assets.openVerified(checkNotNull(row.binaryReferenceAssetId)).use {
+                com.kitsunescan.restoration.BinaryReference.read(it, row.width, row.height)
+            }
+        }
 
         // Discard draft on page 2 and retry failed items only.
         data.documents.discardDraft(pages[1], dirtyDraft.token, dirtyDraft.generation)

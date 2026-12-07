@@ -59,6 +59,10 @@ internal fun RegionRestoreScreen(
     val activeFilter = remember(snapshot.adjustment?.parametersJson) {
         Adjustment.parse(snapshot.adjustment?.parametersJson).filter
     }
+    val strokes = remember(snapshot.mask?.id, restoration.id) { vm.strokesForRegionScreen(snapshot, restoration) }
+    val overlapsStrokes = remember(regions, strokes) {
+        strokes.any { stroke -> regions.any { stroke.overlaps(it, snapshot.geometry.width, snapshot.geometry.height) } }
+    }
     val aspect = snapshot.geometry.width.toFloat() / snapshot.geometry.height.coerceAtLeast(1)
 
     LaunchedEffect(restoration.id, regions) {
@@ -153,6 +157,11 @@ internal fun RegionRestoreScreen(
                 }
             }
 
+            if (overlapsStrokes) {
+                Text(stringResource(R.string.brush_overlap),
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = ScanSpacing.page, vertical = ScanSpacing.small),
+                    style = MaterialTheme.typography.bodySmall)
+            }
             BoxWithConstraints(
                 Modifier
                     .weight(1f)
