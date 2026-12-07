@@ -210,7 +210,7 @@ PR #20 Review 修正（4 P2，零 Room Schema 变更）：① `DocumentRepositor
 
 ### PR26 功能实现
 
-- Lab PR #16 候选提交 [438a383](https://github.com/sirarikako/KitsuneScan.Lab.Android/commit/438a383e71053a0505781a5851490f8e6980dd94) 提供实际阈值输出的 KBR1 紧凑参照、显式白底值和半像素回映射。加入同网格逐像素、奇数尺寸回映射及 1px 线和小数点的合成回归。
+- Lab PR #16（已验收候选提交 [438a383](https://github.com/sirarikako/KitsuneScan.Lab.Android/commit/438a383e71053a0505781a5851490f8e6980dd94)，经 Merge commit `f6aae10` 合入 Lab `main`）提供实际阈值输出的 KBR1 紧凑参照、显式白底值和半像素回映射，已随 PR #19 归档并冻结为不可变注释 tag `engine-v1.0.0-rc2`（[594a1f8](https://github.com/sirarikako/KitsuneScan.Lab.Android/commit/594a1f83f9a07c792bd1d96660fb528309592115)，验收档案 [docs/releases/engine-v1.0.0-rc2.md](https://github.com/sirarikako/KitsuneScan.Lab.Android/blob/engine-v1.0.0-rc2/docs/releases/engine-v1.0.0-rc2.md)）。
 - Android 实现 S36 的恢复与擦除、S11 和 S13 入口、会话内撤销重做、对照手势和局部预览。无新增笔迹时禁用确认。单页及批量随 AI 基图保存参照与白底值，导出、打印和历史通过统一渲染读取。Room v4→v5 保留矩形遮罩格式，物理尺寸派生继承笔迹与参照。
-- 已执行 SQLite 迁移兼容检查及 Lab / App Standard JVM 单测。Android 仪器用例覆盖旧结果、S36 确认与撤销、像素合成、物理尺寸继承和单页／批量参照绑定。视觉截图、真机纸面与 PSS 验收待真机确认。
-- 主仓 PR #27 固定引用上述通过精确检出 Lab CI 的候选提交，自动执行完整集成 CI、Room v4→v5 跨版本覆盖安装验证并交付固定签名 Standard 与私有 QNN 候选 APK 供真机验收；正式合并仍受 `Formal engine for main` 门禁约束，须待真机验收通过、Lab PR #16 以 Merge commit 合并并冻结 `engine-v*` tag 后再更新 gitlink 合并。
+- 自动验证（[Run 47741576590](https://github.com/sirarikako/KitsuneScan/actions/runs/47741576590)）：通过 `Engine integration provenance`、Standard 单测/Lint/16 KiB/API 36 仪器测试（含单页/批量参照绑定、S36 笔刷与旧结果兼容）、自动 Room `v4 -> v5` 跨版本覆盖安装测试（基线为 `main` [Run 47737623206](https://github.com/sirarikako/KitsuneScan/actions/runs/47737623206) / `4e6fbc3` / `vc1111`）及 QNN ARM64/16 KiB 与私有 Release 交付；`gradle.properties` 调升守护进程堆上限至 `-Xmx4096m` 以保障 QNN Release 打包。
+- 真机验收与合并状态：所有者于 2026-12-06 使用 PR #27 固定签名候选包（`0.1.0-dev-qnn+b113.ef9618d` / `vc1131`）完成真机验收并确认通过；主仓 PR #27 已将 `external/engine` 改钉至正式 tag `engine-v1.0.0-rc2`（`594a1f8`），待 `Formal engine for main` 与完整 CI 通过后提交最终合并确认。10 轮 OpenCV 4.12 性能量化基准按需另行安排。
