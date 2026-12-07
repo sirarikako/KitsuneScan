@@ -192,6 +192,13 @@ PR #20 Review 修正（4 P2，零 Room Schema 变更）：① `DocumentRepositor
 - **版本号显式区分运行变体**：`app/build.gradle.kts` 通过 `versionNameSuffix` 为 `standard` 与 `qnn` 变体分别追加 `-standard` / `-qnn`（CI 输出 `0.1.0-dev-standard+b<N>.<SHA>` 与 `0.1.0-dev-qnn+b<N>.<SHA>`），便于在「关于 KitsuneScan」直接核对当前安装变体，避免覆盖安装时混淆。
 - **验证状态与未验收事项**：本环境无本地 Android SDK/真机，由 GitHub Actions 执行 `standard` 全量校验（构建/单测/Lint/API 36 模拟器回归与 Debug → Release → Debug 覆盖安装）及 `qnn` 编译/单测/Lint/16 KiB 宿主 ELF 校验/私有 Release 交付验证；前期真机实测已确认同源引擎的 QNN HTP 冒烟可用，正式 10 轮量化延迟/画质/内存基准及全量 UI/打印真机验收仍独立保留待执行。
 
+## 跨仓功能协作与合并门禁调整
+
+- 按 [架构](ARCHITECTURE.md#阶段-03-跨仓交付及主-app-集成契约)区分算法实验与功能协作。此前按冻结 tag 拦截开发构建的记录描述当时的流程。
+- 功能协作由同仓 Lab PR 的 `Android Lab P0` 自动按精确 head SHA 检出并验证三项完整作业及 `pr-merge-compat`（无需手动 `workflow_dispatch`，后者保留为备用），主 App `verify_engine.py` 校验精确 checkout 证明并在 Lab PR 后续追加提交或合并后保持已验证候选有效。功能协作型 Lab PR 验收后以 Merge commit 合并以保留实测 SHA；正式合并仍由 `Formal engine for main` 校验 Lab `main` 可达的不可变注释 tag 与实机档案。
+- 主仓 `android.yml` 清理已失效的 `chore/pin-engine-v1.0.0-rc1` 分支白名单，改为由同仓可信 `pull_request`、`main` `push` 与备用 `workflow_dispatch` 自动交付固定签名 Standard 与私有 QNN APK（Fork 严格隔离），消除重复 CI。新增 `scripts/upgrade_baseline.py` 自动识别 Room Schema 变更、自动查找并核验最新合规 `main` 固定签名基线（找不到时明确失败），且 `qnn-verify-and-private-release` 依赖 `sign-and-verify` 通过后才交付私有 QNN APK。
+- PR #27 保持在原开发分支，待双仓规约 PR 合并及仓库保护规则配置后同步并验证；其 Room v4 基线参考为主仓 [v4 基线运行 47669372099](https://github.com/sirarikako/KitsuneScan/actions/runs/47669372099)（后续 CI 将按规则自动查找并核验最新合规 `main` 基线）。Lab 冻结、真实 NPU 和纸面验收以前述测试计划和实际证据为准。
+
 ## 核心功能补完详细设计
 
 本批集中交付自由恢复笔刷和自由擦除笔刷。局部 AI 保留为 P1 暂缓需求，可调参数、模型重跑与拼接在后续单独设计。当前设计见 [功能需求](REQUIREMENTS.md#核心功能补完ai-结果的局部修整)、[S36](UI_DESIGN.md#s36-局部修整p1) 和 [图像流水线](IMAGE_PIPELINE.md#核心功能补完局部修整)。实施分两步。

@@ -1,0 +1,20 @@
+name: Engine merge gate
+on:
+  pull_request:
+    branches: [main]
+    types: [opened, synchronize, reopened, ready_for_review, edited]
+  merge_group:
+permissions:
+  contents: read
+jobs:
+  formal-engine:
+    name: Formal engine for main
+    runs-on: ubuntu-latest
+    timeout-minutes: 6
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Require frozen engine and acceptance evidence on the merge candidate
+        shell: bash
+        run: python3 scripts/verify_engine.py formal | tee -a "$GITHUB_STEP_SUMMARY"
