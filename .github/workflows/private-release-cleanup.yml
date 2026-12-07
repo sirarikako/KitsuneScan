@@ -1,0 +1,64 @@
+name: Private APK lifecycle cleanup
+on:
+  pull_request_target:
+    types: [closed]
+  workflow_run:
+    workflows: ["Android"]
+    types: [completed]
+  workflow_dispatch:
+permissions:
+  contents: read
+  pull-requests: read
+jobs:
+  discover:
+    if: github.repository == 'sirarikako/KitsuneScan'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      channels: ${{ steps.channels.outputs.channels }}
+    steps:
+      # Use trusted main only, never PR checkout or workflow artifacts.
+      - uses: actions/checkout@v4
+        with:
+          ref: refs/heads/main
+          persist-credentials: false
+      - name: Identify temporary channels
+        id: channels
+        env:
+          SOURCE_TOKEN: ${{ github.token }}
+          PRIVATE_RELEASE_TOKEN: ${{ secrets.PRIVATE_RELEASE_TOKEN }}
+          PRIVATE_RELEASE_REPO: ${{ secrets.PRIVATE_RELEASE_REPO || vars.PRIVATE_RELEASE_REPO }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+        run: |
+          set -euo pipefail
+          if [[ "$GITHUB_EVENT_NAME" == pull_request_target ]]; then
+            [[ "$PR_NUMBER" =~ ^[1-9][0-9]*$ ]]
+            printf 'channels=["pr-%s"]\n' "$PR_NUMBER" >> "$GITHUB_OUTPUT"
+          else
+            channels="$(python3 scripts/release_lifecycle.py discover --prefix app-qnn)"
+            printf 'channels=%s\n' "$channels" >> "$GITHUB_OUTPUT"
+          fi
+  cleanup:
+    needs: discover
+    if: needs.discover.outputs.channels != '' && needs.discover.outputs.channels != '[]'
+    strategy:
+      fail-fast: false
+      matrix:
+        channel: ${{ fromJSON(needs.discover.outputs.channels) }}
+    concurrency:
+      group: private-release-app-qnn-${{ matrix.channel }}
+      cancel-in-progress: false
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: refs/heads/main
+          persist-credentials: false
+      - name: Delete closed PR release and tag
+        env:
+          SOURCE_TOKEN: ${{ github.token }}
+          PRIVATE_RELEASE_TOKEN: ${{ secrets.PRIVATE_RELEASE_TOKEN }}
+          PRIVATE_RELEASE_REPO: ${{ secrets.PRIVATE_RELEASE_REPO || vars.PRIVATE_RELEASE_REPO }}
+          CHANNEL: ${{ matrix.channel }}
+        run: python3 scripts/release_lifecycle.py delete --prefix app-qnn --channel "$CHANNEL"

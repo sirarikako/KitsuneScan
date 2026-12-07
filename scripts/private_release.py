@@ -83,7 +83,13 @@ def resolve_release_target(
     if not TAG_PREFIX_RE.fullmatch(tag_prefix):
         raise ValueError(f"Invalid tag prefix: {tag_prefix!r}")
     is_main = ref == "refs/heads/main"
-    channel = "main" if is_main else "dev"
+    if is_main:
+        channel = "main"
+    else:
+        match = re.fullmatch(r"refs/pull/([1-9][0-9]*)/merge", ref)
+        if not match:
+            raise ValueError("Private release requires main or a canonical PR ref")
+        channel = f"pr-{match.group(1)}"
     tag = f"{tag_prefix}-{channel}"
     label = title_prefix.strip() or "KitsuneScan QNN"
     if version_name and version_code:
