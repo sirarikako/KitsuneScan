@@ -157,6 +157,7 @@ class VersionHistoryAndLifecycleTest {
         click("document-$docId")
         click("page-$pageId")
         click("editor-tab-0")
+        click("geometry-rotate")
         click("editor-rotate")
         click("geometry-apply")
         click("geometry-confirm-invalidate")

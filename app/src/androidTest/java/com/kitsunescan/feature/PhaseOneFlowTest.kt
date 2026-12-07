@@ -12,6 +12,12 @@ import com.kitsunescan.engine.renderer.Adjustment
 import com.kitsunescan.engine.renderer.PageFilter
 import com.kitsunescan.R
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.unit.dp
+import com.kitsunescan.feature.editor.CropRatio
+import com.kitsunescan.feature.editor.fittedGeometryImage
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import org.junit.After
@@ -22,6 +28,7 @@ import org.junit.runner.RunWith
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import java.util.UUID
+import kotlin.math.roundToInt
 
 /** Uses real UI, Room, asset storage and renderer; seeds an image instead of driving an external picker. */
 @RunWith(AndroidJUnit4::class)
@@ -68,7 +75,7 @@ class PhaseOneFlowTest {
     }
 
     private fun awaitGeometry() {
-        awaitEnabled("editor-rotate")
+        awaitEnabled("geometry-rotate")
         ui.onNodeWithTag("geometry-tools", useUnmergedTree = true).assertExists()
         ui.onNodeWithTag("editor-tab-0").assertDoesNotExist()
     }
@@ -87,6 +94,7 @@ class PhaseOneFlowTest {
         val page=seedPage()
         open(page)
         enterGeometry()
+        click("geometry-rotate")
         click("editor-rotate")
         click("geometry-apply")
         awaitEnabled("editor-undo")
@@ -101,6 +109,7 @@ class PhaseOneFlowTest {
         click("page-"+page)
         awaitEnabled("editor-done")
         enterGeometry()
+        click("geometry-rotate")
         click("editor-rotate")
         click("geometry-apply")
         awaitEnabled("editor-undo")
@@ -134,6 +143,7 @@ class PhaseOneFlowTest {
         open(page)
         ui.onNodeWithTag("editor-previous").assertIsNotEnabled()
         enterGeometry()
+        click("geometry-rotate")
         click("editor-rotate")
         click("geometry-cancel")
         awaitEnabled("editor-done")
@@ -153,7 +163,11 @@ class PhaseOneFlowTest {
         val page = seedPage(2)
         open(page)
         fun rotate() {
-            enterGeometry(); click("editor-rotate"); click("geometry-apply"); awaitEnabled("editor-undo")
+            enterGeometry()
+            click("geometry-rotate")
+            click("editor-rotate")
+            click("geometry-apply")
+            awaitEnabled("editor-undo")
         }
         rotate()
         click("editor-next")
@@ -224,10 +238,88 @@ class PhaseOneFlowTest {
         assertEquals(80, currentWidth(page))
     }
 
+    @Test fun geometryPanelsKeepToolbarFixedAndComposeEdits() {
+        val page = seedPage()
+        open(page)
+        enterGeometry()
+        val tools = ui.onNodeWithTag("geometry-tools", useUnmergedTree = true)
+        val initialToolbar = tools.getUnclippedBoundsInRoot()
+        listOf("rotate", "flip", "straighten", "perspective", "ratio").forEach {
+            ui.onNodeWithTag("geometry-$it").assertIsDisplayed()
+        }
+        ui.onNodeWithTag("geometry-panel").assertDoesNotExist()
+        click("geometry-rotate")
+        click("editor-rotate")
+        click("editor-rotate")
+        ui.onNodeWithTag("editor-rotate").assertIsDisplayed()
+        click("geometry-rotate-left")
+        click("geometry-flip")
+        click("geometry-flip-horizontal")
+        click("geometry-flip-vertical")
+        ui.onNodeWithTag("geometry-flip-horizontal").assertIsDisplayed()
+        click("geometry-ratio")
+        CropRatio.entries.forEach {
+            ui.onNodeWithTag("geometry-ratio-${it.name.lowercase()}").assertIsDisplayed()
+        }
+        click("geometry-ratio-square")
+        ui.onNodeWithTag("geometry-ratio-square").assertIsSelected()
+        assertEquals(initialToolbar, tools.getUnclippedBoundsInRoot())
+
+        click("geometry-straighten")
+        val ruler = ui.onNodeWithTag("straighten-angle")
+        for (value in listOf(4.14f, -12.76f, 6.05f, 7.16f)) {
+            ruler.performSemanticsAction(SemanticsActions.SetProgress) { assertTrue(it(value)) }
+            ui.onNodeWithTag("geometry-canvas").assertIsDisplayed()
+            ui.onNodeWithTag("geometry-apply").assertIsEnabled()
+        }
+        ruler.assert(SemanticsMatcher.expectValue(SemanticsProperties.ProgressBarRangeInfo,
+            androidx.compose.ui.semantics.ProgressBarRangeInfo(7.2f, -15f..15f, 299)))
+        click("straighten-reset")
+        ruler.assert(SemanticsMatcher.expectValue(SemanticsProperties.ProgressBarRangeInfo,
+            androidx.compose.ui.semantics.ProgressBarRangeInfo(0f, -15f..15f, 299)))
+        ui.activityRule.scenario.onActivity { it.onBackPressedDispatcher.onBackPressed() }
+        ui.onNodeWithTag("geometry-panel").assertDoesNotExist()
+        assertEquals(initialToolbar, tools.getUnclippedBoundsInRoot())
+        click("geometry-apply")
+        awaitEnabled("editor-undo")
+        click("editor-done")
+        awaitEnabled("page-$page")
+        val output = runBlocking { data().documents.renderSnapshot(page).geometry }
+        assertEquals(output.width, output.height)
+        assertTrue(output.width in 1..80)
+    }
+
+    @Test fun cropCornerGrabsInCanvasMarginAndMagnifierFollowsPress() {
+        val page = seedPage()
+        open(page)
+        enterGeometry()
+        val canvas = ui.onNodeWithTag("geometry-canvas")
+        var expectedWidth = 0
+        canvas.performTouchInput {
+            val image = fittedGeometryImage(Size(width.toFloat(), height.toFloat()), 80f / 120f, 24.dp.toPx())
+            expectedWidth = (80f * (1f - 20.dp.toPx() / image.width)).roundToInt()
+            down(image.topLeft - Offset(12.dp.toPx(), 12.dp.toPx()))
+        }
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val magnifying = SemanticsMatcher.expectValue(SemanticsProperties.StateDescription,
+            context.getString(R.string.geometry_corner_magnifying))
+        canvas.assert(magnifying)
+        canvas.performTouchInput {
+            moveBy(Offset(20.dp.toPx(), 26.dp.toPx()))
+            up()
+        }
+        canvas.assert(!magnifying)
+        click("geometry-apply")
+        click("editor-done")
+        awaitEnabled("page-$page")
+        assertEquals(expectedWidth, currentWidth(page))
+    }
+
     @Test fun recreateActivityKeepsSavedDraftAndSelectedDocument() {
         val page=seedPage()
         open(page)
         enterGeometry()
+        click("geometry-rotate")
         click("editor-rotate")
         click("geometry-apply")
         awaitEnabled("editor-undo")

@@ -413,4 +413,23 @@
     <string name="brush_exit_title">有未应用的修整</string>
     <string name="brush_exit_message">返回前要应用本次笔迹吗？</string>
     <string name="brush_apply">应用修整</string>
+    <string name="geometry_rotate">旋转</string>
+    <string name="geometry_flip">翻转</string>
+    <string name="geometry_perspective">透视</string>
+    <string name="geometry_ratio">比例</string>
+    <string name="geometry_rotate_left">左旋 90°</string>
+    <string name="geometry_rotate_right">右旋 90°</string>
+    <string name="geometry_flip_horizontal">水平翻转</string>
+    <string name="geometry_flip_vertical">垂直翻转</string>
+    <string name="geometry_ratio_paper_portrait">A/B 纵向</string>
+    <string name="geometry_ratio_paper_landscape">A/B 横向</string>
+    <string name="geometry_angle_reset">归零</string>
+    <string name="geometry_collapse">收起面板</string>
+    <string name="geometry_panel_expanded">已展开</string>
+    <string name="geometry_panel_collapsed">已收起</string>
+    <string name="geometry_mode_active">已激活</string>
+    <string name="geometry_mode_inactive">未激活</string>
+    <string name="geometry_ratio_exits_perspective">选择比例会保留当前透视校正，并切换为矩形裁剪。</string>
+    <string name="geometry_angle_value">%1$.1f°</string>
+    <string name="geometry_corner_magnifying">正在放大角点</string>
 </resources>

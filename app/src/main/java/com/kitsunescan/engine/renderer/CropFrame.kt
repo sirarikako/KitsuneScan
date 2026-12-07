@@ -1,6 +1,6 @@
 package com.kitsunescan.engine.renderer
 
-import kotlin.math.abs
+import kotlin.math.sqrt
 
 /** Rectangle in current output coordinates, with optional pixel aspect-ratio lock. */
 data class CropFrame(val left:Float=0f,val top:Float=0f,val right:Float=1f,val bottom:Float=1f) {
@@ -18,6 +18,19 @@ data class CropFrame(val left:Float=0f,val top:Float=0f,val right:Float=1f,val b
             return CropFrame((1-w)/2,(1-h)/2,(1+w)/2,(1+h)/2)
         }
     }
+    /** Keep the existing area where possible, then fit around the same center. */
+    fun withRatio(imageAspect: Float, ratio: Float): CropFrame {
+        val maximum = centered(imageAspect, ratio)
+        val k = ratio / imageAspect
+        val area = (right - left) * (bottom - top)
+        val width = sqrt(area * k).coerceIn(maxOf(MIN, MIN * k).coerceAtMost(maximum.right - maximum.left),
+            maximum.right - maximum.left)
+        val height = (width / k).coerceAtMost(1f)
+        val x = ((left + right - width) / 2).coerceIn(0f, 1f - width)
+        val y = ((top + bottom - height) / 2).coerceIn(0f, 1f - height)
+        return CropFrame(x, y, x + width, y + height)
+    }
+
     fun drag(corner:Int,x:Float,y:Float,imageAspect:Float,ratio:Float?):CropFrame {
         require(corner in 0..3)
         val west=corner==0||corner==3;val north=corner<2

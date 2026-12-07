@@ -413,4 +413,28 @@
     <string name="brush_exit_title">Unapplied touch-up</string>
     <string name="brush_exit_message">Apply these brush strokes before returning?</string>
     <string name="brush_apply">Apply touch-up</string>
+    <string name="geometry_rotate">Rotate</string>
+    <string name="geometry_flip">Flip</string>
+    <string name="geometry_perspective">Perspective</string>
+    <string name="geometry_ratio">Ratio</string>
+    <string name="geometry_rotate_left">Left 90°</string>
+    <string name="geometry_rotate_right">Right 90°</string>
+    <string name="geometry_flip_horizontal">Horizontal</string>
+    <string name="geometry_flip_vertical">Vertical</string>
+    <string name="geometry_ratio_paper_portrait">A/B portrait</string>
+    <string name="geometry_ratio_paper_landscape">A/B landscape</string>
+    <string name="geometry_angle_reset">Zero</string>
+    <string name="geometry_collapse">Collapse tools</string>
+    <string name="geometry_panel_expanded">Expanded</string>
+    <string name="geometry_panel_collapsed">Collapsed</string>
+    <string name="geometry_mode_active">Active</string>
+    <string name="geometry_mode_inactive">Inactive</string>
+    <string name="geometry_ratio_exits_perspective">Choosing a ratio applies the current perspective correction and resumes rectangular cropping.</string>
+    <string name="geometry_ratio_square" translatable="false">1:1</string>
+    <string name="geometry_ratio_three_four" translatable="false">3:4</string>
+    <string name="geometry_ratio_four_three" translatable="false">4:3</string>
+    <string name="geometry_ratio_nine_sixteen" translatable="false">9:16</string>
+    <string name="geometry_ratio_sixteen_nine" translatable="false">16:9</string>
+    <string name="geometry_angle_value">%1$.1f°</string>
+    <string name="geometry_corner_magnifying">Corner magnified</string>
 </resources>
