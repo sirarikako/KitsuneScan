@@ -19,15 +19,19 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.ProgressBarRangeInfo
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.disabled
 import androidx.compose.ui.semantics.progressBarRangeInfo
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.setProgress
 import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.semantics.text
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.drawText
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.kitsunescan.R
@@ -108,8 +112,17 @@ internal fun GeometryToolPanel(panel: GeometryPanel, session: GeometrySession, a
                                 FilterChip(selected = selected, enabled = enabled && session.ratioFrame(option, aspect) != null,
                                     onClick = { session.chooseRatio(option, aspect) },
                                     label = {
-                                        Text(stringResource(option.label), Modifier.fillMaxWidth(),
-                                            textAlign = TextAlign.Center)
+                                        val fullLabel = stringResource(option.label)
+                                        val label = when (option) {
+                                            CropRatio.PAPER_PORTRAIT -> "↕A/B"
+                                            CropRatio.PAPER_LANDSCAPE -> "↔A/B"
+                                            CropRatio.ORIGINAL -> stringResource(R.string.geometry_ratio_original_short)
+                                            else -> fullLabel
+                                        }
+                                        Text(label, Modifier.fillMaxWidth().clearAndSetSemantics {
+                                            text = AnnotatedString(fullLabel)
+                                        }, style = MaterialTheme.typography.labelMedium, textAlign = TextAlign.Center,
+                                            maxLines = 1, overflow = TextOverflow.Ellipsis)
                                     },
                                     leadingIcon = if (selected) {
                                         {

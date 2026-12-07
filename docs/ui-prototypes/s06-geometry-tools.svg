@@ -272,9 +272,9 @@
 <rect x="12" y="428" width="108" height="34" rx="8" fill="#EEE7F2" stroke="#A7A2AD"/>
 <text x="66" y="450" font-size="12" fill="#211B2C" text-anchor="middle">自由</text>
 <rect x="126" y="428" width="108" height="34" rx="8" fill="#EEE7F2" stroke="#A7A2AD"/>
-<text x="180" y="450" font-size="12" fill="#211B2C" text-anchor="middle">A/B 纵向</text>
+<text x="180" y="450" font-size="12" fill="#211B2C" text-anchor="middle">↕A/B</text>
 <rect x="240" y="428" width="108" height="34" rx="8" fill="#EEE7F2" stroke="#A7A2AD"/>
-<text x="294" y="450" font-size="12" fill="#211B2C" text-anchor="middle">A/B 横向</text>
+<text x="294" y="450" font-size="12" fill="#211B2C" text-anchor="middle">↔A/B</text>
 <rect x="12" y="475" width="108" height="34" rx="8" fill="#EEE7F2" stroke="#A7A2AD"/>
 <text x="66" y="497" font-size="12" fill="#211B2C" text-anchor="middle">原比例</text>
 <rect x="126" y="475" width="108" height="34" rx="8" fill="#EBDDFF" stroke="none"/>

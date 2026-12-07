@@ -23,8 +23,10 @@ data class Quad(val points: List<Float>) {
             "Degenerate or non-convex quadrilateral"
         }
     }
-    fun matrixTo(width: Float, height: Float): Matrix = Matrix().also {
-        require(it.setPolyToPoly(points.toFloatArray(), 0,
+    fun matrixTo(width: Float, height: Float): Matrix = Matrix().also { writeMatrixTo(it, width, height) }
+
+    internal fun writeMatrixTo(matrix: Matrix, width: Float, height: Float) {
+        require(matrix.setPolyToPoly(points.toFloatArray(), 0,
             floatArrayOf(0f, 0f, width, 0f, width, height, 0f, height), 0, 4))
     }
     fun fromOutput(pointsInOutput: List<Float>): Quad {

@@ -421,6 +421,7 @@
     <string name="geometry_rotate_right">Right 90°</string>
     <string name="geometry_flip_horizontal">Horizontal</string>
     <string name="geometry_flip_vertical">Vertical</string>
+    <string name="geometry_ratio_original_short">Original</string>
     <string name="geometry_ratio_paper_portrait">A/B portrait</string>
     <string name="geometry_ratio_paper_landscape">A/B landscape</string>
     <string name="geometry_angle_reset">Zero</string>

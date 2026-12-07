@@ -49,6 +49,11 @@ internal class GeometrySession(private val original: GeometryRow) {
     }
 
     private val baseQuad by derivedStateOf { Quad.parse(base.transformJson) }
+    private val previewFromSource by derivedStateOf {
+        Matrix(sourceFromPreview).apply { postConcat(baseQuad.matrixTo(1f, 1f)) }
+    }
+    private val straightenPreviewMatrix = Matrix()
+    private var straighteningStarted = false
     private var perspectiveSeed by mutableStateOf(Quad.IDENTITY.points)
     private val hasPerspectiveSelection get() = perspective && points != perspectiveSeed && points != Quad.IDENTITY.points
 
@@ -59,10 +64,8 @@ internal class GeometrySession(private val original: GeometryRow) {
 
     fun preview(): GeometryViewport {
         val frame = GeometryEdits.straightenFrame(base.width, base.height, angle)
-        val matrix = Matrix(sourceFromPreview).apply {
-            postConcat(baseQuad.matrixTo(1f, 1f))
-            postConcat(frame.quad.matrixTo(1f, 1f))
-        }
+        frame.quad.writeMatrixTo(straightenPreviewMatrix, 1f, 1f)
+        val matrix = Matrix(previewFromSource).apply { postConcat(straightenPreviewMatrix) }
         return GeometryViewport(frame.width, frame.height, matrix)
     }
 
@@ -93,10 +96,11 @@ internal class GeometrySession(private val original: GeometryRow) {
     }
 
     fun drag(corner: Int, x: Float, y: Float, aspect: Float) {
-        points = if (perspective) points.toMutableList().apply {
+        val next = if (perspective) points.toMutableList().apply {
             this[corner * 2] = x.coerceIn(0f, 1f)
             this[corner * 2 + 1] = y.coerceIn(0f, 1f)
         } else rectangle().drag(corner, x, y, aspect, ratio.resolve(aspect)).points()
+        updatePoints(next)
     }
 
     fun straighten(degrees: Float) {
@@ -105,7 +109,7 @@ internal class GeometrySession(private val original: GeometryRow) {
         if (next == angle || !canApply) return
         // An existing selection is applied before the first correction. Subsequent corner
         // edits use the corrected viewport and can coexist with the angle control.
-        if (angle == 0f && points != Quad.IDENTITY.points && !stage()) return
+        if (!straighteningStarted && points != Quad.IDENTITY.points && !stage()) return
         val frame = runCatching {
             val correction = GeometryEdits.straightenFrame(base.width, base.height, next)
             val corrected = if (next == 0f) baseQuad else baseQuad.fromOutput(correction.quad.points)
@@ -118,6 +122,7 @@ internal class GeometrySession(private val original: GeometryRow) {
             points = adjusted.points()
         }
         angle = next
+        straighteningStarted = angle != 0f || points != Quad.IDENTITY.points
     }
 
     fun togglePerspective() {
@@ -153,7 +158,12 @@ internal class GeometrySession(private val original: GeometryRow) {
         if (hasPerspectiveSelection && !stage()) return
         perspective = false
         ratio = option
-        points = frame.points()
+        updatePoints(frame.points())
+    }
+
+    private fun updatePoints(next: List<Float>) {
+        points = next
+        if (angle == 0f && next == Quad.IDENTITY.points) straighteningStarted = false
     }
 
     fun transform(action: (GeometryRow) -> GeometryRow) {
@@ -180,8 +190,8 @@ internal class GeometrySession(private val original: GeometryRow) {
         points = Quad.IDENTITY.points
         perspectiveSeed = points
         angle = 0f
+        straighteningStarted = false
     }
-
 }
 
 internal data class GeometryViewport(val width: Int, val height: Int, val matrix: Matrix) {

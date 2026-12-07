@@ -70,26 +70,30 @@ internal fun GeometryScreen(snapshot: RenderSnapshot, initial: Bitmap, vm: Edito
             })
     }
 
-    Scaffold(topBar = {
-        ScanTopBar(title = { Text(stringResource(R.string.editor_crop)) },
-            navigationIcon = {
-                ScanIconButton(ScanIcon.CLOSE, stringResource(R.string.close), onClose, Modifier.testTag("geometry-cancel"))
-            },
-            actions = {
-                ScanIconButton(ScanIcon.UNDO, stringResource(R.string.editor_reset), session::reset,
-                    Modifier.testTag("geometry-reset"))
-                ScanIconButton(ScanIcon.CHECK, stringResource(R.string.editor_apply), {
-                    if (canApply) runCatching { session.result() }.getOrNull()?.let { next ->
-                        if (snapshot.restoration != null && session.changed) awaitingConfirmation = next
-                        else onApply(next)
-                    }
-                }, Modifier.testTag("geometry-apply"), canApply)
-            })
-    }) { padding ->
+    val canvasColor = LocalCanvasTone.current.color
+    Scaffold(
+        contentWindowInsets = ScaffoldDefaults.contentWindowInsets.exclude(
+            WindowInsets.navigationBars.only(WindowInsetsSides.Bottom)),
+        topBar = {
+            ScanTopBar(title = { Text(stringResource(R.string.editor_crop)) },
+                navigationIcon = {
+                    ScanIconButton(ScanIcon.CLOSE, stringResource(R.string.close), onClose, Modifier.testTag("geometry-cancel"))
+                },
+                actions = {
+                    ScanIconButton(ScanIcon.UNDO, stringResource(R.string.editor_reset), session::reset,
+                        Modifier.testTag("geometry-reset"))
+                    ScanIconButton(ScanIcon.CHECK, stringResource(R.string.editor_apply), {
+                        if (canApply) runCatching { session.result() }.getOrNull()?.let { next ->
+                            if (snapshot.restoration != null && session.changed) awaitingConfirmation = next
+                            else onApply(next)
+                        }
+                    }, Modifier.testTag("geometry-apply"), canApply)
+                })
+        }) { padding ->
         BoxWithConstraints(Modifier.fillMaxSize().padding(padding)) {
             val panelHeightLimit = maxHeight * .56f
             Column(Modifier.fillMaxSize()) {
-                Box(Modifier.weight(1f).fillMaxWidth().background(LocalCanvasTone.current.color),
+                Box(Modifier.weight(1f).fillMaxWidth().background(canvasColor),
                     contentAlignment = Alignment.Center) {
                     val bitmap = preview
                     if (bitmap != null) {
@@ -101,7 +105,8 @@ internal fun GeometryScreen(snapshot: RenderSnapshot, initial: Bitmap, vm: Edito
                         }
                     }
                 }
-                Box(Modifier.fillMaxWidth().animateContentSize(alignment = Alignment.BottomCenter)) {
+                Box(Modifier.fillMaxWidth().background(canvasColor)
+                    .animateContentSize(alignment = Alignment.BottomCenter)) {
                     panel?.let {
                         key(it) {
                             GeometryToolPanel(it, session, viewport.aspect, canApply, panelHeightLimit) { panel = null }
@@ -109,7 +114,8 @@ internal fun GeometryScreen(snapshot: RenderSnapshot, initial: Bitmap, vm: Edito
                     }
                 }
                 Surface(color = MaterialTheme.colorScheme.surfaceContainer) {
-                    Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp).testTag("geometry-tools")) {
+                    Row(Modifier.fillMaxWidth().windowInsetsPadding(WindowInsets.navigationBars.only(WindowInsetsSides.Bottom))
+                        .padding(horizontal = 4.dp).testTag("geometry-tools")) {
                         for (tool in GeometryTool.entries) {
                             val expanded = tool.panel != null && panel == tool.panel
                             val active = tool == GeometryTool.PERSPECTIVE && session.perspective
