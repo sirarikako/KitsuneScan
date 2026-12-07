@@ -406,19 +406,13 @@ jobs:
           if-no-files-found: error
 
   qnn-verify-and-private-release:
-    # Trusted triggers wait for sign-and-verify (including cross-version Room migration verification) before delivering QNN APKs.
-    # Fork PRs still run QNN build/test/lint/16 KiB checks when sign-and-verify is skipped, while private delivery stays disabled.
-    needs: [detect-changes, verify, sign-and-verify]
-    if: >-
-      !cancelled() &&
-      needs.verify.result == 'success' &&
-      (needs.sign-and-verify.result == 'success' ||
-       (needs.sign-and-verify.result == 'skipped' &&
-        !(github.repository == 'sirarikako/KitsuneScan' &&
-          ((github.event_name == 'push' && github.ref == 'refs/heads/main') ||
-           github.event_name == 'workflow_dispatch' ||
-           (github.event_name == 'pull_request' &&
-            github.event.pull_request.head.repo.full_name == github.repository)))))
+    # QNN compilation is independent of Standard instrumentation and signing.
+    # Private delivery below still waits for both Standard checks in this run.
+    needs: [detect-changes, engine-integration]
+    if: needs.engine-integration.result == 'success'
+    permissions:
+      contents: read
+      actions: read
     # Self-contained job: never uploads any QNN APK as a public Actions Artifact.
     concurrency:
       group: ${{ needs.detect-changes.outputs.delivery_channel != '' && format('private-release-app-qnn-{0}', needs.detect-changes.outputs.delivery_channel) || format('app-qnn-verify-{0}-{1}', github.ref, github.run_id) }}
@@ -474,6 +468,13 @@ jobs:
           test -z "$(git ls-files --others --exclude-standard -- app/schemas)"
       - name: Run private release uploader unit tests
         run: PYTHONPATH=scripts python scripts/test_private_release.py
+      - name: Wait for Standard verification before private delivery
+        if: needs.detect-changes.outputs.delivery_ref != ''
+        timeout-minutes: 45
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 scripts/wait_standard_verification.py
+
       - name: Sign QNN APKs with fixed certificate and publish to private release
         if: needs.detect-changes.outputs.delivery_ref != ''
         env:
