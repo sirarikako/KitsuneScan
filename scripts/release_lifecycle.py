@@ -15,9 +15,13 @@ TEMP_CHANNEL = re.compile(r"(?:dev|pr-[1-9][0-9]*)")
 REPO = re.compile(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+")
 
 
+class LifecycleError(RuntimeError):
+    """An explicitly constructed diagnostic safe for CI logs."""
+
+
 def api(path, token, *, method="GET", paginate=False, missing_ok=False):
     if not token:
-        raise RuntimeError("Required GitHub API token is absent")
+        raise LifecycleError("Required GitHub API token is absent")
     env = dict(os.environ, GH_TOKEN=token)
     env.pop("GITHUB_TOKEN", None)
     cmd = ["gh", "api", "-X", method, path]
@@ -27,7 +31,9 @@ def api(path, token, *, method="GET", paginate=False, missing_ok=False):
     if result.returncode:
         if missing_ok and re.search(r"\bHTTP 404\b", result.stderr):
             return None
-        raise RuntimeError(f"GitHub API {method} failed; repository details redacted")
+        status = re.search(r"\bHTTP ([1-5][0-9]{2})\b", result.stderr)
+        detail = f"HTTP {status.group(1)}" if status else f"exit {result.returncode}"
+        raise LifecycleError(f"GitHub API {method} failed ({detail}); repository details redacted")
     return json.loads(result.stdout) if result.stdout.strip() else None
 
 
@@ -37,7 +43,7 @@ def channel_for_ref(ref):
     match = PR_REF.fullmatch(ref)
     if match:
         return "pr-" + match.group(1)
-    raise ValueError("Delivery requires main or a canonical PR ref")
+    raise LifecycleError("Delivery requires main or a canonical PR ref")
 
 
 def same_repo(pr, repo):
@@ -56,7 +62,7 @@ def resolve(event, event_name, repo, ref, lookup):
     candidates = [p for p in lookup(branch) if p["state"] == "open"
                   and same_repo(p, repo) and p["head"]["ref"] == branch]
     if len(candidates) > 1:
-        raise RuntimeError("Ambiguous dispatch: rerun the intended PR workflow")
+        raise LifecycleError("Ambiguous dispatch: rerun the intended PR workflow")
     return f"refs/pull/{int(candidates[0]['number'])}/merge" if candidates else ""
 
 
@@ -72,23 +78,50 @@ def checked_private():
     repo = os.environ.get("PRIVATE_RELEASE_REPO", "").strip()
     token = os.environ.get("PRIVATE_RELEASE_TOKEN", "").strip()
     if not REPO.fullmatch(repo):
-        raise RuntimeError("Invalid or missing private release repository configuration")
+        raise LifecycleError("Invalid or missing private release repository configuration")
     if api(f"repos/{repo}", token).get("private") is not True:
-        raise RuntimeError("Refusing cleanup: target repository is not private")
+        raise LifecycleError("Refusing cleanup: target repository is not private")
     return repo, token
 
 
 def managed_channels(prefix, tags):
     start = prefix + "-"
-    return sorted({tag[len(start):] for tag in tags if tag.startswith(start)
+    return sorted({tag[len(start):] for tag in tags if isinstance(tag, str) and tag.startswith(start)
                    and TEMP_CHANNEL.fullmatch(tag[len(start):])})
+
+
+def unknown_pr_warning(channel):
+    print(f"::warning::PR #{int(channel[3:])} not found; retaining unverified temporary channel", file=sys.stderr)
+
+
+def discover_channels(prefix, repo, source_token):
+    private_repo, token = checked_private()
+    pages = api(f"repos/{private_repo}/releases?per_page=100", token, paginate=True)
+    tags = [r.get("tag_name") for page in pages for r in page]
+    refs = api(f"repos/{private_repo}/git/matching-refs/tags/{prefix}-", token)
+    tags.extend(r["ref"].removeprefix("refs/tags/") for r in refs)
+    closed = []
+    for channel in managed_channels(prefix, tags):
+        if channel == "dev":
+            closed.append(channel)
+            continue
+        pr = api(f"repos/{repo}/pulls/{int(channel[3:])}", source_token, missing_ok=True)
+        if pr is None:
+            unknown_pr_warning(channel)
+        elif pr["state"] == "closed":
+            closed.append(channel)
+    # Matrix limit is 256; later events retry the remainder.
+    return closed[:256]
 
 
 def delete_channel(prefix, channel, source_repo, source_token):
     if not TEMP_CHANNEL.fullmatch(channel):
-        raise ValueError("Refusing to delete a non-temporary channel")
+        raise LifecycleError("Refusing to delete a non-temporary channel")
     if channel != "dev":
-        pr = api(f"repos/{source_repo}/pulls/{int(channel[3:])}", source_token)
+        pr = api(f"repos/{source_repo}/pulls/{int(channel[3:])}", source_token, missing_ok=True)
+        if pr is None:
+            unknown_pr_warning(channel)
+            return
         if pr["state"] != "closed":
             print("PR is open; retain private release.")
             return
@@ -130,25 +163,24 @@ def main():
     elif args.action == "discover":
         if not args.prefix:
             parser.error("--prefix required")
-        private_repo, token = checked_private()
-        pages = api(f"repos/{private_repo}/releases?per_page=100", token, paginate=True)
-        tags = [r["tag_name"] for page in pages for r in page]
-        refs = api(f"repos/{private_repo}/git/matching-refs/tags/{args.prefix}-", token)
-        tags.extend(r["ref"].removeprefix("refs/tags/") for r in refs)
-        candidates = managed_channels(args.prefix, tags)
-        closed = [c for c in candidates if c == "dev" or
-                  api(f"repos/{repo}/pulls/{int(c[3:])}", source_token)["state"] == "closed"]
-        # Matrix limit is 256; later events retry the remainder.
-        print(json.dumps(closed[:256]))
+        print(json.dumps(discover_channels(args.prefix, repo, source_token)))
     else:
         if not args.prefix:
             parser.error("--prefix required")
         delete_channel(args.prefix, args.channel, repo, source_token)
 
 
+def error_message(exc):
+    # Only display diagnostics constructed here. Unexpected exceptions may
+    # include raw API data, environment values or private repository names.
+    if isinstance(exc, LifecycleError):
+        return str(exc)
+    return f"Unexpected private release lifecycle error ({type(exc).__name__}); details redacted"
+
+
 if __name__ == "__main__":
     try:
         main()
     except Exception as exc:
-        print(f"::error::Private release lifecycle failed ({type(exc).__name__})", file=sys.stderr)
+        print(f"::error::{error_message(exc)}", file=sys.stderr)
         sys.exit(1)

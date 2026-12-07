@@ -24,5 +24,4 @@ JDK 21、Android SDK 37（当前构建使用 37.1 minor platform）、Build Tool
 
 在 PR 合并前，`standard` 固定签名 APK 从授权开发分支的 Android Actions Artifact 下载；`qnn` 固定签名 APK 仅推送至所有者私有仓库 `sirarikako/KitsuneScan.PrivateReleases` 的 Release（`app-qnn-pr-<PR号>` / `app-qnn-main`，绝不上传公开 Artifact）。日常安装验证优先使用 Release，调试使用同次运行的 Debug。分支授权和下载方式见[阶段 01 验收](docs/PHASE_01_ACCEPTANCE.md#固定签名-apk-交付)。
 
-
 私有 QNN APK 按开放 PR 独立交付，PR 关闭/合并后自动清理，main 固定链接不变。手动触发非 main 分支时，仅在可唯一关联同仓开放 PR 时上传；否则仅验证。详见 [私有 APK 交付生命周期](docs/PRIVATE_RELEASE_LIFECYCLE.md)。
