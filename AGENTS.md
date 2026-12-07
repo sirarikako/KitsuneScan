@@ -29,5 +29,7 @@ KitsuneScan 是仅供开发者本人使用的通用 Android 文档扫描及图�
 
 ## 跨仓协作与隐私
 
-- Lab 和主 App 不重复维护算法；Native 引擎升级按[架构](docs/ARCHITECTURE.md)、[图像流水线](docs/IMAGE_PIPELINE.md)及[模型管理](docs/MODEL_MANAGEMENT.md)记录版本、制品来源和实机验收，遵循原有跨仓交付契约。
+- Lab 和主 App 不重复维护算法；Native 引擎升级按[架构](docs/ARCHITECTURE.md)、[图像流水线](docs/IMAGE_PIPELINE.md)及[模型管理](docs/MODEL_MANAGEMENT.md)记录版本、制品来源和实机验收，遵循双仓协作契约。
+- 算法实验型原则上先在 Lab 专项真机验收并冻结。接口、辅助输出和联合验收走功能协作型，在精确候选 SHA 通过完整 Lab CI 后，主 App 开发分支可固定引用该 SHA 并交付固定签名 Standard 或私有 QNN。主 App 真机证据可用于引擎验收，项目按实际影响选择。
+- 合并主 App PR 前必须通过 `Formal engine for main`；候选集成 CI 和固定签名交付只证明开发验证。合并、正式引擎 tag 和对外发布须经所有者确认。
 - 不提交 API 凭据、签名私钥、个人扫描素材、第三方模型或 SDK 二进制（不在源码仓库分发）。测试资料、外部 AI 与日志遵循原有隐私要求，品质和打印精度按[测试计划](docs/TEST_PLAN.md)及[打印设计](docs/PRINT_DESIGN.md)验收。

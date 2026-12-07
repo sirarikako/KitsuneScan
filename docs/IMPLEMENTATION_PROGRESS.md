@@ -192,6 +192,12 @@ PR #20 Review 修正（4 P2，零 Room Schema 变更）：① `DocumentRepositor
 - **版本号显式区分运行变体**：`app/build.gradle.kts` 通过 `versionNameSuffix` 为 `standard` 与 `qnn` 变体分别追加 `-standard` / `-qnn`（CI 输出 `0.1.0-dev-standard+b<N>.<SHA>` 与 `0.1.0-dev-qnn+b<N>.<SHA>`），便于在「关于 KitsuneScan」直接核对当前安装变体，避免覆盖安装时混淆。
 - **验证状态与未验收事项**：本环境无本地 Android SDK/真机，由 GitHub Actions 执行 `standard` 全量校验（构建/单测/Lint/API 36 模拟器回归与 Debug → Release → Debug 覆盖安装）及 `qnn` 编译/单测/Lint/16 KiB 宿主 ELF 校验/私有 Release 交付验证；前期真机实测已确认同源引擎的 QNN HTP 冒烟可用，正式 10 轮量化延迟/画质/内存基准及全量 UI/打印真机验收仍独立保留待执行。
 
+## 跨仓功能协作与合并门禁调整
+
+- 按 [架构](ARCHITECTURE.md#阶段-03-跨仓交付及主-app-集成契约)区分算法实验与功能协作。此前按冻结 tag 拦截开发构建的记录描述当时的流程。
+- 功能协作以 Lab 候选的精确 SHA CI 验证后进入主 App 开发构建。正式合并用独立必需检查确认冻结 tag 及实机档案。PR #27 保持在原开发分支，待两个规约 PR 合并后同步并验证。
+- PR #27 跨版本覆盖测试使用主仓 [v4 基线运行](https://github.com/sirarikako/KitsuneScan/actions/runs/47669372099) 和本次候选固定签名包。Lab 冻结、真实 NPU 和纸面验收以前述测试计划和实际证据为准。
+
 ## 核心功能补完详细设计
 
 本批集中交付自由恢复笔刷和自由擦除笔刷。局部 AI 保留为 P1 暂缓需求，可调参数、模型重跑与拼接在后续单独设计。当前设计见 [功能需求](REQUIREMENTS.md#核心功能补完ai-结果的局部修整)、[S36](UI_DESIGN.md#s36-局部修整p1) 和 [图像流水线](IMAGE_PIPELINE.md#核心功能补完局部修整)。实施分两步。

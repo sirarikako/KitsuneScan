@@ -26,18 +26,18 @@ S25 1200 万像素目标：冷启动 <=20s、复用 <=12s、采样 PSS 尽量 <=
 
 - 低分辨率及多种实际输入尺寸：对照原尺寸、1.5/2/2.5 倍等候选配置，检验手写残留、印刷保真、接缝、插值影响、耗时和内存；自适应策略须覆盖不同尺寸及资源限制，保持原 L1 输出尺寸、坐标和物理映射。不以单一样本确定全局倍率。
 - 品质评价分别统计印刷内容误删/保留和手写残留/去除；覆盖黑色手写与印刷重叠、公式/数字/标点、直线/圆弧、红蓝彩笔误恢复、细线等。优先使用合法且有标注的样本或人工逐项核对，不仅以普通黑像素保留率判断正确性；保留原有灰度、背景等指标。具体阈值由多样本实验建立，不预设未经验证的百分比。未成熟的 P2 自动保护不是阶段 03 P0 阻塞项；已引入的基础保真算法须做回归。
-- KitsuneScan.Lab.Android 权威维护测试样本清单、配置语义、坐标及评价规范；`:engine-android` 按冻结规范、预期结果、约定容差和品质指标验证。Android Lab 实机验收及主 App 集成回归构成正式交付门槛，不依赖其他实验项目、实现或测试结果。算子级回归覆盖色彩转换、归一化/舍入、缩放插值及坐标、二值化核/边界/阈值、tile padding/有效区域、halo 权重及恢复遮罩；冻结规范须有可复核的测试输入、预期结果或容差。验证实验变体不会被误报为已验收标准实现；Android 后端及设备专用优化单独验收。
+- KitsuneScan.Lab.Android 权威维护测试样本清单、配置语义、坐标及评价规范；`:engine-android` 按冻结规范、预期结果、约定容差和品质指标验证。按影响范围选择 Lab 或主 App 的实际设备验收，并完成主 App 集成回归，作为正式交付门槛，不依赖其他实验项目、实现或测试结果。算子级回归覆盖色彩转换、归一化/舍入、缩放插值及坐标、二值化核/边界/阈值、tile padding/有效区域、halo 权重及恢复遮罩；冻结规范须有可复核的测试输入、预期结果或容差。验证实验变体不会被误报为已验收标准实现；Android 后端及设备专用优化单独验收。
 - 测试资源遵守 AGENTS.md：人工生成或具有明确再分发授权的非个人测试图、清单格式、指标、评测脚本及不含原图和个人信息的脱敏报告可入仓；真实私人扫描素材仅在本地或受控私有测试库管理（须有合法使用权限，不提交到项目仓库或公开 CI 产物）。
 - 模型与配置：导入完整性、Schema 兼容、推荐/覆盖顺序、Android 运行参数隔离（含缺失 Android 分区、仅存在非 Android 分区及不兼容配置）、能力不匹配、设备不可用后端、自动/手动回退行为及有效配置记录；实际混合执行不得误报为纯 NPU。
 - 接口与生命周期：同模型 Session 复用、不同前后处理配置复用、切换模型/后端安全重建、120 秒空闲释放、后台/资源压力、运行中取消、异常恢复；原尺寸 L1 输入、输出校验、几何版本冲突、逐页提交与中断恢复、staging 清理；测试实际执行元数据与请求不同、旧 configJson/Mock 兼容及必要 Room 迁移。
-- 交付门槛：`:engine-android` 固定 `engine-vX.Y.Z` tag、来源提交与 `docs/releases/engine-vX.Y.Z.md` 验收档案可追溯、许可合规、Android Lab 实机品质/性能报告、主 App 集成回归及历史复原结果可查看/输出；验证主仓 CI（普通 Android CI 与固定签名 Debug 工作流）拉取固定 tag 子模块、校验 `engine-vX.Y.Z` tag 与 `docs/releases/<tag>.md` 验收档案、仅编译 `:engine`（不依赖 `:lab-tools`、Lab `:app` 或其他实验项目）并完成模拟器与 APK Native 门禁，已发布 tag 不被覆盖。升级只替换已验收 tag；接口或 Schema 变化需显式兼容评估。CI 通过不等于实机 QNN/打印或视觉验收通过。
+- 开发验证接受通过完整 Lab CI 的固定候选 SHA，继续执行主 App 集成回归、历史复原核对、模拟器和 APK Native 门禁。正式合并以不可变引擎 tag 和真实验收档案为条件。CI、模拟器交互、真机 QNN、打印和视觉结果分别登记。
 
 ## 阶段 03 跨仓子模块及接入验收
 
-- 主仓 CI 验证 `external/engine` 固定 `engine-vX.Y.Z` tag 子模块的拉取与强校验（普通 Android CI 与固定签名 Debug 工作流均开启 `submodules: true`），校验子模块指向 `engine-v*` tag 且存在对应 `docs/releases/<tag>.md` 验收档案，且仅挂载编译 `:engine`（不依赖 `:lab-tools` 或 Lab `:app`）；未同步、指向浮动分支或缺少验收档案时明确失败。确认生产 Release、固定签名 Debug 仅含 arm64-v8a，现有 API 36 x86_64 模拟器测试使用 `standard` 变体运行真实合成模型 smoke。
+- 开发分支和 PR 的普通 CI 只编译固定 gitlink 的 `:engine`，核对候选 SHA 的 Lab Standard、QNN 与原生模拟器成功记录；覆盖错误 SHA、失败或缺失任务、浮动来源。独立合并检查及主仓 main CI 校验 Lab main 的注释 tag、真实验收档案与实测引擎树。API 36 x86_64 模拟器使用 `standard` 和合成模型。
 - Lab 与主仓集成分别验证实际依赖、授权证据及最终 APK；检查所有宿主 ELF 的 `PT_LOAD` 16 KiB 对齐、适用 ZIP 对齐、C++ Runtime 来源/冲突与实际 Native 加载。由 Lab Release/R8 测试与主仓真实集成构建（Debug/Release）直接验证 `consumer-rules.pro` 下的 JNI/反射与真实合成推理，不以未开启混淆的 `assembleRelease` 声称 R8 运行验证通过；真实 16 KiB 设备运行未测则如实记录。
 - 对照 `:engine-android` 的公开 API 测试单页分块进度、App 批量页进度、取消时在途 Native 安全结束且不发布取消结果、不启动后续页面、Session 复用和生命周期信号；放大后的正式输出必须通过 `OutputGrid.restoreToInput` 无条件回归 L1 原尺寸与坐标，推理尺度诊断仅通过 `@ExperimentalRestorationApi` 保持独立。验证请求后端与实际后端不同、整次回退与混合执行及采样范围的准确记录。
-- 首次接入/升级均核对 EngineVersion、PipelineVersion、ProfileId/ProfileVersion、各独立 Schema 兼容声明及实际配置快照，验证旧数据与历史结果。Lab.Android 提供独立真机报告，主 App 记录 IMPLEMENTATION_PROGRESS.md（固定 tag/来源提交、版本、验收报告链接、设备/系统/模型/配置/实际后端、品质及耗时/PSS/连续运行、CI 链接、未验收事项）。CPU 与 QNN 性能分别验收；没有授权及真实 HTP 证据，不得将 CPU 联调标记为 NPU 或正式性能达标。引擎交付测试资源在 Lab.Android 独立维护，不依赖其他实验仓库。
+- 首次接入或升级均核对 EngineVersion、PipelineVersion、ProfileId/ProfileVersion、Schema 和实际配置快照，验证旧数据及历史结果。在 IMPLEMENTATION_PROGRESS.md 记录候选 SHA／冻结 tag、App 版本、实测设备与后端、测试内容、证据链接和未覆盖项。主 App 的真机结果可作为 Lab 验收证据。影响性能或稳定性时选择相应量化项目，十轮对照按需要安排。
 
 ## 核心功能补完专项验收
 
