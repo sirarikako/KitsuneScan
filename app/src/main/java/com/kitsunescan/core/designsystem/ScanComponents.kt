@@ -26,6 +26,8 @@ object ScanSpacing {
 enum class ScanIcon(@DrawableRes val drawable: Int) {
     BACK(R.drawable.ic_scan_back),
     CHECK(R.drawable.ic_scan_check),
+    COMPARE(R.drawable.ic_scan_compare),
+    ERASER(R.drawable.ic_scan_eraser),
     SETTINGS(R.drawable.ic_scan_settings),
     ADD(R.drawable.ic_scan_add),
     SCAN(R.drawable.ic_scan_scan),
@@ -68,9 +70,10 @@ fun ScanGlyph(icon: ScanIcon, description: String? = null, tint: Color = LocalCo
 
 @Composable
 fun ScanIconButton(icon: ScanIcon, description: String, onClick: () -> Unit,
-    modifier: Modifier = Modifier, enabled: Boolean = true) {
+    modifier: Modifier = Modifier, enabled: Boolean = true,
+    colors: IconButtonColors = IconButtonDefaults.iconButtonColors()) {
     IconButton(onClick = onClick, modifier = modifier.sizeIn(minWidth = ScanSpacing.touch, minHeight = ScanSpacing.touch),
-        enabled = enabled) { ScanGlyph(icon, description) }
+        enabled = enabled, colors = colors) { ScanGlyph(icon, description) }
 }
 
 @OptIn(ExperimentalMaterial3Api::class)

@@ -396,7 +396,6 @@
     <string name="brush_entry_summary">Paint back binary details or erase to white</string>
     <string name="brush_region_summary">Use rectangles to restore original scan pixels</string>
     <string name="brush_region_summary_count">Use rectangles to restore original scan pixels · %1$d</string>
-    <string name="brush_original_hint">Switch to the result to paint.</string>
     <string name="brush_original">Original</string>
     <string name="brush_result">Result</string>
     <string name="brush_hold_original">Hold original</string>
