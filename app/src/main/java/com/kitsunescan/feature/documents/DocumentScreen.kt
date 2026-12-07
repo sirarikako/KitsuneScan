@@ -51,6 +51,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.core.content.FileProvider
@@ -277,8 +278,8 @@ fun DocumentScreen(
     var chosen by rememberSaveable(selected) { mutableStateOf(arrayListOf<String>()) }
     var searchOpen by rememberSaveable { mutableStateOf(false) }
     var search by rememberSaveable { mutableStateOf("") }
-    var grid by rememberSaveable { mutableStateOf(true) }
-    var sortName by rememberSaveable { mutableStateOf(false) }
+    val grid = prefs.settings.homeGrid
+    val sortName = prefs.settings.homeSortByName
     val activeSettingsStart = settingsStart?.let { SettingsStart.valueOf(it) }
     if (activeSettingsStart != null) {
         SettingsScreen(activity, start = activeSettingsStart) { settingsStart = null }
@@ -479,7 +480,26 @@ fun DocumentScreen(
                     }, expanded = false, onExpandedChange = {},
                     modifier = Modifier.statusBarsPadding().fillMaxWidth().padding(horizontal = ScanSpacing.page)) {}
                 else -> ScanTopBar(
-                    title = { Text(document?.name ?: stringResource(R.string.app_name), maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                    title = {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(ScanSpacing.small)
+                        ) {
+                            if (document == null) {
+                                Box(
+                                    Modifier.size(36.dp).testTag("home-brand-icon"),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Image(
+                                        painter = painterResource(R.drawable.ic_home_brand_foreground),
+                                        contentDescription = null,
+                                        modifier = Modifier.requiredSize(67.2.dp)
+                                    )
+                                }
+                            }
+                            Text(document?.name ?: stringResource(R.string.app_name), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
+                    },
                     navigationIcon = { if (document != null) ScanIconButton(ScanIcon.BACK, stringResource(R.string.back), { vm.select(null) }, Modifier.testTag("document-back"), !blocked) },
                     actions = {
                         if (document != null) DocumentMenu(blocked, { beginRename(document) }, { askDelete(setOf(document.id), true) },
@@ -562,12 +582,20 @@ fun DocumentScreen(
                         ScanIconButton(ScanIcon.SORT, stringResource(R.string.sort_documents), { sortOpen = true }, Modifier.testTag("sort-open"))
                         DropdownMenu(expanded = sortOpen, onDismissRequest = { sortOpen = false }) {
                             listOf(false to R.string.sort_recent, true to R.string.sort_name).forEach { (byName, label) ->
-                                DropdownMenuItem(text = { Text(stringResource(label)) }, onClick = { sortName = byName; sortOpen = false },
+                                DropdownMenuItem(text = { Text(stringResource(label)) }, onClick = {
+                                    prefs.update { it.copy(homeSortByName = byName) }
+                                    sortOpen = false
+                                },
                                     leadingIcon = { if (sortName == byName) ScanGlyph(ScanIcon.CHECK) })
                             }
                         }
                     }
-                    ScanIconButton(if (grid) ScanIcon.LIST else ScanIcon.GRID, stringResource(if (grid) R.string.list_view else R.string.grid_view), { grid = !grid }, Modifier.testTag("layout-toggle"))
+                    ScanIconButton(
+                        if (grid) ScanIcon.LIST else ScanIcon.GRID,
+                        stringResource(if (grid) R.string.list_view else R.string.grid_view),
+                        { prefs.update { it.copy(homeGrid = !it.homeGrid) } },
+                        Modifier.testTag("layout-toggle")
+                    )
                 }
                 DocumentList(source, documents, blocked, search, grid, sortName, active,
                     select = { if (active.isEmpty()) vm.select(it) else toggle(it) }, toggle = ::toggle,
