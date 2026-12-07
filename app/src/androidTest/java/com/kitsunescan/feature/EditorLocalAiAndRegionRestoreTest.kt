@@ -427,6 +427,7 @@ class EditorLocalAiAndRegionRestoreTest {
         click("editor-tab-3")
         click("editor-local-brush")
         click("brush-view-slide")
+        awaitTag("brush-canvas")
         val canvas = ui.onNodeWithTag("brush-canvas")
         val handle = ui.onNodeWithTag("brush-compare-handle")
         fun split() = handle.fetchSemanticsNode().config[SemanticsProperties.ProgressBarRangeInfo].current
@@ -551,8 +552,10 @@ class EditorLocalAiAndRegionRestoreTest {
         original.performTouchInput { down(center); cancel() }
         original.assert(showingResult)
         ui.onNodeWithTag("brush-redo").assertIsEnabled()
-        original.performClick().assert(showingOriginal)
-        original.performClick().assert(showingResult)
+        original.performSemanticsAction(SemanticsActions.OnClick)
+        original.assert(showingOriginal)
+        original.performSemanticsAction(SemanticsActions.OnClick)
+        original.assert(showingResult)
         click("brush-view-original")
         original.assertIsNotEnabled()
         assertReadOnly()
