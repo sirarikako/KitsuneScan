@@ -195,8 +195,9 @@ PR #20 Review 修正（4 P2，零 Room Schema 变更）：① `DocumentRepositor
 ## 跨仓功能协作与合并门禁调整
 
 - 按 [架构](ARCHITECTURE.md#阶段-03-跨仓交付及主-app-集成契约)区分算法实验与功能协作。此前按冻结 tag 拦截开发构建的记录描述当时的流程。
-- 功能协作以 Lab 候选的精确 SHA CI 验证后进入主 App 开发构建。正式合并用独立必需检查确认冻结 tag 及实机档案。PR #27 保持在原开发分支，待两个规约 PR 合并后同步并验证。
-- PR #27 跨版本覆盖测试使用主仓 [v4 基线运行](https://github.com/sirarikako/KitsuneScan/actions/runs/47669372099) 和本次候选固定签名包。Lab 冻结、真实 NPU 和纸面验收以前述测试计划和实际证据为准。
+- 功能协作由同仓 Lab PR 的 `Android Lab P0` 自动按精确 head SHA 检出并验证三项完整作业及 `pr-merge-compat`（无需手动 `workflow_dispatch`，后者保留为备用），主 App `verify_engine.py` 校验精确 checkout 证明并在 Lab PR 后续追加提交或合并后保持已验证候选有效。功能协作型 Lab PR 验收后以 Merge commit 合并以保留实测 SHA；正式合并仍由 `Formal engine for main` 校验 Lab `main` 可达的不可变注释 tag 与实机档案。
+- 主仓 `android.yml` 清理已失效的 `chore/pin-engine-v1.0.0-rc1` 分支白名单，改为由同仓可信 `pull_request`、`main` `push` 与备用 `workflow_dispatch` 自动交付固定签名 Standard 与私有 QNN APK（Fork 严格隔离），消除重复 CI。新增 `scripts/upgrade_baseline.py` 自动识别 Room Schema 变更、自动查找并核验最新合规 `main` 固定签名基线（找不到时明确失败），且 `qnn-verify-and-private-release` 依赖 `sign-and-verify` 通过后才交付私有 QNN APK。
+- PR #27 保持在原开发分支，待双仓规约 PR 合并及仓库保护规则配置后同步并验证；其 Room v4 基线参考为主仓 [v4 基线运行 47669372099](https://github.com/sirarikako/KitsuneScan/actions/runs/47669372099)（后续 CI 将按规则自动查找并核验最新合规 `main` 基线）。Lab 冻结、真实 NPU 和纸面验收以前述测试计划和实际证据为准。
 
 ## 核心功能补完详细设计
 

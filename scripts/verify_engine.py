@@ -15,10 +15,12 @@ LAB = "sirarikako/KitsuneScan.Lab.Android"
 LAB_URL = f"https://github.com/{LAB}.git"
 WORKFLOW = "validate.yml"
 WORKFLOW_PATH = f".github/workflows/{WORKFLOW}"
-# This reviewed workflow always checks out the default dispatch SHA. It predates the explicit check.
+# This reviewed workflow always checks out the default dispatch SHA on workflow_dispatch.
 LEGACY_DEFAULT_CHECKOUT = "3780de15942b5e35a78f70bbc08a89245bfaa7a8"
 CHECKOUT_STEP = "Run actions/checkout@v4"
-CHECKOUT_PROOF_STEP = "Record the checked-out commit"
+CHECKOUT_PROOF_STEP = "Verify exact candidate checkout"
+MERGE_COMPAT_JOB = "pr-merge-compat"
+ALLOWED_CANDIDATE_EVENTS = ("pull_request", "workflow_dispatch")
 MODULE = "external/engine"
 SHA = re.compile(r"[0-9a-f]{40}")
 TAG = re.compile(r"engine-v\d+\.\d+\.\d+(?:-[0-9A-Za-z][0-9A-Za-z.-]*)?")
@@ -69,7 +71,7 @@ def github(path):
     token = os.environ.get("GH_TOKEN")
 
     def request(current_headers):
-        req = Request(f"https://api.github.com/repos/{LAB}/actions/{path}", headers=current_headers)
+        req = Request(f"https://api.github.com/repos/{LAB}/{path}", headers=current_headers)
         with urlopen(req, timeout=20) as response:
             return json.load(response)
 
@@ -83,43 +85,67 @@ def github(path):
     return request(headers)
 
 
-def candidate_pr(run, sha):
+def same_repo_pr_matches(pull, lab_id, head_branch):
+    base, head = pull.get("base") or {}, pull.get("head") or {}
+    base_repo, head_repo = base.get("repo") or {}, head.get("repo") or {}
+    return (
+        base.get("ref") == "main"
+        and base_repo.get("id") == lab_id
+        and base_repo.get("full_name", LAB) == LAB
+        and head.get("ref") == head_branch
+        and head_repo.get("id") == lab_id
+        and head_repo.get("full_name", LAB) == LAB
+    )
+
+
+def candidate_pr(run, sha, api, commit_pulls_cache):
     repository = run.get("repository") or {}
     head_repository = run.get("head_repository") or {}
     lab_id = repository.get("id")
-    if (not lab_id or repository.get("full_name") != LAB or head_repository.get("full_name") != LAB
-            or head_repository.get("id") != lab_id):
+    head_branch = run.get("head_branch")
+    if (not lab_id or not head_branch or repository.get("full_name") != LAB
+            or head_repository.get("full_name") != LAB or head_repository.get("id") != lab_id):
         return None
     for pull in run.get("pull_requests", []):
-        base, head = pull["base"], pull["head"]
-        if (base.get("ref") == "main" and (base.get("repo") or {}).get("id") == lab_id
-                and head.get("ref") == run.get("head_branch") and head.get("sha") == sha
-                and (head.get("repo") or {}).get("id") == lab_id):
+        if (same_repo_pr_matches(pull, lab_id, head_branch)
+                and (pull.get("head") or {}).get("sha") == sha):
+            return int(pull["number"])
+    if sha not in commit_pulls_cache:
+        commit_pulls_cache[sha] = api(f"commits/{sha}/pulls?per_page=100")
+    for pull in commit_pulls_cache[sha]:
+        if (same_repo_pr_matches(pull, lab_id, head_branch)
+                and (pull.get("state") == "open" or bool(pull.get("merged_at")))):
             return int(pull["number"])
     return None
 
 
-def successful_lab_run(sha, require_checkout_proof, api=github):
-    filters = urlencode({"head_sha": sha, "event": "workflow_dispatch", "status": "success", "per_page": 100})
-    runs = api(f"workflows/{WORKFLOW}/runs?{filters}")["workflow_runs"]
-    checkout_step = CHECKOUT_PROOF_STEP if require_checkout_proof else CHECKOUT_STEP
+def successful_lab_run(sha, allow_legacy_dispatch, api=github):
+    filters = urlencode({"head_sha": sha, "status": "success", "per_page": 100})
+    runs = api(f"actions/workflows/{WORKFLOW}/runs?{filters}")["workflow_runs"]
+    commit_pulls_cache = {}
     for run in runs:
+        event = run.get("event")
         if not (
             run.get("head_sha") == sha
-            and run.get("event") == "workflow_dispatch"
+            and event in ALLOWED_CANDIDATE_EVENTS
             and run.get("path") == WORKFLOW_PATH
             and run.get("status") == "completed"
             and run.get("conclusion") == "success"
         ):
             continue
-        pull_number = candidate_pr(run, sha)
+        pull_number = candidate_pr(run, sha, api, commit_pulls_cache)
         if pull_number is None:
             continue
         run_id, attempt = int(run["id"]), int(run["run_attempt"])
-        jobs = api(f"runs/{run_id}/attempts/{attempt}/jobs?per_page=100")["jobs"]
+        jobs = api(f"actions/runs/{run_id}/attempts/{attempt}/jobs?per_page=100")["jobs"]
         required = [job for job in jobs if job["name"] in LAB_JOBS]
         if len(required) != len(LAB_JOBS) or {job["name"] for job in required} != LAB_JOBS:
             continue
+        checkout_step = (
+            CHECKOUT_STEP
+            if event == "workflow_dispatch" and allow_legacy_dispatch
+            else CHECKOUT_PROOF_STEP
+        )
         for job in required:
             successful_steps = {
                 step["name"] for step in job.get("steps", []) if step.get("conclusion") == "success"
@@ -132,11 +158,25 @@ def successful_lab_run(sha, require_checkout_proof, api=github):
             ):
                 break
         else:
+            if event == "pull_request":
+                compat = [job for job in jobs if job["name"] == MERGE_COMPAT_JOB]
+                if len(compat) != 1 or not (
+                    compat[0].get("status") == "completed"
+                    and compat[0].get("conclusion") == "success"
+                    and compat[0].get("run_id") == run_id
+                    and compat[0].get("run_attempt") == attempt
+                    and compat[0].get("head_sha") == sha
+                    and compat[0].get("head_branch") == run.get("head_branch")
+                ):
+                    continue
             return (
                 f"https://github.com/{LAB}/actions/runs/{run_id}/attempts/{attempt}",
                 f"https://github.com/{LAB}/pull/{pull_number}",
+                event,
             )
-    raise GateError(f"No successful full Lab workflow_dispatch run for exact gitlink {sha} and its same-repository PR")
+    raise GateError(
+        f"No successful full Lab CI (pull_request or workflow_dispatch) run proving exact checkout of gitlink {sha} for a same-repository PR"
+    )
 
 
 def compare_engine_inputs(lab, tested, frozen):
@@ -160,7 +200,14 @@ def formal_archive(lab, sha, tag):
         raise GateError(f"The historical {tag} tag moved away from its accepted commit")
     if git(lab, "cat-file", "-t", f"refs/tags/{tag}") != "tag":
         raise GateError(f"{tag} must be an annotated Lab tag")
-    git(lab, "merge-base", "--is-ancestor", sha, "refs/heads/main")
+    on_main = subprocess.run(
+        ["git", "-C", str(lab), "merge-base", "--is-ancestor", sha, "refs/heads/main"],
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+        check=False,
+    )
+    if on_main.returncode != 0:
+        raise GateError(f"Formal engine tag {tag} ({sha}) must be reachable from Lab main")
     archive = f"docs/releases/{tag}.md"
     if git(lab, "cat-file", "-t", f"{sha}:{archive}") != "blob":
         raise GateError(f"Missing Lab acceptance archive {archive}")
@@ -211,8 +258,8 @@ def verify(lab, sha, mode, api=github):
     if git(lab, "diff", "--name-only", base, sha, "--", WORKFLOW_PATH):
         raise GateError("Merge Lab workflow changes into Lab main before using that workflow as candidate evidence")
     workflow_blob = git(lab, "rev-parse", f"{sha}:{WORKFLOW_PATH}")
-    url, pull = successful_lab_run(sha, workflow_blob != LEGACY_DEFAULT_CHECKOUT, api)
-    return f"development engine {sha}, Lab PR {pull}, exact Lab CI {url}"
+    url, pull, event = successful_lab_run(sha, workflow_blob == LEGACY_DEFAULT_CHECKOUT, api)
+    return f"development engine {sha}, Lab PR {pull}, exact Lab CI ({event}) {url}"
 
 
 def main():
