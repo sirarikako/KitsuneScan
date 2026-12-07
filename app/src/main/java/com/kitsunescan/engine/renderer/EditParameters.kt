@@ -23,8 +23,10 @@ data class Quad(val points: List<Float>) {
             "Degenerate or non-convex quadrilateral"
         }
     }
-    fun matrixTo(width: Float, height: Float): Matrix = Matrix().also {
-        require(it.setPolyToPoly(points.toFloatArray(), 0,
+    fun matrixTo(width: Float, height: Float): Matrix = Matrix().also { writeMatrixTo(it, width, height) }
+
+    internal fun writeMatrixTo(matrix: Matrix, width: Float, height: Float) {
+        require(matrix.setPolyToPoly(points.toFloatArray(), 0,
             floatArrayOf(0f, 0f, width, 0f, width, height, 0f, height), 0, 4))
     }
     fun fromOutput(pointsInOutput: List<Float>): Quad {
@@ -56,6 +58,11 @@ object GeometryEdits {
         width = row.height, height = row.width, transformJson = Quad.parse(row.transformJson).reorder(3,0,1,2).json(),
         physicalWidthMm = row.physicalHeightMm, physicalHeightMm = row.physicalWidthMm,
         physicalMappingJson = null)
+    internal fun rotateLeft(row: GeometryRow) = row.copy(id = UUID.randomUUID().toString(),
+        width = row.height, height = row.width, transformJson = Quad.parse(row.transformJson).reorder(1,2,3,0).json(),
+        physicalWidthMm = row.physicalHeightMm, physicalHeightMm = row.physicalWidthMm,
+        physicalMappingJson = null)
+
     fun flip(row: GeometryRow, horizontal: Boolean): GeometryRow {
         val quad = Quad.parse(row.transformJson)
         return row.copy(id = UUID.randomUUID().toString(),
@@ -75,33 +82,48 @@ object GeometryEdits {
     fun perspective(row: GeometryRow, corners: List<Float>): GeometryRow {
         if(corners==Quad.IDENTITY.points)return row
         val quad = Quad.parse(row.transformJson).fromOutput(corners)
-        fun edge(a: Int,b: Int): Double = kotlin.math.hypot(
-            ((corners[a*2]-corners[b*2])*row.width).toDouble(),
-            ((corners[a*2+1]-corners[b*2+1])*row.height).toDouble())
-        val w = maxOf(edge(0,1),edge(3,2)).roundToInt().coerceAtLeast(1)
-        val h = maxOf(edge(0,3),edge(1,2)).roundToInt().coerceAtLeast(1)
-        require(w.toLong()*h <= 40_000_000)
+        val (w, h) = perspectiveSize(row.width, row.height, corners)
         return row.copy(id = UUID.randomUUID().toString(), width=w,height=h,transformJson=quad.json(),
             physicalWidthMm=null,physicalHeightMm=null,physicalSource="UNKNOWN",physicalMappingJson=null)
     }
+
+    internal fun perspectiveSize(width: Int, height: Int, corners: List<Float>): Pair<Int, Int> {
+        fun edge(a: Int,b: Int): Double = kotlin.math.hypot(
+            ((corners[a*2]-corners[b*2])*width).toDouble(),
+            ((corners[a*2+1]-corners[b*2+1])*height).toDouble())
+        val w = maxOf(edge(0,1),edge(3,2)).roundToInt().coerceAtLeast(1)
+        val h = maxOf(edge(0,3),edge(1,2)).roundToInt().coerceAtLeast(1)
+        require(w.toLong()*h <= 40_000_000)
+        return w to h
+    }
     /** Rotate an inscribed rectangle; no synthetic borders or source overwrite. */
     fun straighten(row: GeometryRow, degrees: Float): GeometryRow {
+        if (degrees == 0f) return row
+        val frame = straightenFrame(row.width, row.height, degrees)
+        return row.copy(id=UUID.randomUUID().toString(), width=frame.width, height=frame.height,
+            transformJson=Quad.parse(row.transformJson).fromOutput(frame.quad.points).json(),
+            physicalWidthMm=null,physicalHeightMm=null,physicalSource="UNKNOWN",physicalMappingJson=null)
+    }
+
+    internal fun straightenFrame(width: Int, height: Int, degrees: Float): StraightenFrame {
         require(degrees.isFinite() && abs(degrees) <= 15f)
-        if(degrees==0f)return row
+        if (degrees == 0f) return StraightenFrame(width, height, Quad.IDENTITY)
         val angle = Math.toRadians(degrees.toDouble())
-        val c = cos(angle); val s = sin(angle)
-        val w = row.width.toDouble(); val h = row.height.toDouble()
+        val c = cos(angle)
+        val s = sin(angle)
+        val w = width.toDouble()
+        val h = height.toDouble()
         val factor = minOf(1.0, w/(abs(c)*w+abs(s)*h), h/(abs(s)*w+abs(c)*h))
         val corners = listOf(-.5 to -.5,.5 to -.5,.5 to .5,-.5 to .5).flatMap { (x,y) ->
             listOf((.5 + factor*(c*x*w-s*y*h)/w).toFloat().coerceIn(0f,1f),
                 (.5 + factor*(s*x*w+c*y*h)/h).toFloat().coerceIn(0f,1f))
         }
-        return row.copy(id=UUID.randomUUID().toString(),width=(w*factor).roundToInt().coerceAtLeast(1),
-            height=(h*factor).roundToInt().coerceAtLeast(1),
-            transformJson=Quad.parse(row.transformJson).fromOutput(corners).json(),
-            physicalWidthMm=null,physicalHeightMm=null,physicalSource="UNKNOWN",physicalMappingJson=null)
+        return StraightenFrame((w*factor).roundToInt().coerceAtLeast(1),
+            (h*factor).roundToInt().coerceAtLeast(1), Quad(corners))
     }
 }
+
+internal data class StraightenFrame(val width: Int, val height: Int, val quad: Quad)
 
 enum class PageFilter { ORIGINAL, ENHANCE, GRAYSCALE, BLACK_WHITE }
 data class Adjustment(val brightness: Int = 0, val contrast: Int = 0,

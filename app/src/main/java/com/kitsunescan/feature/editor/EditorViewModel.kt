@@ -136,9 +136,9 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
     suspend fun renderNative(snapshot: RenderSnapshot): Bitmap =
         checkNotNull(data).renderer.render(snapshot, RenderSpec(maxEdge = null))
 
-    suspend fun renderGeometry(snapshot: RenderSnapshot, geometry: GeometryRow, maxEdge: Int = 1440): Bitmap =
+    internal suspend fun prepareGeometryPreview(snapshot: RenderSnapshot, maxEdge: Int): Bitmap =
         checkNotNull(data).renderer.render(
-            snapshot.copy(geometry = geometry, restoration = null, mask = null),
+            snapshot.copy(restoration = null, mask = null),
             RenderSpec(maxEdge = maxEdge)
         )
 

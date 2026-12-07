@@ -1,0 +1,219 @@
+package com.kitsunescan.feature.editor
+
+import android.graphics.Bitmap
+import android.graphics.Matrix
+import android.graphics.Paint
+import android.os.Trace
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.ClipOp
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.clipPath
+import androidx.compose.ui.graphics.drawscope.clipRect
+import androidx.compose.ui.graphics.nativeCanvas
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.unit.dp
+import com.kitsunescan.R
+import com.kitsunescan.core.designsystem.LocalCanvasTone
+
+private data class CornerTouch(val corner: Int, val finger: Offset)
+
+private class GeometryDrawCache {
+    val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
+    val imageMatrix = Matrix()
+    val frame = Path()
+    val lens = Path()
+    val magnifiedFrame = Path()
+}
+
+internal fun fittedGeometryImage(canvas: Size, aspect: Float, margin: Float): Rect {
+    val width = (canvas.width - 2 * margin).coerceAtLeast(0f)
+    val height = (canvas.height - 2 * margin).coerceAtLeast(0f)
+    val fittedWidth = minOf(width, height * aspect)
+    val fittedHeight = fittedWidth / aspect
+    return Rect(Offset((canvas.width - fittedWidth) / 2, (canvas.height - fittedHeight) / 2),
+        Size(fittedWidth, fittedHeight))
+}
+
+private fun Rect.project(points: List<Float>, corner: Int) =
+    Offset(left + points[2 * corner] * width, top + points[2 * corner + 1] * height)
+
+internal fun geometryCornerAt(position: Offset, image: Rect, points: List<Float>, radius: Float): Int? {
+    if (image.isEmpty) return null
+    val corner = (0..3).minBy { (image.project(points, it) - position).getDistanceSquared() }
+    return corner.takeIf { (image.project(points, it) - position).getDistanceSquared() <= radius * radius }
+}
+
+@Composable
+internal fun GeometryCanvas(bitmap: Bitmap, viewport: GeometryViewport, session: GeometrySession,
+    denseGrid: Boolean, valid: Boolean, modifier: Modifier = Modifier) {
+    val tone = LocalCanvasTone.current.color
+    val currentAspect by rememberUpdatedState(viewport.aspect)
+    val errorColor = MaterialTheme.colorScheme.error
+    val drawCache = remember { GeometryDrawCache() }
+    var active by remember { mutableStateOf<CornerTouch?>(null) }
+    val description = stringResource(R.string.preview)
+    val magnifying = stringResource(R.string.geometry_corner_magnifying)
+    Canvas(modifier.fillMaxSize().background(tone).testTag("geometry-canvas")
+        .semantics {
+            contentDescription = description
+            if (active != null) stateDescription = magnifying
+        }
+        .pointerInput(session, session.base, session.perspective, session.ratio, session.angle) {
+            awaitEachGesture {
+                val down = awaitFirstDown()
+                val initialSize = size
+                val image = fittedGeometryImage(Size(size.width.toFloat(), size.height.toFloat()),
+                    currentAspect, 24.dp.toPx())
+                val corner = geometryCornerAt(down.position, image, session.points, 48.dp.toPx())
+                    ?: return@awaitEachGesture
+                val grabOffset = image.project(session.points, corner) - down.position
+                down.consume()
+                active = CornerTouch(corner, down.position)
+                try {
+                    while (size == initialSize) {
+                        val change = awaitPointerEvent().changes.firstOrNull { it.id == down.id } ?: break
+                        if (!change.pressed || change.isConsumed) break
+                        if (change.position != change.previousPosition) {
+                            val target = change.position + grabOffset
+                            session.drag(corner, (target.x - image.left) / image.width,
+                                (target.y - image.top) / image.height, currentAspect)
+                            active = CornerTouch(corner, change.position)
+                            change.consume()
+                        }
+                    }
+                } finally {
+                    active = null
+                }
+            }
+        }) {
+        Trace.beginSection("S06 draw geometry")
+        try {
+            val image = fittedGeometryImage(size, viewport.aspect, 24.dp.toPx())
+            if (image.isEmpty) return@Canvas
+            val corners = List(4) { image.project(session.points, it) }
+            val lineColor = if (valid) Color(0xFF78E3B0) else errorColor
+            val path = drawCache.frame
+            path.setPolygon(corners)
+            drawGeometryBitmap(bitmap, viewport.matrix, image, drawCache)
+            clipRect(image.left, image.top, image.right, image.bottom) {
+                clipPath(path, clipOp = ClipOp.Difference) { drawRect(Color.Black.copy(alpha = .55f)) }
+            }
+            drawPath(path, lineColor, style = Stroke(1.5.dp.toPx()))
+            val divisions = if (denseGrid) 8 else 3
+            for (i in 1 until divisions) {
+                val fraction = i.toFloat() / divisions
+                fun between(a: Int, b: Int) = corners[a] + (corners[b] - corners[a]) * fraction
+                val grid = Color.White.copy(alpha = if (denseGrid) .6f else .8f)
+                drawLine(grid, between(0, 1), between(3, 2), 1.dp.toPx())
+                drawLine(grid, between(0, 3), between(1, 2), 1.dp.toPx())
+            }
+            corners.forEachIndexed { i, point ->
+                for (neighbor in listOf(corners[(i + 3) % 4], corners[(i + 1) % 4])) {
+                    val edge = neighbor - point
+                    val length = edge.getDistance()
+                    if (length > 0f) {
+                        val end = point + edge * (minOf(length / 2, 16.dp.toPx()) / length)
+                        drawLine(lineColor, point, end, 3.dp.toPx(), StrokeCap.Round)
+                    }
+                }
+                if (active?.corner == i) drawCircle(lineColor.copy(alpha = .25f), 10.dp.toPx(), point)
+                drawCircle(lineColor, if (active?.corner == i) 4.dp.toPx() else 3.dp.toPx(), point)
+            }
+            active?.let { touch ->
+                drawCornerMagnifier(bitmap, viewport.matrix, image, corners, touch, drawCache, tone, lineColor)
+            }
+        } finally {
+            Trace.endSection()
+        }
+    }
+}
+
+private fun Path.setPolygon(points: List<Offset>) {
+    rewind()
+    moveTo(points.first().x, points.first().y)
+    for (i in 1 until points.size) lineTo(points[i].x, points[i].y)
+    close()
+}
+
+private fun DrawScope.drawGeometryBitmap(bitmap: Bitmap, normalized: Matrix, rect: Rect, cache: GeometryDrawCache) {
+    clipRect(rect.left, rect.top, rect.right, rect.bottom) {
+        val matrix = cache.imageMatrix.apply {
+            setScale(1f / bitmap.width, 1f / bitmap.height)
+            postConcat(normalized)
+            postScale(rect.width, rect.height)
+            postTranslate(rect.left, rect.top)
+        }
+        drawContext.canvas.nativeCanvas.drawBitmap(bitmap, matrix, cache.paint)
+    }
+}
+
+internal fun geometryLensCenter(canvas: Size, radius: Float, inset: Float, clearance: Float,
+    corner: Offset, finger: Offset, preferRight: Boolean): Offset? {
+    val near = inset + radius
+    val farX = canvas.width - near
+    val farY = canvas.height - near
+    if (farX < near || farY < near) return null
+    val firstX = if (preferRight) farX else near
+    val secondX = if (preferRight) near else farX
+    val distance = radius + clearance
+    return listOf(Offset(firstX, near), Offset(secondX, near), Offset(firstX, farY), Offset(secondX, farY))
+        .firstOrNull { (it - corner).getDistance() >= distance && (it - finger).getDistance() >= distance }
+}
+
+private fun DrawScope.drawCornerMagnifier(bitmap: Bitmap, normalized: Matrix, image: Rect,
+    corners: List<Offset>, touch: CornerTouch, cache: GeometryDrawCache, tone: Color, lineColor: Color) {
+    val corner = corners[touch.corner]
+    val inset = 8.dp.toPx()
+    val clearance = 24.dp.toPx()
+    val preferRight = touch.corner == 0 || touch.corner == 3
+    var radius = minOf(60.dp.toPx(), size.minDimension / 2 - inset)
+    var center = geometryLensCenter(size, radius, inset, clearance, corner, touch.finger, preferRight)
+    if (center == null) {
+        radius = minOf(radius, 44.dp.toPx())
+        center = geometryLensCenter(size, radius, inset, clearance, corner, touch.finger, preferRight)
+    }
+    if (radius <= 0f || center == null) return
+    val lensCenter = center
+    val lens = cache.lens.apply {
+        rewind()
+        addOval(Rect(lensCenter, radius))
+    }
+    fun magnify(point: Offset) = lensCenter + (point - corner) * 3f
+    clipPath(lens) {
+        drawCircle(tone, radius, lensCenter)
+        drawGeometryBitmap(bitmap, normalized, Rect(magnify(image.topLeft), magnify(image.bottomRight)), cache)
+        cache.magnifiedFrame.setPolygon(corners.map(::magnify))
+        drawPath(cache.magnifiedFrame, lineColor, style = Stroke(2.dp.toPx()))
+        val cross = 10.dp.toPx()
+        for (axis in listOf(Offset(cross, 0f), Offset(0f, cross))) {
+            drawLine(Color.Black, lensCenter - axis, lensCenter + axis, 3.dp.toPx())
+            drawLine(Color.White, lensCenter - axis, lensCenter + axis, 1.dp.toPx())
+        }
+    }
+    drawCircle(Color.Black, radius, lensCenter, style = Stroke(3.dp.toPx()))
+    drawCircle(lineColor, radius, lensCenter, style = Stroke(1.dp.toPx()))
+}

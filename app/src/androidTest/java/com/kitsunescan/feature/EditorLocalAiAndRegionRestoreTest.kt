@@ -142,6 +142,7 @@ class EditorLocalAiAndRegionRestoreTest {
 
         // Mutate geometry inside the active draft without committing first.
         click("editor-tab-0")
+        click("geometry-rotate")
         click("editor-rotate")
         click("geometry-apply")
         awaitEnabled("editor-undo")

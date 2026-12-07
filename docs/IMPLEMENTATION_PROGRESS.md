@@ -216,3 +216,9 @@ PR #20 Review 修正（4 P2，零 Room Schema 变更）：① `DocumentRepositor
 - Android 实现 S36 的恢复与擦除、S11 和 S13 入口、会话内撤销重做、对照手势和局部预览。无新增笔迹时禁用确认。单页及批量随 AI 基图保存参照与白底值，导出、打印和历史通过统一渲染读取。Room v4→v5 保留矩形遮罩格式，物理尺寸派生继承笔迹与参照。
 - 自动验证（[Run 47741576590](https://github.com/sirarikako/KitsuneScan/actions/runs/47741576590)）：通过 `Engine integration provenance`、Standard 单测/Lint/16 KiB/API 36 仪器测试（含单页/批量参照绑定、S36 笔刷与旧结果兼容）、自动 Room `v4 -> v5` 跨版本覆盖安装测试（基线为 `main` [Run 47737623206](https://github.com/sirarikako/KitsuneScan/actions/runs/47737623206) / `4e6fbc3` / `vc1111`）及 QNN ARM64/16 KiB 与私有 Release 交付；`gradle.properties` 调升守护进程堆上限至 `-Xmx4096m` 以保障 QNN Release 打包。
 - 真机验收与合并状态：所有者于 2026-12-06 使用 PR #27 固定签名候选包（`0.1.0-dev-qnn+b113.ef9618d` / `vc1131`）完成真机验收并确认通过；主仓 PR #27 已将 `external/engine` 改钉至正式 tag `engine-v1.0.0-rc2`（`594a1f8`），待 `Formal engine for main` 与完整 CI 通过后提交最终合并确认。10 轮 OpenCV 4.12 性能量化基准按需另行安排。
+
+
+### S06 裁剪与拉正交互
+
+- 设计与 Android 实现覆盖固定五工具栏、页内面板、扩展角点手势与放大镜，以及基于高质量底图的实时拉正。U04 对应 S06 原型、Compose 交互回归及正式几何坐标比对已同步。
+- CI 与固定签名 APK 以本次 PR 的 Android 工作流为准。S25 图像/PDF 帧时间，以及 360/412dp、主题、字体缩放和放大镜可读性的视觉验收待实机确认。

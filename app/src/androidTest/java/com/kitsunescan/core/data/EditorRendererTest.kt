@@ -2,12 +2,17 @@ package com.kitsunescan.core.data
 
 import android.graphics.Bitmap
 import android.graphics.Color
+import android.graphics.Canvas
+import android.graphics.Matrix
+import android.graphics.Paint
+import android.graphics.pdf.PdfDocument
 import androidx.room.Room
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import com.kitsunescan.core.storage.AssetStore
 import com.kitsunescan.engine.renderer.*
 import com.kitsunescan.feature.importing.ImportCoordinator
+import com.kitsunescan.feature.editor.GeometrySession
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import org.junit.After
@@ -81,6 +86,64 @@ class EditorRendererTest {
         full.recycle();preview.recycle()
         repo.commitDraft(page.id,next.token,next.generation)
         assertEquals(next.workingRevisionId,repo.current(page.id).id)
+    }
+
+    @Test fun geometryCacheMatchesRenderedImageAndPdf() = runBlocking {
+        val document = PdfDocument()
+        val pdf = try {
+            val sheet = document.startPage(PdfDocument.PageInfo.Builder(80, 120, 1).create())
+            val paint = Paint()
+            listOf(Color.RED, Color.GREEN, Color.BLUE, Color.YELLOW).forEachIndexed { index, color ->
+                paint.color = color
+                val x = (index % 2) * 40f
+                val y = (index / 2) * 60f
+                sheet.canvas.drawRect(x, y, x + 40f, y + 60f, paint)
+            }
+            document.finishPage(sheet)
+            ByteArrayOutputStream().use { document.writeTo(it); it.toByteArray() }
+        } finally {
+            document.close()
+        }
+        for ((type, bytes) in listOf("IMAGE" to png(), "PDF" to pdf)) {
+            val doc = repo.createDocument("geometry-$type")
+            ImportCoordinator(db, store, repo).import(doc.id, type, 300) { ByteArrayInputStream(bytes) }
+            val source = repo.outputSnapshots(doc.id).single()
+            val cache = renderer.render(source, RenderSpec(maxEdge = 2560))
+            try {
+                val session = GeometrySession(source.geometry)
+                session.drag(0, .1f, .12f, session.preview().aspect)
+                session.transform(GeometryEdits::rotateRight)
+                session.transform { GeometryEdits.flip(it, true) }
+                for (angle in listOf(-15f, -3.2f, 0f, 9.8f, 15f)) {
+                    session.straighten(angle)
+                    val viewport = session.preview()
+                    val exact = renderer.render(source.copy(geometry = session.result()), RenderSpec())
+                    val mapped = Bitmap.createBitmap(viewport.width, viewport.height, Bitmap.Config.ARGB_8888)
+                    try {
+                        val matrix = Matrix().apply {
+                            setScale(1f / cache.width, 1f / cache.height)
+                            postConcat(viewport.matrix)
+                            postScale(viewport.width.toFloat(), viewport.height.toFloat())
+                        }
+                        Canvas(mapped).drawBitmap(cache, matrix, Paint(Paint.FILTER_BITMAP_FLAG))
+                        assertEquals(exact.width, mapped.width)
+                        assertEquals(exact.height, mapped.height)
+                        for (x in listOf(.15f, .85f)) for (y in listOf(.15f, .85f)) {
+                            val col = (x * exact.width).toInt()
+                            val row = (y * exact.height).toInt()
+                            assertNotEquals(Color.WHITE, mapped.getPixel(col, row))
+                            assertEquals("$type at $angle°", exact.getPixel(col, row), mapped.getPixel(col, row))
+                        }
+                    } finally {
+                        exact.recycle()
+                        mapped.recycle()
+                    }
+                }
+                assertArrayEquals(bytes, store.openVerified(source.page.sourceAssetId).use { it.readBytes() })
+            } finally {
+                cache.recycle()
+            }
+        }
     }
 
     @Test fun maskRestoresBaselineBeforeAdjustment()=runBlocking {
