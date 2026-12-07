@@ -13,7 +13,7 @@ class FakeRunner:
         *,
         is_private=True,
         release_exists=False,
-        existing_name="KitsuneScan QNN (dev · v0.1.0-dev+b94.aaaaaaa · vc941)",
+        existing_name="KitsuneScan QNN (pr-23 · v0.1.0-dev+b94.aaaaaaa · vc941)",
         existing_body="- Version: `0.1.0-dev+b94.aaaaaaa` (versionCode `941`)",
         fail_create=False,
     ):
@@ -40,7 +40,7 @@ class FakeRunner:
         if cmd[:3] == ["gh", "release", "view"]:
             if self.release_exists:
                 payload = {
-                    "tagName": "app-qnn-dev",
+                    "tagName": "app-qnn-pr-23",
                     "name": self.existing_name,
                     "body": self.existing_body,
                 }
@@ -57,6 +57,12 @@ class FakeRunner:
 
 
 class PrivateReleaseTest(unittest.TestCase):
+    def test_pr_channel_isolation_and_rejects_branch(self):
+        self.assertEqual(pr.resolve_release_target("app-qnn", "refs/pull/1/merge")[0], "app-qnn-pr-1")
+        self.assertEqual(pr.resolve_release_target("app-qnn", "refs/pull/2/merge")[0], "app-qnn-pr-2")
+        with self.assertRaises(ValueError):
+            pr.resolve_release_target("app-qnn", "refs/heads/feature")
+
     def _make_apks(self, root: Path):
         rel = root / "KitsuneScan-qnn-release.apk"
         dbg = root / "KitsuneScan-qnn-debug.apk"
@@ -158,7 +164,7 @@ class PrivateReleaseTest(unittest.TestCase):
             self.assertEqual(len(runner.calls), 1)
             self.assertNotIn("GITHUB_TOKEN", runner.calls[0][1])
 
-    def test_creates_main_release_and_updates_dev_release_in_order(self):
+    def test_creates_main_release_and_updates_pr_release_in_order(self):
         with tempfile.TemporaryDirectory() as tmp:
             rel, dbg = self._make_apks(Path(tmp))
             runner_create = FakeRunner(is_private=True, release_exists=False)

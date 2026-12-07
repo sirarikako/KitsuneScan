@@ -12,6 +12,7 @@ on:
         type: string
 permissions:
   contents: read
+  pull-requests: read
 concurrency:
   # Keep PR merge checks and branch deliveries separate. Preserve each main commit's delivery.
   group: android-${{ github.ref }}-${{ github.ref == 'refs/heads/main' && github.sha || 'latest' }}
@@ -24,6 +25,8 @@ jobs:
     outputs:
       docs_only: ${{ steps.scope.outputs.docs_only }}
       run_android: ${{ steps.scope.outputs.run_android }}
+      delivery_ref: ${{ steps.delivery.outputs.ref }}
+      delivery_channel: ${{ steps.delivery.outputs.channel }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -38,6 +41,13 @@ jobs:
           python3 scripts/ci_scope.py detect \
             --event "${{ github.event_name }}" \
             --github-output "$GITHUB_OUTPUT" | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - name: Resolve private APK delivery channel
+        id: delivery
+        if: github.repository == 'sirarikako/KitsuneScan'
+        env:
+          SOURCE_TOKEN: ${{ github.token }}
+        run: python3 scripts/release_lifecycle.py resolve
 
   engine-integration:
     name: Engine integration provenance
@@ -398,7 +408,7 @@ jobs:
   qnn-verify-and-private-release:
     # Trusted triggers wait for sign-and-verify (including cross-version Room migration verification) before delivering QNN APKs.
     # Fork PRs still run QNN build/test/lint/16 KiB checks when sign-and-verify is skipped, while private delivery stays disabled.
-    needs: [verify, sign-and-verify]
+    needs: [detect-changes, verify, sign-and-verify]
     if: >-
       !cancelled() &&
       needs.verify.result == 'success' &&
@@ -411,7 +421,7 @@ jobs:
             github.event.pull_request.head.repo.full_name == github.repository)))))
     # Self-contained job: never uploads any QNN APK as a public Actions Artifact.
     concurrency:
-      group: ${{ github.repository == 'sirarikako/KitsuneScan' && ((github.event_name == 'push' && github.ref == 'refs/heads/main') || github.event_name == 'workflow_dispatch' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository)) && (github.ref == 'refs/heads/main' && 'private-release-app-qnn-main' || 'private-release-app-qnn-dev') || format('app-qnn-verify-{0}-{1}', github.ref, github.run_id) }}
+      group: ${{ needs.detect-changes.outputs.delivery_channel != '' && format('private-release-app-qnn-{0}', needs.detect-changes.outputs.delivery_channel) || format('app-qnn-verify-{0}-{1}', github.ref, github.run_id) }}
       cancel-in-progress: false
     runs-on: ubuntu-latest
     env:
@@ -465,14 +475,10 @@ jobs:
       - name: Run private release uploader unit tests
         run: PYTHONPATH=scripts python scripts/test_private_release.py
       - name: Sign QNN APKs with fixed certificate and publish to private release
-        # Avoid duplicate dev uploads when an authorized branch triggers both push and pull_request.
-        if: >-
-          github.repository == 'sirarikako/KitsuneScan' &&
-          ((github.event_name == 'push' && github.ref == 'refs/heads/main') ||
-           github.event_name == 'workflow_dispatch' ||
-           (github.event_name == 'pull_request' &&
-            github.event.pull_request.head.repo.full_name == github.repository))
+        if: needs.detect-changes.outputs.delivery_ref != ''
         env:
+          DELIVERY_REF: ${{ needs.detect-changes.outputs.delivery_ref }}
+          SOURCE_TOKEN: ${{ github.token }}
           KEYSTORE_B64: ${{ secrets.KITSUNESCAN_TEST_KEYSTORE_BASE64 }}
           PRIVATE_RELEASE_TOKEN: ${{ secrets.PRIVATE_RELEASE_TOKEN }}
           PRIVATE_RELEASE_REPO: ${{ secrets.PRIVATE_RELEASE_REPO || vars.PRIVATE_RELEASE_REPO }}
@@ -532,6 +538,11 @@ jobs:
           echo "Verified QNN APK version: versionName=$version_name versionCode=$version_code"
 
           build_sha="$(git rev-parse HEAD)"
+          delivery_current="$(python3 scripts/release_lifecycle.py current --ref "$DELIVERY_REF" --sha "$SOURCE_SHA")"
+          if [[ "$delivery_current" != true ]]; then
+            echo "PR closed or superseded; skipping stale APK delivery."
+            exit 0
+          fi
           python scripts/private_release.py \
             --release-apk apk-qnn-signed/KitsuneScan-qnn-release.apk \
             --debug-apk apk-qnn-signed/KitsuneScan-qnn-debug.apk \
@@ -539,7 +550,7 @@ jobs:
             --title-prefix "KitsuneScan QNN" \
             --asset-prefix "kitsunescan-qnn" \
             --source-repo "${{ github.repository }}" \
-            --ref "${{ github.ref }}" \
+            --ref "$DELIVERY_REF" \
             --source-ref "$SOURCE_REF" \
             --sha "$SOURCE_SHA" \
             --build-sha "$build_sha" \
