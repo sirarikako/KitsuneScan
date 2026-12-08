@@ -36,6 +36,31 @@ class KitsuneScanCiScopeTest(unittest.TestCase):
         gitlink = classify_scope("pull_request", ["AGENTS.md", "external/engine"])
         self.assertFalse(gitlink["docs_only"])
         self.assertTrue(gitlink["run_android"])
+        self.assertFalse(gitlink["capture_screenshots"])
+
+        comparison_ui = classify_scope(
+            "pull_request",
+            ["app/src/main/java/com/kitsunescan/feature/editor/ComparisonControls.kt"],
+        )
+        self.assertTrue(comparison_ui["run_android"])
+        self.assertTrue(comparison_ui["capture_screenshots"])
+
+        editor_screen = classify_scope(
+            "pull_request",
+            ["app/src/main/java/com/kitsunescan/feature/editor/EditorScreen.kt"],
+        )
+        self.assertTrue(editor_screen["run_android"])
+        self.assertTrue(editor_screen["capture_screenshots"])
+
+        unrelated_editor = classify_scope(
+            "pull_request",
+            ["app/src/main/java/com/kitsunescan/feature/editor/GeometryTools.kt"],
+        )
+        self.assertTrue(unrelated_editor["run_android"])
+        self.assertFalse(unrelated_editor["capture_screenshots"])
+
+        manual = classify_scope("workflow_dispatch", None, manual_capture=True)
+        self.assertTrue(manual["capture_screenshots"])
 
     def test_git_changed_files_for_pr_inspects_full_pr_range(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -73,6 +98,7 @@ class KitsuneScanCiScopeTest(unittest.TestCase):
             trusted_signing="true",
             engine_result="skipped",
             verify_result="skipped",
+            instrument_result="skipped",
             sign_result="skipped",
             qnn_result="skipped",
         )
@@ -87,13 +113,14 @@ class KitsuneScanCiScopeTest(unittest.TestCase):
             trusted_signing="true",
             engine_result="success",
             verify_result="success",
+            instrument_result="success",
             sign_result="skipped",
             qnn_result="success",
         )
         self.assertFalse(ok)
         self.assertIn("sign-and-verify=skipped", msg)
 
-        # Fork code PR allows sign-and-verify skipped, but still requires verify and qnn.
+        # Fork code PR allows sign-and-verify skipped, but still requires verify, instrument and qnn.
         ok, _ = evaluate_gate(
             event="pull_request",
             detect_result="success",
@@ -102,10 +129,27 @@ class KitsuneScanCiScopeTest(unittest.TestCase):
             trusted_signing="false",
             engine_result="success",
             verify_result="success",
+            instrument_result="success",
             sign_result="skipped",
             qnn_result="success",
         )
         self.assertTrue(ok)
+
+        # Failed instrumentation shard must fail Required verification.
+        ok, msg = evaluate_gate(
+            event="pull_request",
+            detect_result="success",
+            docs_only="false",
+            run_android="true",
+            trusted_signing="true",
+            engine_result="success",
+            verify_result="success",
+            instrument_result="failure",
+            sign_result="failure",
+            qnn_result="skipped",
+        )
+        self.assertFalse(ok)
+        self.assertIn("instrument-standard=failure", msg)
 
         # Any downstream skipped after upstream failure must fail.
         ok, msg = evaluate_gate(
@@ -116,11 +160,13 @@ class KitsuneScanCiScopeTest(unittest.TestCase):
             trusted_signing="true",
             engine_result="success",
             verify_result="failure",
+            instrument_result="skipped",
             sign_result="skipped",
             qnn_result="skipped",
         )
         self.assertFalse(ok)
         self.assertIn("verify=failure", msg)
+        self.assertIn("instrument-standard=skipped", msg)
         self.assertIn("qnn-verify-and-private-release=skipped", msg)
 
         # Full trusted success.
@@ -132,6 +178,7 @@ class KitsuneScanCiScopeTest(unittest.TestCase):
             trusted_signing="true",
             engine_result="success",
             verify_result="success",
+            instrument_result="success",
             sign_result="success",
             qnn_result="success",
         )

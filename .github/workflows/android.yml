@@ -10,6 +10,10 @@ on:
       upgrade_baseline_run:
         description: Optional backup main Android run ID overriding automatic cross-version baseline discovery
         type: string
+      capture_comparison_screenshots:
+        description: Capture S13/S36 comparison screenshots during Standard instrumentation
+        type: boolean
+        default: false
 permissions:
   contents: read
   pull-requests: read
@@ -25,6 +29,7 @@ jobs:
     outputs:
       docs_only: ${{ steps.scope.outputs.docs_only }}
       run_android: ${{ steps.scope.outputs.run_android }}
+      capture_screenshots: ${{ steps.scope.outputs.capture_screenshots }}
       delivery_ref: ${{ steps.delivery.outputs.ref }}
       delivery_channel: ${{ steps.delivery.outputs.channel }}
     steps:
@@ -40,6 +45,7 @@ jobs:
         run: |
           python3 scripts/ci_scope.py detect \
             --event "${{ github.event_name }}" \
+            --manual-capture "${{ github.event_name == 'workflow_dispatch' && inputs.capture_comparison_screenshots || 'false' }}" \
             --github-output "$GITHUB_OUTPUT" | tee -a "$GITHUB_STEP_SUMMARY"
 
       - name: Resolve private APK delivery channel
@@ -128,6 +134,13 @@ jobs:
         with:
           name: kitsunescan-debug-ci
           path: app/build/outputs/apk/standard/debug/app-standard-debug.apk
+          compression-level: 0
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        with:
+          name: kitsunescan-androidtest-ci
+          path: app/build/outputs/apk/androidTest/standard/debug/app-standard-debug-androidTest.apk
+          compression-level: 0
           if-no-files-found: error
       - uses: actions/upload-artifact@v4
         if: >-
@@ -141,6 +154,7 @@ jobs:
           path: |
             app/build/outputs/apk/standard/release/app-standard-release-unsigned.apk
             app/build/outputs/apk/androidTest/standard/debug/app-standard-debug-androidTest.apk
+          compression-level: 0
           if-no-files-found: error
       - uses: actions/upload-artifact@v4
         if: always()
@@ -157,56 +171,94 @@ jobs:
           name: room-schema
           path: app/schemas/
           if-no-files-found: error
-      # This name is the readiness contract: all signing inputs and schema have been uploaded.
-      - name: Standard signing inputs ready
-        run: echo "Standard build, checks and signing inputs ready."
+
+  # Preserve display name pattern: sign-and-verify and upgrade_baseline.py depend on it.
+  instrument-standard:
+    name: instrument-standard (${{ matrix.shard }})
+    needs: [detect-changes, verify]
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [0, 1]
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: kitsunescan-debug-ci
+          path: app/build/outputs/apk/standard/debug
+      - uses: actions/download-artifact@v4
+        with:
+          name: kitsunescan-androidtest-ci
+          path: app/build/outputs/apk/androidTest/standard/debug
+      - uses: android-actions/setup-android@v3
+        with:
+          packages: 'platform-tools'
       - name: Enable KVM
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
           sudo udevadm control --reload-rules
           sudo udevadm trigger --name-match=kvm
-      - name: API 36 data instrumentation
-        id: instrumentation
+      - name: Cache API 36 AVD snapshot (shard 0 producer)
+        if: matrix.shard == 0
+        id: avd-cache-save
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.android/avd/*
+            ~/.android/adb*
+          key: avd-api36-google_apis-x86_64-pixel_2-v1
+      - name: Restore API 36 AVD snapshot (shard 1 reader)
+        if: matrix.shard != 0
+        id: avd-cache-restore
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            ~/.android/avd/*
+            ~/.android/adb*
+          key: avd-api36-google_apis-x86_64-pixel_2-v1
+      - name: Create API 36 AVD snapshot for caching
+        if: >-
+          matrix.shard == 0 &&
+          steps.avd-cache-save.outputs.cache-hit != 'true' &&
+          (github.event_name != 'pull_request' ||
+           github.event.pull_request.head.repo.full_name == github.repository)
         uses: reactivecircus/android-emulator-runner@v2
         with:
           api-level: 36
           arch: x86_64
           target: google_apis
           profile: pixel_2
+          force-avd-creation: false
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
+          disable-animations: false
+          script: echo "Generated API 36 AVD snapshot for caching."
+      - name: Run API 36 instrumentation shard ${{ matrix.shard }}
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 36
+          arch: x86_64
+          target: google_apis
+          profile: pixel_2
+          force-avd-creation: false
+          emulator-options: -no-snapshot-save -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
           disable-animations: true
           script: |
-            ./gradlew --build-cache -PciBuildNumber="${{ github.run_number }}" -PciBuildAttempt="${{ github.run_attempt }}" -PciGitSha="$SOURCE_SHA" :app:connectedStandardDebugAndroidTest
-            bash scripts/capture_comparison_screenshots.sh app/build/comparison-screenshots
-      - name: Report failed instrumentation assertions
-        if: failure() && steps.instrumentation.outcome == 'failure'
-        run: |
-          python3 - <<'PY'
-          from pathlib import Path
-          from xml.etree import ElementTree
-
-          results = Path("app/build/outputs/androidTest-results")
-          for report in sorted(results.rglob("TEST-*.xml")):
-              for case in ElementTree.parse(report).iter("testcase"):
-                  failure = case.find("failure")
-                  if failure is None:
-                      failure = case.find("error")
-                  if failure is not None:
-                      print(f"{case.get('classname')}.{case.get('name')}")
-                      print(failure.get("message", ""))
-                      print("\n".join((failure.text or "").splitlines()[:25]))
-          PY
+            python3 scripts/run_instrument_shard.py --app-apk app/build/outputs/apk/standard/debug/app-standard-debug.apk --test-apk app/build/outputs/apk/androidTest/standard/debug/app-standard-debug-androidTest.apk --shard "${{ matrix.shard }}" --total-shards 2 --report-dir app/build/outputs/androidTest-results
+            if [ "${{ matrix.shard }}" = "0" ] && [ "${{ needs.detect-changes.outputs.capture_screenshots }}" = "true" ]; then bash scripts/capture_comparison_screenshots.sh app/build/comparison-screenshots; fi
       - uses: actions/upload-artifact@v4
-        if: always()
+        if: always() && matrix.shard == 0 && needs.detect-changes.outputs.capture_screenshots == 'true'
         with:
           name: comparison-screenshots
           path: app/build/comparison-screenshots/
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: instrumentation-reports
-          path: |
-            app/build/reports/androidTests/
-            app/build/outputs/androidTest-results/
+          name: instrumentation-reports-shard-${{ matrix.shard }}
+          path: app/build/outputs/androidTest-results/
 
   # Preserve display name: historical Room baseline discovery depends on it.
   sign-and-verify:
@@ -217,7 +269,7 @@ jobs:
        github.event_name == 'workflow_dispatch' ||
        (github.event_name == 'pull_request' &&
         github.event.pull_request.head.repo.full_name == github.repository))
-    needs: engine-integration
+    needs: verify
     runs-on: ubuntu-latest
     permissions:
       actions: read
@@ -231,13 +283,6 @@ jobs:
         with:
           persist-credentials: false
           fetch-depth: 0
-      # Artifact v4 makes completed uploads available before the producing job finishes.
-      - name: Wait for Standard signing inputs
-        id: standard_inputs
-        timeout-minutes: 45
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: python3 scripts/wait_standard_verification.py inputs
       - name: Resolve cross-version Room upgrade baseline
         id: upgrade_baseline
         env:
@@ -413,6 +458,13 @@ jobs:
           run_check verify signing-reports/03-debug-upgrade.txt
           SCRIPT
 
+      - name: Restore API 36 AVD snapshot
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            ~/.android/avd/*
+            ~/.android/adb*
+          key: avd-api36-google_apis-x86_64-pixel_2-v1
       - name: Verify API 36 fixed-signature upgrade preservation
         uses: reactivecircus/android-emulator-runner@v2
         with:
@@ -420,6 +472,8 @@ jobs:
           arch: x86_64
           target: google_apis
           profile: pixel_2
+          force-avd-creation: false
+          emulator-options: -no-snapshot-save -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
           disable-animations: true
           script: bash "$RUNNER_TEMP/kitsunescan-upgrade.sh" "${{ steps.upgrade_baseline.outputs.required == 'true' && 'with-previous' || 'same-version' }}"
       - uses: actions/upload-artifact@v4
@@ -427,30 +481,32 @@ jobs:
         with:
           name: fixed-signature-upgrade-reports
           path: signing-reports/
-      - name: Require successful Standard instrumentation before APK delivery
-        timeout-minutes: 45
+      - name: Require successful Standard instrumentation shards before APK delivery
+        timeout-minutes: 35
         env:
           GH_TOKEN: ${{ github.token }}
-          STANDARD_VERIFY_JOB_ID: ${{ steps.standard_inputs.outputs.verify_job_id }}
-        run: python3 scripts/wait_standard_verification.py complete
+        run: python3 scripts/wait_standard_verification.py
       - uses: actions/upload-artifact@v4
         with:
           name: kitsunescan-release-fixed-signature
           path: apk-signed/KitsuneScan-release.apk
+          compression-level: 0
           if-no-files-found: error
       - uses: actions/upload-artifact@v4
         with:
           name: kitsunescan-debug-fixed-signature
           path: apk-signed/KitsuneScan-debug.apk
+          compression-level: 0
           if-no-files-found: error
 
   qnn-verify-and-private-release:
-    # Trusted triggers wait for sign-and-verify (including cross-version Room migration verification) before delivering QNN APKs.
+    # Trusted triggers wait for verify, sharded instrumentation, and sign-and-verify before delivering QNN APKs.
     # Fork PRs still run QNN build/test/lint/16 KiB checks when sign-and-verify is skipped, while private delivery stays disabled.
-    needs: [detect-changes, verify, sign-and-verify]
+    needs: [detect-changes, verify, instrument-standard, sign-and-verify]
     if: >-
       !cancelled() &&
       needs.verify.result == 'success' &&
+      needs.instrument-standard.result == 'success' &&
       (needs.sign-and-verify.result == 'success' ||
        (needs.sign-and-verify.result == 'skipped' &&
         !(github.repository == 'sirarikako/KitsuneScan' &&
@@ -491,7 +547,7 @@ jobs:
           test "$(git -C external/engine rev-parse HEAD)" = "$(git rev-parse HEAD:external/engine)"
       - name: Build, unit tests and lint (qnn flavor)
         run: |
-          ./gradlew \
+          ./gradlew --build-cache \
             -PciBuildNumber="${{ github.run_number }}" \
             -PciBuildAttempt="${{ github.run_attempt }}" \
             -PciGitSha="$SOURCE_SHA" \
@@ -609,6 +665,7 @@ jobs:
       - detect-changes
       - engine-integration
       - verify
+      - instrument-standard
       - sign-and-verify
       - qnn-verify-and-private-release
     if: always()
@@ -631,6 +688,7 @@ jobs:
             --trusted-signing "$TRUSTED_SIGNING" \
             --engine-result "${{ needs.engine-integration.result }}" \
             --verify-result "${{ needs.verify.result }}" \
+            --instrument-result "${{ needs.instrument-standard.result }}" \
             --sign-result "${{ needs.sign-and-verify.result }}" \
             --qnn-result "${{ needs.qnn-verify-and-private-release.result }}" | tee -a "$GITHUB_STEP_SUMMARY"
 
