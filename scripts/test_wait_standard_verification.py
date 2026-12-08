@@ -1,3 +1,4 @@
+import http.client
 import io
 import json
 import unittest
@@ -70,8 +71,12 @@ class WaitStandardVerificationTest(unittest.TestCase):
         with self.assertRaises(RuntimeError):
             one_verify_job(listing(job()), "123", "abc", 2)
         self.assertEqual(one_verify_job(listing(job()), "123", "abc", 2, allow_older=True)["id"], 7)
+        for old in (job(conclusion="failure"), job(status="in_progress", conclusion=None),
+                    job(conclusion="cancelled"), job(conclusion="skipped")):
+            with self.subTest(old=old):
+                self.assertIsNone(one_verify_job(listing(old), "123", "abc", 2, allow_older=True))
         with self.assertRaises(RuntimeError):
-            one_verify_job(listing(job(conclusion="failure")), "123", "abc", 2, allow_older=True)
+            one_verify_job(listing(job(run_id=999)), "123", "abc", 2, allow_older=True)
 
     def wait(self, get, phase="complete", attempt=1, expected_id=None, deadline=60):
         clock = Clock()
@@ -86,11 +91,46 @@ class WaitStandardVerificationTest(unittest.TestCase):
         self.assertEqual(get.call_args_list[1].args[0], RUN + "/attempts/1/jobs?per_page=100")
 
     def test_partial_rerun_and_current_attempt_precedence(self):
-        get = Mock(side_effect=[run(2), listing(), listing(job())])
+        get = Mock(side_effect=[run(2), listing(), run(2), listing(), listing(job())])
         self.assertEqual(self.wait(get, attempt=2, expected_id="7"), 7)
+        self.assertEqual([call.args[0] for call in get.call_args_list], [
+            RUN, RUN + "/attempts/2/jobs?per_page=100",
+            RUN, RUN + "/attempts/2/jobs?per_page=100",
+            RUN + "/jobs?filter=latest&per_page=100",
+        ])
         get = Mock(side_effect=[run(2), listing(job(attempt=2, job_id=8))])
         with self.assertRaisesRegex(RuntimeError, "changed"):
             self.wait(get, attempt=2, expected_id="7")
+
+    def test_rerun_registration_window_prefers_new_verify(self):
+        get = Mock(side_effect=[run(2), listing(), run(2), listing(job(attempt=2, job_id=8))])
+        self.assertEqual(self.wait(get, phase="inputs", attempt=2), 8)
+        self.assertEqual([call.args[0] for call in get.call_args_list], [
+            RUN, RUN + "/attempts/2/jobs?per_page=100",
+            RUN, RUN + "/attempts/2/jobs?per_page=100",
+        ])
+
+    def test_rerun_old_failure_is_pending_until_new_verify(self):
+        get = Mock(side_effect=[
+            run(2), listing(),
+            run(2), listing(), listing(job(conclusion="failure")),
+            run(2), listing(job(attempt=2, job_id=8)),
+        ])
+        self.assertEqual(self.wait(get, phase="inputs", attempt=2), 8)
+
+    def test_rerun_old_failure_times_out_without_delivery(self):
+        get = Mock(side_effect=[
+            run(2), listing(),
+            run(2), listing(), listing(job(conclusion="failure")),
+            run(2), listing(), listing(job(conclusion="failure")),
+        ])
+        with self.assertRaisesRegex(RuntimeError, "Timed out"):
+            self.wait(get, attempt=2)
+
+    def test_rerun_current_failure_is_not_ignored(self):
+        get = Mock(side_effect=[run(2), listing(job(attempt=2, conclusion="failure"))])
+        with self.assertRaisesRegex(RuntimeError, "concluded failure"):
+            self.wait(get, attempt=2)
 
     def test_attempt_change_completed_run_and_timeout(self):
         for info in (run(2), run(status="completed")):
@@ -111,6 +151,42 @@ class WaitStandardVerificationTest(unittest.TestCase):
                                     clock=clock.clock, sleep=clock.sleep, opener=opener), {"ok": True})
         self.assertEqual(clock.now, 3)
         self.assertEqual(opener.call_args.args[0].get_header("X-github-api-version"), "2022-11-28")
+
+    def test_api_incomplete_read_and_invalid_json_retry(self):
+        clock = Clock()
+        opener = Mock(side_effect=[
+            http.client.IncompleteRead(b'{"ok":'),
+            io.BytesIO(b'{"ok":'),
+            io.BytesIO(b'{"ok": true}'),
+        ])
+        self.assertEqual(github_get("https://api.github.com", "token", RUN, deadline=30,
+                                    clock=clock.clock, sleep=clock.sleep, opener=opener), {"ok": True})
+        self.assertEqual(opener.call_count, 3)
+        self.assertEqual(clock.now, 3)
+
+    def test_api_parse_retry_is_bounded(self):
+        clock = Clock()
+        opener = Mock(side_effect=json.JSONDecodeError("truncated", "", 0))
+        with self.assertRaisesRegex(RuntimeError, "retries exhausted"):
+            github_get("https://api.github.com", "token", RUN, deadline=60,
+                       clock=clock.clock, sleep=clock.sleep, opener=opener)
+        self.assertEqual(opener.call_count, 5)
+
+    def test_api_missing_error_headers(self):
+        clock = Clock()
+        opener = Mock(side_effect=[
+            urllib.error.HTTPError("https://api.github.com", 503, "unavailable", None, None),
+            io.BytesIO(b'{"ok": true}'),
+        ])
+        self.assertEqual(github_get("https://api.github.com", "token", RUN, deadline=30,
+                                    clock=clock.clock, sleep=clock.sleep, opener=opener), {"ok": True})
+        self.assertEqual(opener.call_count, 2)
+        denied = Mock(side_effect=urllib.error.HTTPError(
+            "https://api.github.com", 403, "forbidden", None, None))
+        with self.assertRaisesRegex(RuntimeError, "HTTP 403"):
+            github_get("https://api.github.com", "token", RUN, deadline=30,
+                       clock=clock.clock, sleep=clock.sleep, opener=denied)
+        self.assertEqual(denied.call_count, 1)
 
     def test_api_nontransient_and_deadline(self):
         clock = Clock()
