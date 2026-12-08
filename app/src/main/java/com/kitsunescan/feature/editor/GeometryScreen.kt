@@ -61,14 +61,14 @@ internal fun GeometryScreen(snapshot: RenderSnapshot, vm: EditorViewModel,
         ScanDialog(onDismissRequest = { awaitingConfirmation = null },
             title = { Text(stringResource(R.string.editor_geometry)) },
             text = { Text(stringResource(R.string.editor_geometry_invalidates_ai)) },
-            confirmButton = {
-                TextButton(onClick = { awaitingConfirmation = null; onApply(next) },
+            dismissButton = {
+                ScanDialogAction(ScanDialogActionRole.Destructive, onClick = { awaitingConfirmation = null; onApply(next) },
                     modifier = Modifier.testTag("geometry-confirm-invalidate")) {
                     Text(stringResource(R.string.editor_apply))
                 }
             },
-            dismissButton = {
-                TextButton(onClick = { awaitingConfirmation = null }, modifier = Modifier.testTag("geometry-keep-editing")) { Text(stringResource(R.string.cancel)) }
+            confirmButton = {
+                ScanDialogAction(ScanDialogActionRole.Primary, onClick = { awaitingConfirmation = null }, modifier = Modifier.testTag("geometry-keep-editing")) { Text(stringResource(R.string.cancel)) }
             })
     }
 
@@ -76,10 +76,10 @@ internal fun GeometryScreen(snapshot: RenderSnapshot, vm: EditorViewModel,
         ScanDialog(onDismissRequest = { restoreConfirmation = false },
             title = { Text(stringResource(R.string.geometry_restore_source)) },
             text = { Text(stringResource(R.string.geometry_restore_correction_warning)) },
-            confirmButton = { TextButton(onClick = {
+            dismissButton = { ScanDialogAction(ScanDialogActionRole.Destructive, onClick = {
                 restoreConfirmation = false; session.restoreOriginalRange(true)
             }, modifier = Modifier.testTag("geometry-restore-confirm")) { Text(stringResource(R.string.editor_apply)) } },
-            dismissButton = { TextButton(onClick = { restoreConfirmation = false }) { Text(stringResource(R.string.cancel)) } })
+            confirmButton = { ScanDialogAction(ScanDialogActionRole.Primary, onClick = { restoreConfirmation = false }) { Text(stringResource(R.string.cancel)) } })
     }
 
     val canvasColor = LocalCanvasTone.current.color
