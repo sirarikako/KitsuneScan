@@ -9,14 +9,12 @@ import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.calculateCentroid
 import androidx.compose.foundation.gestures.calculatePan
 import androidx.compose.foundation.gestures.calculateZoom
-import androidx.compose.foundation.gestures.waitForUpOrCancellation
-import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.foundation.interaction.PressInteraction
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.text.TextAutoSize
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
@@ -33,10 +31,8 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.drawscope.withTransform
-import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
@@ -64,7 +60,7 @@ internal fun BrushEditorScreen(
     val snapshot = session.snapshot
     val viewportState = sharedViewport ?: remember(snapshot) { mutableStateOf(BrushViewport()) }
     var viewport by viewportState
-    var brushView by remember(snapshot) { mutableStateOf(session.view) }
+    var sliding by rememberSaveable(snapshot) { mutableStateOf(session.initialSliding) }
     var tool by remember(snapshot) { mutableStateOf<BrushTool?>(null) }
     var width by remember(snapshot) { mutableFloatStateOf(.025f) }
     var cursor by remember(snapshot) { mutableStateOf<BrushPoint?>(null) }
@@ -72,9 +68,8 @@ internal fun BrushEditorScreen(
     var active by activeStroke
     var canvasOwnsTouch by remember(snapshot) { mutableStateOf(false) }
     var canvasSize by remember(snapshot) { mutableStateOf(IntSize.Zero) }
-    var holdingOriginal by remember(snapshot) { mutableStateOf(false) }
+    val originalPreview = remember(snapshot) { OriginalPreviewState() }
     var askExit by remember(snapshot) { mutableStateOf(false) }
-    val view = if (holdingOriginal) BrushView.ORIGINAL else brushView
     val added = session.added
     val regions = remember(snapshot.mask?.regionsJson) { MaskRegions.parse(snapshot.mask?.regionsJson) }
     val existingStrokes = remember(snapshot.mask?.strokesJson) { BrushStrokes.parse(snapshot.mask?.strokesJson) }
@@ -88,12 +83,11 @@ internal fun BrushEditorScreen(
     val preview = displayed?.images?.preview
     val original = displayed?.images?.original
     val result = displayed?.images?.result
-    val toolsEnabled = view != BrushView.ORIGINAL && !busy && !failed && active == null
-    val originalEnabled = brushView == BrushView.RESULT && !busy && !failed &&
-        active == null && original != null && !askExit
-    LaunchedEffect(originalEnabled) {
-        if (!originalEnabled) holdingOriginal = false
-    }
+    val comparisonEnabled = !busy && !failed && active == null && !askExit
+    val originalEnabled = comparisonEnabled && original != null
+    val showingOriginal = originalPreview.isShowing(originalEnabled)
+    val toolsEnabled = comparisonEnabled && !showingOriginal
+    val showSplit = sliding && !showingOriginal
 
     fun close() {
         if (busy || active != null) return
@@ -146,11 +140,6 @@ internal fun BrushEditorScreen(
                             Modifier.testTag("brush-back"), !busy && active == null)
                     },
                     actions = {
-                        BrushOriginalButton(
-                            enabled = originalEnabled,
-                            showing = holdingOriginal,
-                            onPreview = { holdingOriginal = it }
-                        )
                         ScanIconButton(ScanIcon.UNDO, stringResource(R.string.action_undo), vm::undoBrushStroke,
                             Modifier.testTag("brush-undo"), toolsEnabled && added.isNotEmpty())
                         ScanIconButton(ScanIcon.REDO, stringResource(R.string.action_redo), vm::redoBrushStroke,
@@ -168,12 +157,6 @@ internal fun BrushEditorScreen(
             BoxWithConstraints(Modifier.fillMaxSize().padding(padding).consumeWindowInsets(padding)) {
                 val panelHeight = maxHeight * .47f
                 BrushEditorBody(Modifier.fillMaxSize(), snack, content = {
-                    ComparisonModes(brushView, { mode ->
-                        holdingOriginal = false
-                        brushView = mode
-                        cursor = null
-                    }, "brush", !busy && active == null)
-
                     val before = original
                     val after = result
                     val prepared = preview
@@ -192,21 +175,19 @@ internal fun BrushEditorScreen(
                             BoxWithConstraints(Modifier.fillMaxSize().onSizeChanged { canvasSize = it }
                                 .testTag("brush-canvas").semantics {
                                 if (active != null) stateDescription = magnifying
-                            }.pointerInput(snapshot, busy, failed, canRestore, canErase, brushView, holdingOriginal) {
+                            }.pointerInput(snapshot, busy, failed, canRestore, canErase, showSplit, showingOriginal) {
                                 var lastTapTime = 0L
                                 var lastTapPosition = Offset.Unspecified
-                                val densityGap = 4.dp.roundToPx().toFloat()
                                 val handleRadius = 24.dp.toPx()
                                 val widthPx = snapshot.geometry.width
                                 val heightPx = snapshot.geometry.height
-                                if (busy || failed || holdingOriginal) return@pointerInput
+                                if (busy || failed) return@pointerInput
                                 awaitEachGesture {
                                     val down = awaitFirstDown(requireUnconsumed = false)
                                     // A child that claims down owns the whole gesture, including any later fingers.
-                                    if (down.isConsumed || holdingOriginal) return@awaitEachGesture
+                                    if (down.isConsumed) return@awaitEachGesture
                                     val viewportRect = Rect(Offset.Zero, Size(size.width.toFloat(), size.height.toFloat()))
-                                    val gestureView = brushView
-                                    val layout = BrushLayout(viewportRect, widthPx, heightPx, viewport, gestureView, densityGap)
+                                    val layout = BrushLayout(viewportRect, widthPx, heightPx, viewport, showSplit, showingOriginal)
                                     val strokeWidth = width
                                     val selected = tool?.takeIf { if (it == BrushTool.RESTORE) canRestore else canErase }
                                     val crop = layout.clip
@@ -246,9 +227,8 @@ internal fun BrushEditorScreen(
                                                 val pan = event.calculatePan()
                                                 val base = viewport
                                                 val zoom = (base.zoom * event.calculateZoom()).coerceIn(1f, 8f)
-                                                val focusCenter = layout.paneCenter(focus)
                                                 val shift = if (focus == Offset.Unspecified) Offset.Zero else
-                                                    (focus - focusCenter - base.pan) * (1 - zoom / base.zoom)
+                                                    (focus - viewportRect.center - base.pan) * (1 - zoom / base.zoom)
                                                 viewport = base.copy(zoom = zoom, pan = layout.limitPan(base.pan + pan + shift, zoom))
                                                 event.changes.forEach { it.consume() }
                                             } else if (change != null && change.position != last && !transformed) {
@@ -267,8 +247,7 @@ internal fun BrushEditorScreen(
                                                             publishStroke()
                                                         }
                                                     }
-                                                    gestureView == BrushView.ORIGINAL ||
-                                                        (gestureView == BrushView.SIDE && layout.originalArea.contains(down.position)) -> {
+                                                    showingOriginal -> {
                                                         val state = viewport
                                                         viewport = state.copy(pan = layout.limitPan(state.pan + delta, state.zoom))
                                                     }
@@ -297,26 +276,24 @@ internal fun BrushEditorScreen(
                                     }
                                 }
                             }) {
-                                val density = LocalDensity.current
-                                val gap = with(density) { 4.dp.roundToPx().toFloat() }
                                 val canvasBounds = Rect(0f, 0f, constraints.maxWidth.toFloat(), constraints.maxHeight.toFloat())
-                                val layout = BrushLayout(canvasBounds, snapshot.geometry.width, snapshot.geometry.height, viewport, view, gap)
+                                val layout = BrushLayout(canvasBounds, snapshot.geometry.width, snapshot.geometry.height, viewport, showSplit, showingOriginal)
                                 val target = layout.position(cursor ?: BrushPoint(.5f, .5f))
                                 val brushRadius = (active?.width ?: width) * layout.resultPage.size.minDimension / 2
                                 val area = layout.resultArea
                                 Canvas(Modifier.fillMaxSize()) {
-                                    drawBrushPage(before, layout.originalPage, layout.originalArea)
+                                    drawBrushPage(before, layout.resultPage, layout.originalArea)
                                     drawBrushPage(after, layout.resultPage, area, displayed.patches.values)
-                                    if (view == BrushView.SLIDE) {
+                                    if (showSplit) {
                                         drawComparisonDivider(layout.divider, layout.slideTop, layout.slideBottom)
                                     }
-                                    if (tool != null && view != BrushView.ORIGINAL && !area.isEmpty) {
+                                    if (tool != null && !area.isEmpty) {
                                         clipRect(area.left, area.top, area.right, area.bottom) {
                                             drawBrushOutline(target, brushRadius)
                                         }
                                     }
                                 }
-                                if (view == BrushView.SLIDE) {
+                                if (showSplit) {
                                     ComparisonHandle(
                                         canvas = canvasBounds,
                                         page = layout.resultPage,
@@ -346,9 +323,20 @@ internal fun BrushEditorScreen(
                         val diameter = stringResource(R.string.brush_size)
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(ScanSpacing.small),
                             verticalAlignment = Alignment.CenterVertically) {
-                            Text(diameter, Modifier.weight(1f), style = MaterialTheme.typography.labelMedium)
-                            Text(stringResource(R.string.brush_percent, width * 100f),
-                                style = MaterialTheme.typography.labelLarge)
+                            val percentage = stringResource(R.string.brush_percent, width * 100f)
+                            Text(
+                                stringResource(R.string.brush_size_status, diameter, percentage),
+                                Modifier.weight(1f),
+                                style = MaterialTheme.typography.labelMedium
+                            )
+                            ComparisonActions(
+                                sliding = sliding,
+                                onToggleSlide = { sliding = it },
+                                slideEnabled = comparisonEnabled,
+                                originalPreview = originalPreview,
+                                originalEnabled = originalEnabled,
+                                tagPrefix = "brush"
+                            )
                         }
                         val sliderColor = MaterialTheme.colorScheme.onSurfaceVariant
                         Row(verticalAlignment = Alignment.CenterVertically,
@@ -359,7 +347,6 @@ internal fun BrushEditorScreen(
                                     .semantics { contentDescription = diameter }.testTag("brush-size"))
                             Canvas(Modifier.size(16.dp)) { drawCircle(sliderColor, 6.dp.toPx()) }
                         }
-                        HorizontalDivider()
                         Row(horizontalArrangement = Arrangement.spacedBy(ScanSpacing.grid)) {
                             BrushTool.entries.forEach { option ->
                                 val restore = option == BrushTool.RESTORE
@@ -397,9 +384,8 @@ internal fun BrushEditorScreen(
         val stroke = active
         val point = cursor
         if (stroke != null && point != null && result != null && canvasSize != IntSize.Zero) {
-            val gap = with(LocalDensity.current) { 4.dp.roundToPx().toFloat() }
             val canvasBounds = Rect(0f, 0f, canvasSize.width.toFloat(), canvasSize.height.toFloat())
-            val layout = BrushLayout(canvasBounds, snapshot.geometry.width, snapshot.geometry.height, viewport, view, gap)
+            val layout = BrushLayout(canvasBounds, snapshot.geometry.width, snapshot.geometry.height, viewport, showSplit, showingOriginal)
             BrushMagnifier(
                 result, displayed.patches.values, layout.resultPage, layout.position(point),
                 stroke.width * layout.resultPage.size.minDimension / 2
@@ -427,51 +413,6 @@ internal fun BrushEditorBody(
             snackbar,
             Modifier.align(Alignment.BottomCenter).offset { IntOffset(0, -panelHeight) }.testTag("brush-snackbar")
         )
-    }
-}
-
-@Composable
-private fun BrushOriginalButton(enabled: Boolean, showing: Boolean, onPreview: (Boolean) -> Unit) {
-    val interactions = remember { MutableInteractionSource() }
-    val latestPreview by rememberUpdatedState(onPreview)
-    val label = stringResource(R.string.brush_hold_original)
-    val displayed = stringResource(if (showing) R.string.brush_original else R.string.brush_result)
-    IconButton(
-        onClick = { onPreview(!showing) },
-        enabled = enabled,
-        interactionSource = interactions,
-        colors = if (showing) {
-            IconButtonDefaults.iconButtonColors(
-                containerColor = MaterialTheme.colorScheme.primaryContainer,
-                contentColor = MaterialTheme.colorScheme.onPrimaryContainer
-            )
-        } else {
-            IconButtonDefaults.iconButtonColors()
-        },
-        modifier = Modifier.sizeIn(minWidth = ScanSpacing.touch, minHeight = ScanSpacing.touch)
-            .testTag("brush-hold-original")
-            .semantics { stateDescription = displayed }
-            .pointerInput(enabled) {
-                if (!enabled) return@pointerInput
-                awaitEachGesture {
-                    val down = awaitFirstDown(pass = PointerEventPass.Initial)
-                    down.consume()
-                    val press = PressInteraction.Press(down.position)
-                    interactions.tryEmit(press)
-                    latestPreview(true)
-                    var released = false
-                    try {
-                        val up = waitForUpOrCancellation(PointerEventPass.Initial)
-                        up?.consume()
-                        released = up != null
-                    } finally {
-                        latestPreview(false)
-                        interactions.tryEmit(if (released) PressInteraction.Release(press) else PressInteraction.Cancel(press))
-                    }
-                }
-            }
-    ) {
-        ScanGlyph(ScanIcon.COMPARE, label)
     }
 }
 
@@ -585,36 +526,32 @@ internal class BrushLayout(
     width: Int,
     height: Int,
     private val state: BrushViewport,
-    view: BrushView,
-    gap: Float
+    sliding: Boolean = false,
+    showingOriginal: Boolean = false
 ) {
-    private val left = if (view == BrushView.SIDE) viewport.copy(right = viewport.center.x - gap / 2) else viewport
-    private val right = if (view == BrushView.SIDE) viewport.copy(left = viewport.center.x + gap / 2) else viewport
-    private val fit = minOf(right.width / width, right.height / height)
+    private val fit = minOf(viewport.width / width, viewport.height / height)
     private val fitWidth = width * fit
     private val fitHeight = height * fit
 
-    private fun page(pane: Rect): Rect {
-        val paneCenter = pane.center + limitPan(state.pan, state.zoom)
+    val resultPage: Rect = run {
+        val center = viewport.center + limitPan(state.pan, state.zoom)
         val half = Offset(fitWidth * state.zoom / 2, fitHeight * state.zoom / 2)
-        return Rect(paneCenter - half, paneCenter + half)
+        Rect(center - half, center + half)
     }
-
-    val resultPage = page(right)
-    val originalPage = page(left)
     val divider = resultPage.left + resultPage.width * state.split
-    val resultArea = when (view) {
-        BrushView.RESULT, BrushView.SIDE -> resultPage.intersect(right)
-        BrushView.SLIDE -> resultPage.intersect(right.copy(left = divider.coerceIn(right.left, right.right)))
-        BrushView.ORIGINAL -> Rect.Zero
+    private val splitX = divider.coerceIn(viewport.left, viewport.right)
+    val resultArea = when {
+        showingOriginal -> Rect.Zero
+        sliding -> resultPage.intersect(viewport.copy(left = splitX))
+        else -> resultPage.intersect(viewport)
     }
-    val originalArea = when (view) {
-        BrushView.ORIGINAL, BrushView.SIDE -> originalPage.intersect(left)
-        BrushView.SLIDE -> originalPage.intersect(left.copy(right = divider.coerceIn(left.left, left.right)))
-        BrushView.RESULT -> Rect.Zero
+    val originalArea = when {
+        showingOriginal -> resultPage.intersect(viewport)
+        sliding -> resultPage.intersect(viewport.copy(right = splitX))
+        else -> Rect.Zero
     }
-    val slideTop = maxOf(viewport.top, originalPage.top)
-    val slideBottom = minOf(viewport.bottom, originalPage.bottom)
+    val slideTop = maxOf(viewport.top, resultPage.top)
+    val slideBottom = minOf(viewport.bottom, resultPage.bottom)
     fun position(point: BrushPoint) = Offset(
         resultPage.left + point.x * resultPage.width,
         resultPage.top + point.y * resultPage.height
@@ -631,11 +568,9 @@ internal class BrushLayout(
         ((position.y - resultPage.top) / resultPage.height).coerceIn(0f, 1f)
     )
 
-    fun paneCenter(focus: Offset): Offset = if (focus.x < viewport.center.x) left.center else right.center
-
     fun limitPan(pan: Offset, zoom: Float): Offset {
-        val x = ((fitWidth * zoom - right.width) / 2).coerceAtLeast(0f)
-        val y = ((fitHeight * zoom - right.height) / 2).coerceAtLeast(0f)
+        val x = ((fitWidth * zoom - viewport.width) / 2).coerceAtLeast(0f)
+        val y = ((fitHeight * zoom - viewport.height) / 2).coerceAtLeast(0f)
         return Offset(pan.x.coerceIn(-x, x), pan.y.coerceIn(-y, y))
     }
 }

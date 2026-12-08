@@ -8,6 +8,7 @@ import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.text.TextAutoSize
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -27,11 +28,14 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.kitsunescan.R
 import com.kitsunescan.core.data.RenderSnapshot
@@ -187,6 +191,7 @@ fun EditorScreen(
                     snapshot = snapshot,
                     candidate = candidate,
                     regions = state.candidateMaskRegions,
+                    busy = state.busy,
                     previewUpdating = state.candidatePreviewUpdating,
                     previewFailed = state.candidatePreviewFailed,
                     vm = vm,
@@ -856,21 +861,22 @@ private fun CompareScreen(
     snapshot: RenderSnapshot,
     candidate: RestorationCandidate,
     regions: List<MaskRect>,
+    busy: Boolean,
     previewUpdating: Boolean,
     previewFailed: Boolean,
     vm: EditorViewModel,
     viewportState: MutableState<BrushViewport>,
     reject: () -> Unit,
-    openBrush: (BrushView) -> Unit,
+    openBrush: (Boolean) -> Unit,
     openRegionRestore: () -> Unit,
     retryPreview: () -> Unit,
     apply: () -> Unit
 ) {
     val isMock = candidate.row.actualBackend == "MOCK"
-    var mode by rememberSaveable(candidate.row.id) { mutableStateOf(BrushView.SLIDE) }
+    var sliding by rememberSaveable(candidate.row.id) { mutableStateOf(true) }
+    val originalPreview = remember(candidate.row.id) { OriginalPreviewState() }
     var viewport by viewportState
     var canvasOwnsTouch by remember(candidate.row.id) { mutableStateOf(false) }
-    val currentMode by rememberUpdatedState(mode)
     val zoomed = viewport.zoom > 1f
     val editsEnabled = !previewUpdating && !previewFailed
     // Reset synchronously when the edited preview changes. The previous coroutine's
@@ -892,12 +898,16 @@ private fun CompareScreen(
     }
     val before = (native?.first ?: candidate.before).asImageBitmap()
     val after = if (editsEnabled) (native?.second ?: candidate.after).asImageBitmap() else null
-    val beforeLabel = stringResource(if (isMock) R.string.mock_before else R.string.brush_original)
-    val afterLabel = stringResource(if (isMock) R.string.mock_after else R.string.brush_result)
+    val beforeLabel = stringResource(R.string.brush_original)
+    val afterLabel = stringResource(R.string.brush_result)
     var moreOpen by remember { mutableStateOf(false) }
     var pendingExit by rememberSaveable(candidate.row.id) { mutableStateOf<CompareExit?>(null) }
 
-    BackHandler { pendingExit = CompareExit.DISCARD }
+    val actionsEnabled = editsEnabled && !busy && pendingExit == null
+    val showingOriginal = originalPreview.isShowing(actionsEnabled)
+    val showSplit = sliding && !showingOriginal
+
+    BackHandler { if (!busy) pendingExit = CompareExit.DISCARD }
     pendingExit?.let { exit ->
         val reprocess = exit == CompareExit.REPROCESS && !isMock
         val title = when {
@@ -941,6 +951,7 @@ private fun CompareScreen(
                 title = {
                     Text(
                         stringResource(if (isMock) R.string.mock_compare else R.string.ai_compare_title),
+                        autoSize = TextAutoSize.StepBased(minFontSize = 10.sp, maxFontSize = LocalTextStyle.current.fontSize),
                         maxLines = 1
                     )
                 },
@@ -949,18 +960,31 @@ private fun CompareScreen(
                         ScanIcon.BACK,
                         stringResource(R.string.back),
                         { pendingExit = CompareExit.DISCARD },
-                        Modifier.testTag("compare-back")
+                        Modifier.testTag("compare-back"),
+                        enabled = !busy
                     )
                 },
                 actions = {
                     Box {
                         ScanIconButton(ScanIcon.MORE, stringResource(R.string.more_actions),
-                            { moreOpen = true }, Modifier.testTag("compare-more"), editsEnabled)
+                            { moreOpen = true }, Modifier.testTag("compare-more"), !busy && pendingExit == null)
                         DropdownMenu(expanded = moreOpen, onDismissRequest = { moreOpen = false }) {
                             DropdownMenuItem(
                                 text = { Text(stringResource(R.string.region_restore_title)) },
-                                onClick = { moreOpen = false; openRegionRestore() },
+                                onClick = {
+                                    moreOpen = false
+                                    openRegionRestore()
+                                },
+                                enabled = actionsEnabled,
                                 modifier = Modifier.testTag("compare-region-restore")
+                            )
+                            DropdownMenuItem(
+                                text = { Text(stringResource(if (isMock) R.string.editor_discard else R.string.ai_compare_reprocess)) },
+                                onClick = {
+                                    moreOpen = false
+                                    pendingExit = CompareExit.REPROCESS
+                                },
+                                modifier = Modifier.testTag("compare-reprocess")
                             )
                         }
                     }
@@ -970,18 +994,7 @@ private fun CompareScreen(
     ) { padding ->
         BoxWithConstraints(Modifier.fillMaxSize().padding(padding).consumeWindowInsets(padding)) {
             val panelHeight = maxHeight * .44f
-            val wide = maxWidth >= 600.dp && LocalDensity.current.fontScale < 1.5f
             Column(Modifier.fillMaxSize()) {
-                if (isMock) {
-                    Text(
-                        stringResource(R.string.mock_notice),
-                        color = MaterialTheme.colorScheme.error,
-                        modifier = Modifier.padding(horizontal = ScanSpacing.page, vertical = ScanSpacing.small)
-                            .testTag("compare-mock-banner"),
-                        style = MaterialTheme.typography.bodySmall
-                    )
-                }
-                ComparisonModes(mode, { mode = it }, "compare")
                 BoxWithConstraints(
                     Modifier
                         .weight(1f)
@@ -990,12 +1003,11 @@ private fun CompareScreen(
                         .background(LocalCanvasTone.current.color)
                         .testTag("compare-canvas")
                         .pointerInput(candidate.row.id) {
-                            val gap = 4.dp.roundToPx().toFloat()
                             detectTransformGestures { _, pan, scale, _ ->
                                 val state = viewport
                                 val canvas = Rect(Offset.Zero, Size(size.width.toFloat(), size.height.toFloat()))
                                 val layout = BrushLayout(canvas, snapshot.geometry.width, snapshot.geometry.height,
-                                    state, currentMode, gap)
+                                    state)
                                 val zoom = (state.zoom * scale).coerceIn(1f, 8f)
                                 val start = layout.limitPan(state.pan, state.zoom)
                                 viewport = state.copy(zoom = zoom, pan = layout.limitPan(start + pan, zoom))
@@ -1024,8 +1036,7 @@ private fun CompareScreen(
                     contentAlignment = Alignment.Center
                 ) {
                     val canvas = Rect(0f, 0f, constraints.maxWidth.toFloat(), constraints.maxHeight.toFloat())
-                    val gap = with(LocalDensity.current) { 4.dp.roundToPx().toFloat() }
-                    val layout = BrushLayout(canvas, snapshot.geometry.width, snapshot.geometry.height, viewport, mode, gap)
+                    val layout = BrushLayout(canvas, snapshot.geometry.width, snapshot.geometry.height, viewport)
                     val pan = layout.limitPan(viewport.pan, viewport.zoom)
                     val transform = Modifier.fillMaxSize().graphicsLayer {
                         scaleX = viewport.zoom
@@ -1033,44 +1044,46 @@ private fun CompareScreen(
                         translationX = pan.x
                         translationY = pan.y
                     }
-                    if (mode == BrushView.SIDE) {
-                        Row(Modifier.fillMaxSize(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                            Box(Modifier.weight(1f).fillMaxHeight().clipToBounds()) {
-                                Image(before, null, transform, contentScale = ContentScale.Fit)
+                    if (showSplit) {
+                        val page = layout.resultPage
+                        val x = layout.divider
+                        val visible = page.intersect(canvas)
+                        Box(
+                            Modifier.fillMaxSize().drawWithContent {
+                                clipRect(left = page.left, top = page.top, right = x, bottom = page.bottom) {
+                                    this@drawWithContent.drawContent()
+                                }
                             }
-                            Box(Modifier.weight(1f).fillMaxHeight().clipToBounds()) {
-                                after?.let { Image(it, null, transform, contentScale = ContentScale.Fit) }
-                            }
-                        }
-                    } else {
-                        if (mode == BrushView.RESULT) {
-                            after?.let { Image(it, null, transform, contentScale = ContentScale.Fit) }
-                        } else if (mode == BrushView.ORIGINAL) {
-                            Image(before, null, transform, contentScale = ContentScale.Fit)
-                        }
-                        if (mode == BrushView.SLIDE) {
-                            val page = layout.resultPage
-                            val x = layout.divider
-                            val visible = page.intersect(canvas)
+                        ) { Image(before, null, transform, contentScale = ContentScale.Fit) }
+                        if (after != null) {
                             Box(
                                 Modifier.fillMaxSize().drawWithContent {
-                                    clipRect(left = page.left, top = page.top, right = x, bottom = page.bottom) {
+                                    clipRect(left = x, top = page.top, right = page.right, bottom = page.bottom) {
                                         this@drawWithContent.drawContent()
                                     }
                                 }
-                            ) { Image(before, null, transform, contentScale = ContentScale.Fit) }
-                            if (after != null) {
-                                Box(
-                                    Modifier.fillMaxSize().drawWithContent {
-                                        clipRect(left = x, top = page.top, right = page.right, bottom = page.bottom) {
-                                            this@drawWithContent.drawContent()
-                                        }
-                                    }
-                                ) { Image(after, null, transform, contentScale = ContentScale.Fit) }
-                            }
-                            Canvas(Modifier.fillMaxSize()) { drawComparisonDivider(x, visible.top, visible.bottom) }
-                            ComparisonHandle(canvas, page, viewportState, "compare-handle",
-                                canStartDrag = { !canvasOwnsTouch })
+                            ) { Image(after, null, transform, contentScale = ContentScale.Fit) }
+                        }
+                        Canvas(Modifier.fillMaxSize()) { drawComparisonDivider(x, visible.top, visible.bottom) }
+                        ComparisonHandle(
+                            canvas, page, viewportState, "compare-handle",
+                            enabled = actionsEnabled,
+                            canStartDrag = { !canvasOwnsTouch }
+                        )
+                    } else {
+                        val image = if (showingOriginal) before else after
+                        image?.let { Image(it, null, transform, contentScale = ContentScale.Fit) }
+                    }
+                    if (isMock) {
+                        Surface(
+                            Modifier.align(Alignment.TopCenter).padding(ScanSpacing.small)
+                                .testTag("compare-mock-banner"),
+                            shape = MaterialTheme.shapes.small,
+                            color = MaterialTheme.colorScheme.errorContainer,
+                            contentColor = MaterialTheme.colorScheme.onErrorContainer
+                        ) {
+                            Text(stringResource(R.string.mock_notice), Modifier.padding(ScanSpacing.small),
+                                style = MaterialTheme.typography.bodySmall)
                         }
                     }
                     if (previewUpdating) {
@@ -1131,47 +1144,59 @@ private fun CompareScreen(
                         horizontalArrangement = Arrangement.spacedBy(ScanSpacing.small),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        if (mode != BrushView.RESULT) Text(beforeLabel, style = MaterialTheme.typography.labelMedium)
-                        Spacer(Modifier.weight(1f))
-                        if (regions.isNotEmpty()) {
+                        val status = when {
+                            showingOriginal -> beforeLabel
+                            sliding -> stringResource(R.string.compare_split_status, beforeLabel, afterLabel)
+                            else -> afterLabel
+                        }
+                        Column(Modifier.weight(1f)) {
+                            val statusStyle = MaterialTheme.typography.labelMedium
+                            val statusHeight = with(LocalDensity.current) { statusStyle.lineHeight.toDp() }
                             Text(
-                                stringResource(R.string.ai_compare_regions_badge, regions.size),
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.testTag("compare-regions-badge")
+                                status,
+                                modifier = Modifier.fillMaxWidth().height(statusHeight).testTag("compare-status"),
+                                autoSize = TextAutoSize.StepBased(minFontSize = 10.sp, maxFontSize = statusStyle.fontSize),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                style = statusStyle
                             )
-                            Spacer(Modifier.weight(1f))
+                            if (regions.isNotEmpty()) {
+                                Text(
+                                    pluralStringResource(R.plurals.ai_compare_regions_badge, regions.size, regions.size),
+                                    modifier = Modifier.fillMaxWidth().testTag("compare-regions-badge"),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.primary
+                                )
+                            }
                         }
-                        if (mode != BrushView.ORIGINAL) Text(afterLabel, style = MaterialTheme.typography.labelMedium)
-                    }
-                    val reprocessLabel = stringResource(if (isMock) R.string.editor_discard else R.string.ai_compare_reprocess)
-                    val brushLabel = stringResource(R.string.brush_title)
-                    val editBrush = { openBrush(mode) }
-                    val applyLabel = stringResource(if (isMock) R.string.mock_apply else R.string.ai_compare_apply)
-                    val applyButton: @Composable (Modifier) -> Unit = { modifier ->
-                        Button(onClick = apply, enabled = editsEnabled, modifier = modifier.testTag("mock-apply")) {
-                            ComparisonActionLabel(ScanIcon.CHECK, applyLabel)
-                        }
+                        ComparisonActions(
+                            sliding = sliding,
+                            onToggleSlide = { sliding = it },
+                            slideEnabled = actionsEnabled,
+                            originalPreview = originalPreview,
+                            originalEnabled = actionsEnabled,
+                            tagPrefix = "compare"
+                        )
                     }
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(ScanSpacing.small)) {
-                        OutlinedButton(
-                            onClick = { pendingExit = CompareExit.REPROCESS },
-                            modifier = Modifier.weight(1f).testTag("mock-reject"),
-                            contentPadding = PaddingValues(horizontal = ScanSpacing.small, vertical = ScanSpacing.small)
-                        ) {
-                            ComparisonActionLabel(if (isMock) ScanIcon.DELETE else ScanIcon.ROTATE, reprocessLabel)
-                        }
                         FilledTonalButton(
-                            onClick = editBrush,
-                            enabled = editsEnabled,
+                            onClick = { openBrush(sliding) },
+                            enabled = actionsEnabled,
                             modifier = Modifier.weight(1f).testTag("compare-local-brush"),
                             contentPadding = PaddingValues(horizontal = ScanSpacing.small, vertical = ScanSpacing.small)
                         ) {
-                            ComparisonActionLabel(ScanIcon.ADJUST, brushLabel)
+                            ComparisonActionLabel(ScanIcon.ADJUST, stringResource(R.string.brush_title))
                         }
-                        if (wide) applyButton(Modifier.weight(1f))
+                        Button(
+                            onClick = apply,
+                            enabled = actionsEnabled,
+                            modifier = Modifier.weight(1f).testTag("mock-apply"),
+                            contentPadding = PaddingValues(horizontal = ScanSpacing.small, vertical = ScanSpacing.small)
+                        ) {
+                            val label = stringResource(if (isMock) R.string.mock_apply else R.string.ai_compare_apply)
+                            ComparisonActionLabel(ScanIcon.CHECK, label)
+                        }
                     }
-                    if (!wide) applyButton(Modifier.fillMaxWidth())
                 }
             }
         }

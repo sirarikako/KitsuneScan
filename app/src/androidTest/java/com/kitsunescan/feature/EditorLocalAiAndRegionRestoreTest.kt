@@ -228,7 +228,9 @@ class EditorLocalAiAndRegionRestoreTest {
 
         click("compare-back")
         click("compare-continue")
-        ui.onNodeWithTag("compare-view-slide").assertIsSelected()
+        ui.onNodeWithTag("compare-handle").assertIsEnabled()
+            .assert(SemanticsMatcher.keyIsDefined(SemanticsActions.SetProgress))
+        ui.onNodeWithTag("compare-slide-toggle").assertIsOn()
 
         // Open S31 Region Restore from S13, add 2 rects, undo 1, apply 1 rect.
         click("compare-more")
@@ -255,13 +257,15 @@ class EditorLocalAiAndRegionRestoreTest {
         // Put one S36 edit on top of the existing S31 rectangle before applying.
         click("compare-local-brush")
         awaitTag("brush-canvas")
-        click("brush-view-result")
+        click("brush-slide-toggle")
         click("brush-tool-erase")
         ui.onNodeWithTag("brush-canvas").performTouchInput { click(center + Offset(18f, 0f)) }
         click("brush-apply")
         awaitEnabled("mock-apply")
         ui.onNodeWithTag("compare-regions-badge").assertExists()
-        click("mock-reject")
+        click("compare-more")
+        click("compare-reprocess")
+        ui.onNodeWithText(context.getString(R.string.compare_reprocess_title)).assertIsDisplayed()
         click("compare-continue")
         click("mock-apply")
         awaitEnabled("editor-undo")
@@ -402,26 +406,60 @@ class EditorLocalAiAndRegionRestoreTest {
     }
 
     @Test
-    fun comparisonModesAndPanelsRemainReachable() {
+    fun comparisonActionsAndPanelsRemainReachable() {
         clearAllModels()
         importSyntheticModel()
         val pageId = seedPage()
         openEditor(pageId)
         click("editor-tab-3")
-        click("ai-run")
-        awaitTag("compare-view-slide", timeoutMs = 45_000)
-        for (mode in listOf("result", "original", "slide", "side")) {
-            ui.onNodeWithTag("compare-view-$mode").assertIsDisplayed().performClick().assertIsSelected()
+        awaitEnabled("ai-run")
+        ui.onNodeWithTag("ai-run").performScrollTo().assertIsDisplayed()
+            .performSemanticsAction(SemanticsActions.OnClick)
+        awaitEnabled("compare-slide-toggle", timeoutMs = 45_000)
+        val slide = ui.onNodeWithTag("compare-slide-toggle").assertIsOn()
+        val original = ui.onNodeWithTag("compare-hold-original")
+        val handle = ui.onNodeWithTag("compare-handle").assertIsDisplayed()
+        val compareCanvas = ui.onNodeWithTag("compare-canvas").fetchSemanticsNode().boundsInRoot
+        assertComparisonTouchTargets("compare")
+        val originalOn = originalPreviewState(R.string.compare_original_preview_on)
+        val originalOff = originalPreviewState(R.string.compare_original_preview_off)
+
+        for (sliding in listOf(true, false)) {
+            if (sliding) handle.assertExists() else handle.assertDoesNotExist()
+            original.assertIsEnabled().performTouchInput { down(center) }
+            original.assert(originalOn)
+            slide.assertIsNotEnabled()
+            handle.assertDoesNotExist()
+            if (sliding) original.performTouchInput { up() } else original.performTouchInput { cancel() }
+            original.assert(originalOff)
+            slide.assertIsEnabled()
+            if (sliding) {
+                handle.assertExists()
+                slide.performClick().assertIsOff()
+            }
+            assertEquals(compareCanvas, ui.onNodeWithTag("compare-canvas").fetchSemanticsNode().boundsInRoot)
         }
-        ui.onNodeWithTag("compare-local-brush").performScrollTo().assertIsDisplayed().performClick()
+        original.performSemanticsAction(SemanticsActions.OnClick)
+        original.assert(originalOn)
+        slide.assertIsOff().assertIsNotEnabled()
+        original.performSemanticsAction(SemanticsActions.OnClick)
+        original.assert(originalOff)
+        slide.assertIsOff().assertIsEnabled()
+
+        val brush = ui.onNodeWithTag("compare-local-brush").performScrollTo().assertIsDisplayed()
+        val apply = ui.onNodeWithTag("mock-apply").assertIsDisplayed()
+        val brushBounds = brush.fetchSemanticsNode().boundsInRoot
+        val applyBounds = apply.fetchSemanticsNode().boundsInRoot
+        assertTrue(brushBounds.right < applyBounds.left)
+        assertEquals(brushBounds.top, applyBounds.top, 1f)
+        brush.performClick()
+
         awaitTag("brush-canvas")
-        val canvas = ui.onNodeWithTag("brush-canvas").assertIsDisplayed().fetchSemanticsNode()
-        assertTrue(canvas.boundsInRoot.height > 0f)
-        for (mode in listOf("original", "slide", "side", "result")) {
-            ui.onNodeWithTag("brush-view-$mode").assertIsDisplayed().performClick().assertIsSelected()
-        }
-        ui.onNodeWithTag("brush-tool-restore").performScrollTo().assertIsDisplayed()
-        ui.onNodeWithTag("brush-tool-erase").performScrollTo().assertIsDisplayed()
+        val brushCanvas = ui.onNodeWithTag("brush-canvas").assertIsDisplayed().fetchSemanticsNode()
+        assertTrue(brushCanvas.boundsInRoot.height > 0f)
+        assertComparisonTouchTargets("brush")
+        ui.onNodeWithTag("brush-slide-toggle").assertIsOff().performClick().assertIsOn()
+        ui.onNodeWithTag("brush-compare-handle").assertIsDisplayed()
         val title = ui.onNodeWithTag("brush-title")
         assertTrue(title.fetchSemanticsNode().boundsInRoot.height <= with(ui.density) { 64.dp.toPx() } + 1)
         title.performSemanticsAction(SemanticsActions.GetTextLayoutResult) { readLayout ->
@@ -429,17 +467,64 @@ class EditorLocalAiAndRegionRestoreTest {
             assertTrue(readLayout(layouts))
             assertTrue(layouts.none { it.hasVisualOverflow })
         }
-        ui.onNodeWithTag("brush-hold-original").assertIsDisplayed()
         ui.onNodeWithTag("brush-undo").assertIsDisplayed()
         ui.onNodeWithTag("brush-redo").assertIsDisplayed()
         ui.onNodeWithTag("brush-apply").assertIsDisplayed()
-        click("brush-view-slide")
-        ui.onNodeWithTag("brush-compare-handle").assertIsDisplayed()
         screenshot("s36-adaptive-layout", captureComposeFrame = true)
+        ui.onNodeWithTag("brush-tool-restore").performScrollTo().assertIsDisplayed()
+        ui.onNodeWithTag("brush-tool-erase").performScrollTo().assertIsDisplayed()
+
         click("brush-back")
-        ui.onNodeWithTag("compare-view-side").assertIsSelected()
-        ui.onNodeWithTag("mock-apply").performScrollTo().assertIsDisplayed()
-        screenshot("s13-adaptive-layout")
+        ui.onNodeWithTag("compare-slide-toggle").assertIsOff()
+        ui.onNodeWithTag("compare-handle").assertDoesNotExist()
+        click("compare-slide-toggle")
+        ui.onNodeWithTag("compare-handle").assertIsDisplayed()
+
+        click("compare-more")
+        click("compare-region-restore")
+        click("region-add")
+        click("region-apply")
+        awaitEnabled("compare-slide-toggle")
+        val status = ui.onNodeWithTag("compare-status").assertIsDisplayed()
+        val badge = ui.onNodeWithTag("compare-regions-badge").assertIsDisplayed()
+        for (label in listOf(status, badge)) {
+            label.performSemanticsAction(SemanticsActions.GetTextLayoutResult) { readLayout ->
+                val layouts = mutableListOf<androidx.compose.ui.text.TextLayoutResult>()
+                assertTrue(readLayout(layouts))
+                val layout = layouts.single()
+                val text = layout.layoutInput.text.text
+                assertTrue("Expected all characters to be visible in \"$text\"", layout.lineCount > 0)
+                assertEquals(text, text.length, layout.getLineEnd(layout.lineCount - 1, visibleEnd = true))
+                assertTrue("Unexpected ellipsis in \"$text\"", (0 until layout.lineCount).none { layout.isLineEllipsized(it) })
+            }
+        }
+        val badgeBounds = badge.fetchSemanticsNode().boundsInRoot
+        assertTrue(status.fetchSemanticsNode().boundsInRoot.bottom <= badgeBounds.top)
+        val canvasWithBadge = ui.onNodeWithTag("compare-canvas").fetchSemanticsNode().boundsInRoot
+        original.performSemanticsAction(SemanticsActions.OnClick)
+        original.assert(originalOn)
+        slide.assertIsOn().assertIsNotEnabled()
+        assertEquals(canvasWithBadge, ui.onNodeWithTag("compare-canvas").fetchSemanticsNode().boundsInRoot)
+        assertEquals(badgeBounds, badge.fetchSemanticsNode().boundsInRoot)
+        original.performSemanticsAction(SemanticsActions.OnClick)
+        original.assert(originalOff)
+        slide.assertIsOn().assertIsEnabled()
+        screenshot("s13-adaptive-layout", captureComposeFrame = true)
+    }
+
+    private fun originalPreviewState(description: Int) =
+        SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, context.getString(description))
+
+    private fun assertComparisonTouchTargets(prefix: String) {
+        val minimum = with(ui.density) { 48.dp.toPx() }
+        val slide = ui.onNodeWithTag("$prefix-slide-toggle").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+        val original = ui.onNodeWithTag("$prefix-hold-original").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+        for (target in listOf(slide, original)) {
+            assertTrue(target.width >= minimum - 1f)
+            assertTrue(target.height >= minimum - 1f)
+        }
+        assertTrue(slide.right <= original.left)
+        assertEquals(slide.center.y, original.center.y, 1f)
     }
 
     @Test
@@ -458,9 +543,9 @@ class EditorLocalAiAndRegionRestoreTest {
         click("compare-continue")
         click("compare-local-brush")
         awaitTag("brush-canvas")
-        ui.onNodeWithTag("brush-view-slide").assertIsSelected()
+        ui.onNodeWithTag("brush-slide-toggle").assertIsOn()
         ui.onNodeWithTag("brush-apply").assertIsNotEnabled()
-        click("brush-view-result")
+        click("brush-slide-toggle")
         screenshot("s36-result")
         ui.onNodeWithTag("brush-hold-original").assertIsDisplayed().performTouchInput { down(center); up() }
         val brushCanvas = ui.onNodeWithTag("brush-canvas")
@@ -492,8 +577,10 @@ class EditorLocalAiAndRegionRestoreTest {
         click("brush-redo")
         click("brush-apply")
         awaitEnabled("mock-apply")
-        ui.onNodeWithTag("compare-view-slide").assertIsSelected()
-        click("mock-reject")
+        ui.onNodeWithTag("compare-slide-toggle").assertIsOn()
+        click("compare-more")
+        click("compare-reprocess")
+        ui.onNodeWithText(context.getString(R.string.compare_reprocess_title)).assertIsDisplayed()
         click("compare-continue")
         click("mock-apply")
         awaitEnabled("editor-done")
@@ -506,7 +593,8 @@ class EditorLocalAiAndRegionRestoreTest {
         click("editor-tab-3")
         click("editor-local-brush")
         awaitTag("brush-canvas")
-        ui.onNodeWithTag("brush-view-result").assertIsSelected()
+        ui.onNodeWithTag("brush-slide-toggle").assertIsOff()
+        ui.onNodeWithTag("brush-compare-handle").assertDoesNotExist()
         ui.onNodeWithTag("brush-undo").assertIsNotEnabled()
         ui.onNodeWithTag("brush-apply").assertIsNotEnabled()
         click("brush-back")
@@ -554,11 +642,11 @@ class EditorLocalAiAndRegionRestoreTest {
         assertTrue(atTop.top >= bounds().center.y - visibleHeight / 2 - 1f)
         assertEquals(beforeTop.x, atTop.center.x, 1f)
         handle.performTouchInput { swipe(center, center + Offset(0f, visibleHeight * .53f)) }
-        val beforeTabs = center()
-        click("compare-view-result")
-        click("compare-view-side")
-        click("compare-view-slide")
-        assertEquals(beforeTabs, center())
+        val beforeToggle = center()
+        click("compare-slide-toggle")
+        handle.assertDoesNotExist()
+        click("compare-slide-toggle")
+        assertEquals(beforeToggle, center())
 
         // Zoom and pan in S13, then move the handle in S36 without changing that viewport.
         canvas.performTouchInput { doubleClick(percentOffset(.24f, .3f)) }
@@ -590,10 +678,10 @@ class EditorLocalAiAndRegionRestoreTest {
         val movedY = movedBrushPosition.y / brushBounds().height
         assertTrue(movedSplit > beforeBrushSplit)
         assertTrue(movedY > beforeBrushY)
-        click("brush-view-original")
+        click("brush-slide-toggle")
         click("brush-back")
         awaitTag("compare-handle")
-        ui.onNodeWithTag("compare-view-slide").assertIsSelected()
+        ui.onNodeWithTag("compare-slide-toggle").assertIsOn()
         assertEquals(movedSplit, split(), .001f)
         assertEquals(movedBrushPosition.x, center().x - bounds().left, 2f)
         assertEquals(movedY, (center().y - bounds().top) / bounds().height, .01f)
@@ -620,20 +708,25 @@ class EditorLocalAiAndRegionRestoreTest {
         assertEquals(splitBeforeSecondFinger, split(), .001f)
 
         handle.performSemanticsAction(SemanticsActions.SetProgress) { it(.15f) }
-        for (mode in listOf("result", "original", "side", "slide")) {
-            click("compare-view-$mode")
+        fun assertPanLimitShowsDocument(endFraction: Float = -2f) {
             canvas.performTouchInput {
-                swipe(percentOffset(.25f, .30f), percentOffset(-2f, -2f))
+                swipe(percentOffset(.25f, .30f), percentOffset(endFraction, endFraction))
             }
-            // At the pan limit the image still covers the center of each active pane.
             val pixels = canvas.captureToImage().toPixelMap()
-            val samples = if (mode == "side") listOf(pixels.width / 4, pixels.width * 3 / 4)
-                else listOf(pixels.width / 2)
-            for (x in samples) {
-                assertTrue("$mode should show the document after panning",
-                    pixels[x, pixels.height / 2] != CanvasTone.DARK_GRAY.color)
-            }
+            assertTrue(pixels[pixels.width / 2, pixels.height / 2] != CanvasTone.DARK_GRAY.color)
         }
+        click("compare-slide-toggle")
+        assertPanLimitShowsDocument()
+        val original = ui.onNodeWithTag("compare-hold-original")
+        original.performSemanticsAction(SemanticsActions.OnClick)
+        original.assert(originalPreviewState(R.string.compare_original_preview_on))
+        // Pan toward the opposite limit so this gesture actually moves the original preview.
+        assertPanLimitShowsDocument(endFraction = 2f)
+        original.assert(originalPreviewState(R.string.compare_original_preview_on))
+        original.performSemanticsAction(SemanticsActions.OnClick)
+        original.assert(originalPreviewState(R.string.compare_original_preview_off))
+        click("compare-slide-toggle")
+        assertPanLimitShowsDocument()
         val edge = handle.assertIsDisplayed().fetchSemanticsNode().boundsInRoot
         assertEquals(bounds().left, edge.left, 1f)
         handle.performTouchInput { swipe(center, center + Offset(edge.width * 1.5f, 0f)) }
@@ -658,7 +751,7 @@ class EditorLocalAiAndRegionRestoreTest {
         openEditor(pageId)
         click("editor-tab-3")
         click("editor-local-brush")
-        click("brush-view-slide")
+        click("brush-slide-toggle")
         awaitTag("brush-canvas")
         val canvas = ui.onNodeWithTag("brush-canvas")
         val handle = ui.onNodeWithTag("brush-compare-handle")
@@ -728,8 +821,8 @@ class EditorLocalAiAndRegionRestoreTest {
         handle.performTouchInput { swipe(center, center - Offset(0f, 65f)) }
         val afterEdge = handle.fetchSemanticsNode().boundsInRoot.center
         assertTrue(afterEdge.y < atBottom.center.y - 50f)
-        click("brush-view-side")
-        click("brush-view-slide")
+        click("brush-slide-toggle")
+        click("brush-slide-toggle")
         assertEquals(afterEdge, handle.fetchSemanticsNode().boundsInRoot.center)
         ui.onNodeWithTag("brush-tool-erase").assertIsSelected()
         assertEquals(selectedSize, size.fetchSemanticsNode().config[SemanticsProperties.ProgressBarRangeInfo].current)
@@ -762,7 +855,7 @@ class EditorLocalAiAndRegionRestoreTest {
     }
 
     @Test
-    fun brushOriginalModesPreserveToolsAndMagnifierShowsTheActivePatch() {
+    fun brushOriginalPreviewPreservesToolsAndMagnifierShowsTheActivePatch() {
         val pageId = seedAlignedRestoration()
         openEditor(pageId)
         click("editor-tab-3")
@@ -787,11 +880,10 @@ class EditorLocalAiAndRegionRestoreTest {
         assertEquals(160 * density, firstLens.width, 1f)
         assertEquals(120 * density, firstLens.height, 1f)
         val title = ui.onNodeWithTag("brush-title").fetchSemanticsNode().boundsInRoot
-        val modes = ui.onNodeWithTag("brush-view-original").fetchSemanticsNode().boundsInRoot
         assertTrue(firstLens.overlaps(title))
-        assertTrue(firstLens.overlaps(modes))
         assertTrue(firstLens.top < canvasBounds.top)
-        ui.onNodeWithTag("brush-view-original").assertIsNotEnabled()
+        ui.onNodeWithTag("brush-hold-original").assertIsNotEnabled()
+        ui.onNodeWithTag("brush-slide-toggle").assertIsNotEnabled()
         val fittedShortEdge = minOf(canvasBounds.width * 896 / 1536, canvasBounds.height)
         val magnifiedRadius = previousSize * fittedShortEdge * 1.5f / 2
         ui.waitUntil(10_000) {
@@ -818,9 +910,15 @@ class EditorLocalAiAndRegionRestoreTest {
         ui.onNodeWithTag("brush-undo").assertIsEnabled()
         ui.onNodeWithTag("brush-redo").assertIsEnabled()
         val original = ui.onNodeWithTag("brush-hold-original")
-        val showingOriginal = SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, context.getString(R.string.brush_original))
-        val showingResult = SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, context.getString(R.string.brush_result))
+        val showingOriginal = originalPreviewState(R.string.compare_original_preview_on)
+        val previewOff = originalPreviewState(R.string.compare_original_preview_off)
+        fun sampleResultSide(): androidx.compose.ui.graphics.Color {
+            val pixels = canvas.captureToImage().toPixelMap()
+            return pixels[pixels.width * 3 / 5, pixels.height / 2]
+        }
+        val resultPixel = sampleResultSide()
         fun assertReadOnly() {
+            ui.onNodeWithTag("brush-slide-toggle").assertIsNotEnabled()
             for (tag in listOf("brush-tool-restore", "brush-tool-erase", "brush-size", "brush-undo", "brush-redo")) {
                 ui.onNodeWithTag(tag).assertIsNotEnabled()
             }
@@ -829,31 +927,41 @@ class EditorLocalAiAndRegionRestoreTest {
         }
         original.performTouchInput { down(center) }
         original.assert(showingOriginal)
+        val originalPixel = sampleResultSide()
+        assertTrue(originalPixel != resultPixel)
         assertReadOnly()
         canvas.performTouchInput { down(1, center); up(1) }
         original.performTouchInput { up() }
-        original.assert(showingResult)
+        original.assert(previewOff)
         ui.onNodeWithTag("brush-redo").assertIsEnabled()
         original.performTouchInput { down(center); cancel() }
-        original.assert(showingResult)
+        original.assert(previewOff)
         ui.onNodeWithTag("brush-redo").assertIsEnabled()
         val inactivePixels = original.captureToImage().toPixelMap()
         original.performSemanticsAction(SemanticsActions.OnClick)
         original.assert(showingOriginal)
+        assertReadOnly()
         val activePixels = original.captureToImage().toPixelMap()
         assertTrue(inactivePixels[inactivePixels.width / 3, inactivePixels.height / 2] !=
             activePixels[activePixels.width / 3, activePixels.height / 2])
         original.performSemanticsAction(SemanticsActions.OnClick)
-        original.assert(showingResult)
-        click("brush-view-original")
-        original.assertIsNotEnabled()
+        original.assert(previewOff)
+        click("brush-slide-toggle")
+        val handle = ui.onNodeWithTag("brush-compare-handle").assertExists()
+        original.assertIsEnabled().performTouchInput { down(center) }
+        original.assert(showingOriginal)
+        handle.assertDoesNotExist()
+        assertEquals(originalPixel, sampleResultSide())
         assertReadOnly()
-        canvas.performTouchInput { swipe(center, center + Offset(25f, 0f)) }
-        lens.assertDoesNotExist()
-        for (mode in listOf("slide", "side", "result")) {
-            click("brush-view-$mode")
-            assertEquals(canvasBounds, canvas.fetchSemanticsNode().boundsInRoot)
-        }
+        canvas.performTouchInput { down(1, center); up(1) }
+        original.performTouchInput { up() }
+        original.assert(previewOff)
+        ui.onNodeWithTag("brush-slide-toggle").assertIsOn().assertIsEnabled()
+        handle.assertExists()
+        assertEquals(canvasBounds, canvas.fetchSemanticsNode().boundsInRoot)
+        click("brush-slide-toggle")
+        handle.assertDoesNotExist()
+        assertEquals(canvasBounds, canvas.fetchSemanticsNode().boundsInRoot)
         original.assertIsEnabled()
         ui.onNodeWithTag("brush-tool-erase").assertIsSelected()
         assertEquals(previousSize, size.fetchSemanticsNode().config[SemanticsProperties.ProgressBarRangeInfo].current)

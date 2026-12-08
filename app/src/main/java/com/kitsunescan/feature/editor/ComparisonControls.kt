@@ -3,13 +3,19 @@ package com.kitsunescan.feature.editor
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.foundation.gestures.waitForUpOrCancellation
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.PressInteraction
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.MutableState
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.listSaver
@@ -19,16 +25,18 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.ProgressBarRangeInfo
-import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.disabled
 import androidx.compose.ui.semantics.progressBarRangeInfo
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.setProgress
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
@@ -39,46 +47,81 @@ import com.kitsunescan.core.designsystem.ScanIcon
 import com.kitsunescan.core.designsystem.ScanSpacing
 import kotlin.math.roundToInt
 
-private val compareLabels = mapOf(
-    BrushView.RESULT to (R.string.brush_result to R.string.brush_result),
-    BrushView.ORIGINAL to (R.string.brush_original to R.string.brush_original),
-    BrushView.SLIDE to (R.string.compare_slide_short to R.string.compare_slide),
-    BrushView.SIDE to (R.string.compare_side_short to R.string.compare_side)
-)
+internal class OriginalPreviewState {
+    var held by mutableStateOf(false)
+    var pinned by mutableStateOf(false)
 
-@OptIn(ExperimentalMaterial3Api::class)
+    fun isShowing(enabled: Boolean): Boolean = enabled && (held || pinned)
+}
+
 @Composable
-internal fun ComparisonModes(
-    selected: BrushView,
-    onSelect: (BrushView) -> Unit,
-    tagPrefix: String,
-    enabled: Boolean = true
+internal fun ComparisonActions(
+    sliding: Boolean,
+    onToggleSlide: (Boolean) -> Unit,
+    slideEnabled: Boolean,
+    originalPreview: OriginalPreviewState,
+    originalEnabled: Boolean,
+    tagPrefix: String
 ) {
-    BoxWithConstraints(Modifier.fillMaxWidth().padding(horizontal = ScanSpacing.grid)) {
-        val columns = if (maxWidth < 312.dp || (maxWidth < 540.dp && LocalDensity.current.fontScale >= 1.5f)) 2 else 4
-        Column(Modifier.selectableGroup()) {
-            BrushView.entries.chunked(columns).forEach { modes ->
-                SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
-                    modes.forEachIndexed { index, mode ->
-                        val (short, full) = compareLabels.getValue(mode)
-                        val description = stringResource(full)
-                        SegmentedButton(
-                            selected = selected == mode,
-                            onClick = { onSelect(mode) },
-                            enabled = enabled,
-                            shape = SegmentedButtonDefaults.itemShape(index, modes.size),
-                            icon = {},
-                            contentPadding = PaddingValues(horizontal = 2.dp, vertical = 4.dp),
-                            modifier = Modifier.heightIn(min = ScanSpacing.touch)
-                                .testTag("$tagPrefix-view-${mode.name.lowercase()}")
-                        ) {
-                            Text(stringResource(short), textAlign = TextAlign.Center,
-                                modifier = Modifier.clearAndSetSemantics { contentDescription = description })
-                        }
+    val colors = MaterialTheme.colorScheme
+    val showingOriginal = originalPreview.isShowing(originalEnabled)
+    LaunchedEffect(originalEnabled) {
+        if (!originalEnabled) originalPreview.pinned = false
+    }
+    IconToggleButton(
+        checked = sliding,
+        onCheckedChange = onToggleSlide,
+        enabled = slideEnabled && !showingOriginal,
+        colors = IconButtonDefaults.iconToggleButtonColors(
+            checkedContainerColor = colors.primaryContainer,
+            checkedContentColor = colors.onPrimaryContainer
+        ),
+        modifier = Modifier.size(ScanSpacing.touch).testTag("$tagPrefix-slide-toggle")
+    ) {
+        ScanGlyph(ScanIcon.COMPARE, stringResource(R.string.compare_slide))
+    }
+
+    val interactions = remember { MutableInteractionSource() }
+    val description = stringResource(
+        if (showingOriginal) R.string.compare_original_preview_on else R.string.compare_original_preview_off
+    )
+    IconButton(
+        onClick = { originalPreview.pinned = !originalPreview.pinned },
+        enabled = originalEnabled,
+        interactionSource = interactions,
+        colors = if (showingOriginal) {
+            IconButtonDefaults.iconButtonColors(
+                containerColor = colors.primaryContainer,
+                contentColor = colors.onPrimaryContainer
+            )
+        } else {
+            IconButtonDefaults.iconButtonColors()
+        },
+        modifier = Modifier.size(ScanSpacing.touch)
+            .testTag("$tagPrefix-hold-original")
+            .semantics { stateDescription = description }
+            .pointerInput(originalEnabled, originalPreview) {
+                if (!originalEnabled) return@pointerInput
+                awaitEachGesture {
+                    // Claim touch before IconButton can turn the release into an accessibility click.
+                    val down = awaitFirstDown(pass = PointerEventPass.Initial)
+                    down.consume()
+                    val press = PressInteraction.Press(down.position)
+                    interactions.tryEmit(press)
+                    originalPreview.held = true
+                    var released = false
+                    try {
+                        val up = waitForUpOrCancellation(PointerEventPass.Initial)
+                        up?.consume()
+                        released = up != null
+                    } finally {
+                        originalPreview.held = false
+                        interactions.tryEmit(if (released) PressInteraction.Release(press) else PressInteraction.Cancel(press))
                     }
                 }
             }
-        }
+    ) {
+        ScanGlyph(ScanIcon.PREVIEW_ORIGINAL, stringResource(R.string.compare_hold_original))
     }
 }
 
@@ -138,9 +181,13 @@ internal fun BoxScope.ComparisonHandle(
             .semantics {
                 contentDescription = description
                 progressBarRangeInfo = ProgressBarRangeInfo(viewport.value.split, 0f..1f)
-                if (enabled) setProgress { value ->
-                    viewport.value = viewport.value.copy(split = value.coerceIn(0f, 1f))
-                    true
+                if (enabled) {
+                    setProgress { value ->
+                        viewport.value = viewport.value.copy(split = value.coerceIn(0f, 1f))
+                        true
+                    }
+                } else {
+                    disabled()
                 }
             }
             .pointerInput(viewport, enabled) {
