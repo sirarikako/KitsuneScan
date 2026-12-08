@@ -139,17 +139,17 @@ fun EditorScreen(
             confirmButton = {
                 ScanDialogActionRow {
                     ScanDialogAction(ScanDialogActionRole.Destructive,
-                            onClick = { askExit = false; vm.finish(false) },
-                            modifier = Modifier.testTag("editor-discard")
-                        ) { Text(stringResource(R.string.editor_discard)) }
+                        onClick = { askExit = false; vm.finish(false) },
+                        modifier = Modifier.testTag("editor-discard")
+                    ) { Text(stringResource(R.string.editor_discard)) }
                     ScanDialogAction(ScanDialogActionRole.Secondary,
-                            onClick = { askExit = false; destination = null },
-                            modifier = Modifier.testTag("editor-continue")
-                        ) { Text(stringResource(R.string.editor_continue)) }
+                        onClick = { askExit = false; destination = null },
+                        modifier = Modifier.testTag("editor-continue")
+                    ) { Text(stringResource(R.string.editor_continue)) }
                     ScanDialogAction(ScanDialogActionRole.Primary,
-                            onClick = { askExit = false; vm.finish(true) },
-                            modifier = Modifier.testTag("editor-save")
-                        ) { Text(stringResource(R.string.save)) }
+                        onClick = { askExit = false; vm.finish(true) },
+                        modifier = Modifier.testTag("editor-save")
+                    ) { Text(stringResource(R.string.save)) }
                 }
             }
         )
