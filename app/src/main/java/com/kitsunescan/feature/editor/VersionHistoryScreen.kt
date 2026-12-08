@@ -183,7 +183,7 @@ internal fun VersionHistoryScreen(
             },
             confirmButton = {
                 if (canSwitch) {
-                    Button(
+                    ScanDialogAction(ScanDialogActionRole.Primary,
                         onClick = {
                             val targetId = detailEntry.revision.id
                             inspecting = null
@@ -195,7 +195,7 @@ internal fun VersionHistoryScreen(
                         Text(stringResource(R.string.history_switch_action))
                     }
                 } else {
-                    TextButton(
+                    ScanDialogAction(ScanDialogActionRole.Neutral,
                         onClick = { inspecting = null },
                         modifier = Modifier.testTag("history-detail-close")
                     ) {
@@ -205,7 +205,7 @@ internal fun VersionHistoryScreen(
             },
             dismissButton = if (canSwitch) {
                 {
-                    TextButton(
+                    ScanDialogAction(ScanDialogActionRole.Neutral,
                         onClick = { inspecting = null },
                         modifier = Modifier.testTag("history-detail-close")
                     ) {
@@ -225,7 +225,7 @@ internal fun VersionHistoryScreen(
             title = { Text(stringResource(R.string.history_delete_title)) },
             text = { Text(stringResource(R.string.history_delete_message)) },
             confirmButton = {
-                TextButton(
+                ScanDialogAction(ScanDialogActionRole.Destructive,
                     onClick = {
                         val id = deleteTarget.revision.id
                         confirmingDelete = null
@@ -244,7 +244,7 @@ internal fun VersionHistoryScreen(
                 }
             },
             dismissButton = {
-                TextButton(onClick = { confirmingDelete = null }) {
+                ScanDialogAction(ScanDialogActionRole.Secondary, onClick = { confirmingDelete = null }) {
                     Text(stringResource(R.string.cancel))
                 }
             }
