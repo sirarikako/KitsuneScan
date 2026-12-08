@@ -53,6 +53,17 @@
 
 高度是最小值或紧凑屏参考值，不是裁切文本的固定高度。采用 M3 默认 Shape、动态字号、对比度与组件状态；禁止全页面套 OutlinedCard、每行自定义色块、用普通 Button 模拟所有导航。图像本身不使用圆角裁掉文档边角。
 
+### 2.2.1 居中弹窗动作规约
+
+- 所有居中确认弹窗使用 `ScanDialog` 和 `ScanDialogAction`；业务调用只指定语义、文案、enabled、回调及测试标识，不自行定义按钮颜色。主题色、error 色、禁用态、形状及 labelLarge 采用 M3。
+- 角色：Primary = 实心 Button；Secondary = OutlinedButton；Neutral = TextButton；Destructive = error 色 TextButton（非实心红色）。触控目标至少 48dp；按钮间距 8dp；普通确认动作不附加图标。
+- 普通确认（重命名、尺寸、PDF 导入、预设保存、版本切换）：左侧取消 Neutral，右侧确认 Primary。
+- 删除文档、页面、历史版本、模型、预设：左侧取消 Secondary，右侧删除 Destructive。
+- 主编辑器及局部修整退出：放弃 Destructive、继续编辑 Secondary、保存／应用 Primary，按此顺序；通过 ScanDialogActionRow 根据实际文字测量宽度，不足时整体纵排，不能裁切或隐藏按钮。
+- 放弃未应用 AI 结果、重新处理、几何校正失效／恢复原范围、取消剩余批处理：突出安全操作 Primary，破坏性操作 Destructive；保持原有回调、外部点击及返回语义。
+- 进度／只读通知：单一取消、关闭等使用 Neutral。扫描组件不可用：正文内纵向全宽重试 Primary、系统相机 Secondary、相册 Neutral，底部取消 Neutral。
+- 保留 AlertDialog 默认容器；双动作使用 M3 自带自适应布局。恢复中心列表项内的操作按列表语义处理，不套用底部确认规约；BottomSheet、下拉菜单、系统弹窗和全屏子页不受此规约影响。
+
 ### 2.3 通用组件和导航契约
 
 | 用途 | 标准实现 |
