@@ -104,14 +104,14 @@ internal fun BrushEditorScreen(
             confirmButton = {
                 ScanDialogActionRow {
                     ScanDialogAction(ScanDialogActionRole.Destructive, onClick = { askExit = false; vm.closeBrush() }) {
-                            Text(stringResource(R.string.editor_discard))
-                        }
+                        Text(stringResource(R.string.editor_discard))
+                    }
                     ScanDialogAction(ScanDialogActionRole.Secondary, onClick = { askExit = false }) {
-                            Text(stringResource(R.string.editor_continue))
-                        }
+                        Text(stringResource(R.string.editor_continue))
+                    }
                     ScanDialogAction(ScanDialogActionRole.Primary, onClick = { askExit = false; vm.applyBrush() }) {
-                            Text(stringResource(R.string.brush_apply))
-                        }
+                        Text(stringResource(R.string.brush_apply))
+                    }
                 }
             }
         )
