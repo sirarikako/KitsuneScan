@@ -218,7 +218,7 @@ internal fun BatchProgressScreen(
             onDismissRequest = { askCancel = false },
             title = { Text(stringResource(R.string.batch_cancel_confirm_title)) },
             text = { Text(stringResource(R.string.batch_cancel_confirm_message)) },
-            dismissButton = {
+            confirmButton = {
                 ScanDialogAction(ScanDialogActionRole.Destructive,
                     onClick = {
                         askCancel = false
@@ -236,8 +236,8 @@ internal fun BatchProgressScreen(
                     Text(stringResource(R.string.batch_cancel_remaining))
                 }
             },
-            confirmButton = {
-                ScanDialogAction(ScanDialogActionRole.Primary, onClick = { askCancel = false }) {
+            dismissButton = {
+                ScanDialogAction(ScanDialogActionRole.Secondary, onClick = { askCancel = false }) {
                     Text(stringResource(R.string.cancel))
                 }
             }
@@ -571,7 +571,7 @@ internal fun RecoveryCenterDialog(
             onDismissRequest = { confirmCancelJob = null },
             title = { Text(stringResource(R.string.batch_cancel_confirm_title)) },
             text = { Text(stringResource(R.string.batch_cancel_confirm_message)) },
-            dismissButton = {
+            confirmButton = {
                 ScanDialogAction(ScanDialogActionRole.Destructive,
                     onClick = {
                         confirmCancelJob = null
@@ -582,8 +582,8 @@ internal fun RecoveryCenterDialog(
                     Text(stringResource(R.string.batch_cancel_remaining))
                 }
             },
-            confirmButton = {
-                ScanDialogAction(ScanDialogActionRole.Primary, onClick = { confirmCancelJob = null }) {
+            dismissButton = {
+                ScanDialogAction(ScanDialogActionRole.Secondary, onClick = { confirmCancelJob = null }) {
                     Text(stringResource(R.string.cancel))
                 }
             }
