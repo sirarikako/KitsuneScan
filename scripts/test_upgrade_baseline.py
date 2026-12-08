@@ -281,6 +281,59 @@ class UpgradeBaselineTest(unittest.TestCase):
                     old_test_apk_badging=test_badging,
                 )
 
+    def test_sharded_baseline_requires_all_shards_when_present(self):
+        self.make_pr_merge(bump_schema=True)
+        runs = [self.make_run(100, self.main_v4, run_number=103)]
+        shard_0 = {
+            "name": "instrument-standard (0)",
+            "status": "completed",
+            "conclusion": "success",
+            "run_id": 100,
+            "run_attempt": 1,
+            "head_sha": self.main_v4,
+            "head_branch": "main",
+        }
+        shard_1_ok = dict(shard_0, name="instrument-standard (1)")
+        shard_1_fail = dict(shard_1_ok, conclusion="failure")
+
+        # Missing shard 1 fails closed when sharded workflow is detected.
+        jobs_map = {100: self.ok_jobs(100, self.main_v4) + [shard_0]}
+        artifacts_map = {100: self.ok_artifacts(expired=False)}
+        with self.assertRaisesRegex(BaselineError, "no eligible successful main fixed-signature baseline run"):
+            resolve_baseline(
+                self.repo,
+                repo=DEFAULT_REPO,
+                event="pull_request",
+                ref="refs/pull/40/merge",
+                current_run_id=999,
+                api=self.make_api(runs, jobs_map, artifacts_map),
+            )
+
+        # Failed shard 1 fails closed.
+        jobs_map[100] = self.ok_jobs(100, self.main_v4) + [shard_0, shard_1_fail]
+        with self.assertRaisesRegex(BaselineError, "no eligible successful main fixed-signature baseline run"):
+            resolve_baseline(
+                self.repo,
+                repo=DEFAULT_REPO,
+                event="pull_request",
+                ref="refs/pull/40/merge",
+                current_run_id=999,
+                api=self.make_api(runs, jobs_map, artifacts_map),
+            )
+
+        # Both shards succeeded -> accepted.
+        jobs_map[100] = self.ok_jobs(100, self.main_v4) + [shard_0, shard_1_ok]
+        res = resolve_baseline(
+            self.repo,
+            repo=DEFAULT_REPO,
+            event="pull_request",
+            ref="refs/pull/40/merge",
+            current_run_id=999,
+            api=self.make_api(runs, jobs_map, artifacts_map),
+        )
+        self.assertTrue(res["required"])
+        self.assertEqual(100, res["baseline_run_id"])
+
 
 if __name__ == "__main__":
     unittest.main()
