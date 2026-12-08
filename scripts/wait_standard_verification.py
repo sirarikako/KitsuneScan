@@ -6,6 +6,7 @@ and never holds the private release channel lock while waiting for Standard.
 from __future__ import annotations
 
 import argparse
+import http.client
 import json
 import os
 import time
@@ -34,20 +35,22 @@ def github_get(api, token, path, *, deadline, clock=time.monotonic,
             with opener(request, timeout=min(20, remaining)) as response:
                 return json.load(response)
         except urllib.error.HTTPError as exc:
+            error_headers = exc.headers or {}
             rate_limited = exc.code == 403 and (
-                exc.headers.get("Retry-After") is not None
-                or exc.headers.get("X-RateLimit-Remaining") == "0"
+                error_headers.get("Retry-After") is not None
+                or error_headers.get("X-RateLimit-Remaining") == "0"
             )
             if exc.code not in TRANSIENT_HTTP and not rate_limited:
                 raise RuntimeError(f"Standard verification API HTTP {exc.code}") from None
-            raw = exc.headers.get("Retry-After") or ""
+            raw = error_headers.get("Retry-After") or ""
             if raw.isdigit():
                 retry_after = int(raw)
-            if exc.headers.get("X-RateLimit-Remaining") == "0":
-                reset = exc.headers.get("X-RateLimit-Reset") or ""
+            if error_headers.get("X-RateLimit-Remaining") == "0":
+                reset = error_headers.get("X-RateLimit-Reset") or ""
                 if reset.isdigit():
                     retry_after = max(retry_after, int(reset) - int(time.time()))
-        except (urllib.error.URLError, TimeoutError, ConnectionError, OSError):
+        except (urllib.error.URLError, TimeoutError, ConnectionError, OSError,
+                http.client.HTTPException, json.JSONDecodeError):
             pass
         if attempt == 4:
             raise RuntimeError("Standard verification API retries exhausted") from None
@@ -78,7 +81,8 @@ def one_verify_job(payload, run_id, head_sha, attempt, *, allow_older=False):
     if job_attempt < attempt and (
         job.get("status") != "completed" or job.get("conclusion") != "success"
     ):
-        raise RuntimeError("Earlier-attempt Standard verify job was not successful")
+        # The current attempt may not have registered its replacement verify yet.
+        return None
     return job
 
 
@@ -104,6 +108,7 @@ def verify_state(job, phase, expected_id=None):
 
 def wait_for_verify(get, run_path, run_id, attempt, phase, *, expected_id=None,
                     deadline, clock=time.monotonic, sleep=time.sleep):
+    consecutive_missing = 0
     while clock() < deadline:
         run = get(run_path)
         if str(run.get("id")) != run_id or run.get("run_attempt") != attempt:
@@ -117,7 +122,9 @@ def wait_for_verify(get, run_path, run_id, attempt, phase, *, expected_id=None,
             get(f"{run_path}/attempts/{attempt}/jobs?per_page=100"),
             run_id, head_sha, attempt,
         )
-        if job is None and attempt > 1:
+        consecutive_missing = consecutive_missing + 1 if job is None else 0
+        if attempt > 1 and consecutive_missing >= 2:
+            # Allow time for a new verify job to register before consulting older jobs.
             # Re-run failed jobs can retain a successful verify from an earlier attempt.
             # Prefer the exact attempt, and pin the selected job ID through final delivery.
             job = one_verify_job(
