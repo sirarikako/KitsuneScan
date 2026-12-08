@@ -158,7 +158,7 @@ internal data class CropEditBasis(val quad: Quad, val width: Double, val height:
          * Derive a zero-degree reference around the current selection's real L0
          * center, not the center of a previous crop. Undo the old inscribed scale
          * once, then fit the reference inside the oriented source. Used when an
-         * edited rectangle extends outside the old rigid basis or moves off center.
+         * edited selection extends outside the old rigid basis or moves off center.
          */
         private fun rebaseZeroReference(old: CropEditBasis, local: CropFrame,
             sourceWidth: Int, sourceHeight: Int): CropEditBasis {
@@ -188,7 +188,7 @@ internal data class CropEditBasis(val quad: Quad, val width: Double, val height:
         }
 
         /** Absolute ruler update, derived from a stable zero-degree rectangle.
-         * A reselected, displaced rectangle establishes its own reference; a
+         * A reselected, displaced selection establishes its own reference; a
          * continuous ruler gesture never inscribes an already inscribed frame. */
         fun straighten(row: GeometryRow, orientation: Quad, sourceWidth: Int, sourceHeight: Int,
             degrees: Float, sourceGeometry: GeometryRow? = null): GeometryRow {
@@ -196,9 +196,39 @@ internal data class CropEditBasis(val quad: Quad, val width: Double, val height:
             val old = read(row, sourceWidth, sourceHeight)
             if (degrees == old.straightenDegrees) return row
             val selection = Quad.parse(row.transformJson)
-            var reference = checkNotNull(rigid(old.zeroQuad ?: selection, orientation, sourceWidth, sourceHeight))
+            val full = full(orientation, sourceWidth, sourceHeight)
+            // The zero-degree reference is a rigid rectangle, not the selection's
+            // projective sampling grid. At zero, use the oriented selection bounds.
+            val oriented = map(full.affine(), selection.points)
+            var reference = old.zeroQuad?.let { rigid(it, orientation, sourceWidth, sourceHeight) }
+                ?: runCatching {
+                    val inverse = Matrix()
+                    require(full.affine().invert(inverse))
+                    val frame = cropBounds(oriented.map { it.coerceIn(0f, 1f) })
+                    val q = Quad(map(inverse, frame.points()).map { it.coerceIn(0f, 1f) })
+                    checkNotNull(rigid(q, orientation, sourceWidth, sourceHeight))
+                }.getOrElse { full }
+
+            fun targetFor(reference: CropEditBasis, degrees: Float): CropEditBasis {
+                if (degrees == 0f) return reference
+                val w = reference.width; val h = reference.height
+                val radians = Math.toRadians(degrees.toDouble())
+                val c = cos(radians); val sine = sin(radians)
+                val f = factor(w, h, degrees)
+                val corners = listOf(-.5 to -.5, .5 to -.5, .5 to .5, -.5 to .5).flatMap { (x, y) ->
+                    listOf((.5 + f * (c * x * w - sine * y * h) / w).toFloat().coerceIn(0f, 1f),
+                        (.5 + f * (sine * x * w + c * y * h) / h).toFloat().coerceIn(0f, 1f))
+                }
+                val inverse = Matrix()
+                require(reference.affine().invert(inverse))
+                val q = Quad(map(inverse, corners).map { it.coerceIn(0f, 1f) })
+                return checkNotNull(rigid(q, orientation, sourceWidth, sourceHeight))
+            }
+
             val previous = if (old.straightenDegrees == 0f) reference else old
-            var local = cropBounds(map(previous.affine(), selection.points))
+            var localPoints = map(previous.affine(), selection.points)
+            var local = cropBounds(localPoints)
+            val rectangular = isCropRectangle(localPoints)
             if (old.straightenDegrees != 0f) {
                 val outside = local.left < -EPS || local.top < -EPS ||
                     local.right > 1f + EPS || local.bottom > 1f + EPS
@@ -206,58 +236,74 @@ internal data class CropEditBasis(val quad: Quad, val width: Double, val height:
                     abs((local.top + local.bottom) / 2 - .5f) > EPS
                 if (outside || moved) {
                     reference = rebaseZeroReference(old, local, sourceWidth, sourceHeight)
-                    local = CropFrame()
+                    if (rectangular) {
+                        local = CropFrame()
+                        localPoints = local.points()
+                    } else {
+                        // Express the original L0 quad in the rebased rigid frame at
+                        // the OLD angle before applying the new absolute angle.
+                        localPoints = map(targetFor(reference, old.straightenDegrees).affine(), selection.points)
+                        local = cropBounds(localPoints)
+                    }
                 }
             }
-            val w = reference.width; val h = reference.height
-            val radians = Math.toRadians(degrees.toDouble())
-            val c = cos(radians); val sine = sin(radians)
-            val f = factor(w, h, degrees)
-            val corners = listOf(-.5 to -.5, .5 to -.5, .5 to .5, -.5 to .5).flatMap { (x, y) ->
-                listOf((.5 + f * (c * x * w - sine * y * h) / w).toFloat().coerceIn(0f, 1f),
-                    (.5 + f * (sine * x * w + c * y * h) / h).toFloat().coerceIn(0f, 1f))
-            }
-            val inverse = Matrix()
-            require(reference.affine().invert(inverse))
-            val targetQuad = if (degrees == 0f) reference.quad else
-                Quad(map(inverse, corners).map { it.coerceIn(0f, 1f) })
-            val target = checkNotNull(rigid(targetQuad, orientation, sourceWidth, sourceHeight))
+            val target = targetFor(reference, degrees)
             val back = Matrix()
             require(target.affine().invert(back))
-            fun candidate(frame: CropFrame): Quad? = runCatching {
-                val source = map(back, frame.points())
-                require(source.all { it.isFinite() && it in -SOURCE_EPS..(1f + SOURCE_EPS) })
+            fun inside(source: List<Float>, tolerance: Float) =
+                source.all { it.isFinite() && it in -tolerance..(1f + tolerance) }
+            fun candidate(points: List<Float>): Quad? = runCatching {
+                val source = map(back, points)
+                require(inside(source, SOURCE_EPS))
                 Quad(source.map { it.coerceIn(0f, 1f) })
             }.getOrNull()
-            var fitted = local
+
+            val requested = if (rectangular) local.points() else localPoints
+            var fitted = requested
             var quad = candidate(fitted)
             if (quad == null) {
-                val center = map(back, listOf((local.left + local.right) / 2, (local.top + local.bottom) / 2))
-                    .map { it.coerceIn(.0001f, .9999f) }
-                val xy = map(target.affine(), center)
-                val halfW = (local.right - local.left) / 2
-                val halfH = (local.bottom - local.top) / 2
+                // Keep every corner relative to the same anchor. Search the
+                // monotone L0 boundary constraint separately from Quad's minimum
+                // convexity threshold (very small scales may be degenerate).
+                val center = listOf(requested.filterIndexed { i, _ -> i % 2 == 0 }.average().toFloat(),
+                    requested.filterIndexed { i, _ -> i % 2 == 1 }.average().toFloat())
+                val sourceCenter = map(back, center)
+                val xy = map(target.affine(), sourceCenter.map { it.coerceIn(.0001f, .9999f) })
+                fun scaled(t: Float) = requested.mapIndexed { i, v ->
+                    xy[i % 2] + (v - center[i % 2]) * t
+                }
                 var low = 0f; var high = 1f
                 repeat(24) {
                     val t = (low + high) / 2
-                    val frame = CropFrame(xy[0] - halfW * t, xy[1] - halfH * t,
-                        xy[0] + halfW * t, xy[1] + halfH * t)
-                    val q = candidate(frame)
-                    if (q != null) { low = t; fitted = frame; quad = q } else high = t
+                    if (inside(map(back, scaled(t)), 0f)) low = t else high = t
                 }
+                fitted = scaled(low)
+                quad = candidate(fitted)
             }
             val corrected = checkNotNull(quad)
-            val full = full(orientation, sourceWidth, sourceHeight)
-            val storedBasis = if (degrees == 0f) full else target.copy(
-                straightenDegrees = degrees, zeroQuad = reference.quad)
-            val width = (target.width * (fitted.right - fitted.left)).roundToInt().coerceAtLeast(1)
-            val height = (target.height * (fitted.bottom - fitted.top)).roundToInt().coerceAtLeast(1)
+            val storedBasis = (if (degrees == 0f) full else target.copy(
+                straightenDegrees = degrees, zeroQuad = reference.quad)).copy(
+                perspective = old.perspective || !rectangular)
+            val fittedBounds = cropBounds(fitted)
+            fun edge(a: Int, b: Int) = hypot(
+                (corrected.points[2 * a].toDouble() - corrected.points[2 * b]) * sourceWidth,
+                (corrected.points[2 * a + 1].toDouble() - corrected.points[2 * b + 1]) * sourceHeight)
+            val w = if (rectangular) target.width * (fittedBounds.right - fittedBounds.left)
+                else maxOf(edge(0, 1), edge(3, 2))
+            val h = if (rectangular) target.height * (fittedBounds.bottom - fittedBounds.top)
+                else maxOf(edge(0, 3), edge(1, 2))
+            require(w.isFinite() && h.isFinite() && w > 0 && h > 0 && w <= 40_000_000 && h <= 40_000_000)
+            val width = w.roundToInt().coerceAtLeast(1)
+            val height = h.roundToInt().coerceAtLeast(1)
+            require(width.toLong() * height <= 40_000_000)
             val swapped = orientation.points[1] != orientation.points[3]
             val sourceMmWidth = if (swapped) sourceGeometry?.physicalHeightMm else sourceGeometry?.physicalWidthMm
             val sourceMmHeight = if (swapped) sourceGeometry?.physicalWidthMm else sourceGeometry?.physicalHeightMm
-            val bounds = cropBounds(map(full.affine(), corrected.points))
-            val mmWidth = if (degrees == 0f) sourceMmWidth?.times((bounds.right - bounds.left).toDouble()) else null
-            val mmHeight = if (degrees == 0f) sourceMmHeight?.times((bounds.bottom - bounds.top).toDouble()) else null
+            val fullPoints = map(full.affine(), corrected.points)
+            val bounds = cropBounds(fullPoints)
+            val physicalKnown = degrees == 0f && isCropRectangle(fullPoints)
+            val mmWidth = if (physicalKnown) sourceMmWidth?.times((bounds.right - bounds.left).toDouble()) else null
+            val mmHeight = if (physicalKnown) sourceMmHeight?.times((bounds.bottom - bounds.top).toDouble()) else null
             return storedBasis.attach(row.copy(id = UUID.randomUUID().toString(),
                 width = width, height = height, transformJson = corrected.json(),
                 physicalWidthMm = mmWidth, physicalHeightMm = mmHeight,
