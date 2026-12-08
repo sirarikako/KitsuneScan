@@ -13,6 +13,8 @@ import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.unit.dp
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import com.kitsunescan.MainActivity
@@ -20,6 +22,7 @@ import com.kitsunescan.R
 import com.kitsunescan.core.data.LocalAiPreferences
 import com.kitsunescan.core.data.ScanData
 import com.kitsunescan.core.data.RestorationRow
+import com.kitsunescan.core.designsystem.CanvasTone
 import com.kitsunescan.engine.renderer.BrushStrokes
 import com.kitsunescan.engine.renderer.BrushTool
 import com.kitsunescan.engine.renderer.MaskRegions
@@ -520,6 +523,51 @@ class EditorLocalAiAndRegionRestoreTest {
         assertEquals(movedSplit, brushSplit(), .001f)
         assertEquals(movedY, (brushCenter().y - brushBounds().top) / brushBounds().height, .01f)
         click("brush-back")
+        awaitTag("compare-handle")
+        // Start on the canvas, then move a second finger on the handle during the pan.
+        val splitBeforeSecondFinger = split()
+        canvas.performTouchInput {
+            down(percentOffset(.20f, .25f))
+            moveTo(percentOffset(.32f, .25f))
+        }
+        val handleLocal = center() - bounds().topLeft
+        canvas.performTouchInput {
+            down(1, handleLocal)
+            moveTo(1, handleLocal + Offset(50f, 0f))
+            up(1)
+            up()
+        }
+        assertEquals(splitBeforeSecondFinger, split(), .001f)
+
+        handle.performSemanticsAction(SemanticsActions.SetProgress) { it(.15f) }
+        for (mode in listOf("result", "original", "side", "slide")) {
+            click("compare-view-$mode")
+            canvas.performTouchInput {
+                swipe(percentOffset(.25f, .30f), percentOffset(-2f, -2f))
+            }
+            // At the pan limit the image still covers the center of each active pane.
+            val pixels = canvas.captureToImage().toPixelMap()
+            val samples = if (mode == "side") listOf(pixels.width / 4, pixels.width * 3 / 4)
+                else listOf(pixels.width / 2)
+            for (x in samples) {
+                assertTrue("$mode should show the document after panning",
+                    pixels[x, pixels.height / 2] != CanvasTone.DARK_GRAY.color)
+            }
+        }
+        val edge = handle.assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+        assertEquals(bounds().left, edge.left, 1f)
+        handle.performTouchInput { swipe(center, center + Offset(edge.width * 1.5f, 0f)) }
+        assertTrue(center().x > edge.center.x + 40f)
+        val clampedPosition = center() - bounds().topLeft
+        val clampedSplit = split()
+        click("compare-local-brush")
+        awaitTag("brush-compare-handle")
+        assertEquals(clampedPosition.x, brushCenter().x - brushBounds().left, 2f)
+        assertEquals(clampedSplit, brushSplit(), .001f)
+        click("brush-back")
+        awaitTag("compare-handle")
+        assertEquals(clampedPosition.x, center().x - bounds().left, 2f)
+        assertEquals(clampedSplit, split(), .001f)
         click("mock-apply")
         awaitEnabled("editor-done")
     }
@@ -646,9 +694,24 @@ class EditorLocalAiAndRegionRestoreTest {
         size.performSemanticsAction(SemanticsActions.SetProgress) { it(.08f) }
         val previousSize = size.fetchSemanticsNode().config[SemanticsProperties.ProgressBarRangeInfo].current
         val canvasBounds = canvas.fetchSemanticsNode().boundsInRoot
-        canvas.performTouchInput { down(center) }
+        canvas.performTouchInput { down(percentOffset(.38f, .5f)) }
         val firstLens = lens.assertIsDisplayed().fetchSemanticsNode().boundsInRoot
-        assertTrue(firstLens.width > firstLens.height)
+        val root = ui.onRoot().fetchSemanticsNode().boundsInRoot
+        val safeInsets = ui.runOnUiThread {
+            checkNotNull(ViewCompat.getRootWindowInsets(ui.activity.window.decorView))
+                .getInsets(WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout())
+        }
+        assertEquals(root.top + safeInsets.top, firstLens.top, 1f)
+        assertEquals((root.left + safeInsets.left + root.right - safeInsets.right) / 2, firstLens.center.x, 1f)
+        val density = context.resources.displayMetrics.density
+        assertEquals(160 * density, firstLens.width, 1f)
+        assertEquals(120 * density, firstLens.height, 1f)
+        val title = ui.onNodeWithTag("brush-title").fetchSemanticsNode().boundsInRoot
+        val modes = ui.onNodeWithTag("brush-view-original").fetchSemanticsNode().boundsInRoot
+        assertTrue(firstLens.overlaps(title))
+        assertTrue(firstLens.overlaps(modes))
+        assertTrue(firstLens.top < canvasBounds.top)
+        ui.onNodeWithTag("brush-view-original").assertIsNotEnabled()
         val fittedShortEdge = minOf(canvasBounds.width * 896 / 1536, canvasBounds.height)
         val magnifiedRadius = previousSize * fittedShortEdge * 1.5f / 2
         ui.waitUntil(10_000) {
@@ -662,6 +725,10 @@ class EditorLocalAiAndRegionRestoreTest {
         }
         canvas.performTouchInput { moveTo(percentOffset(.70f, .37f)) }
         assertEquals(firstLens, lens.fetchSemanticsNode().boundsInRoot)
+        canvas.performTouchInput { cancel() }
+        lens.assertDoesNotExist()
+        canvas.performTouchInput { down(percentOffset(.65f, .5f)) }
+        assertEquals(firstLens, lens.assertIsDisplayed().fetchSemanticsNode().boundsInRoot)
         canvas.performTouchInput { cancel() }
         lens.assertDoesNotExist()
         ui.onNodeWithTag("brush-apply").assertIsNotEnabled()
@@ -690,8 +757,12 @@ class EditorLocalAiAndRegionRestoreTest {
         original.performTouchInput { down(center); cancel() }
         original.assert(showingResult)
         ui.onNodeWithTag("brush-redo").assertIsEnabled()
+        val inactivePixels = original.captureToImage().toPixelMap()
         original.performSemanticsAction(SemanticsActions.OnClick)
         original.assert(showingOriginal)
+        val activePixels = original.captureToImage().toPixelMap()
+        assertTrue(inactivePixels[inactivePixels.width / 3, inactivePixels.height / 2] !=
+            activePixels[activePixels.width / 3, activePixels.height / 2])
         original.performSemanticsAction(SemanticsActions.OnClick)
         original.assert(showingResult)
         click("brush-view-original")

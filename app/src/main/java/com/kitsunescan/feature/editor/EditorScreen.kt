@@ -3,6 +3,8 @@ package com.kitsunescan.feature.editor
 import android.graphics.Bitmap
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.*
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.layout.*
@@ -16,6 +18,7 @@ import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.clipRect
@@ -866,6 +869,8 @@ private fun CompareScreen(
     val isMock = candidate.row.actualBackend == "MOCK"
     var mode by rememberSaveable(candidate.row.id) { mutableStateOf(BrushView.SLIDE) }
     var viewport by viewportState
+    var canvasOwnsTouch by remember(candidate.row.id) { mutableStateOf(false) }
+    val currentMode by rememberUpdatedState(mode)
     val zoomed = viewport.zoom > 1f
     val editsEnabled = !previewUpdating && !previewFailed
     // Reset synchronously when the edited preview changes. The previous coroutine's
@@ -985,23 +990,48 @@ private fun CompareScreen(
                         .background(LocalCanvasTone.current.color)
                         .testTag("compare-canvas")
                         .pointerInput(candidate.row.id) {
+                            val gap = 4.dp.roundToPx().toFloat()
                             detectTransformGestures { _, pan, scale, _ ->
-                                val zoom = (viewport.zoom * scale).coerceIn(1f, 8f)
-                                viewport = viewport.copy(zoom = zoom, pan = if (zoom == 1f) Offset.Zero else viewport.pan + pan)
+                                val state = viewport
+                                val canvas = Rect(Offset.Zero, Size(size.width.toFloat(), size.height.toFloat()))
+                                val layout = BrushLayout(canvas, snapshot.geometry.width, snapshot.geometry.height,
+                                    state, currentMode, gap)
+                                val zoom = (state.zoom * scale).coerceIn(1f, 8f)
+                                val start = layout.limitPan(state.pan, state.zoom)
+                                viewport = state.copy(zoom = zoom, pan = layout.limitPan(start + pan, zoom))
                             }
                         }
                         .pointerInput(candidate.row.id) {
                             detectTapGestures(onDoubleTap = {
                                 viewport = viewport.copy(zoom = if (viewport.zoom > 1f) 1f else 2.5f, pan = Offset.Zero)
                             })
+                        }
+                        .pointerInput(candidate.row.id) {
+                            // See the down after the handle, but before the tap detector consumes it.
+                            awaitEachGesture {
+                                val down = awaitFirstDown(requireUnconsumed = false)
+                                if (down.isConsumed) return@awaitEachGesture
+                                canvasOwnsTouch = true
+                                try {
+                                    do {
+                                        val event = awaitPointerEvent()
+                                    } while (event.changes.any { it.pressed })
+                                } finally {
+                                    canvasOwnsTouch = false
+                                }
+                            }
                         },
                     contentAlignment = Alignment.Center
                 ) {
+                    val canvas = Rect(0f, 0f, constraints.maxWidth.toFloat(), constraints.maxHeight.toFloat())
+                    val gap = with(LocalDensity.current) { 4.dp.roundToPx().toFloat() }
+                    val layout = BrushLayout(canvas, snapshot.geometry.width, snapshot.geometry.height, viewport, mode, gap)
+                    val pan = layout.limitPan(viewport.pan, viewport.zoom)
                     val transform = Modifier.fillMaxSize().graphicsLayer {
                         scaleX = viewport.zoom
                         scaleY = viewport.zoom
-                        translationX = viewport.pan.x
-                        translationY = viewport.pan.y
+                        translationX = pan.x
+                        translationY = pan.y
                     }
                     if (mode == BrushView.SIDE) {
                         Row(Modifier.fillMaxSize(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -1019,22 +1049,12 @@ private fun CompareScreen(
                             Image(before, null, transform, contentScale = ContentScale.Fit)
                         }
                         if (mode == BrushView.SLIDE) {
-                            val viewportW = constraints.maxWidth.toFloat()
-                            val viewportH = constraints.maxHeight.toFloat()
-                            val aspect = before.width.toFloat() / before.height
-                            val fittedW = minOf(viewportW, viewportH * aspect)
-                            val fittedH = fittedW / aspect
-                            val imageW = fittedW * viewport.zoom
-                            val imageH = fittedH * viewport.zoom
-                            val left = (viewportW - imageW) / 2 + viewport.pan.x
-                            val top = (viewportH - imageH) / 2 + viewport.pan.y
-                            val x = left + imageW * viewport.split
-                            val canvas = Rect(0f, 0f, viewportW, viewportH)
-                            val page = Rect(left, top, left + imageW, top + imageH)
+                            val page = layout.resultPage
+                            val x = layout.divider
                             val visible = page.intersect(canvas)
                             Box(
                                 Modifier.fillMaxSize().drawWithContent {
-                                    clipRect(left = left, top = top, right = x, bottom = top + imageH) {
+                                    clipRect(left = page.left, top = page.top, right = x, bottom = page.bottom) {
                                         this@drawWithContent.drawContent()
                                     }
                                 }
@@ -1042,14 +1062,15 @@ private fun CompareScreen(
                             if (after != null) {
                                 Box(
                                     Modifier.fillMaxSize().drawWithContent {
-                                        clipRect(left = x, top = top, right = left + imageW, bottom = top + imageH) {
+                                        clipRect(left = x, top = page.top, right = page.right, bottom = page.bottom) {
                                             this@drawWithContent.drawContent()
                                         }
                                     }
                                 ) { Image(after, null, transform, contentScale = ContentScale.Fit) }
                             }
                             Canvas(Modifier.fillMaxSize()) { drawComparisonDivider(x, visible.top, visible.bottom) }
-                            ComparisonHandle(canvas, page, viewportState, "compare-handle")
+                            ComparisonHandle(canvas, page, viewportState, "compare-handle",
+                                canStartDrag = { !canvasOwnsTouch })
                         }
                     }
                     if (previewUpdating) {

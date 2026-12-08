@@ -7,12 +7,12 @@ runner="$app.test/androidx.test.runner.AndroidJUnitRunner"
 test_suite=com.kitsunescan.feature.EditorLocalAiAndRegionRestoreTest
 
 restore_display() {
-  adb shell wm size reset
-  adb shell wm density reset
-  adb shell cmd uimode night auto
-  adb shell cmd locale set-app-locales "$app" --user 0
-  adb shell settings delete system font_scale
-  adb shell wm user-rotation free
+  adb shell wm size reset || true
+  adb shell wm density reset || true
+  adb shell cmd uimode night auto || true
+  adb shell cmd locale set-app-locales "$app" --user 0 || true
+  adb shell settings delete system font_scale || true
+  adb shell wm user-rotation free || true
 }
 trap restore_display EXIT
 

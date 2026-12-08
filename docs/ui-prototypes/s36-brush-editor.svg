@@ -31,7 +31,7 @@
       <rect x="184" y="592" width="164" height="48" rx="12" fill="#E8E0ED"/>
       <text x="94" y="622" fill="#211B2C" font-size="14" text-anchor="middle">↶　恢复</text>
     </g>
-    <clipPath id="lens"><rect x="192" y="128" width="160" height="120" rx="16"/></clipPath>
+    <clipPath id="lens"><rect x="100" y="0" width="160" height="120" rx="16"/></clipPath>
     <g id="erase-label" fill="#211B2C">
       <path transform="translate(232 603)" d="M3.5 14.5l9.6-9.6a1.5 1.5 0 0 1 2.1 0l5 5a1.5 1.5 0 0 1 0 2.1l-7 7h-5zM8 10l7 7m-2 2h7" fill="none" stroke="#211B2C" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
       <text x="267" y="622" font-size="14">擦除</text>
@@ -49,10 +49,12 @@
       <use href="#erase-label"/>
       <circle cx="146" cy="313" r="4" fill="white" stroke="#211B2C"/>
       <g clip-path="url(#lens)">
-        <rect x="192" y="128" width="160" height="120" fill="white"/>
-        <path d="M192 148h160m-160 40h74m12 0h74m-160 40h160" stroke="#AAA" stroke-width="4.5"/>
-        <circle cx="272" cy="188" r="6" fill="none" stroke="#211B2C" stroke-width="2"/>
+        <rect x="100" y="0" width="160" height="120" fill="white"/>
+        <path d="M100 20h160m-160 40h74m12 0h74m-160 40h160" stroke="#AAA" stroke-width="4.5"/>
+        <circle cx="180" cy="60" r="6" fill="none" stroke="#211B2C" stroke-width="2"/>
       </g>
+      <rect x="101.5" y="1.5" width="157" height="117" rx="14.5" fill="none" stroke="#000" stroke-width="3"/>
+      <rect x="101.5" y="1.5" width="157" height="117" rx="14.5" fill="none" stroke="#FFF" stroke-width=".825"/>
     </g>
     <g transform="translate(752 16)">
       <use href="#screen"/>
