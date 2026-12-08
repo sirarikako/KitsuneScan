@@ -58,12 +58,20 @@ fun EditorScreen(
     openSettings: (SettingsStart) -> Unit = {},
     vm: EditorViewModel,
     initialPanel: EditorPanel = EditorPanel.MAIN,
-    hasActiveBatchJob: Boolean = false
+    hasActiveBatchJob: Boolean = false,
+    onInitialPanelConsumed: () -> Unit = {}
 ) {
     val state by vm.state.collectAsStateWithLifecycle()
     val brushes by vm.brushSession.collectAsStateWithLifecycle()
     val compareState = rememberSaveableStateHolder()
     LaunchedEffect(pageId, session) { vm.open(pageId, session, initialPanel) }
+    // Consume only after this session has finished initialization. A retained VM
+    // keeps the pending request through rotation; restored navigation cannot replay it.
+    SideEffect {
+        if (initialPanel == EditorPanel.AI && state.initialPanelHandledSession == session) {
+            onInitialPanelConsumed()
+        }
+    }
     var destination by rememberSaveable(session) { mutableStateOf<String?>(null) }
     LaunchedEffect(state.closed) { if (state.closed && vm.state.value.closed) close(destination) }
     var askExit by rememberSaveable(session) { mutableStateOf(false) }

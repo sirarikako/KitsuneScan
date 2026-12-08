@@ -313,6 +313,7 @@ fun DocumentScreen(
             pageId = editing,
             session = editorSession,
             initialPanel = if (editorInitialAi) EditorPanel.AI else EditorPanel.MAIN,
+            onInitialPanelConsumed = { editorInitialAi = false },
             hasActiveBatchJob = runningBatchJob != null,
             close = { target ->
                 editorInitialAi = false

@@ -54,7 +54,8 @@ data class EditorState(
     val candidate: RestorationCandidate? = null,
     val candidateMaskRegions: List<MaskRect> = emptyList(),
     val candidatePreviewUpdating: Boolean = false,
-    val candidatePreviewFailed: Boolean = false
+    val candidatePreviewFailed: Boolean = false,
+    val initialPanelHandledSession: String? = null
 )
 
 class EditorViewModel(app: Application) : AndroidViewModel(app) {
@@ -292,7 +293,11 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
                     val current = _state.value
                     val panel = if (initialPanel == EditorPanel.AI && !current.error &&
                         current.snapshot != null && current.bitmap != null) EditorPanel.AI else current.panel
-                    _state.value = current.copy(busy = false, panel = panel)
+                    _state.value = current.copy(
+                        busy = false,
+                        panel = panel,
+                        initialPanelHandledSession = session.takeIf { initialPanel == EditorPanel.AI }
+                    )
                 }
             }
         }

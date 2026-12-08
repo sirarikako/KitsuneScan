@@ -7,6 +7,7 @@ import android.net.Uri
 import android.view.KeyEvent
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
+import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.ViewModelProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
@@ -14,6 +15,7 @@ import com.kitsunescan.MainActivity
 import com.kitsunescan.R
 import com.kitsunescan.core.data.ScanData
 import com.kitsunescan.feature.documents.DocumentsViewModel
+import com.kitsunescan.feature.editor.EditorViewModel
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.*
@@ -127,6 +129,83 @@ class PostScanHandoffTest {
         ui.onNodeWithTag("ai-import-model").assertDoesNotExist()
         back()
         awaitEnabled("document-ai")
+    }
+
+    @Test fun dismissedInitialPanelDoesNotReplayWithFreshViewModelAndRestoredActivityState() {
+        noModels()
+        val doc = import(null, listOf(image()), true)
+        val pageId = pages(doc).single()
+        awaitEnabled("ai-import-model")
+        back()
+        awaitEnabled("editor-done")
+        ui.onNodeWithTag("ai-import-model").assertDoesNotExist()
+
+        // Recreate with saved activity state but without retained ViewModels. Unlike
+        // recreate() alone, this approximates the process-death navigation boundary.
+        val scenario = ui.activityRule.scenario
+        lateinit var before: EditorViewModel
+        scenario.onActivity { activity ->
+            before = ViewModelProvider(activity)["page-editor", EditorViewModel::class.java]
+        }
+        scenario.moveToState(Lifecycle.State.CREATED)
+        scenario.onActivity { it.viewModelStore.clear() }
+        scenario.recreate()
+        scenario.moveToState(Lifecycle.State.RESUMED)
+        awaitEnabled("editor-done")
+        scenario.onActivity { activity ->
+            val after = ViewModelProvider(activity)["page-editor", EditorViewModel::class.java]
+            assertNotSame(before, after)
+            assertEquals(pageId, after.state.value.snapshot?.page?.id)
+        }
+        ui.onNodeWithTag("ai-import-model").assertDoesNotExist()
+        // The normal manual entry remains available after consuming the auto request.
+        ui.onNodeWithTag("editor-tab-3").performClick()
+        awaitEnabled("ai-import-model")
+        back()
+        awaitEnabled("editor-done")
+        back()
+        awaitEnabled("page-$pageId")
+    }
+
+    @Test fun singleAutoPanelShowsBatchConflictAndDisablesRealAiWithModelInstalled() {
+        noModels()
+        val source = data()
+        val model = runBlocking {
+            source.models.importModel("strnet2-256.onnx") {
+                inst.context.assets.open("generated/strnet2-256.onnx")
+            }
+        }
+        try {
+            val doc = import(null, listOf(image()), false)
+            awaitEnabled("document-ai")
+            // A queued job is active without launching inference or a foreground service.
+            val job = runBlocking { source.batch.createJob(doc) }
+            try {
+                import(doc, listOf(image()), true)
+                awaitTag("ai-local-card")
+                val conflict = context.getString(R.string.batch_active_conflict)
+                ui.waitUntil(30_000) {
+                    ui.onAllNodesWithText(conflict).fetchSemanticsNodes().isNotEmpty()
+                }
+                ui.onNodeWithText(conflict).assertExists()
+                ui.onNodeWithTag("ai-run").assertIsNotEnabled()
+
+                runBlocking { source.batch.cancelJob(job.id) }
+                awaitEnabled("ai-run")
+                ui.onNodeWithText(conflict).assertDoesNotExist()
+                back()
+                awaitEnabled("editor-done")
+                back()
+                awaitEnabled("document-ai")
+            } finally {
+                runBlocking {
+                    source.batch.cancelJob(job.id)
+                    source.batch.dismissJob(job.id)
+                }
+            }
+        } finally {
+            runBlocking { source.models.deleteModel(model.id) }
+        }
     }
 
     @Test fun newMultiAndAppendSelectOnlyNewPagesAndKeepSelectionAfterDismissal() {
