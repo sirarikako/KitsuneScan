@@ -98,13 +98,7 @@ internal fun GeometryToolPanel(panel: GeometryPanel, session: GeometrySession, a
                         session.transform { GeometryEdits.flip(it, false) }
                     }
                 }
-                GeometryPanel.STRAIGHTEN -> {
-                    if (session.hasNonRectangularSelection) {
-                        Text(stringResource(R.string.geometry_straighten_exits_perspective),
-                            style = MaterialTheme.typography.bodySmall)
-                    }
-                    StraightenRuler(session, enabled)
-                }
+                GeometryPanel.STRAIGHTEN -> StraightenRuler(session, enabled)
                 GeometryPanel.RATIO -> {
                     GeometryRatioChip(stringResource(R.string.geometry_perspective),
                         stringResource(R.string.geometry_perspective), session.perspective, enabled,

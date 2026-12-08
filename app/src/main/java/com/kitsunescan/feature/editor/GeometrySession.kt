@@ -219,15 +219,10 @@ internal class GeometrySession(
         if (!degrees.isFinite()) return
         val next = quantizeStraighten(degrees)
         if (!canApply || next == angle) return
-        // Opening a panel is not an edit. On a ruler action, use a rectangular
-        // selection but retain the user's mode and any explicit ratio lock.
+        // Stage exact four-point edits once, then derive every absolute ruler
+        // tick from that stable base. Only an explicit ratio choice makes a rectangle.
         val beforeEdit = checkpoint()
         val previousPerspective = perspective
-        if (hasNonRectangularSelection) {
-            val frame = ratioFrame(CropRatio.FREE, domain.aspect) ?: return
-            points = frame.points()
-            straighteningStarted = false
-        }
         if (!straighteningStarted && !sameCropPoints(points, domain.seed) && !stage()) {
             restoreCheckpoint(beforeEdit)
             return
@@ -251,7 +246,7 @@ internal class GeometrySession(
             else after.top + (v - before.top) / (before.bottom - before.top) * (after.bottom - after.top)
         }
         val proposed = if (untouched) new.seed else remap(oldPoints)
-        val selection = if (oldRatio != CropRatio.FREE) {
+        val selection = if (!previousPerspective && oldRatio != CropRatio.FREE) {
             val target = checkNotNull(targetRatio(oldRatio, new))
             new.fitRatio(cropBounds(proposed), target)?.points()
                 ?: new.fitRatio(after, target)?.points()
