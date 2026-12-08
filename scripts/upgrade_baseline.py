@@ -19,6 +19,8 @@ WORKFLOW_PATH = f".github/workflows/{WORKFLOW}"
 SCHEMA_ROOT = "app/schemas"
 SCHEMA_DB_DIR = "com.kitsunescan.core.data.ScanDatabase"
 REQUIRED_JOBS = ("verify", "sign-and-verify")
+SHARDED_INSTRUMENT_PREFIX = "instrument-standard"
+SHARDED_INSTRUMENT_JOBS = ("instrument-standard (0)", "instrument-standard (1)")
 REQUIRED_ARTIFACTS = (
     "kitsunescan-debug-fixed-signature",
     "kitsunescan-signing-inputs-ci",
@@ -182,7 +184,20 @@ def validate_candidate_run(
     attempt = int(run.get("run_attempt") or 1)
     jobs = api(f"actions/runs/{run_id}/attempts/{attempt}/jobs?per_page=100").get("jobs") or []
     jobs_by_name = {job.get("name"): job for job in jobs}
-    for job_name in REQUIRED_JOBS:
+    required_names = list(REQUIRED_JOBS)
+    sharded_names = [
+        str(job.get("name"))
+        for job in jobs
+        if isinstance(job.get("name"), str) and job.get("name").startswith(SHARDED_INSTRUMENT_PREFIX)
+    ]
+    if sharded_names:
+        for name in SHARDED_INSTRUMENT_JOBS:
+            if name not in required_names:
+                required_names.append(name)
+        for name in sharded_names:
+            if name not in required_names:
+                required_names.append(name)
+    for job_name in required_names:
         job = jobs_by_name.get(job_name)
         if not job:
             return False, f"missing required job {job_name}"

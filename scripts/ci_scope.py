@@ -7,11 +7,36 @@ import subprocess
 from typing import Sequence
 
 
+COMPARISON_SCREENSHOT_PATHS = frozenset(
+    {
+        "scripts/capture_comparison_screenshots.sh",
+        "app/src/main/java/com/kitsunescan/feature/editor/ComparisonControls.kt",
+        "app/src/main/java/com/kitsunescan/feature/editor/BrushEditorScreen.kt",
+        "app/src/main/java/com/kitsunescan/feature/editor/BrushPreview.kt",
+        "app/src/androidTest/java/com/kitsunescan/feature/EditorLocalAiAndRegionRestoreTest.kt",
+        "app/src/androidTest/java/com/kitsunescan/feature/editor/BrushPreviewSwitchTest.kt",
+    }
+)
+
+
 def is_doc_path(path: str) -> bool:
     normalized = path.replace("\\", "/").strip()
     if not normalized or normalized.startswith("/") or ".." in Path(normalized).parts:
         return False
     return normalized.endswith(".md") or normalized.startswith("docs/ui-prototypes/")
+
+
+def should_capture_screenshots(
+    event: str,
+    files: Sequence[str] | None,
+    *,
+    manual_capture: bool = False,
+) -> bool:
+    if manual_capture:
+        return True
+    if event != "pull_request" or not files:
+        return False
+    return any(path.replace("\\", "/").strip() in COMPARISON_SCREENSHOT_PATHS for path in files)
 
 
 def git_changed_files_for_pr(repo_dir: Path) -> list[str]:
@@ -30,11 +55,19 @@ def git_changed_files_for_pr(repo_dir: Path) -> list[str]:
     return [item.decode("utf-8", errors="surrogateescape") for item in raw.split(b"\x00") if item]
 
 
-def classify_scope(event: str, files: Sequence[str] | None, *, error: str = "") -> dict[str, object]:
+def classify_scope(
+    event: str,
+    files: Sequence[str] | None,
+    *,
+    error: str = "",
+    manual_capture: bool = False,
+) -> dict[str, object]:
+    capture = should_capture_screenshots(event, files, manual_capture=manual_capture)
     if event != "pull_request":
         return {
             "docs_only": False,
             "run_android": True,
+            "capture_screenshots": capture,
             "reason": f"non_pr_event:{event}",
             "changed_count": len(files) if files else 0,
         }
@@ -42,6 +75,7 @@ def classify_scope(event: str, files: Sequence[str] | None, *, error: str = "") 
         return {
             "docs_only": False,
             "run_android": True,
+            "capture_screenshots": False,
             "reason": f"fail_closed:{error}",
             "changed_count": 0,
         }
@@ -49,6 +83,7 @@ def classify_scope(event: str, files: Sequence[str] | None, *, error: str = "") 
         return {
             "docs_only": False,
             "run_android": True,
+            "capture_screenshots": False,
             "reason": "fail_closed:empty_pr_diff",
             "changed_count": 0,
         }
@@ -56,12 +91,14 @@ def classify_scope(event: str, files: Sequence[str] | None, *, error: str = "") 
         return {
             "docs_only": True,
             "run_android": False,
+            "capture_screenshots": False,
             "reason": "docs_only_pr",
             "changed_count": len(files),
         }
     return {
         "docs_only": False,
         "run_android": True,
+        "capture_screenshots": capture,
         "reason": "non_doc_changes",
         "changed_count": len(files),
     }
@@ -76,6 +113,7 @@ def evaluate_gate(
     trusted_signing: str,
     engine_result: str,
     verify_result: str,
+    instrument_result: str = "success",
     sign_result: str,
     qnn_result: str,
 ) -> tuple[bool, str]:
@@ -86,6 +124,7 @@ def evaluate_gate(
         for name, result in (
             ("engine-integration", engine_result),
             ("verify", verify_result),
+            ("instrument-standard", instrument_result),
             ("sign-and-verify", sign_result),
             ("qnn-verify-and-private-release", qnn_result),
         ):
@@ -98,6 +137,8 @@ def evaluate_gate(
         failures.append(f"engine-integration={engine_result or 'missing'}")
     if verify_result != "success":
         failures.append(f"verify={verify_result or 'missing'}")
+    if instrument_result != "success":
+        failures.append(f"instrument-standard={instrument_result or 'missing'}")
     if trusted_signing == "false":
         if sign_result not in ("skipped", "success"):
             failures.append(f"sign-and-verify={sign_result or 'missing'}")
@@ -128,6 +169,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     p_detect = sub.add_parser("detect", help="Detect PR change scope (fail-closed to full CI)")
     p_detect.add_argument("--event", required=True)
     p_detect.add_argument("--repo", type=Path, default=Path.cwd())
+    p_detect.add_argument("--manual-capture", default="false")
     p_detect.add_argument("--github-output", type=Path, default=None)
 
     p_gate = sub.add_parser("gate", help="Evaluate unified Required verification gate")
@@ -138,6 +180,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     p_gate.add_argument("--trusted-signing", required=True)
     p_gate.add_argument("--engine-result", required=True)
     p_gate.add_argument("--verify-result", required=True)
+    p_gate.add_argument("--instrument-result", required=True)
     p_gate.add_argument("--sign-result", required=True)
     p_gate.add_argument("--qnn-result", required=True)
 
@@ -150,19 +193,22 @@ def main(argv: Sequence[str] | None = None) -> int:
                 files = git_changed_files_for_pr(args.repo)
             except (RuntimeError, subprocess.CalledProcessError) as exc:
                 err = str(exc)
-        result = classify_scope(args.event, files, error=err)
+        manual_capture = str(args.manual_capture).strip().lower() == "true"
+        result = classify_scope(args.event, files, error=err, manual_capture=manual_capture)
         if args.github_output:
             write_github_output(
                 args.github_output,
                 {
                     "docs_only": result["docs_only"],
                     "run_android": result["run_android"],
+                    "capture_screenshots": result["capture_screenshots"],
                     "reason": result["reason"],
                 },
             )
         print(
             f"KitsuneScan CI scope: docs_only={result['docs_only']} run_android={result['run_android']} "
-            f"reason={result['reason']} changed_files={result['changed_count']}"
+            f"capture_screenshots={result['capture_screenshots']} reason={result['reason']} "
+            f"changed_files={result['changed_count']}"
         )
         return 0
 
@@ -174,6 +220,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         trusted_signing=args.trusted_signing,
         engine_result=args.engine_result,
         verify_result=args.verify_result,
+        instrument_result=args.instrument_result,
         sign_result=args.sign_result,
         qnn_result=args.qnn_result,
     )
