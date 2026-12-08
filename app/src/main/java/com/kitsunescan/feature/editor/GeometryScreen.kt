@@ -20,6 +20,7 @@ import androidx.compose.ui.unit.dp
 import com.kitsunescan.R
 import com.kitsunescan.core.data.GeometryRow
 import com.kitsunescan.core.data.RenderSnapshot
+import com.kitsunescan.core.data.hasEquivalentCropGeometry
 import com.kitsunescan.core.designsystem.*
 import kotlinx.coroutines.CancellationException
 
@@ -84,7 +85,8 @@ internal fun GeometryScreen(snapshot: RenderSnapshot, initial: Bitmap, vm: Edito
                         Modifier.testTag("geometry-reset"))
                     ScanIconButton(ScanIcon.CHECK, stringResource(R.string.editor_apply), {
                         if (canApply) runCatching { session.result() }.getOrNull()?.let { next ->
-                            if (snapshot.restoration != null && session.changed) awaitingConfirmation = next
+                            if (next.hasEquivalentCropGeometry(original)) onClose()
+                            else if (snapshot.restoration != null || snapshot.mask != null) awaitingConfirmation = next
                             else onApply(next)
                         }
                     }, Modifier.testTag("geometry-apply"), canApply)
