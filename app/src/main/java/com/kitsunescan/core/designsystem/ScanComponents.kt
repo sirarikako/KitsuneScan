@@ -105,6 +105,42 @@ fun ScanTool(icon: ScanIcon, label: String, onClick: () -> Unit, modifier: Modif
     }
 }
 
+/** Visual roles for actions in modal dialogs; callers retain control of the action itself. */
+enum class ScanDialogActionRole { Primary, Secondary, Neutral, Destructive }
+
+@Composable
+fun ScanDialogAction(
+    role: ScanDialogActionRole,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+    content: @Composable RowScope.() -> Unit
+) {
+    val touch = modifier.sizeIn(minWidth = ScanSpacing.touch, minHeight = ScanSpacing.touch)
+    when (role) {
+        ScanDialogActionRole.Primary -> Button(onClick, touch, enabled = enabled, content = content)
+        ScanDialogActionRole.Secondary -> OutlinedButton(onClick, touch, enabled = enabled, content = content)
+        ScanDialogActionRole.Neutral -> TextButton(onClick, touch, enabled = enabled, content = content)
+        ScanDialogActionRole.Destructive -> TextButton(
+            onClick = onClick, modifier = touch, enabled = enabled,
+            colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error),
+            content = content
+        )
+    }
+}
+
+/** Keep three-action dialogs responsive instead of nesting an unbreakable Row in dismissButton. */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+fun ScanDialogActionRow(content: @Composable FlowRowScope.() -> Unit) {
+    FlowRow(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(ScanSpacing.small, Alignment.End),
+        verticalArrangement = Arrangement.spacedBy(ScanSpacing.small),
+        content = content
+    )
+}
+
 @Composable
 fun ScanDialog(onDismissRequest: () -> Unit, title: @Composable () -> Unit,
     text: (@Composable () -> Unit)? = null, confirmButton: @Composable () -> Unit,
