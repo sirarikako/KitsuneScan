@@ -86,6 +86,12 @@ internal class GeometrySession(
 
     private fun rectangle() = cropBounds(points)
 
+    // The projection bounding box is a display coordinate system, not the original aspect.
+    private fun targetRatio(option: CropRatio, d: CropEditDomain): Float? {
+        val full = CropEditBasis.full(d.basis.orientation, sourceWidth, sourceHeight)
+        return option.resolve((full.width / full.height).toFloat())
+    }
+
     /** Keep the exact saved row for an untouched selection; never regenerate it from preview pixels. */
     fun result(): GeometryRow {
         val working = workingRow
@@ -117,24 +123,15 @@ internal class GeometrySession(
     fun drag(corner: Int, x: Float, y: Float, aspect: Float) {
         if (!x.isFinite() || !y.isFinite()) return
         val d = domain
-        val next = if (perspective) points.toMutableList().apply {
-            this[corner * 2] = x.coerceIn(0f, 1f)
-            this[corner * 2 + 1] = y.coerceIn(0f, 1f)
+        // In perspective mode constrain the selected corner to L0 only. Convexity is
+        // checked by canApply, so invalid selections remain visible and recoverable.
+        if (perspective) {
+            points = d.constrainCorner(points, corner, x, y)
         } else {
-            val rect = rectangle()
-            rect.drag(corner, x, y, aspect, ratio.resolve(aspect),
-                .05f * (cropBounds(d.seed).right - cropBounds(d.seed).left),
-                .05f * (cropBounds(d.seed).bottom - cropBounds(d.seed).top)).points()
+            val next = rectangle().drag(corner, x, y, aspect, targetRatio(ratio, d),
+                d.minWidth, d.minHeight).points()
+            points = d.constrain(points, next)
         }
-        // In four-point mode show invalid concave selections (red, Apply disabled), as before,
-        // but never move a corner outside the source image.
-        points = if (perspective) {
-            if (d.fallback || d.canRestoreWithoutCorrection) next else {
-                // A corrected canvas has non-image regions. Keep the dragged corner in L0.
-                // If the polygon is invalid, allow moving back toward a valid polygon.
-                d.constrain(points, next)
-            }
-        } else d.constrain(points, next)
     }
 
     fun straighten(degrees: Float) {
@@ -162,14 +159,12 @@ internal class GeometrySession(
             if (i % 2 == 0) after.left + (v - before.left) / (before.right - before.left) * (after.right - after.left)
             else after.top + (v - before.top) / (before.bottom - before.top) * (after.bottom - after.top)
         }
-        val selection = if (untouched) new.seed else {
-            val proposed = remap(oldPoints)
-            if (!oldPerspective && oldRatio != CropRatio.FREE) {
-                val target = checkNotNull(oldRatio.resolve(new.aspect))
-                new.fitRatio(cropBounds(proposed), target)?.points()
-                    ?: new.fitRatio(after, target)?.points()
-            } else new.constrain(new.seed, proposed)
-        }
+        val proposed = if (untouched) new.seed else remap(oldPoints)
+        val selection = if (!oldPerspective && oldRatio != CropRatio.FREE) {
+            val target = checkNotNull(targetRatio(oldRatio, new))
+            new.fitRatio(cropBounds(proposed), target)?.points()
+                ?: new.fitRatio(after, target)?.points()
+        } else if (untouched) new.seed else new.constrain(new.seed, proposed)
         if (selection == null || !new.valid(selection)) {
             angle = oldAngle
             return
@@ -199,7 +194,7 @@ internal class GeometrySession(
         val staged = if (hasPerspectiveSelection) runCatching { domain(result()) }.getOrNull() ?: return null else domain
         if (staged.fallback) return null
         val frame = if (hasPerspectiveSelection) cropBounds(staged.seed) else rectangle()
-        val target = option.resolve(if (hasPerspectiveSelection) staged.aspect else aspect) ?: return null
+        val target = targetRatio(option, staged) ?: return null
         return staged.fitRatio(frame, target)
     }
 
@@ -212,7 +207,7 @@ internal class GeometrySession(
         if (ratioFrame(option, aspect) == null) return
         if (hasPerspectiveSelection && !stage()) return
         val d = domain
-        val frame = d.fitRatio(rectangle(), checkNotNull(option.resolve(d.aspect))) ?: return
+        val frame = d.fitRatio(rectangle(), checkNotNull(targetRatio(option, d))) ?: return
         perspective = false
         ratio = option
         points = frame.points()
@@ -226,6 +221,7 @@ internal class GeometrySession(
             basis(selected).transformed(action, selected).attach(transformed)
         }.getOrNull() ?: return
         adoptBase(next)
+        viewportReset++
     }
 
     fun reset() {
@@ -240,6 +236,7 @@ internal class GeometrySession(
             perspective = false
             perspectiveSeed = points
             ratio = CropRatio.FREE
+            straighteningStarted = false
             viewportReset++
             return
         }

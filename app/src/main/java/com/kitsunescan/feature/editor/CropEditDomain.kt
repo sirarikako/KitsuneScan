@@ -113,6 +113,13 @@ internal class CropEditDomain private constructor(
     val fallback: Boolean
 ) {
     val aspect = (pixelWidth / pixelHeight).toFloat()
+    private val seedBounds = cropBounds(seed)
+    // A saved small crop can still be expanded. Its size is never multiplied by 5% again.
+    // Two output pixels are an absolute floor for a new rectangular selection.
+    val minWidth = maxOf((2.0 / pixelWidth).toFloat().coerceAtMost(1f),
+        minOf(.05f, seedBounds.right - seedBounds.left))
+    val minHeight = maxOf((2.0 / pixelHeight).toFloat().coerceAtMost(1f),
+        minOf(.05f, seedBounds.bottom - seedBounds.top))
     val canRestoreWithoutCorrection = !fallback && isRectangle(
         // Boundary order may be reflected/rotated; compare its four corners as a set.
         cropBounds(sourceBoundary).points().let { corners ->
@@ -149,6 +156,40 @@ internal class CropEditDomain private constructor(
         return width to height
     }
 
+    /** Constrain only the moving point, independently of the other three corners.
+     * A concave/crossed quad can be displayed as invalid and dragged back to a valid one. */
+    fun constrainCorner(from: List<Float>, corner: Int, x: Float, y: Float): List<Float> {
+        val index = corner * 2
+        val targetX = x.coerceIn(0f, 1f)
+        val targetY = y.coerceIn(0f, 1f)
+        fun inside(px: Float, py: Float): Boolean =
+            map(inverse, listOf(px, py)).all { it.isFinite() && it in -SOURCE_EPS..(1f + SOURCE_EPS) }
+        val startX = from[index]
+        val startY = from[index + 1]
+        var resultX = startX
+        var resultY = startY
+        if (inside(targetX, targetY)) {
+            resultX = targetX
+            resultY = targetY
+        } else if (inside(startX, startY)) {
+            var low = 0f
+            var high = 1f
+            repeat(20) {
+                val t = (low + high) / 2
+                val px = startX + (targetX - startX) * t
+                val py = startY + (targetY - startY) * t
+                if (inside(px, py)) { low = t; resultX = px; resultY = py } else high = t
+            }
+        }
+        return from.toMutableList().apply {
+            this[index] = resultX
+            this[index + 1] = resultY
+        }
+    }
+
+    private fun meetsMinimum(frame: CropFrame) =
+        frame.right - frame.left >= minWidth - EPS && frame.bottom - frame.top >= minHeight - EPS
+
     /** Keep a rectangular selection inside the projected source; no synthetic pixels. */
     fun constrain(from: List<Float>, to: List<Float>): List<Float> {
         if (valid(to)) return to
@@ -165,10 +206,8 @@ internal class CropEditDomain private constructor(
     }
 
     fun fitRatio(frame: CropFrame, target: Float): CropFrame? = runCatching {
-        val initial = cropBounds(seed)
-        val requested = frame.withRatio(aspect, target,
-            .05f * (initial.right - initial.left), .05f * (initial.bottom - initial.top))
-        if (valid(requested.points())) return@runCatching requested
+        val requested = frame.withRatio(aspect, target, minWidth, minHeight)
+        if (valid(requested.points()) && meetsMinimum(requested)) return@runCatching requested
         val cx = (frame.left + frame.right) / 2
         val cy = (frame.top + frame.bottom) / 2
         val halfW = (requested.right - requested.left) / 2
@@ -181,7 +220,7 @@ internal class CropEditDomain private constructor(
             val candidate = CropFrame(cx - halfW * t, cy - halfH * t, cx + halfW * t, cy + halfH * t)
             if (valid(candidate.points())) { low = t; best = candidate } else high = t
         }
-        checkNotNull(best)
+        checkNotNull(best).also { require(meetsMinimum(it)) }
     }.getOrNull()
 
     companion object {

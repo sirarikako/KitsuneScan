@@ -240,6 +240,98 @@ class GeometrySessionTest {
         assertTrue(GeometryEdits.straighten(crop, -5f).hasEquivalentCropGeometry(order.result()))
     }
 
+    @Test fun restoreFullRangeThenStraightenDoesNotReusePreviousCrop() {
+        val cropped = GeometryEdits.crop(original, .2f, .2f, .8f, .8f)
+        val session = reopen(cropped)
+        session.straighten(5f)
+        val frame = cropBounds(session.points)
+        session.drag(0, frame.left + .03f, frame.top + .03f, session.preview().aspect)
+        session.straighten(0f)
+        assertFalse(session.restoreNeedsConfirmation)
+        session.restoreOriginalRange()
+        assertTrue(original.hasEquivalentCropGeometry(session.result()))
+        session.straighten(5f)
+        assertTrue(GeometryEdits.straighten(original, 5f).hasEquivalentCropGeometry(session.result()))
+        assertMapping(session)
+    }
+
+    @Test fun minimumCropDoesNotShrinkAgainOnReentry() {
+        var saved = original
+        repeat(8) {
+            val session = reopen(saved)
+            session.drag(2, .001f, .001f, session.preview().aspect)
+            saved = session.result()
+            assertEquals(60, saved.width)
+            assertEquals(85, saved.height)
+        }
+        val tiny = GeometryEdits.perspective(original,
+            listOf(.1f, .1f, .12f, .1f, .12f, .12f, .1f, .12f))
+        val legacy = reopen(tiny)
+        assertEquals(tiny, legacy.result())
+        legacy.drag(2, .101f, .101f, legacy.preview().aspect)
+        assertTrue(legacy.result().width >= tiny.width)
+        assertTrue(legacy.result().height >= tiny.height)
+        legacy.drag(2, .3f, .3f, legacy.preview().aspect)
+        assertTrue(legacy.result().width > tiny.width)
+        assertTrue(legacy.result().height > tiny.height)
+    }
+
+    @Test fun originalRatioUsesSourceOrientationAndSurvivesStraighten() {
+        val session = reopen(original)
+        session.straighten(10f)
+        fun assertRatio(target: Float) {
+            assertEquals(CropRatio.ORIGINAL, session.ratio)
+            val bounds = cropBounds(session.points)
+            assertEquals(target, (bounds.right - bounds.left) * session.preview().aspect /
+                (bounds.bottom - bounds.top), .0001f)
+            assertMapping(session)
+        }
+        session.chooseRatio(CropRatio.ORIGINAL, session.preview().aspect)
+        assertRatio(1200f / 1700f)
+        session.straighten(8f)
+        assertRatio(1200f / 1700f)
+        val before = session.viewportReset
+        session.transform(GeometryEdits::rotateRight)
+        assertEquals(before + 1, session.viewportReset)
+        session.chooseRatio(CropRatio.ORIGINAL, session.preview().aspect)
+        assertRatio(1700f / 1200f)
+        session.transform { GeometryEdits.flip(it, true) }
+        assertEquals(before + 2, session.viewportReset)
+        session.chooseRatio(CropRatio.ORIGINAL, session.preview().aspect)
+        assertRatio(1700f / 1200f)
+    }
+
+    @Test fun correctedPerspectiveCanBeInvalidAndRecoveredWithoutLeavingSource() {
+        val row = GeometryEdits.straighten(original, 10f)
+        val session = reopen(row)
+        assertFalse(session.fallbackToSource)
+        session.togglePerspective()
+        val start = session.points
+        val frame = cropBounds(start)
+        session.drag(0, frame.left + .85f * (frame.right - frame.left),
+            frame.top + .85f * (frame.bottom - frame.top), session.preview().aspect)
+        assertFalse(session.canApply)
+        session.drag(0, start[0], start[1], session.preview().aspect)
+        assertTrue(session.canApply)
+        assertEquals(row, session.result())
+        session.drag(0, 0f, 0f, session.preview().aspect)
+        val sourcePoint = floatArrayOf(session.points[0], session.points[1])
+        val inverse = Matrix()
+        assertTrue(session.preview().matrix.invert(inverse))
+        inverse.mapPoints(sourcePoint)
+        assertTrue(sourcePoint.all { it in -.00003f..1.00003f })
+    }
+
+    @Test fun historyAndCropCommitSharePixelGeometryEquality() {
+        val noisy = original.copy(id = "other", transformJson =
+            Quad(listOf(.0000005f, 0f, 1f, 0f, 1f, 1f, 0f, 1f)).json(), physicalWidthMm = 150.0)
+        assertTrue(original.hasEquivalentCropGeometry(noisy))
+        assertFalse(original.hasEquivalentCropGeometry(noisy.copy(pageId = "different")))
+        assertFalse(original.hasEquivalentCropGeometry(noisy.copy(width = original.width - 1)))
+        assertFalse(original.hasEquivalentCropGeometry(noisy.copy(transformJson =
+            Quad(listOf(.00001f, 0f, 1f, 0f, 1f, 1f, 0f, 1f)).json())))
+    }
+
     @Test fun picksEachCornerFromInsideAndOutsideAndKeepsLensClear() {
         val size = Size(360f, 480f)
         val image = fittedGeometryImage(size, .75f, 24f)

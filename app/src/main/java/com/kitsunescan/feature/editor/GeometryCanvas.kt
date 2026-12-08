@@ -20,6 +20,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
@@ -93,7 +94,7 @@ internal fun GeometryCanvas(bitmap: Bitmap, viewport: GeometryViewport, session:
     var pan by remember(session, session.viewportReset) { mutableStateOf(Offset.Zero) }
     val description = stringResource(R.string.preview)
     val magnifying = stringResource(R.string.geometry_corner_magnifying)
-    Canvas(modifier.fillMaxSize().background(tone).testTag("geometry-canvas")
+    Canvas(modifier.fillMaxSize().clipToBounds().background(tone).testTag("geometry-canvas")
         .semantics {
             contentDescription = description
             if (active != null) stateDescription = magnifying

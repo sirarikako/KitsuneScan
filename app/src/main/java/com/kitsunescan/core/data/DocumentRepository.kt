@@ -487,7 +487,7 @@ class DocumentRepository internal constructor(private val db: ScanDatabase, priv
             val referencedByBatch = db.jobs().countActiveItemsReferencingRevision(rev.id) > 0
             val geometryCompatible = when {
                 rev.geometryId == currentGeometryId -> true
-                geometry != null && currentGeometry != null -> geometry.hasSamePixelGeometry(currentGeometry)
+                geometry != null && currentGeometry != null -> geometry.hasEquivalentCropGeometry(currentGeometry)
                 else -> false
             }
             PageRevisionEntry(
@@ -551,15 +551,7 @@ class DocumentRepository internal constructor(private val db: ScanDatabase, priv
     }
 }
 
-internal fun GeometryRow.hasSamePixelGeometry(other: GeometryRow): Boolean {
-    if (width != other.width || height != other.height) return false
-    if (transformJson == other.transformJson) return true
-    val current = runCatching { Quad.parse(transformJson) }.getOrNull() ?: return false
-    val target = runCatching { Quad.parse(other.transformJson) }.getOrNull() ?: return false
-    return current == target
-}
-
-/** Crop commits ignore generated IDs and subpixel floating-point noise, not output dimensions. */
+/** Shared pixel-geometry equality for crop commits and history; ignore IDs and physical metadata. */
 internal fun GeometryRow.hasEquivalentCropGeometry(other: GeometryRow): Boolean {
     if (pageId != other.pageId || width != other.width || height != other.height) return false
     if (transformJson == other.transformJson) return true

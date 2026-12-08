@@ -361,7 +361,7 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
         val changed = transform(original)
         if (changed.hasEquivalentCropGeometry(original)) return@operation
         val next = source.documents.saveEditorChange(active, changed, null)
-        if (next == active) return@operation
+        if (next.workingRevisionId == active.workingRevisionId) return@operation
         draft = next
         undo.addLast(active.workingRevisionId)
         redo.clear()
