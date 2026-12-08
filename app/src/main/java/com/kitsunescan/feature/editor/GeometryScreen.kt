@@ -28,8 +28,8 @@ import kotlinx.coroutines.CancellationException
 internal fun GeometryScreen(snapshot: RenderSnapshot, vm: EditorViewModel,
     onClose: () -> Unit, onApply: (GeometryRow) -> Unit) {
     val original = snapshot.geometry
-    val session = remember(original, snapshot.sourceWidth, snapshot.sourceHeight) {
-        GeometrySession(original, snapshot.sourceWidth, snapshot.sourceHeight)
+    val session = remember(original, snapshot.sourceWidth, snapshot.sourceHeight, snapshot.sourceGeometry) {
+        GeometrySession(original, snapshot.sourceWidth, snapshot.sourceHeight, snapshot.sourceGeometry)
     }
     var panel by remember(original) { mutableStateOf<GeometryPanel?>(null) }
     var awaitingConfirmation by remember(original) { mutableStateOf<GeometryRow?>(null) }
@@ -69,7 +69,7 @@ internal fun GeometryScreen(snapshot: RenderSnapshot, vm: EditorViewModel,
                 }
             },
             dismissButton = {
-                TextButton(onClick = { awaitingConfirmation = null }) { Text(stringResource(R.string.cancel)) }
+                TextButton(onClick = { awaitingConfirmation = null }, modifier = Modifier.testTag("geometry-keep-editing")) { Text(stringResource(R.string.cancel)) }
             })
     }
 
@@ -172,7 +172,7 @@ internal fun GeometryScreen(snapshot: RenderSnapshot, vm: EditorViewModel,
                                     }
                                 } else panel = tool.panel.takeUnless { expanded }
                             }, toolModifier, selected = expanded || active,
-                                enabled = tool != GeometryTool.PERSPECTIVE || canApply)
+                                enabled = preview != null && (tool != GeometryTool.PERSPECTIVE || canApply))
                         }
                     }
                 }
