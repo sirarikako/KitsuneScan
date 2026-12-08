@@ -46,7 +46,7 @@ enum class ScanIcon(@DrawableRes val drawable: Int) {
     FLIP(R.drawable.ic_scan_flip),
     PERSPECTIVE(R.drawable.ic_scan_perspective),
     UP(R.drawable.ic_scan_up),
-    DOWN(R.drawable.ic_scan_down),
+    EXPAND_MORE(R.drawable.ic_scan_expand_more),
     PREVIOUS(R.drawable.ic_scan_previous),
     NEXT(R.drawable.ic_scan_next),
     PRINT(R.drawable.ic_scan_print),

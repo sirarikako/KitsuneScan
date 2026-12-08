@@ -7,8 +7,11 @@ import com.kitsunescan.engine.renderer.Quad
 import org.json.JSONArray
 import org.json.JSONObject
 import kotlin.math.abs
+import kotlin.math.cos
 import kotlin.math.hypot
 import kotlin.math.roundToInt
+import kotlin.math.sin
+import java.util.UUID
 
 private const val EPS = .00001f
 private const val SOURCE_EPS = .00002f
@@ -22,7 +25,7 @@ internal fun cropBounds(p: List<Float>) = CropFrame(
     p.filterIndexed { i, _ -> i % 2 == 0 }.max(),
     p.filterIndexed { i, _ -> i % 2 == 1 }.max())
 
-private fun isRectangle(p: List<Float>): Boolean {
+internal fun isCropRectangle(p: List<Float>): Boolean {
     val expected = cropBounds(p).points()
     return p.indices.all { abs(p[it] - expected[it]) <= EPS }
 }
@@ -44,21 +47,30 @@ private fun nearestOrientation(quad: Quad): Quad = orientations.minBy { orientat
 }
 
 /**
- * A stable sampling grid for rectangular crop edits. Its quad maps L0 to the reference
- * output rectangle; the reference can be smaller than L0 after a perspective/straighten.
- * The formal quad-v1 points remain the sole rendering contract.
+ * Editor-only affine reference. Arbitrary perspective quads are never sampling grids.
+ * The formal quad-v1 points and output size remain the rendering contract.
  */
-internal data class CropEditBasis(val quad: Quad, val width: Double, val height: Double, val orientation: Quad) {
+internal data class CropEditBasis(val quad: Quad, val width: Double, val height: Double,
+    val orientation: Quad, val perspective: Boolean = false) {
     init {
         require(width.isFinite() && height.isFinite() && width > 0 && height > 0)
         require(orientation in orientations)
+        require(!perspective || quad == orientation)
+    }
+
+    // Three points suffice for an affine transform; never construct a projective
+    // extrapolation of the full L0 image in the editor.
+    fun affine(): Matrix = Matrix().also {
+        require(it.setPolyToPoly(quad.points.toFloatArray(), 0,
+            floatArrayOf(0f, 0f, 1f, 0f, 1f, 1f), 0, 3))
     }
 
     fun attach(row: GeometryRow): GeometryRow = row.copy(transformJson =
         JSONObject(row.transformJson).put("cropEditBasis", JSONObject()
             .put("version", 1).put("points", JSONArray(quad.points))
             .put("width", width).put("height", height)
-            .put("orientation", JSONArray(orientation.points))).toString())
+            .put("orientation", JSONArray(orientation.points))
+            .put("perspective", perspective)).toString())
 
     fun transformed(action: (GeometryRow) -> GeometryRow, row: GeometryRow): CropEditBasis {
         val transformed = action(row.copy(width = 2, height = 3, transformJson = quad.json()))
@@ -66,7 +78,7 @@ internal data class CropEditBasis(val quad: Quad, val width: Double, val height:
         val swap = transformed.width == 3
         return CropEditBasis(Quad.parse(transformed.transformJson),
             if (swap) height else width, if (swap) width else height,
-            Quad.parse(orientationResult.transformJson))
+            Quad.parse(orientationResult.transformJson), perspective)
     }
 
     companion object {
@@ -77,9 +89,47 @@ internal data class CropEditBasis(val quad: Quad, val width: Double, val height:
                 (if (horizontal) sourceHeight else sourceWidth).toDouble(), orientation)
         }
 
-        fun correction(row: GeometryRow, orientation: Quad, width: Double = row.width.toDouble(),
-            height: Double = row.height.toDouble()) =
-            CropEditBasis(Quad.parse(row.transformJson), width, height, orientation)
+        private fun rigid(quad: Quad, orientation: Quad, sourceWidth: Int, sourceHeight: Int): CropEditBasis? {
+            val p = quad.points
+            fun dx(a: Int, b: Int) = (p[2 * b].toDouble() - p[2 * a]) * sourceWidth
+            fun dy(a: Int, b: Int) = (p[2 * b + 1].toDouble() - p[2 * a + 1]) * sourceHeight
+            val ux = dx(0, 1); val uy = dy(0, 1)
+            val vx = dx(0, 3); val vy = dy(0, 3)
+            val w = hypot(ux, uy); val h = hypot(vx, vy)
+            if (w <= 0 || h <= 0) return null
+            // Test in source pixels, not normalized coordinates. Opposite edges must
+            // agree and adjacent edges must be orthogonal (float round-off only).
+            val epsilon = maxOf(sourceWidth, sourceHeight) * 0.0000005
+            if (hypot(dx(3, 2) - ux, dy(3, 2) - uy) > epsilon ||
+                hypot(dx(1, 2) - vx, dy(1, 2) - vy) > epsilon ||
+                abs(ux * vx + uy * vy) > maxOf(w * h * 0.00002, epsilon * (w + h))) return null
+            return CropEditBasis(quad, w, h, orientation)
+        }
+
+        fun straighten(row: GeometryRow, orientation: Quad, sourceWidth: Int, sourceHeight: Int,
+            degrees: Float): GeometryRow {
+            if (degrees == 0f) return row
+            require(degrees.isFinite() && abs(degrees) <= 15f)
+            val reference = checkNotNull(rigid(Quad.parse(row.transformJson), orientation, sourceWidth, sourceHeight))
+            val radians = Math.toRadians(degrees.toDouble())
+            val c = cos(radians); val s = sin(radians)
+            val w = reference.width; val h = reference.height
+            val factor = minOf(1.0, w / (abs(c) * w + abs(s) * h), h / (abs(s) * w + abs(c) * h))
+            val corners = listOf(-.5 to -.5, .5 to -.5, .5 to .5, -.5 to .5).flatMap { (x, y) ->
+                listOf((.5 + factor * (c * x * w - s * y * h) / w).toFloat().coerceIn(0f, 1f),
+                    (.5 + factor * (s * x * w + c * y * h) / h).toFloat().coerceIn(0f, 1f))
+            }
+            val inverse = Matrix()
+            require(reference.affine().invert(inverse))
+            val source = map(inverse, corners)
+            require(source.all { it.isFinite() && it in -SOURCE_EPS..(1f + SOURCE_EPS) })
+            val corrected = Quad(source.map { it.coerceIn(0f, 1f) })
+            val correctedBasis = checkNotNull(rigid(corrected, orientation, sourceWidth, sourceHeight))
+            return correctedBasis.attach(row.copy(id = UUID.randomUUID().toString(),
+                width = (w * factor).roundToInt().coerceAtLeast(1),
+                height = (h * factor).roundToInt().coerceAtLeast(1), transformJson = corrected.json(),
+                physicalWidthMm = null, physicalHeightMm = null, physicalSource = "UNKNOWN", physicalMappingJson = null))
+        }
 
         fun read(row: GeometryRow, sourceWidth: Int, sourceHeight: Int): CropEditBasis {
             val stored = runCatching {
@@ -88,15 +138,27 @@ internal data class CropEditBasis(val quad: Quad, val width: Double, val height:
                 fun quad(key: String) = o.getJSONArray(key).let { a ->
                     Quad((0 until a.length()).map { a.getDouble(it).toFloat() })
                 }
-                CropEditBasis(quad("points"), o.getDouble("width"), o.getDouble("height"), quad("orientation"))
+                CropEditBasis(quad("points"), o.getDouble("width"), o.getDouble("height"),
+                    quad("orientation"), o.optBoolean("perspective", false))
             }.getOrNull()
-            if (stored != null) return stored
-            val quad = Quad.parse(row.transformJson)
-            val orientation = nearestOrientation(quad)
+            val selection = Quad.parse(row.transformJson)
+            val orientation = stored?.orientation ?: nearestOrientation(selection)
             val full = full(orientation, sourceWidth, sourceHeight)
-            // Old axis-aligned crops can recover the original sampling grid exactly.
-            val oriented = map(orientation.matrixTo(1f, 1f), quad.points)
-            return if (isRectangle(oriented)) full else correction(row, orientation)
+            val oriented = map(full.affine(), selection.points)
+            val axisAligned = sameCropPoints(oriented, cropBounds(oriented).points())
+            if (stored != null) {
+                if (stored.quad == orientation) return full.copy(perspective = stored.perspective || !axisAligned)
+                val affine = rigid(stored.quad, orientation, sourceWidth, sourceHeight)
+                // A legacy projective basis or a nonrectangular selection on an affine
+                // basis is opened on the complete oriented source without changing L1.
+                if (affine != null && (affine.quad == selection ||
+                        isCropRectangle(map(affine.affine(), selection.points)))) return affine
+                return full.copy(perspective = true)
+            }
+            if (axisAligned) return full
+            // Legacy rows cannot tell a genuine rigid straighten from an arbitrary
+            // perspective. Only a metric rectangle is eligible for affine preview.
+            return rigid(selection, orientation, sourceWidth, sourceHeight) ?: full.copy(perspective = true)
         }
     }
 }
@@ -109,8 +171,7 @@ internal class CropEditDomain private constructor(
     val pixelWidth: Double,
     val pixelHeight: Double,
     val sourceBoundary: List<Float>,
-    val seed: List<Float>,
-    val fallback: Boolean
+    val seed: List<Float>
 ) {
     val aspect = (pixelWidth / pixelHeight).toFloat()
     private val seedBounds = cropBounds(seed)
@@ -120,7 +181,8 @@ internal class CropEditDomain private constructor(
         minOf(.05f, seedBounds.right - seedBounds.left))
     val minHeight = maxOf((2.0 / pixelHeight).toFloat().coerceAtMost(1f),
         minOf(.05f, seedBounds.bottom - seedBounds.top))
-    val canRestoreWithoutCorrection = !fallback && isRectangle(
+    val isPerspective = basis.perspective || !isCropRectangle(seed)
+    val canRestoreWithoutCorrection = isCropRectangle(seed) && isCropRectangle(
         // Boundary order may be reflected/rotated; compare its four corners as a set.
         cropBounds(sourceBoundary).points().let { corners ->
             corners.chunked(2).flatMap { corner ->
@@ -226,33 +288,14 @@ internal class CropEditDomain private constructor(
     companion object {
         fun create(row: GeometryRow, sourceWidth: Int, sourceHeight: Int): CropEditDomain {
             val basis = CropEditBasis.read(row, sourceWidth, sourceHeight)
-            return runCatching { build(row, basis, sourceWidth, sourceHeight, false) }.getOrElse {
-                // A projective pole can lie inside L0. Never extrapolate across it.
-                // Show the complete oriented original, with the exact saved four points.
-                build(row, CropEditBasis.full(basis.orientation, sourceWidth, sourceHeight),
-                    sourceWidth, sourceHeight, true)
-            }
-        }
-
-        private fun build(row: GeometryRow, basis: CropEditBasis, sourceWidth: Int, sourceHeight: Int,
-            fallback: Boolean): CropEditDomain {
-            val projection = basis.quad.matrixTo(1f, 1f)
-            val values = FloatArray(9).also { projection.getValues(it) }
-            val denominators = Quad.IDENTITY.points.chunked(2).map {
-                values[Matrix.MPERSP_0] * it[0] + values[Matrix.MPERSP_1] * it[1] + values[Matrix.MPERSP_2]
-            }
-            require(denominators.all { it > 0 } || denominators.all { it < 0 })
-            require(denominators.minOf { abs(it) } > denominators.maxOf { abs(it) } * .0001f)
+            val projection = basis.affine()
             val projected = map(projection, Quad.IDENTITY.points)
-            require(projected.all { it.isFinite() })
             val bounds = cropBounds(projected)
             val w = bounds.right - bounds.left
             val h = bounds.bottom - bounds.top
             val pixelWidth = basis.width * w
             val pixelHeight = basis.height * h
             require(w > 0 && h > 0 && pixelWidth.isFinite() && pixelHeight.isFinite())
-            // Prevent a near-pole preview from making the current selection invisible.
-            require(maxOf(pixelWidth, pixelHeight) <= 16.0 * maxOf(sourceWidth, sourceHeight))
             val normalized = Matrix(projection).apply {
                 postTranslate(-bounds.left, -bounds.top)
                 postScale(1f / w, 1f / h)
@@ -265,9 +308,8 @@ internal class CropEditDomain private constructor(
             }
             val boundary = bounded(map(normalized, Quad.IDENTITY.points))
             val selection = bounded(map(normalized, Quad.parse(row.transformJson).points))
-            require(fallback || isRectangle(selection))
-            val seed = if (isRectangle(selection)) cropBounds(selection).points() else selection
-            return CropEditDomain(basis, normalized, inverse, pixelWidth, pixelHeight, boundary, seed, fallback)
+            val seed = if (!basis.perspective && isCropRectangle(selection)) cropBounds(selection).points() else selection
+            return CropEditDomain(basis, normalized, inverse, pixelWidth, pixelHeight, boundary, seed)
                 .also { require(it.valid(seed)) }
         }
     }

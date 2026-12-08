@@ -166,6 +166,74 @@ class EditorRendererTest {
         }
     }
 
+    @Test fun repeatedPerspectivePreviewMappingMatchesEveryFormalPixel() = runBlocking {
+        val doc = repo.createDocument("perspective-pixel-regression")
+        ImportCoordinator(db, store, repo).import(doc.id, "IMAGE") { ByteArrayInputStream(png()) }
+        val source = repo.outputSnapshots(doc.id).single()
+        val cache = renderer.renderSourcePreview(source, 2560)
+        try {
+            var session = GeometrySession(source.geometry, source.sourceWidth, source.sourceHeight, source.sourceGeometry)
+            session.togglePerspective()
+            session.drag(0, .42f, .22f, session.preview().aspect)
+            session.drag(1, .58f, .24f, session.preview().aspect)
+            session.drag(2, .93f, .90f, session.preview().aspect)
+            session.drag(3, .07f, .92f, session.preview().aspect)
+            suspend fun compare() {
+                val viewport = session.preview()
+                assertTrue(session.perspective)
+                val formal = session.result()
+                val exact = renderer.render(source.copy(geometry = formal), RenderSpec())
+                val mapped = Bitmap.createBitmap(exact.width, exact.height, Bitmap.Config.ARGB_8888)
+                try {
+                    val matrix = Matrix().apply {
+                        setScale(1f / cache.width, 1f / cache.height)
+                        postConcat(viewport.matrix)
+                        postConcat(Quad(session.points).matrixTo(exact.width.toFloat(), exact.height.toFloat()))
+                    }
+                    Canvas(mapped).apply {
+                        drawColor(Color.WHITE)
+                        drawBitmap(cache, matrix, Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG))
+                    }
+                    var roundingPixels = 0
+                    for (y in 0 until exact.height) for (x in 0 until exact.width) {
+                        val a = exact.getPixel(x, y); val b = mapped.getPixel(x, y)
+                        // At a color boundary Skia can quantize the two equivalent float
+                        // matrices to adjacent bilinear phases. All pixels are checked;
+                        // allow only sparse, one-phase differences.
+                        val difference = listOf(0, 8, 16, 24).maxOf { shift ->
+                            kotlin.math.abs((a ushr shift and 255) - (b ushr shift and 255))
+                        }
+                        assertTrue("pixel ($x,$y), difference $difference", difference <= 16)
+                        if (difference > 4) roundingPixels++
+                    }
+                    assertTrue("bilinear rounding pixels: $roundingPixels",
+                        roundingPixels <= maxOf(2, exact.width * exact.height / 200))
+                } finally { exact.recycle(); mapped.recycle() }
+            }
+            compare()
+            session.transform(GeometryEdits::rotateRight)
+            assertEquals(source.sourceHeight, session.preview().width)
+            assertEquals(source.sourceWidth, session.preview().height)
+            compare()
+            session.transform { GeometryEdits.flip(it, true) }
+            compare()
+            session.undo()
+            compare()
+            session.redo()
+            compare()
+            val draft = repo.beginDraft(source.page.id)
+            val stored = repo.saveEditorChange(draft, session.result(), null)
+            repo.commitDraft(source.page.id, stored.token, stored.generation)
+            val snapshot = DocumentRepository(db).renderSnapshot(source.page.id)
+            session = GeometrySession(snapshot.geometry, snapshot.sourceWidth, snapshot.sourceHeight, snapshot.sourceGeometry)
+            assertEquals(snapshot.geometry, session.result())
+            compare()
+            session.drag(0, .25f, .15f, session.preview().aspect)
+            assertTrue(session.canApply)
+            compare()
+        } finally { cache.recycle() }
+    }
+
     @Test fun maskRestoresBaselineBeforeAdjustment()=runBlocking {
         val page=page();val base=repo.renderSnapshot(page.id)
         val output=store.ingest("RESTORATION"){ByteArrayInputStream(png(fill=Color.WHITE))}

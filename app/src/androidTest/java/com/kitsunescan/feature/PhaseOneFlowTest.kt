@@ -265,6 +265,16 @@ class PhaseOneFlowTest {
         CropRatio.entries.forEach {
             ui.onNodeWithTag("geometry-ratio-${it.name.lowercase()}").assertIsDisplayed()
         }
+        click("geometry-collapse")
+        ui.onNodeWithTag("geometry-panel").assertDoesNotExist()
+        click("geometry-perspective")
+        click("geometry-ratio")
+        ui.onNodeWithTag("geometry-ratio-free").assertIsNotSelected()
+        click("geometry-ratio-free")
+        ui.onNodeWithTag("geometry-ratio-free").assertIsSelected()
+        click("geometry-perspective")
+        click("geometry-ratio")
+        ui.onNodeWithTag("geometry-ratio-square").assertIsNotSelected()
         click("geometry-ratio-square")
         ui.onNodeWithTag("geometry-ratio-square").assertIsSelected()
         assertEquals(initialToolbar, tools.getUnclippedBoundsInRoot())

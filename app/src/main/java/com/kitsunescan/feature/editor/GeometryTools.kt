@@ -75,7 +75,7 @@ internal fun GeometryToolPanel(panel: GeometryPanel, session: GeometrySession, a
                         Text(stringResource(R.string.geometry_angle_reset))
                     }
                 }
-                ScanIconButton(ScanIcon.DOWN, stringResource(R.string.geometry_collapse), onCollapse,
+                ScanIconButton(ScanIcon.EXPAND_MORE, stringResource(R.string.geometry_collapse), onCollapse,
                     Modifier.testTag("geometry-collapse"))
             }
             when (panel) {
@@ -99,7 +99,13 @@ internal fun GeometryToolPanel(panel: GeometryPanel, session: GeometrySession, a
                         session.transform { GeometryEdits.flip(it, false) }
                     }
                 }
-                GeometryPanel.STRAIGHTEN -> StraightenRuler(session, enabled)
+                GeometryPanel.STRAIGHTEN -> {
+                    if (session.perspective) {
+                        Text(stringResource(R.string.geometry_straighten_exits_perspective),
+                            style = MaterialTheme.typography.bodySmall)
+                    }
+                    StraightenRuler(session, enabled)
+                }
                 GeometryPanel.RATIO -> {
                     if (session.perspective) {
                         Text(stringResource(R.string.geometry_ratio_exits_perspective),

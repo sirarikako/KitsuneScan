@@ -25,12 +25,35 @@ class GeometrySessionTest {
         val formal = session.result()
         val expected = Quad.parse(formal.transformJson).matrixTo(1f, 1f)
         val actual = Matrix(viewport.matrix).apply { postConcat(Quad(session.points).matrixTo(1f, 1f)) }
-        val sample = Quad.parse(formal.transformJson).points.toFloatArray()
+        val quad = Quad.parse(formal.transformJson).points
+        // Dense interior samples as well as the exact four selected corners.
+        val sample = (quad + (0..8).flatMap { yi -> (0..8).flatMap { xi ->
+            val u = xi / 8f; val v = yi / 8f
+            (0..1).map { axis ->
+                (1 - v) * ((1 - u) * quad[axis] + u * quad[2 + axis]) +
+                    v * ((1 - u) * quad[6 + axis] + u * quad[4 + axis])
+            }
+        } }).toFloatArray()
         val mapped = sample.copyOf()
         expected.mapPoints(sample)
         actual.mapPoints(mapped)
         assertArrayEquals(sample, mapped, .0003f)
         assertEquals(8, viewport.sourceBoundary.size)
+    }
+
+    private fun assertFullPerspective(session: GeometrySession, width: Int, height: Int) {
+        assertTrue(session.perspective)
+        val viewport = session.preview()
+        assertEquals(width, viewport.width)
+        assertEquals(height, viewport.height)
+        assertEquals(width.toFloat() / height, viewport.aspect, .000001f)
+        val m = FloatArray(9).also { viewport.matrix.getValues(it) }
+        assertEquals(0f, m[Matrix.MPERSP_0], 0f)
+        assertEquals(0f, m[Matrix.MPERSP_1], 0f)
+        val corners = viewport.sourceBoundary.chunked(2)
+        assertTrue(corners.all { point -> point.all { it == 0f || it == 1f } })
+        assertEquals(4, corners.toSet().size)
+        assertMapping(session)
     }
 
     @Test fun firstCropReopensAndExpandsWithoutResamplingOrRoundingDrift() {
@@ -96,17 +119,18 @@ class GeometrySessionTest {
             GeometryEdits.straighten(GeometryEdits.crop(original, .1f, .1f, .9f, .9f), -6f))) {
             val session = reopen(row)
             assertEquals(row, session.result())
-            assertFalse(session.fallbackToSource)
             assertTrue(session.restoreNeedsConfirmation)
             assertMapping(session)
             val seed = session.points
-            val frame = cropBounds(seed)
-            session.drag(0, frame.left + .03f, frame.top + .04f, session.preview().aspect)
+            if (session.perspective) {
+                val viewport = session.preview()
+                assertFullPerspective(session, viewport.width, viewport.height)
+            }
+            session.drag(0, seed[0] + .03f, seed[1] + .04f, session.preview().aspect)
+            assertTrue(session.canApply)
             val smaller = session.result()
-            assertTrue(smaller.width < row.width)
             val reopened = reopen(smaller)
-            reopened.drag(0, seed[0], seed[1], reopened.preview().aspect)
-            assertTrue(row.hasEquivalentCropGeometry(reopened.result()))
+            assertEquals(smaller, reopened.result())
             assertMapping(reopened)
             val before = reopened.result()
             reopened.restoreOriginalRange()
@@ -118,11 +142,13 @@ class GeometrySessionTest {
         }
     }
 
-    @Test fun projectivePoleFallsBackToExactOriginalFourPointsWithoutSilentReset() {
-        val legacy = GeometryEdits.perspective(original, listOf(.45f, .30f, .55f, .30f, .95f, .90f, .05f, .90f))
+    @Test fun extremeTrapezoidReopensWithExactFourPointsOnFullSource() {
+        val row = GeometryEdits.perspective(original, listOf(.45f, .30f, .55f, .30f, .95f, .90f, .05f, .90f))
+        // Old PR #38 stored the arbitrary perspective quad as its sampling grid.
+        val legacy = CropEditBasis(Quad.parse(row.transformJson), row.width.toDouble(),
+            row.height.toDouble(), Quad.IDENTITY).attach(row)
         val session = reopen(legacy)
-        assertTrue(session.fallbackToSource)
-        assertTrue(session.perspective)
+        assertFullPerspective(session, 1200, 1700)
         assertEquals(legacy, session.result())
         assertArrayEquals(Quad.parse(legacy.transformJson).points.toFloatArray(), session.points.toFloatArray(), .00001f)
         assertMapping(session)
@@ -179,10 +205,10 @@ class GeometrySessionTest {
         assertTrue(session.perspective)
         session.drag(0, .2f, .25f, aspect)
         assertTrue(session.canApply)
-        val corrected = session.result()
+        val bounds = cropBounds(session.points)
         session.togglePerspective()
         assertFalse(session.perspective)
-        assertTrue(corrected.hasEquivalentCropGeometry(session.result()))
+        assertArrayEquals(bounds.points().toFloatArray(), session.points.toFloatArray(), .00001f)
         assertMapping(session)
         session.chooseRatio(CropRatio.SQUARE, session.preview().aspect)
         assertEquals(session.result().width, session.result().height)
@@ -201,7 +227,7 @@ class GeometrySessionTest {
         assertTrue(original.hasEquivalentCropGeometry(session.result()))
     }
 
-    @Test fun ratioOptionsPreserveSelectionAndApplyPerspectiveInEditOrder() {
+    @Test fun ratioOptionsConvertPerspectiveOnOriginalWithoutStagingWarp() {
         val session = reopen(original)
         val aspect = session.preview().aspect
         session.drag(0, .15f, .25f, aspect)
@@ -219,17 +245,25 @@ class GeometrySessionTest {
         session.straighten(4f)
         assertEquals(CropRatio.ORIGINAL, session.ratio)
         session.straighten(0f)
-        for (option in listOf(CropRatio.FREE, CropRatio.SQUARE)) {
+        for (option in listOf(CropRatio.FREE, CropRatio.SQUARE, CropRatio.ORIGINAL)) {
             val perspective = reopen(original)
             perspective.togglePerspective()
             perspective.drag(0, .12f, .16f, perspective.preview().aspect)
-            val corrected = perspective.result()
+            val bounds = cropBounds(perspective.points)
+            val previousBase = perspective.base
             perspective.chooseRatio(option, perspective.preview().aspect)
             assertFalse(perspective.perspective)
             assertEquals(option, perspective.ratio)
-            assertTrue(corrected.hasEquivalentCropGeometry(perspective.base))
-            if (option == CropRatio.FREE) assertEquals(perspective.base, perspective.result())
-            else assertEquals(perspective.result().width, perspective.result().height)
+            assertEquals(previousBase, perspective.base)
+            assertEquals(original.width, perspective.preview().width)
+            assertEquals(original.height, perspective.preview().height)
+            if (option == CropRatio.FREE) assertArrayEquals(bounds.points().toFloatArray(),
+                perspective.points.toFloatArray(), .00001f)
+            else {
+                val rect = cropBounds(perspective.points)
+                val target = if (option == CropRatio.SQUARE) 1f else aspect
+                assertEquals(target, (rect.right - rect.left) * aspect / (rect.bottom - rect.top), .0001f)
+            }
             assertMapping(perspective)
         }
         val order = reopen(original)
@@ -304,8 +338,9 @@ class GeometrySessionTest {
     @Test fun correctedPerspectiveCanBeInvalidAndRecoveredWithoutLeavingSource() {
         val row = GeometryEdits.straighten(original, 10f)
         val session = reopen(row)
-        assertFalse(session.fallbackToSource)
+        assertFalse(session.perspective)
         session.togglePerspective()
+        assertFullPerspective(session, 1200, 1700)
         val start = session.points
         val frame = cropBounds(start)
         session.drag(0, frame.left + .85f * (frame.right - frame.left),
@@ -313,13 +348,115 @@ class GeometrySessionTest {
         assertFalse(session.canApply)
         session.drag(0, start[0], start[1], session.preview().aspect)
         assertTrue(session.canApply)
-        assertEquals(row, session.result())
+        assertTrue(row.hasEquivalentCropGeometry(session.result()))
         session.drag(0, 0f, 0f, session.preview().aspect)
         val sourcePoint = floatArrayOf(session.points[0], session.points[1])
         val inverse = Matrix()
         assertTrue(session.preview().matrix.invert(inverse))
         inverse.mapPoints(sourcePoint)
         assertTrue(sourcePoint.all { it in -.00003f..1.00003f })
+    }
+
+    @Test fun repeatedPerspectiveOrientationReentryAndHistoryStayOnFullSource() {
+        var session = reopen(original)
+        session.togglePerspective()
+        session.drag(0, .43f, .24f, session.preview().aspect)
+        session.drag(1, .57f, .25f, session.preview().aspect)
+        session.drag(2, .94f, .91f, session.preview().aspect)
+        session.drag(3, .06f, .9f, session.preview().aspect)
+        repeat(4) {
+            assertFullPerspective(session, 1200, 1700)
+            val previous = session.result()
+            session.drag(0, .40f - it * .01f, .24f, session.preview().aspect)
+            val edited = session.result()
+            session.undo()
+            assertTrue(previous.hasEquivalentCropGeometry(session.result()))
+            assertFullPerspective(session, 1200, 1700)
+            session.redo()
+            assertTrue(edited.hasEquivalentCropGeometry(session.result()))
+            session.transform(GeometryEdits::rotateRight)
+            assertFullPerspective(session, 1700, 1200)
+            session.transform { row -> GeometryEdits.flip(row, true) }
+            assertFullPerspective(session, 1700, 1200)
+            session.transform { row -> GeometryEdits.flip(row, false) }
+            session.transform(GeometryEdits::rotateLeft)
+            assertFullPerspective(session, 1200, 1700)
+            val saved = session.result()
+            session = reopen(saved)
+            assertEquals(saved, session.result())
+            assertFullPerspective(session, 1200, 1700)
+        }
+        val saved = session.result()
+        session.restoreOriginalRange(true)
+        assertFalse(session.perspective)
+        assertEquals(1200, session.preview().width)
+        assertEquals(1700, session.preview().height)
+        session.undo()
+        assertEquals(saved, session.result())
+        assertFullPerspective(session, 1200, 1700)
+        session.redo()
+        assertFalse(session.perspective)
+        assertMapping(session)
+    }
+
+    @Test fun perspectiveAndStraightenNeverShareAProjectiveCanvas() {
+        val session = reopen(original)
+        session.togglePerspective()
+        session.drag(0, .4f, .25f, session.preview().aspect)
+        session.drag(1, .6f, .25f, session.preview().aspect)
+        val perspective = session.result()
+        session.straighten(12f)
+        assertFalse(session.perspective)
+        assertEquals(12f, session.angle, 0f)
+        val m = FloatArray(9).also { session.preview().matrix.getValues(it) }
+        assertEquals(0f, m[Matrix.MPERSP_0], 0f)
+        assertEquals(0f, m[Matrix.MPERSP_1], 0f)
+        assertMapping(session)
+        val straight = session.result()
+        session.togglePerspective()
+        assertFullPerspective(session, 1200, 1700)
+        assertTrue(straight.hasEquivalentCropGeometry(session.result()))
+        session.undo()
+        assertFalse(session.perspective)
+        assertTrue(straight.hasEquivalentCropGeometry(session.result()))
+        session.undo()
+        assertFullPerspective(session, 1200, 1700)
+        assertTrue(perspective.hasEquivalentCropGeometry(session.result()))
+        session.redo()
+        assertMapping(session)
+    }
+
+    @Test fun rectangularPerspectiveModeReopensAndStraightenCanReturnToZero() {
+        val session = reopen(original)
+        session.togglePerspective()
+        session.drag(0, .1f, .1f, session.preview().aspect)
+        session.drag(1, .9f, .1f, session.preview().aspect)
+        session.drag(2, .9f, .9f, session.preview().aspect)
+        session.drag(3, .1f, .9f, session.preview().aspect)
+        val saved = session.result()
+        val reopened = reopen(saved)
+        assertFullPerspective(reopened, 1200, 1700)
+        reopened.straighten(6f)
+        assertFalse(reopened.perspective)
+        assertEquals(6f, reopened.angle, 0f)
+        assertMapping(reopened)
+        reopened.straighten(0f)
+        assertEquals(0f, reopened.angle, 0f)
+        assertFalse(reopened.perspective)
+        assertTrue(saved.hasEquivalentCropGeometry(reopened.result()))
+        assertMapping(reopened)
+    }
+
+    @Test fun explicitPerspectiveKeepsEvenNearlyRectangularSavedPoints() {
+        val session = reopen(original)
+        session.togglePerspective()
+        session.drag(0, .000004f, .000003f, session.preview().aspect)
+        val saved = session.result()
+        val reopened = reopen(saved)
+        assertFullPerspective(reopened, 1200, 1700)
+        assertArrayEquals(Quad.parse(saved.transformJson).points.toFloatArray(),
+            reopened.points.toFloatArray(), .0000001f)
+        assertEquals(saved, reopened.result())
     }
 
     @Test fun historyAndCropCommitSharePixelGeometryEquality() {

@@ -12,7 +12,6 @@ import com.kitsunescan.R
 import com.kitsunescan.core.data.GeometryRow
 import com.kitsunescan.core.data.hasEquivalentCropGeometry
 import com.kitsunescan.engine.renderer.CropFrame
-import com.kitsunescan.engine.renderer.GeometryEdits
 import com.kitsunescan.engine.renderer.Quad
 import kotlin.math.roundToInt
 import java.util.UUID
@@ -52,18 +51,14 @@ internal class GeometrySession(
     private fun domain(row: GeometryRow) = CropEditDomain.create(row, sourceWidth, sourceHeight)
 
     private val workingRow by derivedStateOf {
-        if (angle == 0f) base else {
-            val corrected = GeometryEdits.straighten(base, angle)
-            CropEditBasis.correction(corrected, basis(base).orientation).attach(corrected)
-        }
+        if (angle == 0f) base else CropEditBasis.straighten(base, basis(base).orientation, sourceWidth, sourceHeight, angle)
     }
     private val domain by derivedStateOf { domain(workingRow) }
 
     var points by mutableStateOf(domain.seed)
         private set
-    var perspective by mutableStateOf(domain.fallback)
+    var perspective by mutableStateOf(domain.isPerspective)
         private set
-    private var perspectiveSeed = points
     private var straighteningStarted = false
     var viewportReset by mutableStateOf(0)
         private set
@@ -71,7 +66,7 @@ internal class GeometrySession(
     // Only lightweight geometry parameters are stored, never bitmaps or persistent revisions.
     private data class Checkpoint(
         val base: GeometryRow, val angle: Float, val ratio: CropRatio, val points: List<Float>,
-        val perspective: Boolean, val perspectiveSeed: List<Float>, val straighteningStarted: Boolean
+        val perspective: Boolean, val straighteningStarted: Boolean
     )
     private data class GestureEdit(val token: Long, val before: Checkpoint)
     private val undoHistory = mutableStateListOf<Checkpoint>()
@@ -85,7 +80,7 @@ internal class GeometrySession(
     val canRedo get() = !isEditingGesture && redoHistory.isNotEmpty()
 
     private fun checkpoint() = Checkpoint(base, angle, ratio, points.toList(), perspective,
-        perspectiveSeed.toList(), straighteningStarted)
+        straighteningStarted)
 
     private fun rememberChange(before: Checkpoint) {
         val after = checkpoint()
@@ -125,7 +120,6 @@ internal class GeometrySession(
         ratio = state.ratio
         points = state.points
         perspective = state.perspective
-        perspectiveSeed = state.perspectiveSeed
         straighteningStarted = state.straighteningStarted
         if (resetViewport) viewportReset++
     }
@@ -142,10 +136,6 @@ internal class GeometrySession(
         restoreCheckpoint(redoHistory.removeAt(redoHistory.lastIndex))
     }
 
-    private val hasPerspectiveSelection
-        get() = domain.fallback || (perspective && !sameCropPoints(points, perspectiveSeed))
-
-    val fallbackToSource get() = domain.fallback
     val restoreNeedsConfirmation get() = !domain.canRestoreWithoutCorrection
 
     val canApply: Boolean
@@ -161,7 +151,7 @@ internal class GeometrySession(
 
     private fun rectangle() = cropBounds(points)
 
-    // The projection bounding box is a display coordinate system, not the original aspect.
+    // A rigid straighten bounding box is not the discrete original aspect.
     private fun targetRatio(option: CropRatio, d: CropEditDomain): Float? {
         val full = CropEditBasis.full(d.basis.orientation, sourceWidth, sourceHeight)
         return option.resolve((full.width / full.height).toFloat())
@@ -174,7 +164,7 @@ internal class GeometrySession(
         if (sameCropPoints(points, d.seed)) return working
         val quad = d.sourceQuad(points)
         val (width, height) = d.outputSize(points)
-        val correction = hasPerspectiveSelection
+        val correction = perspective || !isCropRectangle(d.seed)
         val bounds = cropBounds(points)
         val seed = cropBounds(d.seed)
         val next = working.copy(
@@ -187,10 +177,9 @@ internal class GeometrySession(
             physicalSource = if (correction) "UNKNOWN" else working.physicalSource,
             physicalMappingJson = null
         )
-        val nextBasis = if (correction) {
-            val (w, h) = d.dimensions(points)
-            CropEditBasis.correction(next, basis(working).orientation, w, h)
-        } else d.basis
+        val nextBasis = if (perspective) {
+            CropEditBasis.full(d.basis.orientation, sourceWidth, sourceHeight).copy(perspective = true)
+        } else d.basis.copy(perspective = false)
         val result = nextBasis.attach(next)
         return if (result.hasEquivalentCropGeometry(original)) original else result
     }
@@ -217,19 +206,27 @@ internal class GeometrySession(
         if (!degrees.isFinite()) return
         val next = quantizeStraighten(degrees)
         if (next == angle || !canApply) return
-        // Preserve operation order: first apply a selection already made before the ruler.
-        if (!straighteningStarted && !sameCropPoints(points, domain.seed) && !stage()) return
+        // A ruler starts from a metric rectangle, never from a perspective-warped
+        // output. Opening its panel alone does not change the four points.
+        val beforeEdit = checkpoint()
+        if (perspective) {
+            if (!chooseRatioInternal(CropRatio.FREE, domain.aspect)) return
+        }
+        // Preserve the current rectangle before beginning a new ruler adjustment.
+        if (!straighteningStarted && (!sameCropPoints(points, domain.seed) || domain.isPerspective) && !stage()) {
+            restoreCheckpoint(beforeEdit)
+            return
+        }
         val old = domain
         val oldPoints = points
-        val oldPerspectiveSeed = perspectiveSeed
         val oldAngle = angle
         val oldRatio = ratio
-        val oldPerspective = perspective
         val untouched = sameCropPoints(oldPoints, old.seed)
         angle = next
         val new = runCatching { domain }.getOrNull()
-        if (new == null || (new.fallback && !untouched) || (old.fallback && !untouched)) {
+        if (new == null || new.isPerspective) {
             angle = oldAngle
+            restoreCheckpoint(beforeEdit)
             return
         }
         val before = cropBounds(old.seed)
@@ -239,18 +236,18 @@ internal class GeometrySession(
             else after.top + (v - before.top) / (before.bottom - before.top) * (after.bottom - after.top)
         }
         val proposed = if (untouched) new.seed else remap(oldPoints)
-        val selection = if (!oldPerspective && oldRatio != CropRatio.FREE) {
+        val selection = if (oldRatio != CropRatio.FREE) {
             val target = checkNotNull(targetRatio(oldRatio, new))
             new.fitRatio(cropBounds(proposed), target)?.points()
                 ?: new.fitRatio(after, target)?.points()
         } else if (untouched) new.seed else new.constrain(new.seed, proposed)
         if (selection == null || !new.valid(selection)) {
             angle = oldAngle
+            restoreCheckpoint(beforeEdit)
             return
         }
         points = selection
-        perspective = oldPerspective || new.fallback
-        perspectiveSeed = if (untouched) new.seed else remap(oldPerspectiveSeed)
+        perspective = false
         straighteningStarted = angle != 0f || !sameCropPoints(points, new.seed)
     }
 
@@ -258,42 +255,43 @@ internal class GeometrySession(
 
     private fun togglePerspectiveInternal() {
         if (!canApply) return
-        val wasPerspective = perspective
-        if (wasPerspective && hasPerspectiveSelection && !sameCropPoints(points, domain.seed) && !stage()) return
-        if (domain.fallback) {
-            perspective = true
+        if (perspective) {
+            chooseRatioInternal(CropRatio.FREE, domain.aspect)
             return
         }
-        perspective = !wasPerspective
-        perspectiveSeed = points
+        // A straighten preview is affine but still rotated. Switch back to the
+        // complete discrete L0 orientation and preserve the exact selected quad.
+        val full = CropEditBasis.full(domain.basis.orientation, sourceWidth, sourceHeight)
+        if (domain.basis.quad != full.quad || angle != 0f) {
+            val selected = result()
+            adoptBase(full.copy(perspective = true).attach(selected))
+            viewportReset++
+        }
+        perspective = true
         ratio = CropRatio.FREE
     }
 
+    @Suppress("UNUSED_PARAMETER")
     fun ratioFrame(option: CropRatio, aspect: Float): CropFrame? {
         if (!canApply) return null
-        if (option == CropRatio.FREE) return if (domain.fallback && sameCropPoints(points, domain.seed)) null else rectangle()
-        val staged = if (hasPerspectiveSelection) runCatching { domain(result()) }.getOrNull() ?: return null else domain
-        if (staged.fallback) return null
-        val frame = if (hasPerspectiveSelection) cropBounds(staged.seed) else rectangle()
-        val target = targetRatio(option, staged) ?: return null
-        return staged.fitRatio(frame, target)
+        val frame = rectangle()
+        if (option == CropRatio.FREE) return frame.takeIf { domain.valid(it.points()) }
+        val target = targetRatio(option, domain) ?: return null
+        return domain.fitRatio(frame, target)
     }
 
     fun chooseRatio(option: CropRatio, aspect: Float) = recordEdit() { chooseRatioInternal(option, aspect) }
 
-    private fun chooseRatioInternal(option: CropRatio, aspect: Float) {
-        if (option == CropRatio.FREE) {
-            if (perspective) togglePerspective()
-            ratio = CropRatio.FREE
-            return
-        }
-        if (ratioFrame(option, aspect) == null) return
-        if (hasPerspectiveSelection && !stage()) return
-        val d = domain
-        val frame = d.fitRatio(rectangle(), checkNotNull(targetRatio(option, d))) ?: return
+    private fun chooseRatioInternal(option: CropRatio, aspect: Float): Boolean {
+        val frame = ratioFrame(option, aspect) ?: return false
+        // In perspective the bounds are already in the complete oriented L0,
+        // not in a rectified output. Never stage the old perspective selection.
+        val leavingPerspective = perspective
         perspective = false
         ratio = option
         points = frame.points()
+        if (leavingPerspective) straighteningStarted = false
+        return true
     }
 
     /** Rotate/flip the sampling grid and the selected output together, not just the crop bitmap. */
@@ -303,7 +301,7 @@ internal class GeometrySession(
         val next = runCatching {
             val selected = result()
             val transformed = action(selected)
-            basis(selected).transformed(action, selected).attach(transformed)
+            domain.basis.copy(perspective = perspective).transformed(action, selected).attach(transformed)
         }.getOrNull() ?: return
         adoptBase(next)
         viewportReset++
@@ -320,16 +318,16 @@ internal class GeometrySession(
     fun restoreOriginalRange(allowDroppingCorrection: Boolean = false) = recordEdit() { restoreOriginalRangeInternal(allowDroppingCorrection) }
 
     private fun restoreOriginalRangeInternal(allowDroppingCorrection: Boolean) {
-        if (domain.canRestoreWithoutCorrection) {
+        if (domain.canRestoreWithoutCorrection && (sourceGeometry == null ||
+                (workingRow.physicalWidthMm != null && workingRow.physicalHeightMm != null))) {
             points = Quad.IDENTITY.points
             perspective = false
-            perspectiveSeed = points
             ratio = CropRatio.FREE
             straighteningStarted = false
             viewportReset++
             return
         }
-        if (!allowDroppingCorrection) return
+        if (restoreNeedsConfirmation && !allowDroppingCorrection) return
         val full = CropEditBasis.full(basis(workingRow).orientation, sourceWidth, sourceHeight)
         val source = sourceGeometry
         val swapped = full.orientation.points[1] != full.orientation.points[3]
@@ -345,11 +343,10 @@ internal class GeometrySession(
     private fun stage(): Boolean {
         val previousRatio = ratio
         val previousPerspective = perspective
-        val next = runCatching { result() }.getOrNull() ?: return false
+        val next = runCatching { domain.basis.copy(perspective = perspective).attach(result()) }.getOrNull() ?: return false
         adoptBase(next)
-        ratio = if (domain.fallback) CropRatio.FREE else previousRatio
-        perspective = previousPerspective || domain.fallback
-        perspectiveSeed = points
+        ratio = previousRatio
+        perspective = previousPerspective
         return true
     }
 
@@ -357,8 +354,7 @@ internal class GeometrySession(
         base = row
         angle = 0f
         points = domain.seed
-        perspective = domain.fallback
-        perspectiveSeed = points
+        perspective = domain.isPerspective
         ratio = CropRatio.FREE
         straighteningStarted = false
     }

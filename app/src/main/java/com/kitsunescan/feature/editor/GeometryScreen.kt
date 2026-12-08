@@ -6,7 +6,6 @@ import android.util.Log
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -114,12 +113,6 @@ internal fun GeometryScreen(snapshot: RenderSnapshot, vm: EditorViewModel,
         BoxWithConstraints(Modifier.fillMaxSize().padding(padding)) {
             val panelHeightLimit = maxHeight * .56f
             Column(Modifier.fillMaxSize()) {
-                if (session.fallbackToSource) {
-                    Surface(color = MaterialTheme.colorScheme.surfaceContainer) {
-                        Text(stringResource(R.string.geometry_source_fallback), Modifier.fillMaxWidth().padding(ScanSpacing.small),
-                            style = MaterialTheme.typography.bodySmall)
-                    }
-                }
                 Box(Modifier.weight(1f).fillMaxWidth().background(canvasColor),
                     contentAlignment = Alignment.Center) {
                     val bitmap = preview
@@ -152,12 +145,8 @@ internal fun GeometryScreen(snapshot: RenderSnapshot, vm: EditorViewModel,
                                 expanded -> R.string.geometry_panel_expanded
                                 else -> R.string.geometry_panel_collapsed
                             })
-                            var toolModifier = Modifier.weight(1f).testTag(tool.tag)
+                            val toolModifier = Modifier.weight(1f).testTag(tool.tag)
                                 .semantics { stateDescription = stateLabel }
-                            if (active) {
-                                toolModifier = toolModifier.border(1.dp, MaterialTheme.colorScheme.primary,
-                                    MaterialTheme.shapes.medium)
-                            }
                             ScanTool(tool.icon, stringResource(tool.label), {
                                 if (tool == GeometryTool.PERSPECTIVE) {
                                     if (session.canApply) {
