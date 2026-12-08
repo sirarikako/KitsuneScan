@@ -75,7 +75,7 @@ class PhaseOneFlowTest {
     }
 
     private fun awaitGeometry() {
-        awaitEnabled("geometry-rotate")
+        awaitEnabled("geometry-apply")
         ui.onNodeWithTag("geometry-tools", useUnmergedTree = true).assertExists()
         ui.onNodeWithTag("editor-tab-0").assertDoesNotExist()
     }
@@ -317,6 +317,55 @@ class PhaseOneFlowTest {
         click("editor-done")
         awaitEnabled("page-$page")
         assertEquals(expectedWidth, currentWidth(page))
+    }
+
+    @Test fun cropReopensWithOuterPixelsAndCanRestoreAfterActivityRecreation() {
+        val page = seedPage(width = 800, height = 1200)
+        open(page)
+        enterGeometry()
+        val canvas = ui.onNodeWithTag("geometry-canvas")
+        canvas.performTouchInput {
+            val image = fittedGeometryImage(Size(width.toFloat(), height.toFloat()), 800f / 1200f, 24.dp.toPx())
+            down(image.topLeft)
+            moveTo(image.topLeft + Offset(image.width * .25f, image.height * .2f))
+            up()
+        }
+        click("geometry-apply")
+        click("editor-done")
+        awaitEnabled("page-$page")
+        assertEquals(600, currentWidth(page))
+        click("page-$page")
+        awaitEnabled("editor-done")
+        ui.activityRule.scenario.recreate()
+        awaitEnabled("editor-done")
+        enterGeometry()
+        canvas.performTouchInput {
+            val image = fittedGeometryImage(Size(width.toFloat(), height.toFloat()), 800f / 1200f, 24.dp.toPx())
+            down(image.topLeft + Offset(image.width * .25f, image.height * .2f))
+            moveTo(image.topLeft + Offset(image.width * .1f, image.height * .1f))
+            up()
+        }
+        click("geometry-apply")
+        click("editor-done")
+        awaitEnabled("page-$page")
+        assertEquals(720, currentWidth(page))
+        click("page-$page")
+        awaitEnabled("editor-done")
+        enterGeometry()
+        click("geometry-reset")
+        click("geometry-restore-source")
+        click("geometry-reset")
+        click("geometry-undo-session")
+        click("geometry-apply")
+        awaitEnabled("editor-done")
+        ui.onNodeWithTag("editor-undo").assertIsNotEnabled()
+        enterGeometry()
+        click("geometry-reset")
+        click("geometry-restore-source")
+        click("geometry-apply")
+        click("editor-done")
+        awaitEnabled("page-$page")
+        assertEquals(800, currentWidth(page))
     }
 
     @Test fun recreateActivityKeepsSavedDraftAndSelectedDocument() {
