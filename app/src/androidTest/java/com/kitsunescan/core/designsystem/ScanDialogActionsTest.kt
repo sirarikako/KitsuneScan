@@ -14,6 +14,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.v2.createComposeRule
+import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -34,15 +35,28 @@ class ScanDialogActionsTest {
     private fun ExitActions(
         onAction: (String) -> Unit,
         keepLabel: String = "Continue",
-        applyLabel: String = "Save"
+        applyLabel: String = "Save",
+        onLabelLayout: ((String, TextLayoutResult) -> Unit)? = null
     ) {
         ScanDialogActionRow {
             ScanDialogAction(ScanDialogActionRole.Destructive, { onAction("discard") },
-                Modifier.testTag("discard")) { Text("Discard") }
+                Modifier.testTag("discard")) {
+                Text("Discard", onTextLayout = onLabelLayout?.let { callback ->
+                    { result -> callback("discard", result) }
+                })
+            }
             ScanDialogAction(ScanDialogActionRole.Secondary, { onAction("continue") },
-                Modifier.testTag("continue")) { Text(keepLabel) }
+                Modifier.testTag("continue")) {
+                Text(keepLabel, onTextLayout = onLabelLayout?.let { callback ->
+                    { result -> callback("continue", result) }
+                })
+            }
             ScanDialogAction(ScanDialogActionRole.Primary, { onAction("save") },
-                Modifier.testTag("save")) { Text(applyLabel) }
+                Modifier.testTag("save")) {
+                Text(applyLabel, onTextLayout = onLabelLayout?.let { callback ->
+                    { result -> callback("save", result) }
+                })
+            }
         }
     }
 
@@ -90,6 +104,7 @@ class ScanDialogActionsTest {
     @Test
     fun realDialogWithLargeFontStacksLongLabelsWithoutClipping() {
         val selected = mutableListOf<String>()
+        val labelLayouts = mutableMapOf<String, TextLayoutResult>()
         ui.setContent {
             MaterialTheme {
                 val density = LocalDensity.current
@@ -99,7 +114,8 @@ class ScanDialogActionsTest {
                         title = { Text("Exit editing?") },
                         text = { Text("Keep your changes?") },
                         confirmButton = {
-                            ExitActions({ selected.add(it) }, "Keep editing", "Apply touch-up")
+                            ExitActions({ selected.add(it) }, "Keep editing", "Apply touch-up",
+                                onLabelLayout = { tag, result -> labelLayouts[tag] = result })
                         }
                     )
                 }
@@ -116,13 +132,22 @@ class ScanDialogActionsTest {
                     text.width > 0 && text.height > 0 &&
                         text.left >= button.left - 1f && text.right <= button.right + 1f &&
                         text.top >= button.top - 1f && text.bottom <= button.bottom + 1f)
-                // The layout result must retain every line, not just a clipped visible bounds.
-                val results = mutableListOf<androidx.compose.ui.text.TextLayoutResult>()
-                ui.onNodeWithText(label, useUnmergedTree = true)
-                    .performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.GetTextLayoutResult) {
-                        it(results)
-                    }
-                assertTrue(results.isNotEmpty() && results.none { it.hasVisualOverflow })
+                // Read the actual measured text layout from onTextLayout rather than
+                // asking the accessibility semantics layer to reconstruct a layout.
+                val result = ui.runOnIdle {
+                    checkNotNull(labelLayouts[tag]) { "No measured layout for $label" }
+                }
+                assertEquals("$label must use 200% font scale", 2f,
+                    result.layoutInput.density.fontScale, 0.001f)
+                assertEquals(label, result.layoutInput.text.text)
+                assertTrue("$label overflow: size=${result.size}, " +
+                    "paragraph=${result.multiParagraph.width}x${result.multiParagraph.height}, " +
+                    "width=${result.didOverflowWidth}, height=${result.didOverflowHeight}",
+                    !result.hasVisualOverflow)
+                assertTrue("$label has ellipsized lines",
+                    (0 until result.lineCount).none { result.isLineEllipsized(it) })
+                assertEquals("$label must retain all characters", label.length,
+                    result.getLineEnd(result.lineCount - 1))
                 ui.onNodeWithTag(tag).performClick()
             }
         ui.runOnIdle { assertEquals(listOf("save", "continue", "discard"), selected) }
