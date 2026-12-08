@@ -154,18 +154,61 @@ internal data class CropEditBasis(val quad: Quad, val width: Double, val height:
                     ?: degrees, zeroQuad = zero)
         }.getOrNull()
 
-        /** Absolute ruler update, always derived from the same zero-degree metric
-         * rectangle. The current selection is carried in that reference's local
-         * coordinates; repeated edits never inscribe an already inscribed frame. */
+        /**
+         * Derive a zero-degree reference around the current selection's real L0
+         * center, not the center of a previous crop. Undo the old inscribed scale
+         * once, then fit the reference inside the oriented source. Used when an
+         * edited rectangle extends outside the old rigid basis or moves off center.
+         */
+        private fun rebaseZeroReference(old: CropEditBasis, local: CropFrame,
+            sourceWidth: Int, sourceHeight: Int): CropEditBasis {
+            val full = full(old.orientation, sourceWidth, sourceHeight)
+            val inverse = Matrix()
+            require(old.affine().invert(inverse))
+            val center = map(full.affine(), map(inverse, listOf(
+                (local.left + local.right) / 2, (local.top + local.bottom) / 2)))
+            val cx = center[0].toDouble().coerceIn(0.0, 1.0)
+            val cy = center[1].toDouble().coerceIn(0.0, 1.0)
+            val w = old.width * (local.right - local.left)
+            val h = old.height * (local.bottom - local.top)
+            val previousFactor = factor(w, h, old.straightenDegrees)
+            val halfW = w / previousFactor / full.width / 2
+            val halfH = h / previousFactor / full.height / 2
+            // Only reduce size if the zero-degree rectangle would leave L0.
+            val scale = minOf(1.0, minOf(cx, 1.0 - cx) / halfW,
+                minOf(cy, 1.0 - cy) / halfH)
+            val frame = CropFrame(
+                (cx - halfW * scale).toFloat().coerceIn(0f, 1f),
+                (cy - halfH * scale).toFloat().coerceIn(0f, 1f),
+                (cx + halfW * scale).toFloat().coerceIn(0f, 1f),
+                (cy + halfH * scale).toFloat().coerceIn(0f, 1f))
+            require(full.affine().invert(inverse))
+            val quad = Quad(map(inverse, frame.points()).map { it.coerceIn(0f, 1f) })
+            return checkNotNull(rigid(quad, old.orientation, sourceWidth, sourceHeight))
+        }
+
+        /** Absolute ruler update, derived from a stable zero-degree rectangle.
+         * A reselected, displaced rectangle establishes its own reference; a
+         * continuous ruler gesture never inscribes an already inscribed frame. */
         fun straighten(row: GeometryRow, orientation: Quad, sourceWidth: Int, sourceHeight: Int,
             degrees: Float, sourceGeometry: GeometryRow? = null): GeometryRow {
             require(degrees.isFinite() && abs(degrees) <= 15f)
             val old = read(row, sourceWidth, sourceHeight)
             if (degrees == old.straightenDegrees) return row
             val selection = Quad.parse(row.transformJson)
-            val reference = checkNotNull(rigid(old.zeroQuad ?: selection, orientation, sourceWidth, sourceHeight))
+            var reference = checkNotNull(rigid(old.zeroQuad ?: selection, orientation, sourceWidth, sourceHeight))
             val previous = if (old.straightenDegrees == 0f) reference else old
-            val local = cropBounds(map(previous.affine(), selection.points))
+            var local = cropBounds(map(previous.affine(), selection.points))
+            if (old.straightenDegrees != 0f) {
+                val outside = local.left < -EPS || local.top < -EPS ||
+                    local.right > 1f + EPS || local.bottom > 1f + EPS
+                val moved = abs((local.left + local.right) / 2 - .5f) > EPS ||
+                    abs((local.top + local.bottom) / 2 - .5f) > EPS
+                if (outside || moved) {
+                    reference = rebaseZeroReference(old, local, sourceWidth, sourceHeight)
+                    local = CropFrame()
+                }
+            }
             val w = reference.width; val h = reference.height
             val radians = Math.toRadians(degrees.toDouble())
             val c = cos(radians); val sine = sin(radians)

@@ -285,6 +285,7 @@ class PhaseOneFlowTest {
         assertEquals(initialToolbar, tools.getUnclippedBoundsInRoot())
 
         click("geometry-straighten")
+        ui.onNodeWithTag("straighten-reset").assertIsNotEnabled()
         val ruler = ui.onNodeWithTag("straighten-angle")
         for (value in listOf(4.14f, -12.76f, 6.05f, 7.16f)) {
             ruler.performSemanticsAction(SemanticsActions.SetProgress) { assertTrue(it(value)) }
@@ -294,6 +295,7 @@ class PhaseOneFlowTest {
         ruler.assert(SemanticsMatcher.expectValue(SemanticsProperties.ProgressBarRangeInfo,
             androidx.compose.ui.semantics.ProgressBarRangeInfo(7.2f, -15f..15f, 299)))
         click("straighten-reset")
+        ui.onNodeWithTag("straighten-reset").assertIsNotEnabled()
         ruler.assert(SemanticsMatcher.expectValue(SemanticsProperties.ProgressBarRangeInfo,
             androidx.compose.ui.semantics.ProgressBarRangeInfo(0f, -15f..15f, 299)))
         ui.activityRule.scenario.onActivity { it.onBackPressedDispatcher.onBackPressed() }

@@ -431,8 +431,6 @@
     <string name="geometry_collapse">收起面板</string>
     <string name="geometry_panel_expanded">已展开</string>
     <string name="geometry_panel_collapsed">已收起</string>
-    <string name="geometry_mode_active">已激活</string>
-    <string name="geometry_mode_inactive">未激活</string>
     <string name="geometry_straighten_exits_perspective">调整角度会先将四点转换为当前画布上的矩形；仍可使用透视拖角。</string>
     <string name="geometry_ratio_exits_perspective">选择矩形比例会将当前四点转换为矩形。</string>
     <string name="geometry_angle_value">%1$.1f°</string>

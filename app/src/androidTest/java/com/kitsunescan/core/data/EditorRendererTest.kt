@@ -12,6 +12,7 @@ import androidx.test.platform.app.InstrumentationRegistry
 import com.kitsunescan.core.storage.AssetStore
 import com.kitsunescan.engine.renderer.*
 import com.kitsunescan.feature.importing.ImportCoordinator
+import com.kitsunescan.feature.editor.CropRatio
 import com.kitsunescan.feature.editor.GeometrySession
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
@@ -111,6 +112,7 @@ class EditorRendererTest {
             val cache = renderer.renderSourcePreview(source, 2560)
             try {
                 val session = GeometrySession(source.geometry, source.sourceWidth, source.sourceHeight, source.sourceGeometry)
+                session.chooseRatio(CropRatio.FREE, session.preview().aspect)
                 session.drag(0, .1f, .12f, session.preview().aspect)
                 session.transform(GeometryEdits::rotateRight)
                 session.transform { GeometryEdits.flip(it, true) }

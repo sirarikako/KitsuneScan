@@ -163,7 +163,9 @@ internal class GeometrySession(
     fun result(): GeometryRow {
         val working = workingRow
         val d = domain
-        if (sameCropPoints(points, d.seed)) return working
+        if (sameCropPoints(points, d.seed)) {
+            return if (working.hasEquivalentCropGeometry(original)) original else working
+        }
         val quad = d.sourceQuad(points)
         val (width, height) = d.outputSize(points)
         val correction = angle != 0f || !d.hasRectangularSourceBoundary || !isCropRectangle(points)
@@ -211,12 +213,12 @@ internal class GeometrySession(
     }
 
     fun straighten(degrees: Float) = recordEdit(continuous = true) { straightenInternal(degrees) }
-    fun resetStraighten() = recordEdit() { straightenInternal(0f, true) }
+    fun resetStraighten() = recordEdit() { straightenInternal(0f) }
 
-    private fun straightenInternal(degrees: Float, explicitReset: Boolean = false) {
+    private fun straightenInternal(degrees: Float) {
         if (!degrees.isFinite()) return
         val next = quantizeStraighten(degrees)
-        if (!canApply || (next == angle && !explicitReset)) return
+        if (!canApply || next == angle) return
         // Opening a panel is not an edit. On a ruler action, use a rectangular
         // selection but retain the user's mode and any explicit ratio lock.
         val beforeEdit = checkpoint()
@@ -226,7 +228,6 @@ internal class GeometrySession(
             points = frame.points()
             straighteningStarted = false
         }
-        if (next == angle) return
         if (!straighteningStarted && !sameCropPoints(points, domain.seed) && !stage()) {
             restoreCheckpoint(beforeEdit)
             return

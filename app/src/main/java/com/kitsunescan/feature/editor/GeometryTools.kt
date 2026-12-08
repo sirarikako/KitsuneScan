@@ -69,7 +69,7 @@ internal fun GeometryToolPanel(panel: GeometryPanel, session: GeometrySession, a
                             style = MaterialTheme.typography.labelLarge, maxLines = 1,
                             modifier = Modifier.testTag("straighten-value"))
                     }
-                    TextButton(onClick = { session.resetStraighten() }, enabled = enabled,
+                    TextButton(onClick = { session.resetStraighten() }, enabled = enabled && session.angle != 0f,
                         modifier = Modifier.testTag("straighten-reset")) {
                         Text(stringResource(R.string.geometry_angle_reset))
                     }
@@ -108,7 +108,8 @@ internal fun GeometryToolPanel(panel: GeometryPanel, session: GeometrySession, a
                 GeometryPanel.RATIO -> {
                     GeometryRatioChip(stringResource(R.string.geometry_perspective),
                         stringResource(R.string.geometry_perspective), session.perspective, enabled,
-                        Modifier.fillMaxWidth().testTag("geometry-ratio-perspective"), session::choosePerspective)
+                        Modifier.fillMaxWidth().testTag("geometry-ratio-perspective"), compactColumn = false,
+                        onClick = session::choosePerspective)
                     if (session.hasNonRectangularSelection) {
                         Text(stringResource(R.string.geometry_ratio_exits_perspective),
                             style = MaterialTheme.typography.bodySmall)
@@ -141,19 +142,24 @@ internal fun GeometryToolPanel(panel: GeometryPanel, session: GeometrySession, a
 
 @Composable
 private fun GeometryRatioChip(label: String, fullLabel: String, selected: Boolean, enabled: Boolean,
-    modifier: Modifier, onClick: () -> Unit) {
+    modifier: Modifier, compactColumn: Boolean = true, onClick: () -> Unit) {
     // Keep full accessibility names and one-line labels in the fixed three-column
     // grid, including at enlarged font scale. Touch targets remain M3 defaults.
     val density = LocalDensity.current
     val typography = MaterialTheme.typography.labelMedium
-    val compact = typography.copy(fontSize = typography.fontSize /
-        maxOf(1f, density.fontScale / 1.15f))
+    // At 360dp a selected three-column chip also reserves the check icon and
+    // M3 horizontal padding. Cap long labels in physical dp, including Android's
+    // non-linear font scaling. The full-width Perspective chip need not be capped.
+    val compact = if (compactColumn) typography.copy(fontSize = with(density) {
+        val limit = if (selected && label.length >= 4) 11.dp else 14.dp
+        minOf(typography.fontSize.toDp(), limit).toSp()
+    }) else typography
     FilterChip(selected = selected, enabled = enabled, onClick = onClick,
         label = {
             Text(label, Modifier.fillMaxWidth().clearAndSetSemantics {
                 text = AnnotatedString(fullLabel)
             }, style = compact, textAlign = TextAlign.Center, maxLines = 1, softWrap = false,
-                overflow = TextOverflow.Clip)
+                overflow = TextOverflow.Ellipsis)
         },
         leadingIcon = if (selected) {
             { Icon(androidx.compose.ui.res.painterResource(R.drawable.ic_scan_check),

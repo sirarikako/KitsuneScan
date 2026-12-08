@@ -741,6 +741,87 @@ class GeometrySessionTest {
         assertMapping(again)
     }
 
+    @Test fun resetAtZeroDoesNotRectangularizePerspectiveOrCreateHistory() {
+        val session = reopen(original)
+        session.drag(0, .23f, .15f, session.preview().aspect)
+        val points = session.points
+        val saved = session.result()
+        assertTrue(session.hasNonRectangularSelection)
+        session.resetStraighten()
+        assertEquals(0f, session.angle, 0f)
+        assertTrue(session.perspective)
+        assertEquals(points, session.points)
+        assertTrue(saved.hasEquivalentCropGeometry(session.result()))
+        session.undo()
+        assertEquals(original, session.result())
+        assertFalse(session.canUndo)
+        assertTrue(session.canRedo)
+        session.resetStraighten()
+        assertTrue(session.canRedo)
+    }
+
+    @Test fun reselectedRightHandCropRebasesStraightenAroundItsOwnSourceCenter() {
+        val left = GeometryEdits.crop(original, .06f, .2f, .40f, .8f)
+        val initial = reopen(left)
+        initial.straighten(6f)
+        val editing = reopen(initial.result())
+        val center = floatArrayOf(.72f, .5f)
+        editing.preview().matrix.mapPoints(center)
+        val rect = CropFrame(center[0] - .08f, center[1] - .12f,
+            center[0] + .08f, center[1] + .12f).points()
+        for (corner in 0..3) editing.drag(corner, rect[corner * 2], rect[corner * 2 + 1], editing.preview().aspect)
+        assertTrue(editing.canApply)
+        assertTrue(isCropRectangle(editing.points))
+        val saved = editing.result()
+        fun sourceCenter(row: GeometryRow): Pair<Float, Float> {
+            val q = Quad.parse(row.transformJson).points
+            return (q[0] + q[4]) / 2 to (q[1] + q[5]) / 2
+        }
+        val expected = sourceCenter(saved)
+        assertEquals(.72f, expected.first, .0001f)
+        val session = reopen(saved)
+        val token = session.beginEditGesture()
+        for (degrees in listOf(6.1f, 6.2f, 6.1f)) {
+            session.straighten(degrees)
+            assertEquals(degrees, session.angle, 0f)
+            assertTrue(session.perspective)
+            val adjusted = session.result()
+            val actual = sourceCenter(adjusted)
+            assertEquals(expected.first, actual.first, .0001f)
+            assertEquals(expected.second, actual.second, .0001f)
+            assertEquals(saved.width.toDouble(), adjusted.width.toDouble(), 3.0)
+            assertEquals(saved.height.toDouble(), adjusted.height.toDouble(), 3.0)
+            assertMapping(session)
+        }
+        session.endEditGesture(token)
+        val adjusted = session.result()
+        session.undo()
+        assertEquals(saved, session.result())
+        session.redo()
+        assertTrue(adjusted.hasEquivalentCropGeometry(session.result()))
+        val reopened = reopen(adjusted)
+        reopened.resetStraighten()
+        assertEquals(0f, reopened.angle, 0f)
+        val zero = reopened.result()
+        val actual = sourceCenter(zero)
+        assertEquals(expected.first, actual.first, .0001f)
+        assertEquals(expected.second, actual.second, .0001f)
+        assertTrue(zero.width >= saved.width)
+        assertTrue(zero.height >= saved.height)
+        assertMapping(reopened)
+        reopened.straighten(6.1f)
+        assertTrue(adjusted.hasEquivalentCropGeometry(reopened.result()))
+    }
+
+    @Test fun equivalentDiscreteTransformsReturnOriginalRow() {
+        val session = reopen(original)
+        repeat(4) { session.transform(GeometryEdits::rotateRight) }
+        assertEquals(original, session.result())
+        repeat(2) { session.transform { GeometryEdits.flip(it, true) } }
+        assertEquals(original, session.result())
+        assertTrue(session.perspective)
+    }
+
     @Test fun picksEachCornerFromInsideAndOutsideAndKeepsLensClear() {
         val size = Size(360f, 480f)
         val image = fittedGeometryImage(size, .75f, 24f)

@@ -12,6 +12,7 @@ import com.kitsunescan.core.storage.AssetStore
 import com.kitsunescan.engine.output.*
 import com.kitsunescan.engine.renderer.*
 import com.kitsunescan.feature.importing.ImportCoordinator
+import com.kitsunescan.feature.editor.CropRatio
 import com.kitsunescan.feature.editor.GeometrySession
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
@@ -99,12 +100,14 @@ class OutputIntegrationTest {
         val doc = doc()
         val initial = repo.outputSnapshots(doc.id).first()
         val session = GeometrySession(initial.geometry, initial.sourceWidth, initial.sourceHeight, initial.sourceGeometry)
+        session.chooseRatio(CropRatio.FREE, session.preview().aspect)
         session.drag(0, .25f, .2f, session.preview().aspect)
         val draft = repo.beginDraft(initial.page.id)
         val first = repo.saveEditorChange(draft, session.result(), null)
         repo.commitDraft(initial.page.id, first.token, first.generation)
         val saved = repo.renderSnapshot(initial.page.id)
         val reopened = GeometrySession(saved.geometry, saved.sourceWidth, saved.sourceHeight, saved.sourceGeometry)
+        reopened.chooseRatio(CropRatio.FREE, reopened.preview().aspect)
         reopened.drag(0, .1f, .1f, reopened.preview().aspect)
         val second = repo.saveEditorChange(repo.beginDraft(initial.page.id), reopened.result(), null)
         repo.commitDraft(initial.page.id, second.token, second.generation)
