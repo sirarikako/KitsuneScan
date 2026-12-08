@@ -15,6 +15,8 @@ import java.io.File
 import java.text.DateFormat
 import java.util.Date
 
+data class PostScanHandoff(val documentId: String, val pageIds: List<String>)
+
 data class SizeRequest(val documentId: String, val expected: Map<String, String>, val onlyUnknown: Boolean)
 
 class DocumentsViewModel(private val app: Application, private val savedState: SavedStateHandle) : AndroidViewModel(app) {
@@ -25,6 +27,12 @@ class DocumentsViewModel(private val app: Application, private val savedState: S
     private val _message = MutableStateFlow<Int?>(null)
     val message = _message.asStateFlow()
     val selected = savedState.getStateFlow<String?>("selectedDocument", null)
+
+    private val _postScanHandoff = MutableStateFlow<PostScanHandoff?>(null)
+    val postScanHandoff = _postScanHandoff.asStateFlow()
+
+    fun consumePostScanHandoff(handoff: PostScanHandoff): Boolean =
+        _postScanHandoff.compareAndSet(handoff, null)
 
     private val _pendingSize = MutableStateFlow<SizeRequest?>(null)
     val pendingSize = _pendingSize.asStateFlow()
@@ -53,12 +61,19 @@ class DocumentsViewModel(private val app: Application, private val savedState: S
         }
     }
 
-    fun select(id: String?) { savedState["selectedDocument"] = id }
+    fun select(id: String?) {
+        if (_postScanHandoff.value?.documentId != id) _postScanHandoff.value = null
+        savedState["selectedDocument"] = id
+    }
     fun clearMessage() { _message.value = null }
     fun reportError() { _message.value = R.string.import_failed }
 
-    fun import(target: String?, uris: List<Uri>, kind: String, dpi: Int = 300, cameraFile: File? = null) {
+    fun import(
+        target: String?, uris: List<Uri>, kind: String, dpi: Int = 300, cameraFile: File? = null,
+        openHandwritingAfterImport: Boolean = false
+    ) {
         if (uris.isEmpty() || importRunning) return
+        _postScanHandoff.value = null
         importRunning = true
         _busy.value = true
         viewModelScope.launch {
@@ -69,12 +84,16 @@ class DocumentsViewModel(private val app: Application, private val savedState: S
                     app.getString(R.string.new_document, DateFormat.getDateTimeInstance().format(Date()))
                 ).id
                 select(id)
+                val importedPageIds = mutableListOf<String>()
                 for (uri in uris) {
-                    data.importer.import(id, kind, dpi) {
+                    importedPageIds += data.importer.import(id, kind, dpi) {
                         checkNotNull(app.contentResolver.openInputStream(uri))
                     }
                 }
                 allSucceeded = true
+                if (openHandwritingAfterImport && allSucceeded && importedPageIds.isNotEmpty() && selected.value == id) {
+                    _postScanHandoff.value = PostScanHandoff(id, importedPageIds.toList())
+                }
             } catch (e: CancellationException) {
                 throw e
             } catch (_: Exception) {

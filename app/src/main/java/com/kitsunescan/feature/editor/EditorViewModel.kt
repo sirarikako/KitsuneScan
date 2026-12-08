@@ -260,7 +260,7 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
         candidatePreviewJob = null
     }
 
-    fun open(id: String, session: String) {
+    fun open(id: String, session: String, initialPanel: EditorPanel = EditorPanel.MAIN) {
         if (sessionId == session || _state.value.restorationRunning) return
         closeBrush()
         candidateStrokes = emptyList()
@@ -288,7 +288,12 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
             } catch (_: Exception) {
                 _state.value = _state.value.copy(error = true, errorMessage = null, errorNonce = _state.value.errorNonce + 1)
             } finally {
-                _state.value = _state.value.copy(busy = false)
+                if (sessionId == session) {
+                    val current = _state.value
+                    val panel = if (initialPanel == EditorPanel.AI && !current.error &&
+                        current.snapshot != null && current.bitmap != null) EditorPanel.AI else current.panel
+                    _state.value = current.copy(busy = false, panel = panel)
+                }
             }
         }
     }

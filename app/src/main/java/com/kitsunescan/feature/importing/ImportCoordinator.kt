@@ -32,7 +32,7 @@ class ImportCoordinator internal constructor(
     private val mutex = Mutex()
     fun observeImports() = db.imports().observe()
 
-    suspend fun import(documentId: String, kind: String, dpi: Int = 300, open: () -> InputStream) =
+    suspend fun import(documentId: String, kind: String, dpi: Int = 300, open: () -> InputStream): List<String> =
         mutex.withLock {
             require(kind == "IMAGE" || kind == "PDF")
             require(dpi in setOf(150, 200, 300, 600))
@@ -53,7 +53,7 @@ class ImportCoordinator internal constructor(
         }
     }
 
-    private suspend fun link(pending: PendingImportRow) {
+    private suspend fun link(pending: PendingImportRow): List<String> {
         val asset = checkNotNull(db.assets().get(pending.assetId))
         if (asset.state != "READY") {
             db.imports().fail(asset.id, "Interrupted or invalid asset")
@@ -70,13 +70,16 @@ class ImportCoordinator internal constructor(
             db.imports().fail(asset.id, "Unreadable or unsupported document")
             throw e
         }
-        db.withTransaction {
-            if (db.imports().get(asset.id) == null) return@withTransaction
+        return db.withTransaction {
+            if (db.imports().get(asset.id) == null) return@withTransaction emptyList()
             val filter = defaultFilter()
-            for (page in pages) repo.appendPage(pending.documentId, asset.id,
-                page.width, page.height, page.pdfIndex, page.widthMm, page.heightMm, filter)
+            val pageIds = pages.map { page ->
+                repo.appendPage(pending.documentId, asset.id,
+                    page.width, page.height, page.pdfIndex, page.widthMm, page.heightMm, filter).id
+            }
             repo.finishDocument(pending.documentId)
             check(db.imports().complete(asset.id) == 1)
+            pageIds
         }
     }
 
