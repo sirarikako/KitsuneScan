@@ -136,7 +136,7 @@ internal class GeometrySession(
         restoreCheckpoint(redoHistory.removeAt(redoHistory.lastIndex))
     }
 
-    val restoreNeedsConfirmation get() = !domain.canRestoreWithoutCorrection
+    val restoreNeedsConfirmation get() = !domain.hasRectangularSourceBoundary || !isCropRectangle(points)
 
     val canApply: Boolean
         get() = runCatching {
@@ -314,11 +314,15 @@ internal class GeometrySession(
         viewportReset++
     }
 
-    /** Full source bounds, preserving discrete orientation. A nonrectangular source requires consent. */
+    /** Full source bounds, preserving discrete orientation. Active correction requires consent. */
     fun restoreOriginalRange(allowDroppingCorrection: Boolean = false) = recordEdit() { restoreOriginalRangeInternal(allowDroppingCorrection) }
 
     private fun restoreOriginalRangeInternal(allowDroppingCorrection: Boolean) {
-        if (domain.canRestoreWithoutCorrection && (sourceGeometry == null ||
+        if (restoreNeedsConfirmation && !allowDroppingCorrection) return
+        // The seed matters only for the fast path: result() scales physical sizes
+        // relative to that saved rectangle. A perspective seed requires rebuilding
+        // the full basis from sourceGeometry, even after switching to a rectangle.
+        if (domain.hasRectangularSourceBoundary && isCropRectangle(domain.seed) && (sourceGeometry == null ||
                 (workingRow.physicalWidthMm != null && workingRow.physicalHeightMm != null))) {
             points = Quad.IDENTITY.points
             perspective = false
@@ -327,7 +331,6 @@ internal class GeometrySession(
             viewportReset++
             return
         }
-        if (restoreNeedsConfirmation && !allowDroppingCorrection) return
         val full = CropEditBasis.full(basis(workingRow).orientation, sourceWidth, sourceHeight)
         val source = sourceGeometry
         val swapped = full.orientation.points[1] != full.orientation.points[3]

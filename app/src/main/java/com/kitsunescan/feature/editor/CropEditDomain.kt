@@ -182,7 +182,8 @@ internal class CropEditDomain private constructor(
     val minHeight = maxOf((2.0 / pixelHeight).toFloat().coerceAtMost(1f),
         minOf(.05f, seedBounds.bottom - seedBounds.top))
     val isPerspective = basis.perspective || !isCropRectangle(seed)
-    val canRestoreWithoutCorrection = isCropRectangle(seed) && isCropRectangle(
+    // Only the canvas geometry: the live selection is checked by GeometrySession.
+    val hasRectangularSourceBoundary = isCropRectangle(
         // Boundary order may be reflected/rotated; compare its four corners as a set.
         cropBounds(sourceBoundary).points().let { corners ->
             corners.chunked(2).flatMap { corner ->

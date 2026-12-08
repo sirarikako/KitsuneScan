@@ -510,6 +510,112 @@ class GeometrySessionTest {
         assertFalse(session.canRedo)
     }
 
+    @Test fun restoreRangeAfterReopenedPerspectiveBecomesRectangleNeedsNoConfirmation() {
+        val pdf = original.copy(physicalWidthMm = 210.0, physicalHeightMm = 297.0, physicalSource = "PDF")
+        val editing = GeometrySession(pdf, pdf.width, pdf.height, pdf)
+        editing.togglePerspective()
+        editing.drag(0, .28f, .18f, editing.preview().aspect)
+        editing.drag(1, .72f, .16f, editing.preview().aspect)
+        editing.drag(2, .91f, .88f, editing.preview().aspect)
+        editing.drag(3, .09f, .90f, editing.preview().aspect)
+        val saved = editing.result()
+        assertNull(saved.physicalWidthMm)
+        for (rotate in listOf(false, true)) {
+            val stored = if (rotate) {
+                val rotated = GeometrySession(saved, pdf.width, pdf.height, pdf)
+                rotated.transform(GeometryEdits::rotateRight)
+                rotated.result()
+            } else saved
+            val expected = if (rotate) GeometryEdits.rotateRight(pdf) else pdf
+            // Null represents tapping Perspective again; all nine ratio choices
+            // must also exit perspective, including Free and Original.
+            for (option in listOf<CropRatio?>(null) + CropRatio.entries) {
+                val session = GeometrySession(stored, pdf.width, pdf.height, pdf)
+                assertTrue(session.perspective)
+                assertTrue(session.restoreNeedsConfirmation)
+                if (option == null) session.togglePerspective()
+                else session.chooseRatio(option, session.preview().aspect)
+                assertFalse(session.perspective)
+                assertTrue(isCropRectangle(session.points))
+                assertFalse(session.restoreNeedsConfirmation)
+                val rectangle = session.points.toList()
+                val selectedRatio = session.ratio
+                val beforeRestore = session.result()
+                session.restoreOriginalRange()
+                assertEquals(Quad.IDENTITY.points, session.points)
+                assertFalse(session.restoreNeedsConfirmation)
+                assertFalse(session.perspective)
+                val full = session.result()
+                assertTrue(expected.hasEquivalentCropGeometry(full))
+                assertEquals(expected.physicalWidthMm!!, full.physicalWidthMm!!, .0001)
+                assertEquals(expected.physicalHeightMm!!, full.physicalHeightMm!!, .0001)
+                assertEquals("PDF", full.physicalSource)
+                assertTrue(session.canUndo)
+                session.undo()
+                assertEquals(rectangle, session.points)
+                assertEquals(selectedRatio, session.ratio)
+                assertFalse(session.restoreNeedsConfirmation)
+                assertTrue(beforeRestore.hasEquivalentCropGeometry(session.result()))
+                session.undo()
+                assertTrue(session.perspective)
+                assertTrue(session.restoreNeedsConfirmation)
+                assertEquals(stored, session.result())
+                session.redo()
+                assertFalse(session.restoreNeedsConfirmation)
+                session.redo()
+                assertEquals(full, session.result())
+            }
+        }
+    }
+
+    @Test fun restoreRangeProtectsNewPerspectiveUntilExplicitlyConfirmed() {
+        val session = GeometrySession(original, original.width, original.height, original)
+        session.togglePerspective()
+        assertFalse(session.restoreNeedsConfirmation)
+        val gesture = session.beginEditGesture()
+        session.drag(0, .25f, .15f, session.preview().aspect)
+        session.drag(1, .75f, .15f, session.preview().aspect)
+        session.endEditGesture(gesture)
+        assertTrue(session.perspective)
+        assertTrue(session.canApply)
+        assertTrue(session.restoreNeedsConfirmation)
+        val trapezoid = session.points.toList()
+        val beforeRestore = session.result()
+        val viewportReset = session.viewportReset
+        val base = session.base
+        session.restoreOriginalRange()
+        assertTrue(session.perspective)
+        assertTrue(session.restoreNeedsConfirmation)
+        assertEquals(trapezoid, session.points)
+        assertEquals(base, session.base)
+        assertEquals(viewportReset, session.viewportReset)
+        assertTrue(beforeRestore.hasEquivalentCropGeometry(session.result()))
+        // A rejected restore must not create a history entry.
+        session.undo()
+        assertTrue(session.perspective)
+        assertFalse(session.restoreNeedsConfirmation)
+        assertEquals(Quad.IDENTITY.points, session.points)
+        session.redo()
+        assertEquals(trapezoid, session.points)
+        assertTrue(session.restoreNeedsConfirmation)
+        session.restoreOriginalRange(true)
+        assertEquals(Quad.IDENTITY.points, session.points)
+        assertFalse(session.perspective)
+        assertFalse(session.restoreNeedsConfirmation)
+        val full = session.result()
+        assertTrue(original.hasEquivalentCropGeometry(full))
+        assertEquals(original.physicalWidthMm, full.physicalWidthMm)
+        assertEquals(original.physicalHeightMm, full.physicalHeightMm)
+        session.undo()
+        assertEquals(trapezoid, session.points)
+        assertTrue(session.perspective)
+        assertTrue(session.restoreNeedsConfirmation)
+        assertTrue(beforeRestore.hasEquivalentCropGeometry(session.result()))
+        session.redo()
+        assertFalse(session.restoreNeedsConfirmation)
+        assertEquals(full, session.result())
+    }
+
     @Test fun undoCanRecoverInvalidPerspectiveWithoutCommittingAnything() {
         val session = reopen(original)
         session.togglePerspective()
