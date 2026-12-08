@@ -222,10 +222,10 @@ internal class GeometrySession(
             val transformed = action(selected)
             basis(selected).transformed(action, selected).attach(transformed)
         }.getOrNull() ?: return
-        setBase(next)
+        adoptBase(next)
     }
 
-    fun reset() = setBase(original)
+    fun reset() = adoptBase(original)
 
     /** Full source bounds, preserving discrete orientation. A nonrectangular source requires consent. */
     fun restoreOriginalRange(allowDroppingCorrection: Boolean = false) {
@@ -238,7 +238,7 @@ internal class GeometrySession(
         }
         if (!allowDroppingCorrection) return
         val full = CropEditBasis.full(basis(workingRow).orientation, sourceWidth, sourceHeight)
-        setBase(full.attach(workingRow.copy(id = UUID.randomUUID().toString(),
+        adoptBase(full.attach(workingRow.copy(id = UUID.randomUUID().toString(),
             width = full.width.roundToInt(), height = full.height.roundToInt(),
             transformJson = full.quad.json(), physicalWidthMm = null, physicalHeightMm = null,
             physicalSource = "UNKNOWN", physicalMappingJson = null)))
@@ -246,11 +246,11 @@ internal class GeometrySession(
 
     private fun stage(): Boolean {
         val next = runCatching { result() }.getOrNull() ?: return false
-        setBase(next)
+        adoptBase(next)
         return true
     }
 
-    private fun setBase(row: GeometryRow) {
+    private fun adoptBase(row: GeometryRow) {
         base = row
         angle = 0f
         points = domain.seed
