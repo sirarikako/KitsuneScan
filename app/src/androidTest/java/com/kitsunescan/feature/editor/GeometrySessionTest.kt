@@ -201,6 +201,42 @@ class GeometrySessionTest {
         assertTrue(original.hasEquivalentCropGeometry(session.result()))
     }
 
+    @Test fun ratioOptionsPreserveSelectionAndApplyPerspectiveInEditOrder() {
+        val session = reopen(original)
+        val aspect = session.preview().aspect
+        session.drag(0, .15f, .25f, aspect)
+        session.drag(2, .78f, .88f, aspect)
+        val before = cropBounds(session.points)
+        session.chooseRatio(CropRatio.SQUARE, aspect)
+        val square = cropBounds(session.points)
+        assertEquals((before.left + before.right) / 2, (square.left + square.right) / 2, .0001f)
+        assertEquals((before.top + before.bottom) / 2, (square.top + square.bottom) / 2, .0001f)
+        assertEquals(1f, (square.right - square.left) * aspect / (square.bottom - square.top), .0001f)
+        session.chooseRatio(CropRatio.PAPER_PORTRAIT, aspect)
+        assertEquals(CropRatio.PAPER_PORTRAIT, session.ratio)
+        session.chooseRatio(CropRatio.ORIGINAL, session.preview().aspect)
+        assertEquals(CropRatio.ORIGINAL, session.ratio)
+        for (option in listOf(CropRatio.FREE, CropRatio.SQUARE)) {
+            val perspective = reopen(original)
+            perspective.togglePerspective()
+            perspective.drag(0, .12f, .16f, perspective.preview().aspect)
+            val corrected = perspective.result()
+            perspective.chooseRatio(option, perspective.preview().aspect)
+            assertFalse(perspective.perspective)
+            assertEquals(option, perspective.ratio)
+            assertTrue(corrected.hasEquivalentCropGeometry(perspective.base))
+            if (option == CropRatio.FREE) assertEquals(perspective.base, perspective.result())
+            else assertEquals(perspective.result().width, perspective.result().height)
+            assertMapping(perspective)
+        }
+        val order = reopen(original)
+        order.drag(0, .2f, .25f, aspect)
+        val crop = order.result()
+        order.straighten(-5f)
+        assertTrue(crop.hasEquivalentCropGeometry(order.base))
+        assertTrue(GeometryEdits.straighten(crop, -5f).hasEquivalentCropGeometry(order.result()))
+    }
+
     @Test fun picksEachCornerFromInsideAndOutsideAndKeepsLensClear() {
         val size = Size(360f, 480f)
         val image = fittedGeometryImage(size, .75f, 24f)
