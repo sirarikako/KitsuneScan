@@ -179,12 +179,13 @@ internal class GeometrySession(
 
     fun togglePerspective() {
         if (!canApply) return
-        if (perspective && hasPerspectiveSelection && !sameCropPoints(points, domain.seed) && !stage()) return
+        val wasPerspective = perspective
+        if (wasPerspective && hasPerspectiveSelection && !sameCropPoints(points, domain.seed) && !stage()) return
         if (domain.fallback) {
             perspective = true
             return
         }
-        perspective = !perspective
+        perspective = !wasPerspective
         perspectiveSeed = points
         ratio = CropRatio.FREE
     }
