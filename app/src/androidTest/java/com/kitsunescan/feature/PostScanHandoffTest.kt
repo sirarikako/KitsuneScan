@@ -43,11 +43,14 @@ class PostScanHandoffTest {
 
     private fun pdf(): Uri {
         val file = File.createTempFile("post-scan", ".pdf", context.cacheDir).also { files.add(it) }
-        PdfDocument().use { document ->
+        val document = PdfDocument()
+        try {
             val page = document.startPage(PdfDocument.PageInfo.Builder(72, 96, 1).create())
             page.canvas.drawColor(Color.WHITE)
             document.finishPage(page)
             file.outputStream().use { document.writeTo(it) }
+        } finally {
+            document.close()
         }
         return Uri.fromFile(file)
     }
