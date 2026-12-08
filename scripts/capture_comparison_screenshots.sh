@@ -50,5 +50,6 @@ adb shell cmd uimode night no
 adb shell cmd locale set-app-locales "$app" --user 0 --locales en-US
 adb shell settings put system font_scale 2.0
 capture portrait-font-200 comparisonActionsAndPanelsRemainReachable s13-adaptive-layout s36-adaptive-layout
+adb shell wm size 824x1760
 adb shell wm user-rotation lock 1
 capture landscape-font-200 comparisonActionsAndPanelsRemainReachable s13-adaptive-layout s36-adaptive-layout
