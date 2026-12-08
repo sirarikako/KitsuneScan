@@ -53,11 +53,11 @@ internal fun PresetDialog(prefs:OutputPreferences,rules:LayoutRules?,close:()->U
         change{prefs.savePreset(key,value)}
     }
     if(pendingSave)ScanDialog(onDismissRequest={pendingSave=false},title={Text(stringResource(R.string.output_overwrite_preset))},
-        confirmButton={TextButton(onClick={pendingSave=false;save()}){Text(stringResource(R.string.save))}},
-        dismissButton={TextButton(onClick={pendingSave=false}){Text(stringResource(R.string.cancel))}})
+        confirmButton={ScanDialogAction(ScanDialogActionRole.Primary, onClick={pendingSave=false;save()}){Text(stringResource(R.string.save))}},
+        dismissButton={ScanDialogAction(ScanDialogActionRole.Neutral, onClick={pendingSave=false}){Text(stringResource(R.string.cancel))}})
     pendingDelete?.let{key->ScanDialog(onDismissRequest={pendingDelete=null},title={Text(stringResource(R.string.delete)+" "+key)},
-        confirmButton={TextButton(onClick={pendingDelete=null;change{prefs.deletePreset(key)}}){Text(stringResource(R.string.delete))}},
-        dismissButton={TextButton(onClick={pendingDelete=null}){Text(stringResource(R.string.cancel))}})}
+        confirmButton={ScanDialogAction(ScanDialogActionRole.Destructive, onClick={pendingDelete=null;change{prefs.deletePreset(key)}}){Text(stringResource(R.string.delete))}},
+        dismissButton={ScanDialogAction(ScanDialogActionRole.Secondary, onClick={pendingDelete=null}){Text(stringResource(R.string.cancel))}})}
     FullOutputPage(stringResource(R.string.output_presets),{if(!busy)close()}){
         Column(Modifier.fillMaxSize().padding(16.dp).verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(8.dp)){
             if(failed)Text(stringResource(R.string.output_failed),color=MaterialTheme.colorScheme.error)
