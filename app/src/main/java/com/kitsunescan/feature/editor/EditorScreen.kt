@@ -26,6 +26,7 @@ import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
@@ -1149,17 +1150,20 @@ private fun CompareScreen(
                             else -> afterLabel
                         }
                         Column(Modifier.weight(1f)) {
+                            val statusStyle = MaterialTheme.typography.labelMedium
+                            val statusHeight = with(LocalDensity.current) { statusStyle.lineHeight.toDp() }
                             Text(
                                 status,
-                                modifier = Modifier.testTag("compare-status"),
+                                modifier = Modifier.fillMaxWidth().height(statusHeight).testTag("compare-status"),
+                                autoSize = TextAutoSize.StepBased(minFontSize = 10.sp, maxFontSize = statusStyle.fontSize),
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
-                                style = MaterialTheme.typography.labelMedium
+                                style = statusStyle
                             )
                             if (regions.isNotEmpty()) {
                                 Text(
                                     pluralStringResource(R.plurals.ai_compare_regions_badge, regions.size, regions.size),
-                                    modifier = Modifier.testTag("compare-regions-badge"),
+                                    modifier = Modifier.fillMaxWidth().testTag("compare-regions-badge"),
                                     style = MaterialTheme.typography.labelSmall,
                                     color = MaterialTheme.colorScheme.primary
                                 )

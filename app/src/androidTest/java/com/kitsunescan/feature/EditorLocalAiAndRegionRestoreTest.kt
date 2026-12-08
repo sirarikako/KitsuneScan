@@ -491,7 +491,11 @@ class EditorLocalAiAndRegionRestoreTest {
             label.performSemanticsAction(SemanticsActions.GetTextLayoutResult) { readLayout ->
                 val layouts = mutableListOf<androidx.compose.ui.text.TextLayoutResult>()
                 assertTrue(readLayout(layouts))
-                assertTrue(layouts.none { it.hasVisualOverflow })
+                val layout = layouts.single()
+                val text = layout.layoutInput.text.text
+                assertTrue("Expected all characters to be visible in \"$text\"", layout.lineCount > 0)
+                assertEquals(text, text.length, layout.getLineEnd(layout.lineCount - 1, visibleEnd = true))
+                assertTrue("Unexpected ellipsis in \"$text\"", (0 until layout.lineCount).none { layout.isLineEllipsized(it) })
             }
         }
         val badgeBounds = badge.fetchSemanticsNode().boundsInRoot
