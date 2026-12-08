@@ -208,11 +208,13 @@ class EditorLocalAiAndRegionRestoreTest {
         click("editor-tab-0")
         click("geometry-rotate")
         click("editor-rotate")
+        click("geometry-ratio")
+        click("geometry-ratio-square")
         click("geometry-apply")
         awaitEnabled("editor-undo")
         assertEquals(96, runBlocking { data().documents.renderSnapshot(pageId).geometry.width })
 
-        // Run real local AI via S11 -> S12 -> S13 against the rotated draft geometry.
+        // Run real local AI via S11 -> S12 -> S13 against the rotated and cropped draft geometry.
         click("editor-tab-3")
         awaitTag("ai-local-card")
         click("ai-run")
@@ -276,13 +278,15 @@ class EditorLocalAiAndRegionRestoreTest {
         awaitEnabled("page-$pageId")
 
         val committed = runBlocking { data().documents.renderSnapshot(pageId) }
-        assertEquals(128, committed.geometry.width)
+        assertEquals(96, committed.geometry.width)
         assertEquals(96, committed.geometry.height)
         val restoration = committed.restoration
         assertNotNull(restoration)
         assertEquals("CPU", restoration!!.actualBackend)
         assertTrue(restoration.aligned)
         assertEquals(committed.geometry.id, restoration.geometryId)
+        assertEquals(96, restoration.width)
+        assertEquals(96, restoration.height)
         assertTrue(restoration.configJson.contains("\"schemaVersion\":1"))
         assertTrue(restoration.configJson.contains("\"actualBackend\":\"CPU\""))
 
@@ -296,7 +300,7 @@ class EditorLocalAiAndRegionRestoreTest {
         // Verify unified PageRenderer renders the committed geometry + real AI + L3 mask cleanly.
         val rendered = runBlocking { data().renderer.render(committed, RenderSpec(maxEdge = 256)) }
         try {
-            assertEquals(128, rendered.width)
+            assertEquals(96, rendered.width)
             assertEquals(96, rendered.height)
         } finally {
             rendered.recycle()
