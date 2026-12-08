@@ -59,8 +59,6 @@ internal class GeometrySession(private val original: GeometryRow) {
 
     val canApply: Boolean
         get() = runCatching { selection() }.isSuccess
-    val changed: Boolean
-        get() = base != original || angle != 0f || points != Quad.IDENTITY.points
 
     fun preview(): GeometryViewport {
         val frame = GeometryEdits.straightenFrame(base.width, base.height, angle)
