@@ -192,7 +192,7 @@ class DocumentRepository internal constructor(private val db: ScanDatabase, priv
         return RenderSnapshot(page, revision, checkNotNull(dao.geometry(revision.geometryId)),
             revision.restorationId?.let { checkNotNull(dao.restoration(it)) },
             revision.maskId?.let { checkNotNull(dao.mask(it)) },
-            revision.adjustmentId?.let { checkNotNull(dao.adjustment(it)) },initial.width,initial.height)
+            revision.adjustmentId?.let { checkNotNull(dao.adjustment(it)) },initial.width,initial.height,initial)
     }
 
     /** Resolve a render snapshot matching [geometryRevisionId], preferring an active draft revision. */
