@@ -1,6 +1,6 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="752" height="1436" viewBox="0 0 752 1436" role="img"><title>S06 裁剪工具面板</title>
+<svg xmlns="http://www.w3.org/2000/svg" width="752" height="2150" viewBox="0 0 752 2150" role="img"><title>S06 裁剪工具面板</title>
 <g font-family="Noto Sans CJK SC, Microsoft YaHei, sans-serif">
-<rect x="0" y="0" width="752" height="1436" rx="0" fill="#E3E0E5" stroke="none"/>
+<rect x="0" y="0" width="752" height="2150" rx="0" fill="#E3E0E5" stroke="none"/>
 <text x="16" y="20" font-size="15" fill="#211B2C" text-anchor="start">旋转</text>
 <g transform="translate(8,30)"><svg width="360" height="676" viewBox="0 0 360 676">
 <rect x="0" y="0" width="360" height="676" rx="0" fill="#FDF8FF" stroke="none"/>
@@ -302,4 +302,30 @@
 <g transform="translate(312 592)"><g transform=""><path d="M5 2v16h17 M2 5h16v17" fill="none" stroke="#625C68" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></g></g>
 <text x="324" y="636" font-size="12" fill="#67558D" text-anchor="middle">比例</text>
 </svg></g>
+<text x="16" y="1448" font-size="15" fill="#211B2C">重入：完整原图与原裁剪框</text>
+<g transform="translate(8,1458)"><rect width="360" height="676" fill="#FDF8FF"/><rect y="64" width="360" height="516" fill="#383838"/>
+<path d="M17 26l14 14m0-14L17 40" fill="none" stroke="#625C68" stroke-width="1.8" stroke-linecap="round"/>
+<text x="53" y="39" font-size="22" fill="#211B2C">裁剪</text><path d="M288 28h-7v-7m0 7a10 10 0 1 1 2 13" fill="none" stroke="#625C68" stroke-width="1.8"/><path d="M321 33l6 6 13-15" fill="none" stroke="#67558D" stroke-width="2"/>
+<rect x="36" y="110" width="288" height="424" rx="2" fill="#FFFFFF"/>
+<rect x="59" y="133" width="230" height="2" rx="1" fill="#AAA"/><rect x="59" y="158" width="230" height="2" rx="1" fill="#AAA"/><rect x="59" y="183" width="160" height="2" rx="1" fill="#AAA"/><rect x="59" y="208" width="230" height="2" rx="1" fill="#AAA"/><rect x="59" y="233" width="230" height="2" rx="1" fill="#AAA"/><rect x="59" y="258" width="160" height="2" rx="1" fill="#AAA"/><rect x="59" y="283" width="230" height="2" rx="1" fill="#AAA"/><rect x="59" y="308" width="230" height="2" rx="1" fill="#AAA"/><rect x="59" y="333" width="160" height="2" rx="1" fill="#AAA"/><rect x="59" y="358" width="230" height="2" rx="1" fill="#AAA"/><rect x="59" y="383" width="230" height="2" rx="1" fill="#AAA"/><rect x="59" y="408" width="160" height="2" rx="1" fill="#AAA"/><rect x="59" y="433" width="230" height="2" rx="1" fill="#AAA"/><rect x="59" y="458" width="230" height="2" rx="1" fill="#AAA"/><rect x="59" y="483" width="160" height="2" rx="1" fill="#AAA"/>
+<path d="M36 110H324V534H36Z M96 178H282V453H96Z" fill="#000" opacity=".55" fill-rule="evenodd"/>
+<rect x="96" y="178" width="186" height="275" fill="none" stroke="#78E3B0" stroke-width="1.5"/>
+<path d="M158 178V453 M220 178V453 M96 269.7H282 M96 361.3H282" stroke="#BCC3C0" stroke-width=".75"/>
+<path d="M112 178H96V194 M266 178H282V194 M112 453H96V437 M266 453H282V437" fill="none" stroke="#78E3B0" stroke-width="3" stroke-linecap="round"/>
+<rect y="580" width="360" height="96" fill="#EEE7F2"/><rect x="128" y="665" width="104" height="4" rx="2" fill="#625C68"/>
+<text x="36" y="636" font-size="12" fill="#625C68" text-anchor="middle">旋转</text><text x="108" y="636" font-size="12" fill="#625C68" text-anchor="middle">翻转</text><text x="180" y="636" font-size="12" fill="#625C68" text-anchor="middle">拉正</text><text x="252" y="636" font-size="12" fill="#625C68" text-anchor="middle">透视</text><text x="324" y="636" font-size="12" fill="#625C68" text-anchor="middle">比例</text>
+<g fill="none" stroke="#625C68" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M37 595a9 9 0 1 0 9 9 M32 595h5v5"/><path d="M108 594v20 M99 597v14h6z M117 597v14h-6z"/><path d="M171 600h18v8h-18z M174 600v4 M178 600v2 M182 600v4 M186 600v2"/><path d="M244 598l16-3 1 16-18 2Z M248 603h8 M252 599v9"/><path d="M317 594v16h17 M314 597h16v17"/></g></g>
+<text x="392" y="1448" font-size="15" fill="#211B2C">重置菜单：明确区分两个操作</text>
+<g transform="translate(384,1458)"><rect width="360" height="676" fill="#FDF8FF"/><rect y="64" width="360" height="516" fill="#383838"/>
+<path d="M17 26l14 14m0-14L17 40" fill="none" stroke="#625C68" stroke-width="1.8" stroke-linecap="round"/>
+<text x="53" y="39" font-size="22" fill="#211B2C">裁剪</text><path d="M288 28h-7v-7m0 7a10 10 0 1 1 2 13" fill="none" stroke="#625C68" stroke-width="1.8"/><path d="M321 33l6 6 13-15" fill="none" stroke="#67558D" stroke-width="2"/>
+<rect x="36" y="110" width="288" height="424" rx="2" fill="#FFFFFF"/>
+<rect x="59" y="133" width="230" height="2" rx="1" fill="#AAA"/><rect x="59" y="158" width="230" height="2" rx="1" fill="#AAA"/><rect x="59" y="183" width="160" height="2" rx="1" fill="#AAA"/><rect x="59" y="208" width="230" height="2" rx="1" fill="#AAA"/><rect x="59" y="233" width="230" height="2" rx="1" fill="#AAA"/><rect x="59" y="258" width="160" height="2" rx="1" fill="#AAA"/><rect x="59" y="283" width="230" height="2" rx="1" fill="#AAA"/><rect x="59" y="308" width="230" height="2" rx="1" fill="#AAA"/><rect x="59" y="333" width="160" height="2" rx="1" fill="#AAA"/><rect x="59" y="358" width="230" height="2" rx="1" fill="#AAA"/><rect x="59" y="383" width="230" height="2" rx="1" fill="#AAA"/><rect x="59" y="408" width="160" height="2" rx="1" fill="#AAA"/><rect x="59" y="433" width="230" height="2" rx="1" fill="#AAA"/><rect x="59" y="458" width="230" height="2" rx="1" fill="#AAA"/><rect x="59" y="483" width="160" height="2" rx="1" fill="#AAA"/>
+<path d="M36 110H324V534H36Z M96 178H282V453H96Z" fill="#000" opacity=".55" fill-rule="evenodd"/>
+<rect x="96" y="178" width="186" height="275" fill="none" stroke="#78E3B0" stroke-width="1.5"/>
+<path d="M158 178V453 M220 178V453 M96 269.7H282 M96 361.3H282" stroke="#BCC3C0" stroke-width=".75"/>
+<path d="M112 178H96V194 M266 178H282V194 M112 453H96V437 M266 453H282V437" fill="none" stroke="#78E3B0" stroke-width="3" stroke-linecap="round"/>
+<rect y="580" width="360" height="96" fill="#EEE7F2"/><rect x="128" y="665" width="104" height="4" rx="2" fill="#625C68"/>
+<text x="36" y="636" font-size="12" fill="#625C68" text-anchor="middle">旋转</text><text x="108" y="636" font-size="12" fill="#625C68" text-anchor="middle">翻转</text><text x="180" y="636" font-size="12" fill="#625C68" text-anchor="middle">拉正</text><text x="252" y="636" font-size="12" fill="#625C68" text-anchor="middle">透视</text><text x="324" y="636" font-size="12" fill="#625C68" text-anchor="middle">比例</text>
+<g fill="none" stroke="#625C68" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M37 595a9 9 0 1 0 9 9 M32 595h5v5"/><path d="M108 594v20 M99 597v14h6z M117 597v14h-6z"/><path d="M171 600h18v8h-18z M174 600v4 M178 600v2 M182 600v4 M186 600v2"/><path d="M244 598l16-3 1 16-18 2Z M248 603h8 M252 599v9"/><path d="M317 594v16h17 M314 597h16v17"/></g><rect x="112" y="56" width="200" height="112" rx="4" fill="#EEE7F2" stroke="#D0C9D6"/><text x="128" y="90" font-size="16" fill="#211B2C">撤销本次修改</text><text x="128" y="142" font-size="16" fill="#211B2C">恢复原始范围</text></g>
 </g></svg>
