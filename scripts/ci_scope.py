@@ -10,6 +10,7 @@ from typing import Sequence
 COMPARISON_SCREENSHOT_PATHS = frozenset(
     {
         "scripts/capture_comparison_screenshots.sh",
+        "app/src/main/java/com/kitsunescan/feature/editor/EditorScreen.kt",
         "app/src/main/java/com/kitsunescan/feature/editor/ComparisonControls.kt",
         "app/src/main/java/com/kitsunescan/feature/editor/BrushEditorScreen.kt",
         "app/src/main/java/com/kitsunescan/feature/editor/BrushPreview.kt",

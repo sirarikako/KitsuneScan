@@ -17,6 +17,12 @@ STATUS_ERROR = -1
 STATUS_FAILURE = -2
 STATUS_IGNORED = -3
 STATUS_ASSUMPTION_FAILURE = -4
+TERMINAL_EXECUTION_CODES = {
+    STATUS_OK,
+    STATUS_ERROR,
+    STATUS_FAILURE,
+    STATUS_ASSUMPTION_FAILURE,
+}
 
 
 @dataclass
@@ -27,9 +33,15 @@ class ShardResult:
     errored: int = 0
     ignored: int = 0
     assumption_failed: int = 0
+    declared_numtests: int | None = None
     instrumentation_code: int | None = None
     result_fields: dict[str, str] = field(default_factory=dict)
     failures: list[str] = field(default_factory=list)
+    integrity_errors: list[str] = field(default_factory=list)
+    started_ids: set[str] = field(default_factory=set)
+    active_ids: set[str] = field(default_factory=set)
+    completed_ids: set[str] = field(default_factory=set)
+    ignored_ids: set[str] = field(default_factory=set)
 
 
 def parse_instrumentation_lines(lines: Iterable[str], *, log_stream=None) -> ShardResult:
@@ -56,39 +68,79 @@ def parse_instrumentation_lines(lines: Iterable[str], *, log_stream=None) -> Sha
         elif line.startswith("INSTRUMENTATION_STATUS_CODE: "):
             code_str = line[len("INSTRUMENTATION_STATUS_CODE: "):].strip()
             code = int(code_str)
-            cls = status_fields.get("class", "").rsplit(".", 1)[-1]
-            test = status_fields.get("test", "")
-            label = f"{cls}#{test}" if cls or test else "<unknown>"
+            full_cls = status_fields.get("class", "").strip()
+            test = status_fields.get("test", "").strip()
+            short_cls = full_cls.rsplit(".", 1)[-1]
+            label = f"{short_cls}#{test}" if short_cls or test else "<unknown>"
+            test_id = f"{full_cls}#{test}" if full_cls and test else ""
+
+            if not test_id:
+                res.integrity_errors.append(f"Missing test identity for status code {code}")
+
+            raw_numtests = status_fields.get("numtests", "").strip()
+            if raw_numtests:
+                if not raw_numtests.isdigit() or int(raw_numtests) <= 0:
+                    res.integrity_errors.append(f"Invalid numtests value: {raw_numtests!r}")
+                else:
+                    parsed_numtests = int(raw_numtests)
+                    if res.declared_numtests is None:
+                        res.declared_numtests = parsed_numtests
+                    elif res.declared_numtests != parsed_numtests:
+                        res.integrity_errors.append(
+                            f"Conflicting numtests values: {res.declared_numtests} vs {parsed_numtests}"
+                        )
+
             if code == STATUS_START:
                 res.started += 1
-                test_start_times[label] = time.monotonic()
-            elif code == STATUS_OK:
-                res.passed += 1
-                dt = time.monotonic() - test_start_times.pop(label, time.monotonic())
-                emit(f"  PASS  {label} ({dt:.1f}s)")
-            elif code == STATUS_ASSUMPTION_FAILURE:
-                res.assumption_failed += 1
-                test_start_times.pop(label, None)
-                emit(f"  SKIP  {label} (assumption)")
+                if test_id:
+                    if test_id in res.started_ids or test_id in res.ignored_ids:
+                        res.integrity_errors.append(f"Duplicate start event for {test_id}")
+                    else:
+                        res.started_ids.add(test_id)
+                        res.active_ids.add(test_id)
+                        test_start_times[test_id] = time.monotonic()
+            elif code in TERMINAL_EXECUTION_CODES:
+                if test_id:
+                    if test_id in res.completed_ids:
+                        res.integrity_errors.append(f"Duplicate completion event for {test_id}")
+                    elif test_id not in res.active_ids:
+                        res.integrity_errors.append(f"Completion event without matching start for {test_id}")
+                    else:
+                        res.active_ids.remove(test_id)
+                        res.completed_ids.add(test_id)
+
+                if code == STATUS_OK:
+                    res.passed += 1
+                    dt = time.monotonic() - test_start_times.pop(test_id, time.monotonic())
+                    emit(f"  PASS  {label} ({dt:.1f}s)")
+                elif code == STATUS_ASSUMPTION_FAILURE:
+                    res.assumption_failed += 1
+                    test_start_times.pop(test_id, None)
+                    emit(f"  SKIP  {label} (assumption)")
+                elif code == STATUS_FAILURE:
+                    res.failed += 1
+                    test_start_times.pop(test_id, None)
+                    stack = status_fields.get("stack", "").strip()
+                    res.failures.append(f"FAILURE {label}: {stack}" if stack else f"FAILURE {label}")
+                    emit(f"  FAIL  {label}")
+                    if stack:
+                        emit(stack)
+                elif code == STATUS_ERROR:
+                    res.errored += 1
+                    test_start_times.pop(test_id, None)
+                    stack = status_fields.get("stack", "").strip()
+                    res.failures.append(f"ERROR {label}: {stack}" if stack else f"ERROR {label}")
+                    emit(f"  ERR   {label}")
+                    if stack:
+                        emit(stack)
             elif code == STATUS_IGNORED:
                 res.ignored += 1
+                if test_id:
+                    if test_id in res.ignored_ids or test_id in res.started_ids or test_id in res.completed_ids:
+                        res.integrity_errors.append(f"Duplicate or conflicting ignored event for {test_id}")
+                    else:
+                        res.ignored_ids.add(test_id)
                 emit(f"  IGNR  {label}")
-            elif code == STATUS_FAILURE:
-                res.failed += 1
-                test_start_times.pop(label, None)
-                stack = status_fields.get("stack", "").strip()
-                res.failures.append(f"FAILURE {label}: {stack}" if stack else f"FAILURE {label}")
-                emit(f"  FAIL  {label}")
-                if stack:
-                    emit(stack)
-            elif code == STATUS_ERROR:
-                res.errored += 1
-                test_start_times.pop(label, None)
-                stack = status_fields.get("stack", "").strip()
-                res.failures.append(f"ERROR {label}: {stack}" if stack else f"ERROR {label}")
-                emit(f"  ERR   {label}")
-                if stack:
-                    emit(stack)
             else:
                 res.errored += 1
                 res.failures.append(f"UNEXPECTED_STATUS_CODE {code} for {label}")
@@ -128,16 +180,38 @@ def validate_shard_result(res: ShardResult, *, returncode: int) -> tuple[bool, s
             f"Instrumentation had failures={res.failed}, errors={res.errored}: "
             f"{'; '.join(res.failures[:3])}"
         )
-    completed = res.passed + res.failed + res.errored + res.assumption_failed
-    if res.started <= 0 or completed != res.started:
+    if res.integrity_errors:
+        return False, f"Instrumentation stream integrity error: {'; '.join(res.integrity_errors[:3])}"
+    if res.active_ids:
+        sample = ", ".join(sorted(res.active_ids)[:3])
+        return False, f"Started tests missing completion event ({len(res.active_ids)}): {sample}"
+    if res.started_ids != res.completed_ids:
         return False, (
-            f"Incomplete instrumentation run: started={res.started}, completed={completed}"
+            f"Started/completed test identity mismatch: started={len(res.started_ids)}, "
+            f"completed={len(res.completed_ids)}"
+        )
+
+    executed = res.passed + res.assumption_failed
+    if res.started <= 0 or executed != res.started or len(res.completed_ids) != executed:
+        return False, (
+            f"Incomplete instrumentation run: started={res.started}, executed={executed}, "
+            f"unique_completed={len(res.completed_ids)}"
         )
     if res.passed <= 0:
         return False, (
             f"Shard executed zero passing tests (started={res.started}, "
             f"assumption_failed={res.assumption_failed}, ignored={res.ignored})"
         )
+    if res.declared_numtests is None:
+        return False, "Missing numtests declaration in INSTRUMENTATION_STATUS output"
+    accounted = executed + res.ignored
+    if accounted != res.declared_numtests:
+        return False, (
+            f"Declared numtests ({res.declared_numtests}) does not match accounted tests "
+            f"({accounted}: passed={res.passed}, assumption_skipped={res.assumption_failed}, "
+            f"ignored={res.ignored})"
+        )
+
     stream = res.result_fields.get("stream", "")
     if "FAILURES!!!" in stream:
         return False, "Instrumentation summary reported FAILURES!!!"
@@ -145,10 +219,13 @@ def validate_shard_result(res: ShardResult, *, returncode: int) -> tuple[bool, s
     if not match:
         return False, "Missing final 'OK (N tests)' summary in instrumentation output"
     reported = int(match.group(1))
-    if reported < res.passed:
-        return False, f"Summary test count ({reported}) is smaller than passed count ({res.passed})"
+    if reported != executed:
+        return False, (
+            f"Summary test count ({reported}) does not match executed tests "
+            f"({executed}: passed={res.passed}, assumption_skipped={res.assumption_failed})"
+        )
     return True, (
-        f"Shard OK: reported={reported}, passed={res.passed}, "
+        f"Shard OK: declared={res.declared_numtests}, reported={reported}, passed={res.passed}, "
         f"assumption_skipped={res.assumption_failed}, ignored={res.ignored}"
     )
 
@@ -214,6 +291,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     summary = f"shard={args.shard}/{args.total_shards} elapsed={elapsed:.1f}s status={'PASS' if ok else 'FAIL'}\n{message}\n"
     if res.failures:
         summary += "\nFailures:\n" + "\n".join(res.failures) + "\n"
+    if res.integrity_errors:
+        summary += "\nIntegrity errors:\n" + "\n".join(res.integrity_errors) + "\n"
     summary_file.write_text(summary, encoding="utf-8")
     print(summary, flush=True)
     return 0 if ok else 1

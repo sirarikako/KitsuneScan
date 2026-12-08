@@ -45,6 +45,20 @@ class KitsuneScanCiScopeTest(unittest.TestCase):
         self.assertTrue(comparison_ui["run_android"])
         self.assertTrue(comparison_ui["capture_screenshots"])
 
+        editor_screen = classify_scope(
+            "pull_request",
+            ["app/src/main/java/com/kitsunescan/feature/editor/EditorScreen.kt"],
+        )
+        self.assertTrue(editor_screen["run_android"])
+        self.assertTrue(editor_screen["capture_screenshots"])
+
+        unrelated_editor = classify_scope(
+            "pull_request",
+            ["app/src/main/java/com/kitsunescan/feature/editor/GeometryTools.kt"],
+        )
+        self.assertTrue(unrelated_editor["run_android"])
+        self.assertFalse(unrelated_editor["capture_screenshots"])
+
         manual = classify_scope("workflow_dispatch", None, manual_capture=True)
         self.assertTrue(manual["capture_screenshots"])
 
