@@ -37,7 +37,8 @@ internal fun quantizeStraighten(degrees: Float) =
 internal class GeometrySession(
     private val original: GeometryRow,
     private val sourceWidth: Int = original.width,
-    private val sourceHeight: Int = original.height
+    private val sourceHeight: Int = original.height,
+    private val sourceGeometry: GeometryRow? = null
 ) {
     var base by mutableStateOf(original)
         private set
@@ -63,6 +64,8 @@ internal class GeometrySession(
         private set
     private var perspectiveSeed = points
     private var straighteningStarted = false
+    var viewportReset by mutableStateOf(0)
+        private set
 
     private val hasPerspectiveSelection
         get() = domain.fallback || (perspective && !sameCropPoints(points, perspectiveSeed))
@@ -225,7 +228,10 @@ internal class GeometrySession(
         adoptBase(next)
     }
 
-    fun reset() = adoptBase(original)
+    fun reset() {
+        adoptBase(original)
+        viewportReset++
+    }
 
     /** Full source bounds, preserving discrete orientation. A nonrectangular source requires consent. */
     fun restoreOriginalRange(allowDroppingCorrection: Boolean = false) {
@@ -234,14 +240,20 @@ internal class GeometrySession(
             perspective = false
             perspectiveSeed = points
             ratio = CropRatio.FREE
+            viewportReset++
             return
         }
         if (!allowDroppingCorrection) return
         val full = CropEditBasis.full(basis(workingRow).orientation, sourceWidth, sourceHeight)
+        val source = sourceGeometry
+        val swapped = full.orientation.points[1] != full.orientation.points[3]
+        val mmWidth = if (swapped) source?.physicalHeightMm else source?.physicalWidthMm
+        val mmHeight = if (swapped) source?.physicalWidthMm else source?.physicalHeightMm
         adoptBase(full.attach(workingRow.copy(id = UUID.randomUUID().toString(),
             width = full.width.roundToInt(), height = full.height.roundToInt(),
-            transformJson = full.quad.json(), physicalWidthMm = null, physicalHeightMm = null,
-            physicalSource = "UNKNOWN", physicalMappingJson = null)))
+            transformJson = full.quad.json(), physicalWidthMm = mmWidth, physicalHeightMm = mmHeight,
+            physicalSource = if (mmWidth != null && mmHeight != null) checkNotNull(source).physicalSource else "UNKNOWN", physicalMappingJson = null)))
+        viewportReset++
     }
 
     private fun stage(): Boolean {
