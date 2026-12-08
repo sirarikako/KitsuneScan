@@ -129,10 +129,7 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
         checkNotNull(data).renderer.render(snapshot, RenderSpec(maxEdge = null))
 
     internal suspend fun prepareGeometryPreview(snapshot: RenderSnapshot, maxEdge: Int): Bitmap =
-        checkNotNull(data).renderer.render(
-            snapshot.copy(restoration = null, mask = null),
-            RenderSpec(maxEdge = maxEdge)
-        )
+        checkNotNull(data).renderer.renderSourcePreview(snapshot, maxEdge)
 
     suspend fun renderFilter(snapshot: RenderSnapshot, filter: PageFilter): Bitmap {
         val a = Adjustment.parse(snapshot.adjustment?.parametersJson).copy(filter = filter)
@@ -362,8 +359,9 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
     fun geometry(transform: (GeometryRow) -> GeometryRow) = operation { source, active ->
         val original = checkNotNull(_state.value.snapshot).geometry
         val changed = transform(original)
-        if (changed == original) return@operation
+        if (changed.hasEquivalentCropGeometry(original)) return@operation
         val next = source.documents.saveEditorChange(active, changed, null)
+        if (next.workingRevisionId == active.workingRevisionId) return@operation
         draft = next
         undo.addLast(active.workingRevisionId)
         redo.clear()

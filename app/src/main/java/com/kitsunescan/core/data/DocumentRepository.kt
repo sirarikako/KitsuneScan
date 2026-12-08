@@ -192,7 +192,7 @@ class DocumentRepository internal constructor(private val db: ScanDatabase, priv
         return RenderSnapshot(page, revision, checkNotNull(dao.geometry(revision.geometryId)),
             revision.restorationId?.let { checkNotNull(dao.restoration(it)) },
             revision.maskId?.let { checkNotNull(dao.mask(it)) },
-            revision.adjustmentId?.let { checkNotNull(dao.adjustment(it)) },initial.width,initial.height)
+            revision.adjustmentId?.let { checkNotNull(dao.adjustment(it)) },initial.width,initial.height,initial)
     }
 
     /** Resolve a render snapshot matching [geometryRevisionId], preferring an active draft revision. */
@@ -262,10 +262,14 @@ class DocumentRepository internal constructor(private val db: ScanDatabase, priv
         db.withTransaction {
             val active = requireDraft(draft.pageId, draft.token, draft.generation)
             val prior = checkNotNull(dao.revision(active.workingRevisionId))
-            geometry?.let { require(it.pageId == draft.pageId); addGeometry(it) }
+            geometry?.let { require(it.pageId == draft.pageId) }
+            val previousGeometry = checkNotNull(dao.geometry(prior.geometryId))
+            val effectiveGeometry = geometry?.takeUnless { it.hasEquivalentCropGeometry(previousGeometry) }
+            if (effectiveGeometry == null && adjustment == null) return@withTransaction active
+            effectiveGeometry?.let { addGeometry(it) }
             adjustment?.let { require(it.pageId == draft.pageId); addAdjustment(it) }
-            val changedGeometry = geometry != null && geometry.id != prior.geometryId
-            saveDraft(draft.pageId, draft.token, draft.generation, geometry?.id ?: prior.geometryId,
+            val changedGeometry = effectiveGeometry != null
+            saveDraft(draft.pageId, draft.token, draft.generation, effectiveGeometry?.id ?: prior.geometryId,
                 if (changedGeometry) null else prior.restorationId,
                 if (changedGeometry) null else prior.maskId,
                 adjustment?.id ?: prior.adjustmentId)
@@ -483,7 +487,7 @@ class DocumentRepository internal constructor(private val db: ScanDatabase, priv
             val referencedByBatch = db.jobs().countActiveItemsReferencingRevision(rev.id) > 0
             val geometryCompatible = when {
                 rev.geometryId == currentGeometryId -> true
-                geometry != null && currentGeometry != null -> geometry.hasSamePixelGeometry(currentGeometry)
+                geometry != null && currentGeometry != null -> geometry.hasEquivalentCropGeometry(currentGeometry)
                 else -> false
             }
             PageRevisionEntry(
@@ -547,12 +551,13 @@ class DocumentRepository internal constructor(private val db: ScanDatabase, priv
     }
 }
 
-internal fun GeometryRow.hasSamePixelGeometry(other: GeometryRow): Boolean {
-    if (width != other.width || height != other.height) return false
+/** Shared pixel-geometry equality for crop commits and history; ignore IDs and physical metadata. */
+internal fun GeometryRow.hasEquivalentCropGeometry(other: GeometryRow): Boolean {
+    if (pageId != other.pageId || width != other.width || height != other.height) return false
     if (transformJson == other.transformJson) return true
-    val current = runCatching { Quad.parse(transformJson) }.getOrNull() ?: return false
-    val target = runCatching { Quad.parse(other.transformJson) }.getOrNull() ?: return false
-    return current == target
+    val a = runCatching { Quad.parse(transformJson).points }.getOrNull() ?: return false
+    val b = runCatching { Quad.parse(other.transformJson).points }.getOrNull() ?: return false
+    return a.indices.all { kotlin.math.abs(a[it] - b[it]) <= 0.000001f }
 }
 
 data class PageRevisionEntry(

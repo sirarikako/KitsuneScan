@@ -75,7 +75,7 @@ class PhaseOneFlowTest {
     }
 
     private fun awaitGeometry() {
-        awaitEnabled("geometry-rotate")
+        awaitEnabled("geometry-apply")
         ui.onNodeWithTag("geometry-tools", useUnmergedTree = true).assertExists()
         ui.onNodeWithTag("editor-tab-0").assertDoesNotExist()
     }
@@ -265,6 +265,16 @@ class PhaseOneFlowTest {
         CropRatio.entries.forEach {
             ui.onNodeWithTag("geometry-ratio-${it.name.lowercase()}").assertIsDisplayed()
         }
+        click("geometry-collapse")
+        ui.onNodeWithTag("geometry-panel").assertDoesNotExist()
+        click("geometry-perspective")
+        click("geometry-ratio")
+        ui.onNodeWithTag("geometry-ratio-free").assertIsNotSelected()
+        click("geometry-ratio-free")
+        ui.onNodeWithTag("geometry-ratio-free").assertIsSelected()
+        click("geometry-perspective")
+        click("geometry-ratio")
+        ui.onNodeWithTag("geometry-ratio-square").assertIsNotSelected()
         click("geometry-ratio-square")
         ui.onNodeWithTag("geometry-ratio-square").assertIsSelected()
         assertEquals(initialToolbar, tools.getUnclippedBoundsInRoot())
@@ -317,6 +327,107 @@ class PhaseOneFlowTest {
         click("editor-done")
         awaitEnabled("page-$page")
         assertEquals(expectedWidth, currentWidth(page))
+    }
+
+    @Test fun cropReopensWithOuterPixelsAndCanRestoreAfterActivityRecreation() {
+        val page = seedPage(width = 800, height = 1200)
+        open(page)
+        enterGeometry()
+        val canvas = ui.onNodeWithTag("geometry-canvas")
+        canvas.performTouchInput {
+            val image = fittedGeometryImage(Size(width.toFloat(), height.toFloat()), 800f / 1200f, 24.dp.toPx())
+            down(image.topLeft)
+            moveTo(image.topLeft + Offset(image.width * .25f, image.height * .2f))
+            up()
+        }
+        click("geometry-apply")
+        click("editor-done")
+        awaitEnabled("page-$page")
+        assertEquals(600, currentWidth(page))
+        click("page-$page")
+        awaitEnabled("editor-done")
+        ui.activityRule.scenario.recreate()
+        awaitEnabled("editor-done")
+        enterGeometry()
+        canvas.performTouchInput {
+            val image = fittedGeometryImage(Size(width.toFloat(), height.toFloat()), 800f / 1200f, 24.dp.toPx())
+            down(image.topLeft + Offset(image.width * .25f, image.height * .2f))
+            moveTo(image.topLeft + Offset(image.width * .1f, image.height * .1f))
+            up()
+        }
+        click("geometry-apply")
+        click("editor-done")
+        awaitEnabled("page-$page")
+        assertEquals(720, currentWidth(page))
+        click("page-$page")
+        awaitEnabled("editor-done")
+        enterGeometry()
+        canvas.performTouchInput {
+            pinch(percentOffset(.34f, .5f), percentOffset(.12f, .5f),
+                percentOffset(.60f, .5f), percentOffset(.94f, .5f))
+        }
+        canvas.performTouchInput { swipe(center, center + Offset(18.dp.toPx(), 12.dp.toPx())) }
+        click("geometry-apply")
+        awaitEnabled("editor-done")
+        ui.onNodeWithTag("editor-undo").assertIsNotEnabled()
+        enterGeometry()
+        ui.onNodeWithTag("geometry-undo").assertIsNotEnabled()
+        ui.onNodeWithTag("geometry-redo").assertIsNotEnabled()
+        click("geometry-restore-source")
+        click("geometry-undo")
+        click("geometry-redo")
+        click("geometry-undo")
+        ui.onNodeWithTag("geometry-undo").assertIsNotEnabled()
+        click("geometry-apply")
+        awaitEnabled("editor-done")
+        ui.onNodeWithTag("editor-undo").assertIsNotEnabled()
+        enterGeometry()
+        click("geometry-restore-source")
+        click("geometry-apply")
+        click("editor-done")
+        awaitEnabled("page-$page")
+        assertEquals(800, currentWidth(page))
+    }
+
+    @Test fun cropUndoRedoAreIndependentAndGroupCornerAndRulerGestures() {
+        val page = seedPage(width = 800, height = 1200)
+        open(page)
+        enterGeometry()
+        val undo = ui.onNodeWithTag("geometry-undo")
+        val redo = ui.onNodeWithTag("geometry-redo")
+        undo.assertIsDisplayed().assertIsNotEnabled()
+        redo.assertIsDisplayed().assertIsNotEnabled()
+        ui.onNodeWithTag("geometry-restore-source").assertIsDisplayed()
+        ui.onNodeWithTag("geometry-canvas").performTouchInput {
+            val image = fittedGeometryImage(Size(width.toFloat(), height.toFloat()), 800f / 1200f, 24.dp.toPx())
+            down(image.topLeft)
+            moveTo(image.topLeft + Offset(image.width * .1f, image.height * .08f))
+            moveTo(image.topLeft + Offset(image.width * .2f, image.height * .16f))
+            up()
+        }
+        click("geometry-undo")
+        undo.assertIsNotEnabled()
+        click("geometry-redo")
+        redo.assertIsNotEnabled()
+        click("geometry-straighten")
+        val ruler = ui.onNodeWithTag("straighten-angle")
+        ruler.performTouchInput { swipe(center, center - Offset(50.dp.toPx(), 0f)) }
+        click("geometry-undo")
+        ruler.assert(SemanticsMatcher.expectValue(SemanticsProperties.ProgressBarRangeInfo,
+            androidx.compose.ui.semantics.ProgressBarRangeInfo(0f, -15f..15f, 299)))
+        click("geometry-undo")
+        undo.assertIsNotEnabled()
+        click("geometry-redo")
+        click("geometry-redo")
+        redo.assertIsNotEnabled()
+        click("geometry-undo")
+        click("geometry-flip")
+        click("geometry-flip-horizontal")
+        redo.assertIsNotEnabled()
+        click("geometry-cancel")
+        awaitEnabled("editor-done")
+        ui.onNodeWithTag("editor-undo").assertIsNotEnabled()
+        assertEquals(800, currentWidth(page))
     }
 
     @Test fun recreateActivityKeepsSavedDraftAndSelectedDocument() {

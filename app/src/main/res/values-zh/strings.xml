@@ -63,7 +63,9 @@
     <string name="editor_gray">灰度</string>
     <string name="editor_bw">黑白</string>
     <string name="editor_ai_unavailable">AI 处理尚未接入。</string>
-    <string name="editor_geometry_invalidates_ai">修改几何会解除旧 AI 结果的关联，撤销可恢复。</string>
+    <string name="geometry_restore_source">恢复原始范围</string>
+    <string name="geometry_restore_correction_warning">完整原图无法在保留当前透视或拉正校正的同时避免留白。是否恢复完整范围，保留旋转及翻转，并清除不再可信的物理尺寸？</string>
+    <string name="editor_geometry_invalidates_ai">修改裁剪范围或图片方向后，当前的 AI 去手写及手动修整结果将失效。是否继续？</string>
     <string name="editor_drag_corners">拖动角点至页面边缘。</string>
     <string name="editor_ratio_free">自由</string>
     <string name="editor_ratio_original">原比例</string>
@@ -429,7 +431,8 @@
     <string name="geometry_panel_collapsed">已收起</string>
     <string name="geometry_mode_active">已激活</string>
     <string name="geometry_mode_inactive">未激活</string>
-    <string name="geometry_ratio_exits_perspective">选择比例会保留当前透视校正，并切换为矩形裁剪。</string>
+    <string name="geometry_straighten_exits_perspective">调整角度时会将当前四点转换为原图上的矩形裁剪框，再进行拉正。</string>
+    <string name="geometry_ratio_exits_perspective">选择比例会将当前四点转换为原图上的矩形裁剪框。</string>
     <string name="geometry_angle_value">%1$.1f°</string>
     <string name="geometry_corner_magnifying">正在放大角点</string>
     <string name="compare_slide_short">滑动</string>

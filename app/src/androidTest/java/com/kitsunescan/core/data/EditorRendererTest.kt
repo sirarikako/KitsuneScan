@@ -40,13 +40,13 @@ class EditorRendererTest {
     }
     @After fun cleanup(){db.close();root.deleteRecursively()}
 
-    private fun png(width:Int=80,height:Int=120,fill:Int?=null):ByteArray {
+    private fun png(width:Int=80,height:Int=120,fill:Int?=null, format: Bitmap.CompressFormat = Bitmap.CompressFormat.PNG):ByteArray {
         val bitmap=Bitmap.createBitmap(width,height,Bitmap.Config.ARGB_8888)
         for(y in 0 until height)for(x in 0 until width){
             bitmap.setPixel(x,y,fill?:if(x<width/2) {if(y<height/2)Color.RED else Color.BLUE}
                 else {if(y<height/2)Color.GREEN else Color.YELLOW})
         }
-        return ByteArrayOutputStream().use{bitmap.compress(Bitmap.CompressFormat.PNG,100,it);bitmap.recycle();it.toByteArray()}
+        return ByteArrayOutputStream().use{bitmap.compress(format,100,it);bitmap.recycle();it.toByteArray()}
     }
     private suspend fun page():PageRow {
         val doc=repo.createDocument("editor")
@@ -104,13 +104,13 @@ class EditorRendererTest {
         } finally {
             document.close()
         }
-        for ((type, bytes) in listOf("IMAGE" to png(), "PDF" to pdf)) {
+        for ((type, bytes) in listOf("IMAGE" to png(), "IMAGE" to png(format = Bitmap.CompressFormat.JPEG), "PDF" to pdf)) {
             val doc = repo.createDocument("geometry-$type")
             ImportCoordinator(db, store, repo).import(doc.id, type, 300) { ByteArrayInputStream(bytes) }
             val source = repo.outputSnapshots(doc.id).single()
-            val cache = renderer.render(source, RenderSpec(maxEdge = 2560))
+            val cache = renderer.renderSourcePreview(source, 2560)
             try {
-                val session = GeometrySession(source.geometry)
+                val session = GeometrySession(source.geometry, source.sourceWidth, source.sourceHeight, source.sourceGeometry)
                 session.drag(0, .1f, .12f, session.preview().aspect)
                 session.transform(GeometryEdits::rotateRight)
                 session.transform { GeometryEdits.flip(it, true) }
@@ -118,12 +118,12 @@ class EditorRendererTest {
                     session.straighten(angle)
                     val viewport = session.preview()
                     val exact = renderer.render(source.copy(geometry = session.result()), RenderSpec())
-                    val mapped = Bitmap.createBitmap(viewport.width, viewport.height, Bitmap.Config.ARGB_8888)
+                    val mapped = Bitmap.createBitmap(exact.width, exact.height, Bitmap.Config.ARGB_8888)
                     try {
                         val matrix = Matrix().apply {
                             setScale(1f / cache.width, 1f / cache.height)
                             postConcat(viewport.matrix)
-                            postScale(viewport.width.toFloat(), viewport.height.toFloat())
+                            postConcat(Quad(session.points).matrixTo(exact.width.toFloat(), exact.height.toFloat()))
                         }
                         Canvas(mapped).drawBitmap(cache, matrix, Paint(Paint.FILTER_BITMAP_FLAG))
                         assertEquals(exact.width, mapped.width)
@@ -139,11 +139,99 @@ class EditorRendererTest {
                         mapped.recycle()
                     }
                 }
+                val draft = repo.beginDraft(source.page.id)
+                val stored = repo.saveEditorChange(draft, session.result(), null)
+                repo.commitDraft(source.page.id, stored.token, stored.generation)
+                val reopenedRepository = DocumentRepository(db)
+                val snapshot = reopenedRepository.renderSnapshot(source.page.id)
+                val reopened = GeometrySession(snapshot.geometry, snapshot.sourceWidth, snapshot.sourceHeight, snapshot.sourceGeometry)
+                assertEquals(snapshot.geometry, reopened.result())
+                val originalCache = renderer.renderSourcePreview(snapshot, 2560)
+                try {
+                    assertEquals(cache.width, originalCache.width)
+                    assertEquals(cache.height, originalCache.height)
+                    assertTrue(cache.sameAs(originalCache))
+                } finally { originalCache.recycle() }
+                reopened.restoreOriginalRange(true)
+                val full = reopened.result()
+                assertEquals(source.sourceWidth.toLong() * source.sourceHeight, full.width.toLong() * full.height)
+                if (type == "PDF") {
+                    assertEquals(source.geometry.physicalHeightMm, full.physicalWidthMm)
+                    assertEquals(source.geometry.physicalWidthMm, full.physicalHeightMm)
+                }
                 assertArrayEquals(bytes, store.openVerified(source.page.sourceAssetId).use { it.readBytes() })
             } finally {
                 cache.recycle()
             }
         }
+    }
+
+    @Test fun repeatedPerspectivePreviewMappingMatchesEveryFormalPixel() = runBlocking {
+        val doc = repo.createDocument("perspective-pixel-regression")
+        ImportCoordinator(db, store, repo).import(doc.id, "IMAGE") { ByteArrayInputStream(png()) }
+        val source = repo.outputSnapshots(doc.id).single()
+        val cache = renderer.renderSourcePreview(source, 2560)
+        try {
+            var session = GeometrySession(source.geometry, source.sourceWidth, source.sourceHeight, source.sourceGeometry)
+            session.togglePerspective()
+            session.drag(0, .42f, .22f, session.preview().aspect)
+            session.drag(1, .58f, .24f, session.preview().aspect)
+            session.drag(2, .93f, .90f, session.preview().aspect)
+            session.drag(3, .07f, .92f, session.preview().aspect)
+            suspend fun compare() {
+                val viewport = session.preview()
+                assertTrue(session.perspective)
+                val formal = session.result()
+                val exact = renderer.render(source.copy(geometry = formal), RenderSpec())
+                val mapped = Bitmap.createBitmap(exact.width, exact.height, Bitmap.Config.ARGB_8888)
+                try {
+                    val matrix = Matrix().apply {
+                        setScale(1f / cache.width, 1f / cache.height)
+                        postConcat(viewport.matrix)
+                        postConcat(Quad(session.points).matrixTo(exact.width.toFloat(), exact.height.toFloat()))
+                    }
+                    Canvas(mapped).apply {
+                        drawColor(Color.WHITE)
+                        drawBitmap(cache, matrix, Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG))
+                    }
+                    var roundingPixels = 0
+                    for (y in 0 until exact.height) for (x in 0 until exact.width) {
+                        val a = exact.getPixel(x, y); val b = mapped.getPixel(x, y)
+                        // At a color boundary Skia can quantize the two equivalent float
+                        // matrices to adjacent bilinear phases. All pixels are checked;
+                        // allow only sparse, one-phase differences.
+                        val difference = listOf(0, 8, 16, 24).maxOf { shift ->
+                            kotlin.math.abs((a ushr shift and 255) - (b ushr shift and 255))
+                        }
+                        assertTrue("pixel ($x,$y), difference $difference", difference <= 16)
+                        if (difference > 4) roundingPixels++
+                    }
+                    assertTrue("bilinear rounding pixels: $roundingPixels",
+                        roundingPixels <= maxOf(2, exact.width * exact.height / 200))
+                } finally { exact.recycle(); mapped.recycle() }
+            }
+            compare()
+            session.transform(GeometryEdits::rotateRight)
+            assertEquals(source.sourceHeight, session.preview().width)
+            assertEquals(source.sourceWidth, session.preview().height)
+            compare()
+            session.transform { GeometryEdits.flip(it, true) }
+            compare()
+            session.undo()
+            compare()
+            session.redo()
+            compare()
+            val draft = repo.beginDraft(source.page.id)
+            val stored = repo.saveEditorChange(draft, session.result(), null)
+            repo.commitDraft(source.page.id, stored.token, stored.generation)
+            val snapshot = DocumentRepository(db).renderSnapshot(source.page.id)
+            session = GeometrySession(snapshot.geometry, snapshot.sourceWidth, snapshot.sourceHeight, snapshot.sourceGeometry)
+            assertEquals(snapshot.geometry, session.result())
+            compare()
+            session.drag(0, .25f, .15f, session.preview().aspect)
+            assertTrue(session.canApply)
+            compare()
+        } finally { cache.recycle() }
     }
 
     @Test fun maskRestoresBaselineBeforeAdjustment()=runBlocking {
@@ -159,11 +247,24 @@ class EditorRendererTest {
         val image=renderer.render(snap,RenderSpec())
         assertEquals(Color.rgb(76,76,76),image.getPixel(10,10))
         assertEquals(Color.WHITE,image.getPixel(70,10));image.recycle()
+        val equivalent = GeometryEdits.rotateRight(GeometryEdits.rotateLeft(base.geometry))
+        assertNotEquals(base.geometry.id, equivalent.id)
+        val noisy = equivalent.copy(transformJson = Quad(listOf(0.0000001f, 0f, 1f, 0f, 1f, 1f, 0f, 1f)).json())
+        for (noOp in listOf(equivalent, noisy)) {
+            assertEquals(applied, repo.saveEditorChange(applied, noOp, null))
+            val preserved = repo.renderSnapshot(page.id, applied.workingRevisionId)
+            assertEquals("restore", preserved.restoration?.id)
+            assertEquals("mask", preserved.mask?.id)
+            assertEquals("gray", preserved.adjustment?.id)
+        }
         val changed=repo.saveEditorChange(applied,GeometryEdits.flip(base.geometry,true),null)
         val current=repo.renderSnapshot(page.id,changed.workingRevisionId)
         assertNull(current.restoration);assertNull(current.mask);assertEquals("gray",current.adjustment?.id)
         val restored=repo.selectDraftRevision(changed,applied.workingRevisionId)
-        assertEquals("restore",repo.renderSnapshot(page.id,restored.workingRevisionId).restoration?.id)
+        val historical = repo.renderSnapshot(page.id,restored.workingRevisionId)
+        assertEquals("restore", historical.restoration?.id)
+        assertEquals("mask", historical.mask?.id)
+        assertEquals(base.geometry.id, historical.geometry.id)
     }
 
     @Test fun brushLayersUseBinaryAndRecordedWhiteAndSurvivePhysicalResize() = runBlocking {

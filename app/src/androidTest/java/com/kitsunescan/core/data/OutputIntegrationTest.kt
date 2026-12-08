@@ -12,6 +12,7 @@ import com.kitsunescan.core.storage.AssetStore
 import com.kitsunescan.engine.output.*
 import com.kitsunescan.engine.renderer.*
 import com.kitsunescan.feature.importing.ImportCoordinator
+import com.kitsunescan.feature.editor.GeometrySession
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import org.junit.*
@@ -93,6 +94,44 @@ class OutputIntegrationTest {
         val bmp=renderer.render(cropped,RenderSpec())
         try{assertEquals(150,bmp.width);assertEquals(600,bmp.height);assertTrue(Color.green(bmp.getPixel(50,50))<50)}
         finally{bmp.recycle()}
+    }
+    @Test fun reopenedCropExpansionKeepsOriginalSizePlacementAndExportPixels() = runBlocking {
+        val doc = doc()
+        val initial = repo.outputSnapshots(doc.id).first()
+        val session = GeometrySession(initial.geometry, initial.sourceWidth, initial.sourceHeight, initial.sourceGeometry)
+        session.drag(0, .25f, .2f, session.preview().aspect)
+        val draft = repo.beginDraft(initial.page.id)
+        val first = repo.saveEditorChange(draft, session.result(), null)
+        repo.commitDraft(initial.page.id, first.token, first.generation)
+        val saved = repo.renderSnapshot(initial.page.id)
+        val reopened = GeometrySession(saved.geometry, saved.sourceWidth, saved.sourceHeight, saved.sourceGeometry)
+        reopened.drag(0, .1f, .1f, reopened.preview().aspect)
+        val second = repo.saveEditorChange(repo.beginDraft(initial.page.id), reopened.result(), null)
+        repo.commitDraft(initial.page.id, second.token, second.generation)
+        val expanded = repo.renderSnapshot(initial.page.id)
+        assertEquals(180, expanded.geometry.width)
+        assertEquals(270, expanded.geometry.height)
+        assertEquals(90.0, expanded.geometry.physicalWidthMm!!, .0001)
+        assertEquals(135.0, expanded.geometry.physicalHeightMm!!, .0001)
+        val rules = LayoutRules(mode = PrintMode.ORIGINAL_SIZE)
+        val placement = OutputPage(expanded, rules).placement()
+        assertEquals(90.0, placement.image.right - placement.image.left, .0001)
+        assertEquals(135.0, placement.image.bottom - placement.image.top, .0001)
+        // The existing export contract is PNG for one page and ZIP for multiple pages.
+        val pngFile = File(root, "expanded.png")
+        ImageExporter(renderer).write(listOf(expanded), pngFile)
+        val bitmap = checkNotNull(BitmapFactory.decodeFile(pngFile.absolutePath))
+        try {
+            assertEquals(180, bitmap.width)
+            assertEquals(270, bitmap.height)
+            assertEquals(Color.RED, bitmap.getPixel(20, 20))
+        } finally { bitmap.recycle() }
+        val restored = GeometrySession(expanded.geometry, expanded.sourceWidth, expanded.sourceHeight, expanded.sourceGeometry)
+        restored.restoreOriginalRange()
+        assertEquals(200, restored.result().width)
+        assertEquals(300, restored.result().height)
+        assertEquals(100.0, restored.result().physicalWidthMm!!, .0001)
+        assertEquals(150.0, restored.result().physicalHeightMm!!, .0001)
     }
     @Test fun pdfPagesKeepPhysicalPlacementAndSelectedOrder()=runBlocking{
         val doc=doc();val snapshots=repo.outputSnapshots(doc.id)

@@ -63,7 +63,9 @@
     <string name="editor_gray">Grayscale</string>
     <string name="editor_bw">B&amp;W</string>
     <string name="editor_ai_unavailable">AI processing is not connected yet.</string>
-    <string name="editor_geometry_invalidates_ai">Changing geometry detaches the old AI result. Undo can restore it.</string>
+    <string name="geometry_restore_source">Restore original range</string>
+    <string name="geometry_restore_correction_warning">The full original cannot keep the current perspective or straighten correction without blank areas. Restore the full range, keep rotation and flips, and clear the physical size if necessary?</string>
+    <string name="editor_geometry_invalidates_ai">Changing the crop or image orientation will invalidate the current AI and manual edits. Continue?</string>
     <string name="editor_drag_corners">Drag the corners to the page boundary.</string>
     <string name="editor_ratio_free">Free</string>
     <string name="editor_ratio_original">Original ratio</string>
@@ -429,7 +431,8 @@
     <string name="geometry_panel_collapsed">Collapsed</string>
     <string name="geometry_mode_active">Active</string>
     <string name="geometry_mode_inactive">Inactive</string>
-    <string name="geometry_ratio_exits_perspective">Choosing a ratio applies the current perspective correction and resumes rectangular cropping.</string>
+    <string name="geometry_straighten_exits_perspective">Adjusting the angle switches to a rectangular crop on the original image.</string>
+    <string name="geometry_ratio_exits_perspective">Choosing a ratio replaces the four-point selection with a rectangle on the original image.</string>
     <string name="geometry_ratio_square" translatable="false">1:1</string>
     <string name="geometry_ratio_three_four" translatable="false">3:4</string>
     <string name="geometry_ratio_four_three" translatable="false">4:3</string>
