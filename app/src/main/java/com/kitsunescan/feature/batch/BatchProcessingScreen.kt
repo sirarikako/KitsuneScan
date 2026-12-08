@@ -218,8 +218,8 @@ internal fun BatchProgressScreen(
             onDismissRequest = { askCancel = false },
             title = { Text(stringResource(R.string.batch_cancel_confirm_title)) },
             text = { Text(stringResource(R.string.batch_cancel_confirm_message)) },
-            confirmButton = {
-                TextButton(
+            dismissButton = {
+                ScanDialogAction(ScanDialogActionRole.Destructive,
                     onClick = {
                         askCancel = false
                         actionBusy = true
@@ -236,8 +236,8 @@ internal fun BatchProgressScreen(
                     Text(stringResource(R.string.batch_cancel_remaining))
                 }
             },
-            dismissButton = {
-                TextButton(onClick = { askCancel = false }) {
+            confirmButton = {
+                ScanDialogAction(ScanDialogActionRole.Primary, onClick = { askCancel = false }) {
                     Text(stringResource(R.string.cancel))
                 }
             }
@@ -571,8 +571,8 @@ internal fun RecoveryCenterDialog(
             onDismissRequest = { confirmCancelJob = null },
             title = { Text(stringResource(R.string.batch_cancel_confirm_title)) },
             text = { Text(stringResource(R.string.batch_cancel_confirm_message)) },
-            confirmButton = {
-                TextButton(
+            dismissButton = {
+                ScanDialogAction(ScanDialogActionRole.Destructive,
                     onClick = {
                         confirmCancelJob = null
                         onCancelJob(target)
@@ -582,8 +582,8 @@ internal fun RecoveryCenterDialog(
                     Text(stringResource(R.string.batch_cancel_remaining))
                 }
             },
-            dismissButton = {
-                TextButton(onClick = { confirmCancelJob = null }) {
+            confirmButton = {
+                ScanDialogAction(ScanDialogActionRole.Primary, onClick = { confirmCancelJob = null }) {
                     Text(stringResource(R.string.cancel))
                 }
             }
@@ -691,7 +691,7 @@ internal fun RecoveryCenterDialog(
             }
         },
         confirmButton = {
-            TextButton(onClick = onDismiss) { Text(stringResource(R.string.close)) }
+            ScanDialogAction(ScanDialogActionRole.Neutral, onClick = onDismiss) { Text(stringResource(R.string.close)) }
         }
     )
 }
