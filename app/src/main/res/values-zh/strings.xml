@@ -63,7 +63,7 @@
     <string name="editor_gray">灰度</string>
     <string name="editor_bw">黑白</string>
     <string name="editor_ai_unavailable">AI 处理尚未接入。</string>
-    <string name="editor_geometry_invalidates_ai">修改几何会解除旧 AI 结果的关联，撤销可恢复。</string>
+    <string name="editor_geometry_invalidates_ai">修改裁剪范围或图片方向后，当前的 AI 去手写及手动修整结果将失效。是否继续？</string>
     <string name="editor_drag_corners">拖动角点至页面边缘。</string>
     <string name="editor_ratio_free">自由</string>
     <string name="editor_ratio_original">原比例</string>
