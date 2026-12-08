@@ -3,13 +3,11 @@ package com.kitsunescan.feature.editor
 import android.graphics.Bitmap
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.*
-import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
-import androidx.compose.runtime.saveable.listSaver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.ui.Alignment
@@ -17,6 +15,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.clipRect
@@ -26,13 +25,9 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.semantics.ProgressBarRangeInfo
-import androidx.compose.ui.semantics.progressBarRangeInfo
-import androidx.compose.ui.semantics.setProgress
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.kitsunescan.R
@@ -46,7 +41,6 @@ import com.kitsunescan.engine.renderer.*
 import com.kitsunescan.feature.output.PhysicalSizeDialog
 import com.kitsunescan.feature.settings.SettingsStart
 import kotlinx.coroutines.CancellationException
-import kotlin.math.roundToInt
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -162,8 +156,14 @@ fun EditorScreen(
     val candidate = state.candidate
     val editorBitmap = state.bitmap
     val brushSession = brushes
+    val comparisonViewport = rememberSaveable(session, candidate?.row?.id, stateSaver = BrushViewportSaver) {
+        mutableStateOf(BrushViewport())
+    }
     if (brushSession != null) {
-        BrushEditorScreen(brushSession, state.busy, vm, snack)
+        val sharedViewport = comparisonViewport.takeIf {
+            brushSession.candidateId != null && brushSession.candidateId == candidate?.row?.id
+        }
+        BrushEditorScreen(brushSession, state.busy, vm, snack, sharedViewport)
     } else if (candidate != null && snapshot != null) {
         if (panel == EditorPanel.REGION_RESTORE) {
             RegionRestoreScreen(
@@ -187,6 +187,7 @@ fun EditorScreen(
                     previewUpdating = state.candidatePreviewUpdating,
                     previewFailed = state.candidatePreviewFailed,
                     vm = vm,
+                    viewportState = comparisonViewport,
                     reject = vm::rejectCandidate,
                     openBrush = vm::openBrush,
                     openRegionRestore = { vm.setPanel(EditorPanel.REGION_RESTORE) },
@@ -855,27 +856,23 @@ private fun CompareScreen(
     previewUpdating: Boolean,
     previewFailed: Boolean,
     vm: EditorViewModel,
+    viewportState: MutableState<BrushViewport>,
     reject: () -> Unit,
-    openBrush: (BrushViewport) -> Unit,
+    openBrush: (BrushView) -> Unit,
     openRegionRestore: () -> Unit,
     retryPreview: () -> Unit,
     apply: () -> Unit
 ) {
     val isMock = candidate.row.actualBackend == "MOCK"
     var mode by rememberSaveable(candidate.row.id) { mutableStateOf(BrushView.SLIDE) }
-    var split by rememberSaveable(candidate.row.id) { mutableFloatStateOf(.5f) }
-    var zoom by rememberSaveable(candidate.row.id) { mutableFloatStateOf(1f) }
-    var handlePosition by rememberSaveable(candidate.row.id) { mutableFloatStateOf(.5f) }
-    var offset by rememberSaveable(candidate.row.id, stateSaver = listSaver<Offset, Float>(
-        save = { listOf(it.x, it.y) },
-        restore = { Offset(it[0], it[1]) }
-    )) { mutableStateOf(Offset.Zero) }
+    var viewport by viewportState
+    val zoomed = viewport.zoom > 1f
     val editsEnabled = !previewUpdating && !previewFailed
     // Reset synchronously when the edited preview changes. The previous coroutine's
     // result may still exist until cancellation has reached the renderer.
-    val native by key(candidate.after, regions, editsEnabled, zoom > 1f) {
+    val native by key(candidate.after, regions, editsEnabled, zoomed) {
         produceState<Pair<Bitmap, Bitmap>?>(null) {
-            if (zoom > 1f && editsEnabled) {
+            if (zoomed && editsEnabled) {
                 try {
                     value = vm.renderComparison(snapshot, candidate, regions)
                 } catch (failure: CancellationException) {
@@ -986,22 +983,25 @@ private fun CompareScreen(
                         .fillMaxWidth()
                         .clipToBounds()
                         .background(LocalCanvasTone.current.color)
+                        .testTag("compare-canvas")
                         .pointerInput(candidate.row.id) {
                             detectTransformGestures { _, pan, scale, _ ->
-                                zoom = (zoom * scale).coerceIn(1f, 8f)
-                                offset = if (zoom == 1f) Offset.Zero else offset + pan
+                                val zoom = (viewport.zoom * scale).coerceIn(1f, 8f)
+                                viewport = viewport.copy(zoom = zoom, pan = if (zoom == 1f) Offset.Zero else viewport.pan + pan)
                             }
                         }
                         .pointerInput(candidate.row.id) {
-                            detectTapGestures(onDoubleTap = { zoom = if (zoom > 1f) 1f else 2.5f; offset = Offset.Zero })
+                            detectTapGestures(onDoubleTap = {
+                                viewport = viewport.copy(zoom = if (viewport.zoom > 1f) 1f else 2.5f, pan = Offset.Zero)
+                            })
                         },
                     contentAlignment = Alignment.Center
                 ) {
                     val transform = Modifier.fillMaxSize().graphicsLayer {
-                        scaleX = zoom
-                        scaleY = zoom
-                        translationX = offset.x
-                        translationY = offset.y
+                        scaleX = viewport.zoom
+                        scaleY = viewport.zoom
+                        translationX = viewport.pan.x
+                        translationY = viewport.pan.y
                     }
                     if (mode == BrushView.SIDE) {
                         Row(Modifier.fillMaxSize(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -1019,25 +1019,19 @@ private fun CompareScreen(
                             Image(before, null, transform, contentScale = ContentScale.Fit)
                         }
                         if (mode == BrushView.SLIDE) {
-                            val density = LocalDensity.current
                             val viewportW = constraints.maxWidth.toFloat()
                             val viewportH = constraints.maxHeight.toFloat()
                             val aspect = before.width.toFloat() / before.height
                             val fittedW = minOf(viewportW, viewportH * aspect)
                             val fittedH = fittedW / aspect
-                            val imageW = fittedW * zoom
-                            val imageH = fittedH * zoom
-                            val left = (viewportW - imageW) / 2 + offset.x
-                            val top = (viewportH - imageH) / 2 + offset.y
-                            val x = left + imageW * split
-                            val handleRadius = with(density) { 24.dp.toPx() }
-                            val visibleTop = maxOf(0f, top)
-                            val visibleBottom = minOf(viewportH, top + imageH)
-                            val handleRange = (visibleBottom - visibleTop - 2 * handleRadius).coerceAtLeast(1f)
-                            val handleY = if (visibleBottom - visibleTop > 2 * handleRadius)
-                                visibleTop + handleRadius + handleRange * handlePosition else (visibleTop + visibleBottom) / 2
-                            val latestWidth by rememberUpdatedState(imageW)
-                            val latestRange by rememberUpdatedState(handleRange)
+                            val imageW = fittedW * viewport.zoom
+                            val imageH = fittedH * viewport.zoom
+                            val left = (viewportW - imageW) / 2 + viewport.pan.x
+                            val top = (viewportH - imageH) / 2 + viewport.pan.y
+                            val x = left + imageW * viewport.split
+                            val canvas = Rect(0f, 0f, viewportW, viewportH)
+                            val page = Rect(left, top, left + imageW, top + imageH)
+                            val visible = page.intersect(canvas)
                             Box(
                                 Modifier.fillMaxSize().drawWithContent {
                                     clipRect(left = left, top = top, right = x, bottom = top + imageH) {
@@ -1054,31 +1048,8 @@ private fun CompareScreen(
                                     }
                                 ) { Image(after, null, transform, contentScale = ContentScale.Fit) }
                             }
-                            Canvas(Modifier.fillMaxSize()) { drawComparisonDivider(x, visibleTop, visibleBottom) }
-                            if (x in 0f..viewportW && visibleBottom > visibleTop) {
-                                val description = stringResource(R.string.editor_compare_handle)
-                                ComparisonHandle(
-                                    Modifier.align(Alignment.TopStart)
-                                        .absoluteOffset {
-                                            IntOffset((x - handleRadius).roundToInt(), (handleY - handleRadius).roundToInt())
-                                        }
-                                        .testTag("compare-handle")
-                                        .semantics {
-                                            contentDescription = description
-                                            progressBarRangeInfo = ProgressBarRangeInfo(split, 0f..1f)
-                                            setProgress { split = it.coerceIn(0f, 1f); true }
-                                        }
-                                        .pointerInput(candidate.row.id) {
-                                            detectDragGestures { change, delta ->
-                                                change.consume()
-                                                if (latestWidth > 0f) {
-                                                    split = (split + delta.x / latestWidth).coerceIn(0f, 1f)
-                                                    handlePosition = (handlePosition + delta.y / latestRange).coerceIn(0f, 1f)
-                                                }
-                                            }
-                                        }
-                                )
-                            }
+                            Canvas(Modifier.fillMaxSize()) { drawComparisonDivider(x, visible.top, visible.bottom) }
+                            ComparisonHandle(canvas, page, viewportState, "compare-handle")
                         }
                     }
                     if (previewUpdating) {
@@ -1123,7 +1094,7 @@ private fun CompareScreen(
                                 }
                             }
                         }
-                    } else if (zoom > 1f && native == null) {
+                    } else if (zoomed && native == null) {
                         Surface(Modifier.align(Alignment.BottomCenter).padding(8.dp)) {
                             Text(
                                 stringResource(R.string.editor_compare_hd_pending),
@@ -1154,7 +1125,7 @@ private fun CompareScreen(
                     }
                     val reprocessLabel = stringResource(if (isMock) R.string.editor_discard else R.string.ai_compare_reprocess)
                     val brushLabel = stringResource(R.string.brush_title)
-                    val editBrush = { openBrush(BrushViewport(mode, split, handlePosition, zoom, offset)) }
+                    val editBrush = { openBrush(mode) }
                     val applyLabel = stringResource(if (isMock) R.string.mock_apply else R.string.ai_compare_apply)
                     val applyButton: @Composable (Modifier) -> Unit = { modifier ->
                         Button(onClick = apply, enabled = editsEnabled, modifier = modifier.testTag("mock-apply")) {

@@ -350,7 +350,9 @@ class EditorLocalAiAndRegionRestoreTest {
         ui.onNodeWithTag("brush-undo").assertIsDisplayed()
         ui.onNodeWithTag("brush-redo").assertIsDisplayed()
         ui.onNodeWithTag("brush-apply").assertIsDisplayed()
-        screenshot("s36-adaptive-layout")
+        click("brush-view-slide")
+        ui.onNodeWithTag("brush-compare-handle").assertIsDisplayed()
+        screenshot("s36-adaptive-layout", captureComposeFrame = true)
         click("brush-back")
         ui.onNodeWithTag("compare-view-side").assertIsSelected()
         ui.onNodeWithTag("mock-apply").performScrollTo().assertIsDisplayed()
@@ -429,6 +431,99 @@ class EditorLocalAiAndRegionRestoreTest {
     }
 
     @Test
+    fun compareHandleKeepsBothAxesAndTheZoomedViewportAcrossBrushRoundTrips() {
+        clearAllModels()
+        importSyntheticModel()
+        val pageId = seedPage(width = 160, height = 110)
+        openEditor(pageId)
+        click("editor-tab-3")
+        click("ai-run")
+        awaitEnabled("mock-apply", timeoutMs = 45_000)
+        val canvas = ui.onNodeWithTag("compare-canvas")
+        val handle = ui.onNodeWithTag("compare-handle")
+        fun bounds() = canvas.fetchSemanticsNode().boundsInRoot
+        fun center() = handle.fetchSemanticsNode().boundsInRoot.center
+        fun split() = handle.fetchSemanticsNode().config[SemanticsProperties.ProgressBarRangeInfo].current
+        val initial = center()
+        val visibleHeight = minOf(bounds().height, bounds().width * 110 / 160)
+        assertEquals(.5f, split(), .001f)
+        assertEquals(bounds().center.x, initial.x, 1f)
+        assertEquals(bounds().center.y + visibleHeight * .25f, initial.y, 1f)
+
+        handle.performTouchInput { swipe(center, center + Offset(62f, 0f)) }
+        val afterHorizontal = center()
+        assertTrue(afterHorizontal.x > initial.x + 40f)
+        assertEquals(initial.y, afterHorizontal.y, 1f)
+        val afterHorizontalSplit = split()
+        handle.performTouchInput { swipe(center, center + Offset(0f, -64f)) }
+        assertEquals(afterHorizontalSplit, split(), .001f)
+        assertTrue(center().y < afterHorizontal.y - 40f)
+        val afterVertical = center()
+        handle.performTouchInput { swipe(center, center + Offset(-32f, 33f)) }
+        assertTrue(center().x < afterVertical.x - 20f)
+        assertTrue(center().y > afterVertical.y + 20f)
+
+        val beforeTop = center()
+        val toTop = bounds().top + 1f - beforeTop.y
+        handle.performTouchInput { swipe(center, center + Offset(0f, toTop)) }
+        val atTop = handle.fetchSemanticsNode().boundsInRoot
+        assertTrue(atTop.top >= bounds().center.y - visibleHeight / 2 - 1f)
+        assertEquals(beforeTop.x, atTop.center.x, 1f)
+        handle.performTouchInput { swipe(center, center + Offset(0f, visibleHeight * .53f)) }
+        val beforeTabs = center()
+        click("compare-view-result")
+        click("compare-view-side")
+        click("compare-view-slide")
+        assertEquals(beforeTabs, center())
+
+        // Zoom and pan in S13, then move the handle in S36 without changing that viewport.
+        canvas.performTouchInput { doubleClick(percentOffset(.24f, .3f)) }
+        val beforeComparePan = center().x
+        canvas.performTouchInput { swipe(percentOffset(.24f, .3f), percentOffset(.30f, .3f)) }
+        assertTrue(center().x > beforeComparePan + 10f)
+        val beforeBrushSplit = split()
+        val beforeBrushPosition = center() - bounds().topLeft
+        val beforeBrushY = beforeBrushPosition.y / bounds().height
+        click("compare-local-brush")
+        awaitTag("brush-compare-handle")
+        val brushCanvas = ui.onNodeWithTag("brush-canvas")
+        val brushHandle = ui.onNodeWithTag("brush-compare-handle")
+        fun brushBounds() = brushCanvas.fetchSemanticsNode().boundsInRoot
+        fun brushCenter() = brushHandle.fetchSemanticsNode().boundsInRoot.center
+        fun brushSplit() = brushHandle.fetchSemanticsNode().config[SemanticsProperties.ProgressBarRangeInfo].current
+        assertEquals(beforeBrushSplit, brushSplit(), .001f)
+        assertEquals(beforeBrushPosition.x, brushCenter().x - brushBounds().left, 2f)
+        assertEquals(beforeBrushY, (brushCenter().y - brushBounds().top) / brushBounds().height, .01f)
+        brushHandle.performTouchInput { swipe(center, center + Offset(45f, 60f)) }
+        val beforeBrushPan = brushCenter().x
+        brushCanvas.performTouchInput {
+            pinch(percentOffset(.16f, .35f), percentOffset(.20f, .35f),
+                percentOffset(.34f, .35f), percentOffset(.38f, .35f))
+        }
+        assertTrue(brushCenter().x > beforeBrushPan + 10f)
+        val movedSplit = brushSplit()
+        val movedBrushPosition = brushCenter() - brushBounds().topLeft
+        val movedY = movedBrushPosition.y / brushBounds().height
+        assertTrue(movedSplit > beforeBrushSplit)
+        assertTrue(movedY > beforeBrushY)
+        click("brush-view-original")
+        click("brush-back")
+        awaitTag("compare-handle")
+        ui.onNodeWithTag("compare-view-slide").assertIsSelected()
+        assertEquals(movedSplit, split(), .001f)
+        assertEquals(movedBrushPosition.x, center().x - bounds().left, 2f)
+        assertEquals(movedY, (center().y - bounds().top) / bounds().height, .01f)
+
+        click("compare-local-brush")
+        awaitTag("brush-compare-handle")
+        assertEquals(movedSplit, brushSplit(), .001f)
+        assertEquals(movedY, (brushCenter().y - brushBounds().top) / brushBounds().height, .01f)
+        click("brush-back")
+        click("mock-apply")
+        awaitEnabled("editor-done")
+    }
+
+    @Test
     fun brushHandleOwnsTouchAndStaysReachableAfterPanAndHdSwitch() {
         val pageId = seedAlignedRestoration()
         openEditor(pageId)
@@ -452,14 +547,28 @@ class EditorLocalAiAndRegionRestoreTest {
             ui.onNodeWithTag("brush-magnifier").assertDoesNotExist()
         }
 
+        val canvasBounds = canvas.fetchSemanticsNode().boundsInRoot
+        val expectedImageHeight = minOf(canvasBounds.height, canvasBounds.width * 896 / 1536)
+        val initial = handle.fetchSemanticsNode().boundsInRoot.center
+        assertEquals(.5f, split(), .001f)
+        assertEquals(canvasBounds.center.x, initial.x, 1f)
+        assertEquals(canvasBounds.center.y + expectedImageHeight * .25f, initial.y, 1f)
         dragTo(.7f)
         assertTrue(split() > .6f)
+        assertEquals(initial.y, handle.fetchSemanticsNode().boundsInRoot.center.y, 1f)
         assertNoStroke()
-        val centerY = handle.fetchSemanticsNode().boundsInRoot.center.y
+
         click("brush-tool-restore")
+        val rightSplit = split()
+        handle.performTouchInput { down(center); moveTo(center - Offset(0f, 50f)) }
+        assertNoStroke()
+        handle.performTouchInput { up() }
+        assertEquals(rightSplit, split(), .001f)
+        val above = handle.fetchSemanticsNode().boundsInRoot.center.y
+        assertTrue(above < initial.y - 35f)
         dragTo(.2f, vertical = 35f)
         assertTrue(split() < .4f)
-        assertEquals(centerY, handle.fetchSemanticsNode().boundsInRoot.center.y, 1f)
+        assertTrue(handle.fetchSemanticsNode().boundsInRoot.center.y > above + 25f)
         ui.onNodeWithTag("brush-tool-restore").assertIsSelected()
         assertNoStroke()
 
@@ -467,12 +576,32 @@ class EditorLocalAiAndRegionRestoreTest {
         val size = ui.onNodeWithTag("brush-size")
         size.performSemanticsAction(SemanticsActions.SetProgress) { it(.06f) }
         val selectedSize = size.fetchSemanticsNode().config[SemanticsProperties.ProgressBarRangeInfo].current
+        val beforeDiagonal = handle.fetchSemanticsNode().boundsInRoot.center
+        val beforeDiagonalSplit = split()
+        handle.performTouchInput { down(center); moveTo(center + Offset(49f, -39f)) }
+        assertNoStroke()
+        handle.performTouchInput { up() }
+        assertTrue(split() > beforeDiagonalSplit)
+        assertTrue(handle.fetchSemanticsNode().boundsInRoot.center.y < beforeDiagonal.y - 30f)
         dragTo(.01f)
         assertTrue(split() < .06f)
         assertTrue(handle.fetchSemanticsNode().boundsInRoot.left >= canvas.fetchSemanticsNode().boundsInRoot.left)
         dragTo(.99f)
         assertTrue(split() > .9f)
-        assertTrue(handle.fetchSemanticsNode().boundsInRoot.right <= canvas.fetchSemanticsNode().boundsInRoot.right)
+        assertTrue(handle.fetchSemanticsNode().boundsInRoot.right <= canvasBounds.right)
+        val beforeBottom = handle.fetchSemanticsNode().boundsInRoot.center
+        val toBottom = canvasBounds.bottom - 1f - beforeBottom.y
+        val edgeSplit = split()
+        handle.performTouchInput { swipe(center, center + Offset(0f, toBottom)) }
+        val atBottom = handle.fetchSemanticsNode().boundsInRoot
+        assertTrue(atBottom.bottom <= canvasBounds.center.y + expectedImageHeight / 2 + 1f)
+        assertEquals(edgeSplit, split(), .001f)
+        handle.performTouchInput { swipe(center, center - Offset(0f, 65f)) }
+        val afterEdge = handle.fetchSemanticsNode().boundsInRoot.center
+        assertTrue(afterEdge.y < atBottom.center.y - 50f)
+        click("brush-view-side")
+        click("brush-view-slide")
+        assertEquals(afterEdge, handle.fetchSemanticsNode().boundsInRoot.center)
         ui.onNodeWithTag("brush-tool-erase").assertIsSelected()
         assertEquals(selectedSize, size.fetchSemanticsNode().config[SemanticsProperties.ProgressBarRangeInfo].current)
         assertNoStroke()

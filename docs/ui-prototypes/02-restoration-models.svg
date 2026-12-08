@@ -13,8 +13,8 @@
 <path d="M90 173h180M72 208h198m-198 27h215m-215 27h198m-198 27h215m-215 27h198m-198 27h215m-215 27h198m-198 27h215m-215 27h198m-198 27h215m-215 27h198" stroke="#AAA" stroke-width="3" fill="none"/>
 <path d="M89 245q18-33 65-3m-70 91q36-21 64 4m-47 81q20-40 64-5" fill="none" stroke="#5473A0" stroke-width="2"/>
 <path d="M180 139v374" stroke="white" stroke-width="2"/>
-<rect x="154" y="311" width="52" height="30" rx="15" fill="#EADDFF"/>
-<text x="180" y="333" text-anchor="middle" fill="#211B2C" font-size="20">‹ ›</text>
+<rect x="154" y="404" width="52" height="30" rx="15" fill="#EADDFF"/>
+<text x="180" y="426" text-anchor="middle" fill="#211B2C" font-size="20">‹ ›</text>
 <path d="M0 676V544q0-12 12-12h336q12 0 12 12v132z" fill="#F1ECF5"/>
 <g fill="#625C68" font-size="12"><text x="12" y="552">原图</text><text x="348" y="552" text-anchor="end">结果</text></g>
 <rect x="12" y="562" width="164" height="42" rx="21" fill="none" stroke="#837D89"/>
