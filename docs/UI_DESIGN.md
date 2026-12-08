@@ -56,11 +56,11 @@
 ### 2.2.1 居中弹窗动作规约
 
 - 所有居中确认弹窗使用 `ScanDialog` 和 `ScanDialogAction`；业务调用只指定语义、文案、enabled、回调及测试标识，不自行定义按钮颜色。主题色、error 色、禁用态、形状及 labelLarge 采用 M3。
-- 角色：Primary = 实心 Button；Secondary = OutlinedButton；Neutral = TextButton；Destructive = error 色 TextButton（非实心红色）。触控目标至少 48dp；按钮间距 8dp；普通确认动作不附加图标。
+- 角色：Primary = 实心 Button；Secondary = OutlinedButton；Neutral = TextButton；Destructive = error 色 TextButton（非实心红色）。按钮采用 M3 默认视觉高度（40dp，长文案可自然增高），由 M3 minimumInteractiveComponentSize() 保证至少 48×48dp 触控目标；按钮间距 8dp；普通确认动作不附加图标。
 - 普通确认（重命名、尺寸、PDF 导入、预设保存、版本切换）：左侧取消 Neutral，右侧确认 Primary。
-- 删除文档、页面、历史版本、模型、预设：左侧取消 Secondary，右侧删除 Destructive。
-- 主编辑器及局部修整退出：放弃 Destructive、继续编辑 Secondary、保存／应用 Primary，按此顺序；通过 ScanDialogActionRow 根据实际文字测量宽度，不足时整体纵排，不能裁切或隐藏按钮。
-- 放弃未应用 AI 结果、重新处理、几何校正失效／恢复原范围、取消剩余批处理：突出安全操作 Primary，破坏性操作 Destructive；保持原有回调、外部点击及返回语义。
+- 删除文档、页面、历史版本、模型、预设，以及取消剩余批处理（S12／S34）、几何调整使 AI 失效和恢复原始范围（S06）：左侧 dismissButton 为取消 Secondary，右侧 confirmButton 为执行动作 Destructive。
+- 主编辑器及局部修整退出：横排靠右，左到右为放弃 Destructive、继续编辑 Secondary、保存／应用 Primary，间距 8dp；通过 ScanDialogActionRow 按文案固有宽度判断是否能横排。不足时全宽等宽纵排，上到下反序为 Primary、Secondary、Destructive；长文案自然换行，极短可用高度可滚动，不能裁切或隐藏按钮。
+- 仅结果比较（S13）放弃未应用 AI 结果／重新处理确认使用左侧 Destructive、右侧明确文案「继续编辑」Primary，突出安全操作。所有弹窗保持原有回调、外部点击及返回语义。
 - 进度／只读通知：单一取消、关闭等使用 Neutral。扫描组件不可用：正文内纵向全宽重试 Primary、系统相机 Secondary、相册 Neutral，底部取消 Neutral。
 - 保留 AlertDialog 默认容器；双动作使用 M3 自带自适应布局。恢复中心列表项内的操作按列表语义处理，不套用底部确认规约；BottomSheet、下拉菜单、系统弹窗和全屏子页不受此规约影响。
 
