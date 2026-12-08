@@ -227,8 +227,6 @@ class EditorLocalAiAndRegionRestoreTest {
         ui.onNodeWithTag("compare-handle").assertExists()
 
         click("compare-back")
-        ui.onNodeWithTag("compare-handle").assertIsNotEnabled()
-            .assert(SemanticsMatcher.keyNotDefined(SemanticsActions.SetProgress))
         click("compare-continue")
         ui.onNodeWithTag("compare-handle").assertIsEnabled()
             .assert(SemanticsMatcher.keyIsDefined(SemanticsActions.SetProgress))

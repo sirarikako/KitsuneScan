@@ -166,6 +166,7 @@ jobs:
           sudo udevadm control --reload-rules
           sudo udevadm trigger --name-match=kvm
       - name: API 36 data instrumentation
+        id: instrumentation
         uses: reactivecircus/android-emulator-runner@v2
         with:
           api-level: 36
@@ -176,6 +177,24 @@ jobs:
           script: |
             ./gradlew --build-cache -PciBuildNumber="${{ github.run_number }}" -PciBuildAttempt="${{ github.run_attempt }}" -PciGitSha="$SOURCE_SHA" :app:connectedStandardDebugAndroidTest
             bash scripts/capture_comparison_screenshots.sh app/build/comparison-screenshots
+      - name: Report failed instrumentation assertions
+        if: failure() && steps.instrumentation.outcome == 'failure'
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          from xml.etree import ElementTree
+
+          results = Path("app/build/outputs/androidTest-results")
+          for report in sorted(results.rglob("TEST-*.xml")):
+              for case in ElementTree.parse(report).iter("testcase"):
+                  failure = case.find("failure")
+                  if failure is None:
+                      failure = case.find("error")
+                  if failure is not None:
+                      print(f"{case.get('classname')}.{case.get('name')}")
+                      print(failure.get("message", ""))
+                      print("\n".join((failure.text or "").splitlines()[:25]))
+          PY
       - uses: actions/upload-artifact@v4
         if: always()
         with:
