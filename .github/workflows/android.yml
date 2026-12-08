@@ -71,6 +71,7 @@ jobs:
         shell: bash
         run: python3 scripts/verify_engine.py "$ENGINE_GATE" | tee -a "$GITHUB_STEP_SUMMARY"
 
+  # Preserve display name: baseline discovery and Standard signing readiness depend on it.
   verify:
     needs: engine-integration
     runs-on: ubuntu-latest
@@ -102,7 +103,7 @@ jobs:
           python external/engine/scripts/synthetic_fixtures.py --out app/src/androidTest/assets/generated
       - name: Build, unit tests and lint (standard flavor)
         run: |
-          ./gradlew \
+          ./gradlew --build-cache \
             -PciBuildNumber="${{ github.run_number }}" \
             -PciBuildAttempt="${{ github.run_attempt }}" \
             -PciGitSha="$SOURCE_SHA" \
@@ -156,6 +157,9 @@ jobs:
           name: room-schema
           path: app/schemas/
           if-no-files-found: error
+      # This name is the readiness contract: all signing inputs and schema have been uploaded.
+      - name: Standard signing inputs ready
+        run: echo "Standard build, checks and signing inputs ready."
       - name: Enable KVM
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
@@ -170,7 +174,7 @@ jobs:
           profile: pixel_2
           disable-animations: true
           script: >-
-            ./gradlew
+            ./gradlew --build-cache
             -PciBuildNumber="${{ github.run_number }}"
             -PciBuildAttempt="${{ github.run_attempt }}"
             -PciGitSha="$SOURCE_SHA"
@@ -183,6 +187,7 @@ jobs:
             app/build/reports/androidTests/
             app/build/outputs/androidTest-results/
 
+  # Preserve display name: historical Room baseline discovery depends on it.
   sign-and-verify:
     # Only trusted same-repository triggers (main push, same-repo PR, workflow_dispatch) may sign APKs. Fork PRs stay isolated.
     if: >-
@@ -191,7 +196,7 @@ jobs:
        github.event_name == 'workflow_dispatch' ||
        (github.event_name == 'pull_request' &&
         github.event.pull_request.head.repo.full_name == github.repository))
-    needs: verify
+    needs: engine-integration
     runs-on: ubuntu-latest
     permissions:
       actions: read
@@ -205,6 +210,13 @@ jobs:
         with:
           persist-credentials: false
           fetch-depth: 0
+      # Artifact v4 makes completed uploads available before the producing job finishes.
+      - name: Wait for Standard signing inputs
+        id: standard_inputs
+        timeout-minutes: 45
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 scripts/wait_standard_verification.py inputs
       - name: Resolve cross-version Room upgrade baseline
         id: upgrade_baseline
         env:
@@ -394,6 +406,12 @@ jobs:
         with:
           name: fixed-signature-upgrade-reports
           path: signing-reports/
+      - name: Require successful Standard instrumentation before APK delivery
+        timeout-minutes: 45
+        env:
+          GH_TOKEN: ${{ github.token }}
+          STANDARD_VERIFY_JOB_ID: ${{ steps.standard_inputs.outputs.verify_job_id }}
+        run: python3 scripts/wait_standard_verification.py complete
       - uses: actions/upload-artifact@v4
         with:
           name: kitsunescan-release-fixed-signature
@@ -420,6 +438,9 @@ jobs:
            (github.event_name == 'pull_request' &&
             github.event.pull_request.head.repo.full_name == github.repository)))))
     # Self-contained job: never uploads any QNN APK as a public Actions Artifact.
+    permissions:
+      contents: read
+      pull-requests: read
     concurrency:
       group: ${{ needs.detect-changes.outputs.delivery_channel != '' && format('private-release-app-qnn-{0}', needs.detect-changes.outputs.delivery_channel) || format('app-qnn-verify-{0}-{1}', github.ref, github.run_id) }}
       cancel-in-progress: false
