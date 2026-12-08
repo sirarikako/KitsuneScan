@@ -19,12 +19,13 @@ data class CropFrame(val left:Float=0f,val top:Float=0f,val right:Float=1f,val b
         }
     }
     /** Keep the existing area where possible, then fit around the same center. */
-    fun withRatio(imageAspect: Float, ratio: Float): CropFrame {
-        val maximum = centered(imageAspect, ratio)
+    fun withRatio(imageAspect: Float, ratio: Float, minWidth: Float = MIN, minHeight: Float = MIN): CropFrame {
+        require(imageAspect.isFinite() && imageAspect > 0 && ratio.isFinite() && ratio > 0)
         val k = ratio / imageAspect
+        val maximumWidth = minOf(1f, k)
         val area = (right - left) * (bottom - top)
-        val width = sqrt(area * k).coerceIn(maxOf(MIN, MIN * k).coerceAtMost(maximum.right - maximum.left),
-            maximum.right - maximum.left)
+        val width = sqrt(area * k).coerceIn(maxOf(minWidth, minHeight * k).coerceAtMost(maximumWidth),
+            maximumWidth)
         val height = (width / k).coerceAtMost(1f)
         val x = ((left + right - width) / 2).coerceIn(0f, 1f - width)
         val y = ((top + bottom - height) / 2).coerceIn(0f, 1f - height)
