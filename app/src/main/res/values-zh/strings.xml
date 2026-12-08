@@ -63,6 +63,10 @@
     <string name="editor_gray">灰度</string>
     <string name="editor_bw">黑白</string>
     <string name="editor_ai_unavailable">AI 处理尚未接入。</string>
+    <string name="geometry_undo_session">撤销本次修改</string>
+    <string name="geometry_restore_source">恢复原始范围</string>
+    <string name="geometry_restore_correction_warning">完整原图无法在保留当前透视或拉正校正的同时避免留白。是否恢复完整范围，保留旋转及翻转，并清除不再可信的物理尺寸？</string>
+    <string name="geometry_source_fallback">当前透视无法安全展开为矩形，已显示完整原图及保存的四点。</string>
     <string name="editor_geometry_invalidates_ai">修改裁剪范围或图片方向后，当前的 AI 去手写及手动修整结果将失效。是否继续？</string>
     <string name="editor_drag_corners">拖动角点至页面边缘。</string>
     <string name="editor_ratio_free">自由</string>
