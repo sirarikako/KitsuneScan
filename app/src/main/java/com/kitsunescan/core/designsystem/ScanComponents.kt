@@ -9,6 +9,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextAlign
@@ -129,16 +130,38 @@ fun ScanDialogAction(
     }
 }
 
-/** Keep three-action dialogs responsive instead of nesting an unbreakable Row in dismissButton. */
-@OptIn(ExperimentalLayoutApi::class)
+/** Measure actual translated labels; stack all actions if the complete row cannot fit. */
 @Composable
-fun ScanDialogActionRow(content: @Composable FlowRowScope.() -> Unit) {
-    FlowRow(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.spacedBy(ScanSpacing.small, Alignment.End),
-        verticalArrangement = Arrangement.spacedBy(ScanSpacing.small),
-        content = content
-    )
+fun ScanDialogActionRow(content: @Composable () -> Unit) {
+    Layout(content = content, modifier = Modifier.fillMaxWidth()) { measurables, constraints ->
+        val gap = ScanSpacing.small.roundToPx()
+        val children = measurables.map {
+            it.measure(constraints.copy(minWidth = 0, minHeight = 0))
+        }
+        val spacing = gap * (children.size - 1).coerceAtLeast(0)
+        val rowWidth = children.sumOf { it.width } + spacing
+        val stacked = rowWidth > constraints.maxWidth
+        val width = (if (stacked) children.maxOfOrNull { it.width } ?: 0 else rowWidth)
+            .coerceIn(constraints.minWidth, constraints.maxWidth)
+        val height = (if (stacked) children.sumOf { it.height } + spacing
+            else children.maxOfOrNull { it.height } ?: 0)
+            .coerceIn(constraints.minHeight, constraints.maxHeight)
+        layout(width, height) {
+            if (stacked) {
+                var y = 0
+                children.forEach { child ->
+                    child.placeRelative(width - child.width, y)
+                    y += child.height + gap
+                }
+            } else {
+                var x = width - rowWidth
+                children.forEach { child ->
+                    child.placeRelative(x, (height - child.height) / 2)
+                    x += child.width + gap
+                }
+            }
+        }
+    }
 }
 
 @Composable
