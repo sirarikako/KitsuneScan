@@ -159,11 +159,24 @@ class EditorRendererTest {
         val image=renderer.render(snap,RenderSpec())
         assertEquals(Color.rgb(76,76,76),image.getPixel(10,10))
         assertEquals(Color.WHITE,image.getPixel(70,10));image.recycle()
+        val equivalent = GeometryEdits.rotateRight(GeometryEdits.rotateLeft(base.geometry))
+        assertNotEquals(base.geometry.id, equivalent.id)
+        val noisy = equivalent.copy(transformJson = Quad(listOf(0.0000001f, 0f, 1f, 0f, 1f, 1f, 0f, 1f)).json())
+        for (noOp in listOf(equivalent, noisy)) {
+            assertEquals(applied, repo.saveEditorChange(applied, noOp, null))
+            val preserved = repo.renderSnapshot(page.id, applied.workingRevisionId)
+            assertEquals("restore", preserved.restoration?.id)
+            assertEquals("mask", preserved.mask?.id)
+            assertEquals("gray", preserved.adjustment?.id)
+        }
         val changed=repo.saveEditorChange(applied,GeometryEdits.flip(base.geometry,true),null)
         val current=repo.renderSnapshot(page.id,changed.workingRevisionId)
         assertNull(current.restoration);assertNull(current.mask);assertEquals("gray",current.adjustment?.id)
         val restored=repo.selectDraftRevision(changed,applied.workingRevisionId)
-        assertEquals("restore",repo.renderSnapshot(page.id,restored.workingRevisionId).restoration?.id)
+        val historical = repo.renderSnapshot(page.id,restored.workingRevisionId)
+        assertEquals("restore", historical.restoration?.id)
+        assertEquals("mask", historical.mask?.id)
+        assertEquals(base.geometry.id, historical.geometry.id)
     }
 
     @Test fun brushLayersUseBinaryAndRecordedWhiteAndSurvivePhysicalResize() = runBlocking {
