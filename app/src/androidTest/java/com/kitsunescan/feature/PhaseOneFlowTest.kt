@@ -352,6 +352,15 @@ class PhaseOneFlowTest {
         click("page-$page")
         awaitEnabled("editor-done")
         enterGeometry()
+        canvas.performTouchInput {
+            pinch(percentOffset(.34f, .5f), percentOffset(.12f, .5f),
+                percentOffset(.60f, .5f), percentOffset(.94f, .5f))
+        }
+        canvas.performTouchInput { swipe(center, center + Offset(18.dp.toPx(), 12.dp.toPx())) }
+        click("geometry-apply")
+        awaitEnabled("editor-done")
+        ui.onNodeWithTag("editor-undo").assertIsNotEnabled()
+        enterGeometry()
         click("geometry-reset")
         click("geometry-restore-source")
         click("geometry-reset")
