@@ -7,6 +7,7 @@ import com.kitsunescan.engine.renderer.Quad
 import org.json.JSONArray
 import org.json.JSONObject
 import kotlin.math.abs
+import kotlin.math.atan2
 import kotlin.math.cos
 import kotlin.math.hypot
 import kotlin.math.roundToInt
@@ -51,11 +52,12 @@ private fun nearestOrientation(quad: Quad): Quad = orientations.minBy { orientat
  * The formal quad-v1 points and output size remain the rendering contract.
  */
 internal data class CropEditBasis(val quad: Quad, val width: Double, val height: Double,
-    val orientation: Quad, val perspective: Boolean = false) {
+    val orientation: Quad, val perspective: Boolean = false,
+    val straightenDegrees: Float = 0f, val zeroQuad: Quad? = null) {
     init {
         require(width.isFinite() && height.isFinite() && width > 0 && height > 0)
         require(orientation in orientations)
-        require(!perspective || quad == orientation)
+        require(straightenDegrees.isFinite() && abs(straightenDegrees) <= 15f)
     }
 
     // Three points suffice for an affine transform; never construct a projective
@@ -70,15 +72,20 @@ internal data class CropEditBasis(val quad: Quad, val width: Double, val height:
             .put("version", 1).put("points", JSONArray(quad.points))
             .put("width", width).put("height", height)
             .put("orientation", JSONArray(orientation.points))
-            .put("perspective", perspective)).toString())
+            .put("perspective", perspective)
+            .put("straightenDegrees", straightenDegrees.toDouble())
+            .apply { zeroQuad?.let { put("zeroPoints", JSONArray(it.points)) } }).toString())
 
     fun transformed(action: (GeometryRow) -> GeometryRow, row: GeometryRow): CropEditBasis {
         val transformed = action(row.copy(width = 2, height = 3, transformJson = quad.json()))
         val orientationResult = action(row.copy(width = 2, height = 3, transformJson = orientation.json()))
         val swap = transformed.width == 3
+        val zero = zeroQuad?.let { Quad.parse(action(row.copy(width = 2, height = 3,
+            transformJson = it.json())).transformJson) }
         return CropEditBasis(Quad.parse(transformed.transformJson),
             if (swap) height else width, if (swap) width else height,
-            Quad.parse(orientationResult.transformJson), perspective)
+            Quad.parse(orientationResult.transformJson), perspective,
+            if (swap) straightenDegrees else -straightenDegrees, zero)
     }
 
     companion object {
@@ -106,29 +113,156 @@ internal data class CropEditBasis(val quad: Quad, val width: Double, val height:
             return CropEditBasis(quad, w, h, orientation)
         }
 
-        fun straighten(row: GeometryRow, orientation: Quad, sourceWidth: Int, sourceHeight: Int,
-            degrees: Float): GeometryRow {
-            if (degrees == 0f) return row
-            require(degrees.isFinite() && abs(degrees) <= 15f)
-            val reference = checkNotNull(rigid(Quad.parse(row.transformJson), orientation, sourceWidth, sourceHeight))
+        private fun factor(w: Double, h: Double, degrees: Float): Double {
             val radians = Math.toRadians(degrees.toDouble())
-            val c = cos(radians); val s = sin(radians)
+            val c = abs(cos(radians)); val s = abs(sin(radians))
+            return minOf(1.0, w / (c * w + s * h), h / (s * w + c * h))
+        }
+
+        /** Recover the legacy absolute angle in oriented source pixels. The old
+         * encoding did not store the zero reference; reconstruct the inscribed
+         * rectangle's predecessor conservatively inside L0. */
+        private fun withReference(metric: CropEditBasis, full: CropEditBasis,
+            stored: CropEditBasis?): CropEditBasis? = runCatching {
+            val p = map(full.affine(), metric.quad.points)
+            val degrees = quantizeStraighten(Math.toDegrees(atan2(
+                (p[3] - p[1]) * full.height, (p[2] - p[0]) * full.width)).toFloat())
+            val actual = Math.toDegrees(atan2((p[3] - p[1]) * full.height,
+                (p[2] - p[0]) * full.width))
+            require(abs(actual) <= 15.05 && degrees != 0f)
+            val zero = stored?.let { saved -> saved.zeroQuad?.takeIf {
+                isCropRectangle(map(full.affine(), it.points)) &&
+                    abs(saved.straightenDegrees - degrees) <= .11f
+            } } ?: run {
+                val cx = (p[0] + p[4]) / 2
+                val cy = (p[1] + p[5]) / 2
+                val f = factor(metric.width, metric.height, degrees)
+                val halfW = metric.width / f / full.width / 2
+                val halfH = metric.height / f / full.height / 2
+                val scale = minOf(1.0, minOf(cx, 1f - cx) / halfW,
+                    minOf(cy, 1f - cy) / halfH)
+                val frame = CropFrame((cx - halfW * scale).toFloat().coerceIn(0f, 1f),
+                    (cy - halfH * scale).toFloat().coerceIn(0f, 1f),
+                    (cx + halfW * scale).toFloat().coerceIn(0f, 1f),
+                    (cy + halfH * scale).toFloat().coerceIn(0f, 1f))
+                val inverse = Matrix()
+                require(full.affine().invert(inverse))
+                Quad(map(inverse, frame.points()).map { it.coerceIn(0f, 1f) })
+            }
+            metric.copy(perspective = stored?.perspective ?: false,
+                straightenDegrees = stored?.straightenDegrees?.takeIf { stored.zeroQuad != null && abs(it - degrees) <= .0001f }
+                    ?: degrees, zeroQuad = zero)
+        }.getOrNull()
+
+        /**
+         * Derive a zero-degree reference around the current selection's real L0
+         * center, not the center of a previous crop. Undo the old inscribed scale
+         * once, then fit the reference inside the oriented source. Used when an
+         * edited rectangle extends outside the old rigid basis or moves off center.
+         */
+        private fun rebaseZeroReference(old: CropEditBasis, local: CropFrame,
+            sourceWidth: Int, sourceHeight: Int): CropEditBasis {
+            val full = full(old.orientation, sourceWidth, sourceHeight)
+            val inverse = Matrix()
+            require(old.affine().invert(inverse))
+            val center = map(full.affine(), map(inverse, listOf(
+                (local.left + local.right) / 2, (local.top + local.bottom) / 2)))
+            val cx = center[0].toDouble().coerceIn(0.0, 1.0)
+            val cy = center[1].toDouble().coerceIn(0.0, 1.0)
+            val w = old.width * (local.right - local.left)
+            val h = old.height * (local.bottom - local.top)
+            val previousFactor = factor(w, h, old.straightenDegrees)
+            val halfW = w / previousFactor / full.width / 2
+            val halfH = h / previousFactor / full.height / 2
+            // Only reduce size if the zero-degree rectangle would leave L0.
+            val scale = minOf(1.0, minOf(cx, 1.0 - cx) / halfW,
+                minOf(cy, 1.0 - cy) / halfH)
+            val frame = CropFrame(
+                (cx - halfW * scale).toFloat().coerceIn(0f, 1f),
+                (cy - halfH * scale).toFloat().coerceIn(0f, 1f),
+                (cx + halfW * scale).toFloat().coerceIn(0f, 1f),
+                (cy + halfH * scale).toFloat().coerceIn(0f, 1f))
+            require(full.affine().invert(inverse))
+            val quad = Quad(map(inverse, frame.points()).map { it.coerceIn(0f, 1f) })
+            return checkNotNull(rigid(quad, old.orientation, sourceWidth, sourceHeight))
+        }
+
+        /** Absolute ruler update, derived from a stable zero-degree rectangle.
+         * A reselected, displaced rectangle establishes its own reference; a
+         * continuous ruler gesture never inscribes an already inscribed frame. */
+        fun straighten(row: GeometryRow, orientation: Quad, sourceWidth: Int, sourceHeight: Int,
+            degrees: Float, sourceGeometry: GeometryRow? = null): GeometryRow {
+            require(degrees.isFinite() && abs(degrees) <= 15f)
+            val old = read(row, sourceWidth, sourceHeight)
+            if (degrees == old.straightenDegrees) return row
+            val selection = Quad.parse(row.transformJson)
+            var reference = checkNotNull(rigid(old.zeroQuad ?: selection, orientation, sourceWidth, sourceHeight))
+            val previous = if (old.straightenDegrees == 0f) reference else old
+            var local = cropBounds(map(previous.affine(), selection.points))
+            if (old.straightenDegrees != 0f) {
+                val outside = local.left < -EPS || local.top < -EPS ||
+                    local.right > 1f + EPS || local.bottom > 1f + EPS
+                val moved = abs((local.left + local.right) / 2 - .5f) > EPS ||
+                    abs((local.top + local.bottom) / 2 - .5f) > EPS
+                if (outside || moved) {
+                    reference = rebaseZeroReference(old, local, sourceWidth, sourceHeight)
+                    local = CropFrame()
+                }
+            }
             val w = reference.width; val h = reference.height
-            val factor = minOf(1.0, w / (abs(c) * w + abs(s) * h), h / (abs(s) * w + abs(c) * h))
+            val radians = Math.toRadians(degrees.toDouble())
+            val c = cos(radians); val sine = sin(radians)
+            val f = factor(w, h, degrees)
             val corners = listOf(-.5 to -.5, .5 to -.5, .5 to .5, -.5 to .5).flatMap { (x, y) ->
-                listOf((.5 + factor * (c * x * w - s * y * h) / w).toFloat().coerceIn(0f, 1f),
-                    (.5 + factor * (s * x * w + c * y * h) / h).toFloat().coerceIn(0f, 1f))
+                listOf((.5 + f * (c * x * w - sine * y * h) / w).toFloat().coerceIn(0f, 1f),
+                    (.5 + f * (sine * x * w + c * y * h) / h).toFloat().coerceIn(0f, 1f))
             }
             val inverse = Matrix()
             require(reference.affine().invert(inverse))
-            val source = map(inverse, corners)
-            require(source.all { it.isFinite() && it in -SOURCE_EPS..(1f + SOURCE_EPS) })
-            val corrected = Quad(source.map { it.coerceIn(0f, 1f) })
-            val correctedBasis = checkNotNull(rigid(corrected, orientation, sourceWidth, sourceHeight))
-            return correctedBasis.attach(row.copy(id = UUID.randomUUID().toString(),
-                width = (w * factor).roundToInt().coerceAtLeast(1),
-                height = (h * factor).roundToInt().coerceAtLeast(1), transformJson = corrected.json(),
-                physicalWidthMm = null, physicalHeightMm = null, physicalSource = "UNKNOWN", physicalMappingJson = null))
+            val targetQuad = if (degrees == 0f) reference.quad else
+                Quad(map(inverse, corners).map { it.coerceIn(0f, 1f) })
+            val target = checkNotNull(rigid(targetQuad, orientation, sourceWidth, sourceHeight))
+            val back = Matrix()
+            require(target.affine().invert(back))
+            fun candidate(frame: CropFrame): Quad? = runCatching {
+                val source = map(back, frame.points())
+                require(source.all { it.isFinite() && it in -SOURCE_EPS..(1f + SOURCE_EPS) })
+                Quad(source.map { it.coerceIn(0f, 1f) })
+            }.getOrNull()
+            var fitted = local
+            var quad = candidate(fitted)
+            if (quad == null) {
+                val center = map(back, listOf((local.left + local.right) / 2, (local.top + local.bottom) / 2))
+                    .map { it.coerceIn(.0001f, .9999f) }
+                val xy = map(target.affine(), center)
+                val halfW = (local.right - local.left) / 2
+                val halfH = (local.bottom - local.top) / 2
+                var low = 0f; var high = 1f
+                repeat(24) {
+                    val t = (low + high) / 2
+                    val frame = CropFrame(xy[0] - halfW * t, xy[1] - halfH * t,
+                        xy[0] + halfW * t, xy[1] + halfH * t)
+                    val q = candidate(frame)
+                    if (q != null) { low = t; fitted = frame; quad = q } else high = t
+                }
+            }
+            val corrected = checkNotNull(quad)
+            val full = full(orientation, sourceWidth, sourceHeight)
+            val storedBasis = if (degrees == 0f) full else target.copy(
+                straightenDegrees = degrees, zeroQuad = reference.quad)
+            val width = (target.width * (fitted.right - fitted.left)).roundToInt().coerceAtLeast(1)
+            val height = (target.height * (fitted.bottom - fitted.top)).roundToInt().coerceAtLeast(1)
+            val swapped = orientation.points[1] != orientation.points[3]
+            val sourceMmWidth = if (swapped) sourceGeometry?.physicalHeightMm else sourceGeometry?.physicalWidthMm
+            val sourceMmHeight = if (swapped) sourceGeometry?.physicalWidthMm else sourceGeometry?.physicalHeightMm
+            val bounds = cropBounds(map(full.affine(), corrected.points))
+            val mmWidth = if (degrees == 0f) sourceMmWidth?.times((bounds.right - bounds.left).toDouble()) else null
+            val mmHeight = if (degrees == 0f) sourceMmHeight?.times((bounds.bottom - bounds.top).toDouble()) else null
+            return storedBasis.attach(row.copy(id = UUID.randomUUID().toString(),
+                width = width, height = height, transformJson = corrected.json(),
+                physicalWidthMm = mmWidth, physicalHeightMm = mmHeight,
+                physicalSource = if (mmWidth != null && mmHeight != null) checkNotNull(sourceGeometry).physicalSource else "UNKNOWN",
+                physicalMappingJson = null))
         }
 
         fun read(row: GeometryRow, sourceWidth: Int, sourceHeight: Int): CropEditBasis {
@@ -139,7 +273,9 @@ internal data class CropEditBasis(val quad: Quad, val width: Double, val height:
                     Quad((0 until a.length()).map { a.getDouble(it).toFloat() })
                 }
                 CropEditBasis(quad("points"), o.getDouble("width"), o.getDouble("height"),
-                    quad("orientation"), o.optBoolean("perspective", false))
+                    quad("orientation"), o.optBoolean("perspective", false),
+                    o.optDouble("straightenDegrees", 0.0).toFloat(),
+                    if (o.has("zeroPoints")) quad("zeroPoints") else null)
             }.getOrNull()
             val selection = Quad.parse(row.transformJson)
             val orientation = stored?.orientation ?: nearestOrientation(selection)
@@ -149,16 +285,14 @@ internal data class CropEditBasis(val quad: Quad, val width: Double, val height:
             if (stored != null) {
                 if (stored.quad == orientation) return full.copy(perspective = stored.perspective || !axisAligned)
                 val affine = rigid(stored.quad, orientation, sourceWidth, sourceHeight)
-                // A legacy projective basis or a nonrectangular selection on an affine
-                // basis is opened on the complete oriented source without changing L1.
-                if (affine != null && (affine.quad == selection ||
-                        isCropRectangle(map(affine.affine(), selection.points)))) return affine
+                // Only metric rigid bases survive. The selection itself may be a
+                // trapezoid; it is never used as the preview sampling grid.
+                if (affine != null) withReference(affine, full, stored)?.let { return it }
                 return full.copy(perspective = true)
             }
             if (axisAligned) return full
-            // Legacy rows cannot tell a genuine rigid straighten from an arbitrary
-            // perspective. Only a metric rectangle is eligible for affine preview.
-            return rigid(selection, orientation, sourceWidth, sourceHeight) ?: full.copy(perspective = true)
+            val legacy = rigid(selection, orientation, sourceWidth, sourceHeight)
+            return legacy?.let { withReference(it, full, null) } ?: full.copy(perspective = true)
         }
     }
 }
@@ -309,7 +443,7 @@ internal class CropEditDomain private constructor(
             }
             val boundary = bounded(map(normalized, Quad.IDENTITY.points))
             val selection = bounded(map(normalized, Quad.parse(row.transformJson).points))
-            val seed = if (!basis.perspective && isCropRectangle(selection)) cropBounds(selection).points() else selection
+            val seed = selection
             return CropEditDomain(basis, normalized, inverse, pixelWidth, pixelHeight, boundary, seed)
                 .also { require(it.valid(seed)) }
         }

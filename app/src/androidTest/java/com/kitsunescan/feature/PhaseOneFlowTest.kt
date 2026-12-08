@@ -248,9 +248,11 @@ class PhaseOneFlowTest {
         enterGeometry()
         val tools = ui.onNodeWithTag("geometry-tools", useUnmergedTree = true)
         val initialToolbar = tools.getUnclippedBoundsInRoot()
-        listOf("rotate", "flip", "straighten", "perspective", "ratio").forEach {
+        listOf("rotate", "flip", "straighten", "ratio").forEach {
             ui.onNodeWithTag("geometry-$it").assertIsDisplayed()
         }
+        ui.onNodeWithTag("geometry-perspective").assertDoesNotExist()
+        ui.onNodeWithTag("geometry-ratio-perspective").assertDoesNotExist()
         ui.onNodeWithTag("geometry-panel").assertDoesNotExist()
         click("geometry-rotate")
         click("editor-rotate")
@@ -267,19 +269,23 @@ class PhaseOneFlowTest {
         }
         click("geometry-collapse")
         ui.onNodeWithTag("geometry-panel").assertDoesNotExist()
-        click("geometry-perspective")
         click("geometry-ratio")
+        ui.onNodeWithTag("geometry-ratio-perspective").assertIsSelected()
+        click("geometry-ratio-perspective")
+        ui.onNodeWithTag("geometry-ratio-perspective").assertIsSelected()
         ui.onNodeWithTag("geometry-ratio-free").assertIsNotSelected()
         click("geometry-ratio-free")
         ui.onNodeWithTag("geometry-ratio-free").assertIsSelected()
-        click("geometry-perspective")
-        click("geometry-ratio")
+        click("geometry-ratio-perspective")
+        ui.onNodeWithTag("geometry-ratio-perspective").assertIsSelected()
         ui.onNodeWithTag("geometry-ratio-square").assertIsNotSelected()
         click("geometry-ratio-square")
         ui.onNodeWithTag("geometry-ratio-square").assertIsSelected()
+        ui.onNodeWithTag("geometry-ratio-perspective").assertIsNotSelected()
         assertEquals(initialToolbar, tools.getUnclippedBoundsInRoot())
 
         click("geometry-straighten")
+        ui.onNodeWithTag("straighten-reset").assertIsNotEnabled()
         val ruler = ui.onNodeWithTag("straighten-angle")
         for (value in listOf(4.14f, -12.76f, 6.05f, 7.16f)) {
             ruler.performSemanticsAction(SemanticsActions.SetProgress) { assertTrue(it(value)) }
@@ -289,6 +295,7 @@ class PhaseOneFlowTest {
         ruler.assert(SemanticsMatcher.expectValue(SemanticsProperties.ProgressBarRangeInfo,
             androidx.compose.ui.semantics.ProgressBarRangeInfo(7.2f, -15f..15f, 299)))
         click("straighten-reset")
+        ui.onNodeWithTag("straighten-reset").assertIsNotEnabled()
         ruler.assert(SemanticsMatcher.expectValue(SemanticsProperties.ProgressBarRangeInfo,
             androidx.compose.ui.semantics.ProgressBarRangeInfo(0f, -15f..15f, 299)))
         ui.activityRule.scenario.onActivity { it.onBackPressedDispatcher.onBackPressed() }
@@ -307,6 +314,9 @@ class PhaseOneFlowTest {
         val page = seedPage()
         open(page)
         enterGeometry()
+        click("geometry-ratio")
+        click("geometry-ratio-free")
+        click("geometry-collapse")
         val canvas = ui.onNodeWithTag("geometry-canvas")
         var expectedWidth = 0
         canvas.performTouchInput {
@@ -333,6 +343,9 @@ class PhaseOneFlowTest {
         val page = seedPage(width = 800, height = 1200)
         open(page)
         enterGeometry()
+        click("geometry-ratio")
+        click("geometry-ratio-free")
+        click("geometry-collapse")
         val canvas = ui.onNodeWithTag("geometry-canvas")
         canvas.performTouchInput {
             val image = fittedGeometryImage(Size(width.toFloat(), height.toFloat()), 800f / 1200f, 24.dp.toPx())
@@ -349,6 +362,9 @@ class PhaseOneFlowTest {
         ui.activityRule.scenario.recreate()
         awaitEnabled("editor-done")
         enterGeometry()
+        click("geometry-ratio")
+        click("geometry-ratio-free")
+        click("geometry-collapse")
         canvas.performTouchInput {
             val image = fittedGeometryImage(Size(width.toFloat(), height.toFloat()), 800f / 1200f, 24.dp.toPx())
             down(image.topLeft + Offset(image.width * .25f, image.height * .2f))
@@ -362,6 +378,9 @@ class PhaseOneFlowTest {
         click("page-$page")
         awaitEnabled("editor-done")
         enterGeometry()
+        click("geometry-ratio")
+        click("geometry-ratio-free")
+        click("geometry-collapse")
         canvas.performTouchInput {
             pinch(percentOffset(.34f, .5f), percentOffset(.12f, .5f),
                 percentOffset(.60f, .5f), percentOffset(.94f, .5f))

@@ -137,25 +137,14 @@ internal fun GeometryScreen(snapshot: RenderSnapshot, vm: EditorViewModel,
                     Row(Modifier.fillMaxWidth().windowInsetsPadding(WindowInsets.navigationBars.only(WindowInsetsSides.Bottom))
                         .padding(horizontal = 4.dp).testTag("geometry-tools")) {
                         for (tool in GeometryTool.entries) {
-                            val expanded = tool.panel != null && panel == tool.panel
-                            val active = tool == GeometryTool.PERSPECTIVE && session.perspective
-                            val stateLabel = stringResource(when {
-                                active -> R.string.geometry_mode_active
-                                tool == GeometryTool.PERSPECTIVE -> R.string.geometry_mode_inactive
-                                expanded -> R.string.geometry_panel_expanded
-                                else -> R.string.geometry_panel_collapsed
-                            })
+                            val expanded = panel == tool.panel
+                            val stateLabel = stringResource(if (expanded) R.string.geometry_panel_expanded
+                                else R.string.geometry_panel_collapsed)
                             val toolModifier = Modifier.weight(1f).testTag(tool.tag)
                                 .semantics { stateDescription = stateLabel }
                             ScanTool(tool.icon, stringResource(tool.label), {
-                                if (tool == GeometryTool.PERSPECTIVE) {
-                                    if (session.canApply) {
-                                        panel = null
-                                        session.togglePerspective()
-                                    }
-                                } else panel = tool.panel.takeUnless { expanded }
-                            }, toolModifier, selected = expanded || active,
-                                enabled = preview != null && (tool != GeometryTool.PERSPECTIVE || canApply))
+                                panel = tool.panel.takeUnless { expanded }
+                            }, toolModifier, selected = expanded, enabled = preview != null)
                         }
                     }
                 }
