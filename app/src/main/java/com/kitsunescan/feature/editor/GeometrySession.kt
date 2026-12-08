@@ -123,8 +123,8 @@ internal class GeometrySession(
         } else {
             val rect = rectangle()
             rect.drag(corner, x, y, aspect, ratio.resolve(aspect),
-                minOf(.05f, rect.right - rect.left),
-                minOf(.05f, rect.bottom - rect.top)).points()
+                .05f * (cropBounds(d.seed).right - cropBounds(d.seed).left),
+                .05f * (cropBounds(d.seed).bottom - cropBounds(d.seed).top)).points()
         }
         // In four-point mode show invalid concave selections (red, Apply disabled), as before,
         // but never move a corner outside the source image.
@@ -257,8 +257,13 @@ internal class GeometrySession(
     }
 
     private fun stage(): Boolean {
+        val previousRatio = ratio
+        val previousPerspective = perspective
         val next = runCatching { result() }.getOrNull() ?: return false
         adoptBase(next)
+        ratio = if (domain.fallback) CropRatio.FREE else previousRatio
+        perspective = previousPerspective || domain.fallback
+        perspectiveSeed = points
         return true
     }
 
