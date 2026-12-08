@@ -102,18 +102,16 @@ internal fun BrushEditorScreen(
             title = { Text(stringResource(R.string.brush_exit_title)) },
             text = { Text(stringResource(R.string.brush_exit_message)) },
             confirmButton = {
-                TextButton(onClick = { askExit = false; vm.applyBrush() }) {
-                    Text(stringResource(R.string.brush_apply))
-                }
-            },
-            dismissButton = {
-                Row {
-                    TextButton(onClick = { askExit = false; vm.closeBrush() }) {
-                        Text(stringResource(R.string.editor_discard))
-                    }
-                    TextButton(onClick = { askExit = false }) {
-                        Text(stringResource(R.string.editor_continue))
-                    }
+                ScanDialogActionRow {
+                    ScanDialogAction(ScanDialogActionRole.Destructive, onClick = { askExit = false; vm.closeBrush() }) {
+                            Text(stringResource(R.string.editor_discard))
+                        }
+                    ScanDialogAction(ScanDialogActionRole.Secondary, onClick = { askExit = false }) {
+                            Text(stringResource(R.string.editor_continue))
+                        }
+                    ScanDialogAction(ScanDialogActionRole.Primary, onClick = { askExit = false; vm.applyBrush() }) {
+                            Text(stringResource(R.string.brush_apply))
+                        }
                 }
             }
         )
