@@ -165,7 +165,9 @@ internal class CropEditDomain private constructor(
     }
 
     fun fitRatio(frame: CropFrame, target: Float): CropFrame? = runCatching {
-        val requested = frame.withRatio(aspect, target)
+        val initial = cropBounds(seed)
+        val requested = frame.withRatio(aspect, target,
+            .05f * (initial.right - initial.left), .05f * (initial.bottom - initial.top))
         if (valid(requested.points())) return@runCatching requested
         val cx = (frame.left + frame.right) / 2
         val cy = (frame.top + frame.bottom) / 2
