@@ -218,19 +218,19 @@ fun DocumentScreen(
                     Text(stringResource(R.string.pdf_limit))
                 }
             },
-            confirmButton = { TextButton(onClick = { showDpi = false; launchExternal { pdf.launch(arrayOf("application/pdf")) } }) { Text(stringResource(R.string.choose_file)) } },
-            dismissButton = { TextButton(onClick = { showDpi = false }) { Text(stringResource(R.string.cancel)) } })
+            confirmButton = { ScanDialogAction(ScanDialogActionRole.Primary, onClick = { showDpi = false; launchExternal { pdf.launch(arrayOf("application/pdf")) } }) { Text(stringResource(R.string.choose_file)) } },
+            dismissButton = { ScanDialogAction(ScanDialogActionRole.Neutral, onClick = { showDpi = false }) { Text(stringResource(R.string.cancel)) } })
     }
     if (scannerFailed) {
         ScanDialog(onDismissRequest = { scannerFailed = false },
             title = { Text(stringResource(R.string.scan_unavailable)) },
-            text = { Column {
+            text = { Column(verticalArrangement = Arrangement.spacedBy(ScanSpacing.small)) {
                 Text(stringResource(R.string.scan_fallback_notice))
-                TextButton(onClick = { scannerFailed = false; startScanner() }) { Text(stringResource(R.string.retry)) }
-                TextButton(onClick = { scannerFailed = false; startCamera() }) { Text(stringResource(R.string.system_camera)) }
-                TextButton(onClick = { scannerFailed = false; pickPhotos() }) { Text(stringResource(R.string.photos)) }
+                ScanDialogAction(ScanDialogActionRole.Primary, onClick = { scannerFailed = false; startScanner() }, modifier = Modifier.fillMaxWidth()) { Text(stringResource(R.string.retry)) }
+                ScanDialogAction(ScanDialogActionRole.Secondary, onClick = { scannerFailed = false; startCamera() }, modifier = Modifier.fillMaxWidth()) { Text(stringResource(R.string.system_camera)) }
+                ScanDialogAction(ScanDialogActionRole.Neutral, onClick = { scannerFailed = false; pickPhotos() }, modifier = Modifier.fillMaxWidth()) { Text(stringResource(R.string.photos)) }
             } },
-            confirmButton = { TextButton(onClick = { scannerFailed = false }) { Text(stringResource(R.string.cancel)) } })
+            confirmButton = { ScanDialogAction(ScanDialogActionRole.Neutral, onClick = { scannerFailed = false }) { Text(stringResource(R.string.cancel)) } })
     }
 
     if (source == null) {
@@ -373,10 +373,10 @@ fun DocumentScreen(
         ScanDialog(onDismissRequest = { renameId = null },
             title = { Text(stringResource(R.string.rename)) },
             text = { OutlinedTextField(renameText, { renameText = it }, singleLine = true) },
-            confirmButton = { TextButton(enabled = renameText.isNotBlank(), onClick = {
+            confirmButton = { ScanDialogAction(ScanDialogActionRole.Primary, enabled = renameText.isNotBlank(), onClick = {
                 renameId?.let { vm.rename(it, renameText) }; renameId = null
             }) { Text(stringResource(R.string.save)) } },
-            dismissButton = { TextButton(onClick = { renameId = null }) { Text(stringResource(R.string.cancel)) } })
+            dismissButton = { ScanDialogAction(ScanDialogActionRole.Neutral, onClick = { renameId = null }) { Text(stringResource(R.string.cancel)) } })
     }
 
     val pages = key(document?.id) {
@@ -459,8 +459,8 @@ fun DocumentScreen(
                     Checkbox(onlyUnknown, { onlyUnknown = it })
                     Text(stringResource(R.string.output_unknown_only))
                 }
-            } }, confirmButton = { TextButton(enabled = expected.isNotEmpty(), onClick = { sizeOpen = false; vm.sizeRequest = SizeRequest(document.id, expected, onlyUnknown) }) { Text(stringResource(R.string.editor_apply)) } },
-            dismissButton = { TextButton(onClick = { sizeOpen = false }) { Text(stringResource(R.string.cancel)) } })
+            } }, confirmButton = { ScanDialogAction(ScanDialogActionRole.Primary, enabled = expected.isNotEmpty(), onClick = { sizeOpen = false; vm.sizeRequest = SizeRequest(document.id, expected, onlyUnknown) }) { Text(stringResource(R.string.editor_apply)) } },
+            dismissButton = { ScanDialogAction(ScanDialogActionRole.Neutral, onClick = { sizeOpen = false }) { Text(stringResource(R.string.cancel)) } })
     }
     val sizeRequest by vm.pendingSize.collectAsStateWithLifecycle()
     sizeRequest?.let { request ->
@@ -897,8 +897,8 @@ private fun DeleteConfirmation(count: Int, dismiss: () -> Unit, confirm: () -> U
     ScanDialog(onDismissRequest = dismiss,
         title = { Text(stringResource(R.string.delete)) },
         text = { Text(stringResource(R.string.delete_confirm, count)) },
-        confirmButton = { TextButton(onClick = confirm) { Text(stringResource(R.string.delete), color = MaterialTheme.colorScheme.error) } },
-        dismissButton = { TextButton(onClick = dismiss) { Text(stringResource(R.string.cancel)) } })
+        confirmButton = { ScanDialogAction(ScanDialogActionRole.Destructive, onClick = confirm) { Text(stringResource(R.string.delete)) } },
+        dismissButton = { ScanDialogAction(ScanDialogActionRole.Secondary, onClick = dismiss) { Text(stringResource(R.string.cancel)) } })
 }
 
 @Composable
