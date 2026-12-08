@@ -290,6 +290,7 @@ internal class GeometrySession(
     fun chooseRatio(option: CropRatio, aspect: Float) = recordEdit() { chooseRatioInternal(option, aspect) }
 
     private fun chooseRatioInternal(option: CropRatio, aspect: Float): Boolean {
+        if (!perspective && ratio == option) return true
         val frame = ratioFrame(option, aspect) ?: return false
         val changed = perspective || ratio != option || !sameCropPoints(points, frame.points())
         perspective = false
@@ -342,7 +343,7 @@ internal class GeometrySession(
         // The seed matters only for the fast path: result() scales physical sizes
         // relative to that saved rectangle. A perspective seed requires rebuilding
         // the full basis from sourceGeometry, even after switching to a rectangle.
-        if (domain.hasRectangularSourceBoundary && isCropRectangle(domain.seed) && (sourceGeometry == null ||
+        if (angle == 0f && domain.hasRectangularSourceBoundary && isCropRectangle(domain.seed) && (sourceGeometry == null ||
                 (workingRow.physicalWidthMm != null && workingRow.physicalHeightMm != null))) {
             points = Quad.IDENTITY.points
             perspective = true

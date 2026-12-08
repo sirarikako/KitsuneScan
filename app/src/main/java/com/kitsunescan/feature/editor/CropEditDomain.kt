@@ -130,10 +130,10 @@ internal data class CropEditBasis(val quad: Quad, val width: Double, val height:
             val actual = Math.toDegrees(atan2((p[3] - p[1]) * full.height,
                 (p[2] - p[0]) * full.width))
             require(abs(actual) <= 15.05 && degrees != 0f)
-            val zero = stored?.zeroQuad?.takeIf {
+            val zero = stored?.let { saved -> saved.zeroQuad?.takeIf {
                 isCropRectangle(map(full.affine(), it.points)) &&
-                    abs(stored.straightenDegrees - degrees) <= .11f
-            } ?: run {
+                    abs(saved.straightenDegrees - degrees) <= .11f
+            } } ?: run {
                 val cx = (p[0] + p[4]) / 2
                 val cy = (p[1] + p[5]) / 2
                 val f = factor(metric.width, metric.height, degrees)
@@ -150,7 +150,8 @@ internal data class CropEditBasis(val quad: Quad, val width: Double, val height:
                 Quad(map(inverse, frame.points()).map { it.coerceIn(0f, 1f) })
             }
             metric.copy(perspective = stored?.perspective ?: false,
-                straightenDegrees = degrees, zeroQuad = zero)
+                straightenDegrees = stored?.straightenDegrees?.takeIf { stored.zeroQuad != null && abs(it - degrees) <= .0001f }
+                    ?: degrees, zeroQuad = zero)
         }.getOrNull()
 
         /** Absolute ruler update, always derived from the same zero-degree metric
