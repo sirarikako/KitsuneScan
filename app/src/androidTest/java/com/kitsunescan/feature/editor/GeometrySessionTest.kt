@@ -286,13 +286,53 @@ class GeometrySessionTest {
     @Test fun restoreFullRangeThenStraightenDoesNotReusePreviousCrop() {
         val cropped = GeometryEdits.crop(original, .2f, .2f, .8f, .8f)
         val session = reopen(cropped)
+        // Explicitly edit a rectangle, not a perspective corner.
+        session.chooseRatio(CropRatio.FREE, session.preview().aspect)
         session.straighten(5f)
         val frame = cropBounds(session.points)
         session.drag(0, frame.left + .03f, frame.top + .03f, session.preview().aspect)
         session.straighten(0f)
+        assertEquals(0f, session.angle, 0f)
+        assertTrue(isCropRectangle(session.points))
         assertFalse(session.restoreNeedsConfirmation)
         session.restoreOriginalRange()
         assertTrue(original.hasEquivalentCropGeometry(session.result()))
+        session.straighten(5f)
+        assertTrue(GeometryEdits.straighten(original, 5f).hasEquivalentCropGeometry(session.result()))
+        assertMapping(session)
+    }
+
+    @Test fun restoreFullRangeAfterPerspectiveStraightenResetRequiresConfirmation() {
+        val cropped = GeometryEdits.crop(original, .2f, .2f, .8f, .8f)
+        val session = reopen(cropped)
+        session.straighten(5f)
+        val frame = cropBounds(session.points)
+        session.drag(0, frame.left + .03f, frame.top + .03f, session.preview().aspect)
+        assertPerspectiveStraighten(session, 5f)
+        session.straighten(0f)
+        assertPerspectiveStraighten(session, 0f)
+        assertTrue(session.restoreNeedsConfirmation)
+
+        val beforeRestore = session.result()
+        val points = session.points
+        val reset = session.viewportReset
+        session.restoreOriginalRange()
+        assertEquals(points, session.points)
+        assertEquals(reset, session.viewportReset)
+        assertTrue(beforeRestore.hasEquivalentCropGeometry(session.result()))
+        assertTrue(session.restoreNeedsConfirmation)
+
+        session.restoreOriginalRange(true)
+        assertEquals(Quad.IDENTITY.points, session.points)
+        assertFalse(session.restoreNeedsConfirmation)
+        assertTrue(session.perspective)
+        assertTrue(original.hasEquivalentCropGeometry(session.result()))
+        session.undo()
+        assertTrue(beforeRestore.hasEquivalentCropGeometry(session.result()))
+        assertTrue(session.restoreNeedsConfirmation)
+        session.redo()
+        assertTrue(original.hasEquivalentCropGeometry(session.result()))
+        assertFalse(session.restoreNeedsConfirmation)
         session.straighten(5f)
         assertTrue(GeometryEdits.straighten(original, 5f).hasEquivalentCropGeometry(session.result()))
         assertMapping(session)
