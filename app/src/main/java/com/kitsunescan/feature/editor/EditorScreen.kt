@@ -227,7 +227,7 @@ fun EditorScreen(
             }
         )
     } else if (panel == EditorPanel.GEOMETRY && snapshot != null && editorBitmap != null) {
-        GeometryScreen(snapshot, editorBitmap, vm, { vm.setPanel(EditorPanel.MAIN) }) { geometry ->
+        GeometryScreen(snapshot, vm, { vm.setPanel(EditorPanel.MAIN) }) { geometry ->
             vm.setPanel(EditorPanel.MAIN)
             vm.geometry { geometry }
         }
