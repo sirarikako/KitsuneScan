@@ -33,6 +33,12 @@ class PageRenderer internal constructor(private val store: AssetStore) {
     private val gate = Mutex()
     suspend fun render(snapshot: RenderSnapshot, spec: RenderSpec): Bitmap = renderLayers(snapshot, spec, true)
 
+    /** S06 only: a bounded full L0 cache, never a substitute for the formal L1 renderer. */
+    internal suspend fun renderSourcePreview(snapshot: RenderSnapshot, maxEdge: Int): Bitmap = render(
+        snapshot.copy(geometry = snapshot.geometry.copy(width = snapshot.sourceWidth,
+            height = snapshot.sourceHeight, transformJson = Quad.IDENTITY.json()),
+            restoration = null, mask = null, adjustment = null), RenderSpec(maxEdge = maxEdge))
+
     private suspend fun renderLayers(snapshot: RenderSnapshot, spec: RenderSpec, applyAdjustment: Boolean): Bitmap = withContext(Dispatchers.IO) {
         gate.withLock {
             val g = snapshot.geometry
