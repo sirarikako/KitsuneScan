@@ -9,10 +9,12 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import com.kitsunescan.R
 import com.kitsunescan.core.data.GeometryRow
+import com.kitsunescan.core.data.hasEquivalentCropGeometry
 import com.kitsunescan.engine.renderer.CropFrame
 import com.kitsunescan.engine.renderer.GeometryEdits
 import com.kitsunescan.engine.renderer.Quad
 import kotlin.math.roundToInt
+import java.util.UUID
 
 internal enum class CropRatio(val label: Int, private val value: Float? = null) {
     FREE(R.string.editor_ratio_free),
@@ -32,101 +34,156 @@ internal fun quantizeStraighten(degrees: Float) =
     degrees.coerceIn(-15f, 15f).times(10).roundToInt() / 10f
 
 @Stable
-internal class GeometrySession(private val original: GeometryRow) {
+internal class GeometrySession(
+    private val original: GeometryRow,
+    private val sourceWidth: Int = original.width,
+    private val sourceHeight: Int = original.height
+) {
     var base by mutableStateOf(original)
-        private set
-    var points by mutableStateOf(Quad.IDENTITY.points)
-        private set
-    var perspective by mutableStateOf(false)
-        private set
-    var ratio by mutableStateOf(CropRatio.FREE)
         private set
     var angle by mutableFloatStateOf(0f)
         private set
+    var ratio by mutableStateOf(CropRatio.FREE)
+        private set
 
-    private val sourceFromPreview = Matrix().also {
-        check(Quad.parse(original.transformJson).matrixTo(1f, 1f).invert(it))
-    }
+    private fun basis(row: GeometryRow) = CropEditBasis.read(row, sourceWidth, sourceHeight)
+    private fun domain(row: GeometryRow) = CropEditDomain.create(row, sourceWidth, sourceHeight)
 
-    private val baseQuad by derivedStateOf { Quad.parse(base.transformJson) }
-    private val previewFromSource by derivedStateOf {
-        Matrix(sourceFromPreview).apply { postConcat(baseQuad.matrixTo(1f, 1f)) }
+    private val workingRow by derivedStateOf {
+        if (angle == 0f) base else {
+            val corrected = GeometryEdits.straighten(base, angle)
+            CropEditBasis.correction(corrected, basis(base).orientation).attach(corrected)
+        }
     }
-    private val straightenPreviewMatrix = Matrix()
+    private val domain by derivedStateOf { domain(workingRow) }
+
+    var points by mutableStateOf(domain.seed)
+        private set
+    var perspective by mutableStateOf(domain.fallback)
+        private set
+    private var perspectiveSeed = points
     private var straighteningStarted = false
-    private var perspectiveSeed by mutableStateOf(Quad.IDENTITY.points)
-    private val hasPerspectiveSelection get() = perspective && points != perspectiveSeed && points != Quad.IDENTITY.points
+
+    private val hasPerspectiveSelection
+        get() = domain.fallback || (perspective && !sameCropPoints(points, perspectiveSeed))
+
+    val fallbackToSource get() = domain.fallback
+    val restoreNeedsConfirmation get() = !domain.canRestoreWithoutCorrection
 
     val canApply: Boolean
-        get() = runCatching { selection() }.isSuccess
+        get() = runCatching {
+            if (!sameCropPoints(points, domain.seed)) {
+                domain.sourceQuad(points)
+                domain.outputSize(points)
+            }
+        }.isSuccess
 
-    fun preview(): GeometryViewport {
-        val frame = GeometryEdits.straightenFrame(base.width, base.height, angle)
-        frame.quad.writeMatrixTo(straightenPreviewMatrix, 1f, 1f)
-        val matrix = Matrix(previewFromSource).apply { postConcat(straightenPreviewMatrix) }
-        return GeometryViewport(frame.width, frame.height, matrix)
-    }
+    fun preview() = GeometryViewport(domain.pixelWidth.roundToInt().coerceAtLeast(1),
+        domain.pixelHeight.roundToInt().coerceAtLeast(1), domain.matrix, domain.aspect, domain.sourceBoundary)
 
-    private fun rectangle() = CropFrame(points[0], points[1], points[2], points[5])
+    private fun rectangle() = cropBounds(points)
 
-    private fun selection() {
-        val quad = Quad(points)
-        if (!hasPerspectiveSelection) {
-            val bounds = rectangle()
-            require(bounds.right - bounds.left >= .04999f && bounds.bottom - bounds.top >= .04999f)
-        } else {
-            val frame = GeometryEdits.straightenFrame(base.width, base.height, angle)
-            GeometryEdits.perspectiveSize(frame.width, frame.height, points)
-        }
-        if (points != Quad.IDENTITY.points) {
-            val straightened = if (angle == 0f) baseQuad else baseQuad.fromOutput(
-                GeometryEdits.straightenFrame(base.width, base.height, angle).quad.points)
-            straightened.fromOutput(quad.points)
-        }
-    }
-
+    /** Keep the exact saved row for an untouched selection; never regenerate it from preview pixels. */
     fun result(): GeometryRow {
-        selection()
-        val straightened = GeometryEdits.straighten(base, angle)
-        if (hasPerspectiveSelection) return GeometryEdits.perspective(straightened, points)
-        val bounds = rectangle()
-        return GeometryEdits.crop(straightened, bounds.left, bounds.top, bounds.right, bounds.bottom)
+        val working = workingRow
+        val d = domain
+        if (sameCropPoints(points, d.seed)) return working
+        val quad = d.sourceQuad(points)
+        val (width, height) = d.outputSize(points)
+        val correction = hasPerspectiveSelection
+        val bounds = cropBounds(points)
+        val seed = cropBounds(d.seed)
+        val next = working.copy(
+            id = UUID.randomUUID().toString(),
+            width = width, height = height, transformJson = quad.json(),
+            physicalWidthMm = if (correction) null else working.physicalWidthMm?.times(
+                ((bounds.right - bounds.left) / (seed.right - seed.left)).toDouble()),
+            physicalHeightMm = if (correction) null else working.physicalHeightMm?.times(
+                ((bounds.bottom - bounds.top) / (seed.bottom - seed.top)).toDouble()),
+            physicalSource = if (correction) "UNKNOWN" else working.physicalSource,
+            physicalMappingJson = null
+        )
+        val nextBasis = if (correction) {
+            val (w, h) = d.dimensions(points)
+            CropEditBasis.correction(next, basis(working).orientation, w, h)
+        } else d.basis
+        val result = nextBasis.attach(next)
+        return if (result.hasEquivalentCropGeometry(original)) original else result
     }
 
     fun drag(corner: Int, x: Float, y: Float, aspect: Float) {
+        if (!x.isFinite() || !y.isFinite()) return
+        val d = domain
         val next = if (perspective) points.toMutableList().apply {
             this[corner * 2] = x.coerceIn(0f, 1f)
             this[corner * 2 + 1] = y.coerceIn(0f, 1f)
-        } else rectangle().drag(corner, x, y, aspect, ratio.resolve(aspect)).points()
-        updatePoints(next)
+        } else {
+            val rect = rectangle()
+            rect.drag(corner, x, y, aspect, ratio.resolve(aspect),
+                minOf(.05f, rect.right - rect.left),
+                minOf(.05f, rect.bottom - rect.top)).points()
+        }
+        // In four-point mode show invalid concave selections (red, Apply disabled), as before,
+        // but never move a corner outside the source image.
+        points = if (perspective) {
+            if (d.fallback || d.canRestoreWithoutCorrection) next else {
+                // A corrected canvas has non-image regions. Keep the dragged corner in L0.
+                // If the polygon is invalid, allow moving back toward a valid polygon.
+                d.constrain(points, next)
+            }
+        } else d.constrain(points, next)
     }
 
     fun straighten(degrees: Float) {
         if (!degrees.isFinite()) return
         val next = quantizeStraighten(degrees)
         if (next == angle || !canApply) return
-        // An existing selection is applied before the first correction. Subsequent corner
-        // edits use the corrected viewport and can coexist with the angle control.
-        if (!straighteningStarted && points != Quad.IDENTITY.points && !stage()) return
-        val frame = runCatching {
-            val correction = GeometryEdits.straightenFrame(base.width, base.height, next)
-            val corrected = if (next == 0f) baseQuad else baseQuad.fromOutput(correction.quad.points)
-            if (points != Quad.IDENTITY.points) corrected.fromOutput(points)
-            correction
-        }.getOrNull() ?: return
-        val newAspect = frame.width.toFloat() / frame.height
-        if (ratio != CropRatio.FREE && ratio != CropRatio.ORIGINAL && points != Quad.IDENTITY.points) {
-            val adjusted = ratioFrame(ratio, newAspect) ?: return
-            points = adjusted.points()
-        }
+        // Preserve operation order: first apply a selection already made before the ruler.
+        if (!straighteningStarted && !sameCropPoints(points, domain.seed) && !stage()) return
+        val old = domain
+        val oldPoints = points
+        val oldPerspectiveSeed = perspectiveSeed
+        val oldAngle = angle
+        val oldRatio = ratio
+        val oldPerspective = perspective
+        val untouched = sameCropPoints(oldPoints, old.seed)
         angle = next
-        straighteningStarted = angle != 0f || points != Quad.IDENTITY.points
+        val new = runCatching { domain }.getOrNull()
+        if (new == null || (new.fallback && !untouched) || (old.fallback && !untouched)) {
+            angle = oldAngle
+            return
+        }
+        val before = cropBounds(old.seed)
+        val after = cropBounds(new.seed)
+        fun remap(p: List<Float>) = p.mapIndexed { i, v ->
+            if (i % 2 == 0) after.left + (v - before.left) / (before.right - before.left) * (after.right - after.left)
+            else after.top + (v - before.top) / (before.bottom - before.top) * (after.bottom - after.top)
+        }
+        val selection = if (untouched) new.seed else {
+            val proposed = remap(oldPoints)
+            if (!oldPerspective && oldRatio != CropRatio.FREE) {
+                val target = checkNotNull(oldRatio.resolve(new.aspect))
+                new.fitRatio(cropBounds(proposed), target)?.points()
+                    ?: new.fitRatio(after, target)?.points()
+            } else new.constrain(new.seed, proposed)
+        }
+        if (selection == null || !new.valid(selection)) {
+            angle = oldAngle
+            return
+        }
+        points = selection
+        perspective = oldPerspective || new.fallback
+        perspectiveSeed = if (untouched) new.seed else remap(oldPerspectiveSeed)
+        straighteningStarted = angle != 0f || !sameCropPoints(points, new.seed)
     }
 
     fun togglePerspective() {
-        // A rectangle can seed four independent corners. To return to rectangle
-        // editing, bake an existing valid quadrilateral into the in-memory base.
-        if (hasPerspectiveSelection && !stage()) return
+        if (!canApply) return
+        if (perspective && hasPerspectiveSelection && !sameCropPoints(points, domain.seed) && !stage()) return
+        if (domain.fallback) {
+            perspective = true
+            return
+        }
         perspective = !perspective
         perspectiveSeed = points
         ratio = CropRatio.FREE
@@ -134,64 +191,75 @@ internal class GeometrySession(private val original: GeometryRow) {
 
     fun ratioFrame(option: CropRatio, aspect: Float): CropFrame? {
         if (!canApply) return null
-        if (option == CropRatio.FREE) return CropFrame()
-        return runCatching {
-            if (hasPerspectiveSelection) {
-                val current = GeometryEdits.straightenFrame(base.width, base.height, angle)
-                val (width, height) = GeometryEdits.perspectiveSize(current.width, current.height, points)
-                val correctedAspect = width.toFloat() / height
-                CropFrame().withRatio(correctedAspect, checkNotNull(option.resolve(correctedAspect)))
-            } else rectangle().withRatio(aspect, checkNotNull(option.resolve(aspect)))
-        }.getOrNull()
+        if (option == CropRatio.FREE) return if (domain.fallback && sameCropPoints(points, domain.seed)) null else rectangle()
+        val staged = if (hasPerspectiveSelection) runCatching { domain(result()) }.getOrNull() ?: return null else domain
+        if (staged.fallback) return null
+        val frame = if (hasPerspectiveSelection) cropBounds(staged.seed) else rectangle()
+        val target = option.resolve(if (hasPerspectiveSelection) staged.aspect else aspect) ?: return null
+        return staged.fitRatio(frame, target)
     }
 
     fun chooseRatio(option: CropRatio, aspect: Float) {
         if (option == CropRatio.FREE) {
-            // In perspective mode this chip explicitly resumes rectangular editing.
             if (perspective) togglePerspective()
             ratio = CropRatio.FREE
             return
         }
-        val frame = ratioFrame(option, aspect) ?: return
+        if (ratioFrame(option, aspect) == null) return
         if (hasPerspectiveSelection && !stage()) return
+        val d = domain
+        val frame = d.fitRatio(rectangle(), checkNotNull(option.resolve(d.aspect))) ?: return
         perspective = false
         ratio = option
-        updatePoints(frame.points())
+        points = frame.points()
     }
 
-    private fun updatePoints(next: List<Float>) {
-        points = next
-        if (angle == 0f && next == Quad.IDENTITY.points) straighteningStarted = false
-    }
-
+    /** Rotate/flip the sampling grid and the selected output together, not just the crop bitmap. */
     fun transform(action: (GeometryRow) -> GeometryRow) {
-        val next = runCatching { action(result()) }.getOrNull() ?: return
-        base = next
-        clearSelection()
-        ratio = CropRatio.FREE
+        val next = runCatching {
+            val selected = result()
+            val transformed = action(selected)
+            basis(selected).transformed(action, selected).attach(transformed)
+        }.getOrNull() ?: return
+        setBase(next)
     }
 
-    fun reset() {
-        base = original
-        clearSelection()
-        perspective = false
-        ratio = CropRatio.FREE
+    fun reset() = setBase(original)
+
+    /** Full source bounds, preserving discrete orientation. A nonrectangular source requires consent. */
+    fun restoreOriginalRange(allowDroppingCorrection: Boolean = false) {
+        if (domain.canRestoreWithoutCorrection) {
+            points = Quad.IDENTITY.points
+            perspective = false
+            perspectiveSeed = points
+            ratio = CropRatio.FREE
+            return
+        }
+        if (!allowDroppingCorrection) return
+        val full = CropEditBasis.full(basis(workingRow).orientation, sourceWidth, sourceHeight)
+        setBase(full.attach(workingRow.copy(id = UUID.randomUUID().toString(),
+            width = full.width.roundToInt(), height = full.height.roundToInt(),
+            transformJson = full.quad.json(), physicalWidthMm = null, physicalHeightMm = null,
+            physicalSource = "UNKNOWN", physicalMappingJson = null)))
     }
 
     private fun stage(): Boolean {
-        base = runCatching { result() }.getOrNull() ?: return false
-        clearSelection()
+        val next = runCatching { result() }.getOrNull() ?: return false
+        setBase(next)
         return true
     }
 
-    private fun clearSelection() {
-        points = Quad.IDENTITY.points
-        perspectiveSeed = points
+    private fun setBase(row: GeometryRow) {
+        base = row
         angle = 0f
+        points = domain.seed
+        perspective = domain.fallback
+        perspectiveSeed = points
+        ratio = CropRatio.FREE
         straighteningStarted = false
     }
 }
 
-internal data class GeometryViewport(val width: Int, val height: Int, val matrix: Matrix) {
-    val aspect = width.toFloat() / height
-}
+internal data class GeometryViewport(val width: Int, val height: Int, val matrix: Matrix,
+    val aspect: Float = width.toFloat() / height,
+    val sourceBoundary: List<Float> = Quad.IDENTITY.points)
