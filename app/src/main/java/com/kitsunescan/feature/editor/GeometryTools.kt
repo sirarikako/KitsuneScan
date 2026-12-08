@@ -99,7 +99,7 @@ internal fun GeometryToolPanel(panel: GeometryPanel, session: GeometrySession, a
                         session.transform { GeometryEdits.flip(it, false) }
                     }
                 }
-                GeometryPanel.STRAIGHTEN -> StraightenRuler(session.angle, enabled, session::straighten)
+                GeometryPanel.STRAIGHTEN -> StraightenRuler(session, enabled)
                 GeometryPanel.RATIO -> {
                     if (session.perspective) {
                         Text(stringResource(R.string.geometry_ratio_exits_perspective),
@@ -154,7 +154,9 @@ private fun GeometryAction(icon: ScanIcon, label: Int, enabled: Boolean, modifie
 }
 
 @Composable
-private fun StraightenRuler(angle: Float, enabled: Boolean, onAngle: (Float) -> Unit) {
+private fun StraightenRuler(session: GeometrySession, enabled: Boolean) {
+    val angle = session.angle
+    val onAngle = session::straighten
     val pixelsPerDegree = with(LocalDensity.current) { 10.dp.toPx() }
     val label = stringResource(R.string.editor_straighten)
     val value = stringResource(R.string.geometry_angle_value, angle)
@@ -163,6 +165,10 @@ private fun StraightenRuler(angle: Float, enabled: Boolean, onAngle: (Float) -> 
     val measurer = rememberTextMeasurer()
     val textHeight = with(LocalDensity.current) { textStyle.lineHeight.toDp() }
     var unrounded by remember { mutableFloatStateOf(0f) }
+    var gestureToken by remember(session) { mutableStateOf<Long?>(null) }
+    DisposableEffect(session) {
+        onDispose { gestureToken?.let(session::endEditGesture) }
+    }
     val drag = rememberDraggableState { delta ->
         unrounded = (unrounded - delta / pixelsPerDegree).coerceIn(-15f, 15f)
         onAngle(unrounded)
@@ -174,7 +180,14 @@ private fun StraightenRuler(angle: Float, enabled: Boolean, onAngle: (Float) -> 
             progressBarRangeInfo = ProgressBarRangeInfo(angle, -15f..15f, 299)
             if (enabled) setProgress { new -> onAngle(new); true } else disabled()
         }
-        .draggable(drag, Orientation.Horizontal, enabled = enabled, onDragStarted = { unrounded = angle })) {
+        .draggable(drag, Orientation.Horizontal, enabled = enabled,
+            onDragStarted = {
+                unrounded = angle
+                gestureToken = session.beginEditGesture()
+            }, onDragStopped = {
+                gestureToken?.let(session::endEditGesture)
+                gestureToken = null
+            })) {
         val baseline = 27.dp.toPx()
         val indicator = size.width / 2
         for (tick in -30..30) {

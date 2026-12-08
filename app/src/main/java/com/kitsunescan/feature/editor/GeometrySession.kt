@@ -5,6 +5,7 @@ import androidx.compose.runtime.Stable
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import com.kitsunescan.R
@@ -67,6 +68,80 @@ internal class GeometrySession(
     var viewportReset by mutableStateOf(0)
         private set
 
+    // Only lightweight geometry parameters are stored, never bitmaps or persistent revisions.
+    private data class Checkpoint(
+        val base: GeometryRow, val angle: Float, val ratio: CropRatio, val points: List<Float>,
+        val perspective: Boolean, val perspectiveSeed: List<Float>, val straighteningStarted: Boolean
+    )
+    private data class GestureEdit(val token: Long, val before: Checkpoint)
+    private val undoHistory = mutableStateListOf<Checkpoint>()
+    private val redoHistory = mutableStateListOf<Checkpoint>()
+    private var pendingGesture by mutableStateOf<GestureEdit?>(null)
+    private var gestureSequence = 0L
+    private var editDepth = 0
+
+    val isEditingGesture get() = pendingGesture != null
+    val canUndo get() = !isEditingGesture && undoHistory.isNotEmpty()
+    val canRedo get() = !isEditingGesture && redoHistory.isNotEmpty()
+
+    private fun checkpoint() = Checkpoint(base, angle, ratio, points.toList(), perspective,
+        perspectiveSeed.toList(), straighteningStarted)
+
+    private fun rememberChange(before: Checkpoint) {
+        val after = checkpoint()
+        if (before == after) return
+        undoHistory.add(before)
+        redoHistory.clear()
+    }
+
+    /** One pointer gesture (corner or ruler) is one history entry, not one entry per frame. */
+    fun beginEditGesture(): Long {
+        pendingGesture?.let { endEditGesture(it.token) }
+        val token = ++gestureSequence
+        pendingGesture = GestureEdit(token, checkpoint())
+        return token
+    }
+
+    fun endEditGesture(token: Long) {
+        val pending = pendingGesture?.takeIf { it.token == token } ?: return
+        pendingGesture = null
+        rememberChange(pending.before)
+    }
+
+    private inline fun recordEdit(continuous: Boolean = false, action: () -> Unit) {
+        if (editDepth == 0 && !continuous) pendingGesture?.let { endEditGesture(it.token) }
+        val before = if (editDepth == 0 && pendingGesture == null) checkpoint() else null
+        editDepth++
+        try { action() } finally {
+            editDepth--
+            if (before != null) rememberChange(before)
+        }
+    }
+
+    private fun restoreCheckpoint(state: Checkpoint) {
+        val resetViewport = base != state.base
+        base = state.base
+        angle = state.angle
+        ratio = state.ratio
+        points = state.points
+        perspective = state.perspective
+        perspectiveSeed = state.perspectiveSeed
+        straighteningStarted = state.straighteningStarted
+        if (resetViewport) viewportReset++
+    }
+
+    fun undo() {
+        if (!canUndo) return
+        redoHistory.add(checkpoint())
+        restoreCheckpoint(undoHistory.removeAt(undoHistory.lastIndex))
+    }
+
+    fun redo() {
+        if (!canRedo) return
+        undoHistory.add(checkpoint())
+        restoreCheckpoint(redoHistory.removeAt(redoHistory.lastIndex))
+    }
+
     private val hasPerspectiveSelection
         get() = domain.fallback || (perspective && !sameCropPoints(points, perspectiveSeed))
 
@@ -120,7 +195,9 @@ internal class GeometrySession(
         return if (result.hasEquivalentCropGeometry(original)) original else result
     }
 
-    fun drag(corner: Int, x: Float, y: Float, aspect: Float) {
+    fun drag(corner: Int, x: Float, y: Float, aspect: Float) = recordEdit(continuous = true) { dragInternal(corner, x, y, aspect) }
+
+    private fun dragInternal(corner: Int, x: Float, y: Float, aspect: Float) {
         if (!x.isFinite() || !y.isFinite()) return
         val d = domain
         // In perspective mode constrain the selected corner to L0 only. Convexity is
@@ -134,7 +211,9 @@ internal class GeometrySession(
         }
     }
 
-    fun straighten(degrees: Float) {
+    fun straighten(degrees: Float) = recordEdit(continuous = true) { straightenInternal(degrees) }
+
+    private fun straightenInternal(degrees: Float) {
         if (!degrees.isFinite()) return
         val next = quantizeStraighten(degrees)
         if (next == angle || !canApply) return
@@ -175,7 +254,9 @@ internal class GeometrySession(
         straighteningStarted = angle != 0f || !sameCropPoints(points, new.seed)
     }
 
-    fun togglePerspective() {
+    fun togglePerspective() = recordEdit() { togglePerspectiveInternal() }
+
+    private fun togglePerspectiveInternal() {
         if (!canApply) return
         val wasPerspective = perspective
         if (wasPerspective && hasPerspectiveSelection && !sameCropPoints(points, domain.seed) && !stage()) return
@@ -198,7 +279,9 @@ internal class GeometrySession(
         return staged.fitRatio(frame, target)
     }
 
-    fun chooseRatio(option: CropRatio, aspect: Float) {
+    fun chooseRatio(option: CropRatio, aspect: Float) = recordEdit() { chooseRatioInternal(option, aspect) }
+
+    private fun chooseRatioInternal(option: CropRatio, aspect: Float) {
         if (option == CropRatio.FREE) {
             if (perspective) togglePerspective()
             ratio = CropRatio.FREE
@@ -214,7 +297,9 @@ internal class GeometrySession(
     }
 
     /** Rotate/flip the sampling grid and the selected output together, not just the crop bitmap. */
-    fun transform(action: (GeometryRow) -> GeometryRow) {
+    fun transform(action: (GeometryRow) -> GeometryRow) = recordEdit() { transformInternal(action) }
+
+    private fun transformInternal(action: (GeometryRow) -> GeometryRow) {
         val next = runCatching {
             val selected = result()
             val transformed = action(selected)
@@ -224,13 +309,17 @@ internal class GeometrySession(
         viewportReset++
     }
 
-    fun reset() {
+    fun reset() = recordEdit() { resetInternal() }
+
+    private fun resetInternal() {
         adoptBase(original)
         viewportReset++
     }
 
     /** Full source bounds, preserving discrete orientation. A nonrectangular source requires consent. */
-    fun restoreOriginalRange(allowDroppingCorrection: Boolean = false) {
+    fun restoreOriginalRange(allowDroppingCorrection: Boolean = false) = recordEdit() { restoreOriginalRangeInternal(allowDroppingCorrection) }
+
+    private fun restoreOriginalRangeInternal(allowDroppingCorrection: Boolean) {
         if (domain.canRestoreWithoutCorrection) {
             points = Quad.IDENTITY.points
             perspective = false

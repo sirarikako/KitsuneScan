@@ -17,6 +17,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.text.style.TextOverflow
 import com.kitsunescan.R
 import com.kitsunescan.core.data.GeometryRow
 import com.kitsunescan.core.data.RenderSnapshot
@@ -33,7 +34,6 @@ internal fun GeometryScreen(snapshot: RenderSnapshot, vm: EditorViewModel,
     }
     var panel by remember(original) { mutableStateOf<GeometryPanel?>(null) }
     var awaitingConfirmation by remember(original) { mutableStateOf<GeometryRow?>(null) }
-    var resetMenu by remember(original) { mutableStateOf(false) }
     var restoreConfirmation by remember(original) { mutableStateOf(false) }
     val targetEdge = minOf(2560, maxOf(snapshot.sourceWidth, snapshot.sourceHeight))
     var preview by remember(snapshot) { mutableStateOf<Bitmap?>(null) }
@@ -56,7 +56,7 @@ internal fun GeometryScreen(snapshot: RenderSnapshot, vm: EditorViewModel,
     val viewport = remember(session.base, session.angle) { session.preview() }
     val canApply = session.canApply && preview != null
     BackHandler {
-        if (resetMenu) resetMenu = false else if (panel != null) panel = null else onClose()
+        if (panel != null) panel = null else onClose()
     }
     awaitingConfirmation?.let { next ->
         ScanDialog(onDismissRequest = { awaitingConfirmation = null },
@@ -88,33 +88,27 @@ internal fun GeometryScreen(snapshot: RenderSnapshot, vm: EditorViewModel,
         contentWindowInsets = ScaffoldDefaults.contentWindowInsets.exclude(
             WindowInsets.navigationBars.only(WindowInsetsSides.Bottom)),
         topBar = {
-            ScanTopBar(title = { Text(stringResource(R.string.editor_crop)) },
+            ScanTopBar(title = { Text(stringResource(R.string.editor_crop), maxLines = 1, overflow = TextOverflow.Ellipsis) },
                 navigationIcon = {
                     ScanIconButton(ScanIcon.CLOSE, stringResource(R.string.close), onClose, Modifier.testTag("geometry-cancel"))
                 },
                 actions = {
-                    Box {
-                        ScanIconButton(ScanIcon.UNDO, stringResource(R.string.editor_reset), { resetMenu = true },
-                            Modifier.testTag("geometry-reset"))
-                        DropdownMenu(expanded = resetMenu, onDismissRequest = { resetMenu = false }) {
-                            DropdownMenuItem(text = { Text(stringResource(R.string.geometry_undo_session)) },
-                                onClick = { resetMenu = false; session.reset() },
-                                modifier = Modifier.testTag("geometry-undo-session"))
-                            DropdownMenuItem(text = { Text(stringResource(R.string.geometry_restore_source)) },
-                                onClick = {
-                                    resetMenu = false
-                                    if (session.restoreNeedsConfirmation) restoreConfirmation = true
-                                    else session.restoreOriginalRange()
-                                }, modifier = Modifier.testTag("geometry-restore-source"))
-                        }
-                    }
+                    ScanIconButton(ScanIcon.UNDO, stringResource(R.string.action_undo), session::undo,
+                        Modifier.testTag("geometry-undo"), enabled = preview != null && session.canUndo)
+                    ScanIconButton(ScanIcon.REDO, stringResource(R.string.action_redo), session::redo,
+                        Modifier.testTag("geometry-redo"), enabled = preview != null && session.canRedo)
+                    ScanIconButton(ScanIcon.RESTORE_RANGE, stringResource(R.string.geometry_restore_source), {
+                        if (session.restoreNeedsConfirmation) restoreConfirmation = true
+                        else session.restoreOriginalRange()
+                    }, Modifier.testTag("geometry-restore-source"),
+                        enabled = preview != null && !session.isEditingGesture)
                     ScanIconButton(ScanIcon.CHECK, stringResource(R.string.editor_apply), {
                         if (canApply) runCatching { session.result() }.getOrNull()?.let { next ->
                             if (next.hasEquivalentCropGeometry(original)) onClose()
                             else if (snapshot.restoration != null || snapshot.mask != null) awaitingConfirmation = next
                             else onApply(next)
                         }
-                    }, Modifier.testTag("geometry-apply"), canApply)
+                    }, Modifier.testTag("geometry-apply"), canApply && !session.isEditingGesture)
                 })
         }) { padding ->
         BoxWithConstraints(Modifier.fillMaxSize().padding(padding)) {

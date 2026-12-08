@@ -130,6 +130,7 @@ internal fun GeometryCanvas(bitmap: Bitmap, viewport: GeometryViewport, session:
                 val grabOffset = image.project(session.points, corner) - down.position
                 down.consume()
                 active = CornerTouch(corner, down.position)
+                val editGesture = session.beginEditGesture()
                 try {
                     while (size == initialSize) {
                         val change = awaitPointerEvent().changes.firstOrNull { it.id == down.id } ?: break
@@ -144,6 +145,7 @@ internal fun GeometryCanvas(bitmap: Bitmap, viewport: GeometryViewport, session:
                     }
                 } finally {
                     active = null
+                    session.endEditGesture(editGesture)
                 }
             }
         }) {
