@@ -56,12 +56,22 @@ fun EditorScreen(
     session: String,
     close: (String?) -> Unit,
     openSettings: (SettingsStart) -> Unit = {},
-    vm: EditorViewModel
+    vm: EditorViewModel,
+    initialPanel: EditorPanel = EditorPanel.MAIN,
+    hasActiveBatchJob: Boolean = false,
+    onInitialPanelConsumed: () -> Unit = {}
 ) {
     val state by vm.state.collectAsStateWithLifecycle()
     val brushes by vm.brushSession.collectAsStateWithLifecycle()
     val compareState = rememberSaveableStateHolder()
-    LaunchedEffect(pageId, session) { vm.open(pageId, session) }
+    LaunchedEffect(pageId, session) { vm.open(pageId, session, initialPanel) }
+    // Consume only after this session has finished initialization. A retained VM
+    // keeps the pending request through rotation; restored navigation cannot replay it.
+    SideEffect {
+        if (initialPanel == EditorPanel.AI && state.initialPanelHandledSession == session) {
+            onInitialPanelConsumed()
+        }
+    }
     var destination by rememberSaveable(session) { mutableStateOf<String?>(null) }
     LaunchedEffect(state.closed) { if (state.closed && vm.state.value.closed) close(destination) }
     var askExit by rememberSaveable(session) { mutableStateOf(false) }
@@ -406,6 +416,7 @@ fun EditorScreen(
                 snapshot = snapshot,
                 enabled = enabled,
                 mockAvailable = vm.mockAvailable,
+                hasActiveBatchJob = hasActiveBatchJob,
                 canRegionRestore = vm.hasAlignedRestoration(snapshot),
                 onDismiss = { vm.setPanel(EditorPanel.MAIN) },
                 onStartLocalAi = vm::startLocalAi,
@@ -425,6 +436,7 @@ private fun AiMethodSheet(
     snapshot: RenderSnapshot,
     enabled: Boolean,
     mockAvailable: Boolean,
+    hasActiveBatchJob: Boolean,
     canRegionRestore: Boolean,
     onDismiss: () -> Unit,
     onStartLocalAi: () -> Unit,
@@ -523,8 +535,16 @@ private fun AiMethodSheet(
                 modifier = Modifier.testTag("ai-open-settings")
             )
 
+            if (hasActiveBatchJob) {
+                Text(
+                    stringResource(R.string.batch_active_conflict),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.error
+                )
+            }
+
             Button(
-                enabled = enabled && defaultModel != null,
+                enabled = enabled && defaultModel != null && !hasActiveBatchJob,
                 onClick = onStartLocalAi,
                 modifier = Modifier.fillMaxWidth().testTag("ai-run")
             ) {

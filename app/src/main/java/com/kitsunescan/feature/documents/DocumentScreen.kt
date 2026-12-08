@@ -67,6 +67,7 @@ import com.kitsunescan.feature.batch.BatchProgressScreen
 import com.kitsunescan.feature.batch.RecoveryCenterDialog
 import com.kitsunescan.feature.settings.SettingsScreen
 import com.kitsunescan.feature.settings.SettingsStart
+import com.kitsunescan.feature.editor.EditorPanel
 import com.kitsunescan.feature.editor.EditorScreen
 import com.kitsunescan.feature.output.OutputScreen
 import com.kitsunescan.engine.renderer.RenderSpec
@@ -91,6 +92,7 @@ fun DocumentScreen(
     val busy by vm.busy.collectAsStateWithLifecycle()
     val message by vm.message.collectAsStateWithLifecycle()
     val selected by vm.selected.collectAsStateWithLifecycle()
+    val postScanHandoff by vm.postScanHandoff.collectAsStateWithLifecycle()
     val prefs = LocalUiPreferences.current
     val scope = rememberCoroutineScope()
     var settingsStart by rememberSaveable { mutableStateOf<String?>(null) }
@@ -129,7 +131,7 @@ fun DocumentScreen(
         cameraPath = null
         if (ok && file != null && file.isFile && file.length() > 0) {
             val uri = FileProvider.getUriForFile(activity, activity.packageName + ".camera", file)
-            vm.import(requestTarget, listOf(uri), "IMAGE", cameraFile = file)
+            vm.import(requestTarget, listOf(uri), "IMAGE", cameraFile = file, openHandwritingAfterImport = true)
         } else {
             file?.delete()
         }
@@ -140,7 +142,7 @@ fun DocumentScreen(
             val uris = GmsDocumentScanningResult.fromActivityResultIntent(result.data)
                 ?.pages?.map { it.imageUri }.orEmpty()
             if (uris.isEmpty()) scannerFailed = true
-            else vm.import(requestTarget, uris, "IMAGE")
+            else vm.import(requestTarget, uris, "IMAGE", openHandwritingAfterImport = true)
         } else if (result.data?.hasExtra(ActivityResultContracts.StartIntentSenderForResult.EXTRA_SEND_INTENT_EXCEPTION) == true) {
             scannerFailed = true
         }
@@ -247,6 +249,7 @@ fun DocumentScreen(
     val failedCount = pending.count { it.error != null }
     var editorPage by rememberSaveable { mutableStateOf<String?>(null) }
     var editorSession by rememberSaveable { mutableStateOf("") }
+    var editorInitialAi by rememberSaveable { mutableStateOf(false) }
     var showRecovery by rememberSaveable { mutableStateOf(false) }
     var batchSheetOpen by rememberSaveable { mutableStateOf(false) }
     var batchSheetSelection by rememberSaveable { mutableStateOf(arrayListOf<String>()) }
@@ -309,7 +312,11 @@ fun DocumentScreen(
         EditorScreen(
             pageId = editing,
             session = editorSession,
+            initialPanel = if (editorInitialAi) EditorPanel.AI else EditorPanel.MAIN,
+            onInitialPanelConsumed = { editorInitialAi = false },
+            hasActiveBatchJob = runningBatchJob != null,
             close = { target ->
+                editorInitialAi = false
                 if (target != null) editorSession = UUID.randomUUID().toString()
                 editorPage = target
             },
@@ -328,6 +335,7 @@ fun DocumentScreen(
             onOpenDraft = { item ->
                 vm.select(item.documentId)
                 showRecovery = false
+                editorInitialAi = false
                 editorSession = UUID.randomUUID().toString()
                 editorPage = item.pageId
             },
@@ -376,6 +384,23 @@ fun DocumentScreen(
             document?.let { source.documents.observePages(it.id) } ?: flowOf(emptyList<PageRow>())
         }.collectAsStateWithLifecycle(emptyList())
         current
+    }
+    LaunchedEffect(postScanHandoff, document?.id, pages) {
+        val handoff = postScanHandoff ?: return@LaunchedEffect
+        // Room may deliver the document and its pages in separate emissions.
+        if (document?.id != handoff.documentId || !handoff.pageIds.all { id -> pages.any { it.id == id } }) {
+            return@LaunchedEffect
+        }
+        if (!vm.consumePostScanHandoff(handoff)) return@LaunchedEffect
+        if (handoff.pageIds.size == 1) {
+            editorInitialAi = true
+            editorSession = UUID.randomUUID().toString()
+            editorPage = handoff.pageIds.single()
+        } else {
+            chosen = ArrayList(handoff.pageIds)
+            batchSheetSelection = ArrayList(handoff.pageIds)
+            batchSheetOpen = true
+        }
     }
     val active = chosen.filter { id ->
         if (document == null) documents.any { it.id == id } else pages.any { it.id == id }
@@ -628,12 +653,15 @@ fun DocumentScreen(
                     }
                 }
                 PageList(source, document, pages, pageInfo, blocked, active, vm, ::toggle) { pageId ->
+                    editorInitialAi = false
                     editorSession = UUID.randomUUID().toString(); editorPage = pageId
                 }
             }
         }
     }
-    if (batchSheetOpen && document != null) {
+    // A restored selection must never temporarily become an all-pages operation.
+    if (batchSheetOpen && document != null &&
+        batchSheetSelection.all { id -> pages.any { it.id == id } }) {
         val selectedIds = batchSheetSelection.filter { id -> pages.any { it.id == id } }.toSet()
         val targetPages = if (selectedIds.isEmpty()) pages else pages.filter { it.id in selectedIds }
         val draftIdsInScope = recoverable.filter { it.documentId == document.id }.map { it.pageId }.toSet()

@@ -1,0 +1,256 @@
+package com.kitsunescan.feature
+
+import android.graphics.Bitmap
+import android.graphics.Color
+import android.graphics.pdf.PdfDocument
+import android.net.Uri
+import android.view.KeyEvent
+import androidx.compose.ui.test.*
+import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.ViewModelProvider
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.platform.app.InstrumentationRegistry
+import com.kitsunescan.MainActivity
+import com.kitsunescan.R
+import com.kitsunescan.core.data.ScanData
+import com.kitsunescan.feature.documents.DocumentsViewModel
+import com.kitsunescan.feature.editor.EditorViewModel
+import kotlinx.coroutines.runBlocking
+import org.junit.After
+import org.junit.Assert.*
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import java.io.File
+
+/** Exercise the real import/Room/UI pipeline at the activity-result callback boundary. */
+@RunWith(AndroidJUnit4::class)
+class PostScanHandoffTest {
+    @get:Rule val ui = createAndroidComposeRule<MainActivity>()
+    private val inst get() = InstrumentationRegistry.getInstrumentation()
+    private val context get() = inst.targetContext
+    private lateinit var vm: DocumentsViewModel
+    private val docs = mutableSetOf<String>()
+    private val files = mutableListOf<File>()
+
+    private fun image(): Uri {
+        val file = File.createTempFile("post-scan", ".png", context.cacheDir).also { files.add(it) }
+        val bitmap = Bitmap.createBitmap(80, 120, Bitmap.Config.ARGB_8888)
+        bitmap.eraseColor(Color.WHITE)
+        try { file.outputStream().use { check(bitmap.compress(Bitmap.CompressFormat.PNG, 100, it)) } }
+        finally { bitmap.recycle() }
+        return Uri.fromFile(file)
+    }
+
+    private fun pdf(): Uri {
+        val file = File.createTempFile("post-scan", ".pdf", context.cacheDir).also { files.add(it) }
+        val document = PdfDocument()
+        try {
+            val page = document.startPage(PdfDocument.PageInfo.Builder(72, 96, 1).create())
+            page.canvas.drawColor(Color.WHITE)
+            document.finishPage(page)
+            file.outputStream().use { document.writeTo(it) }
+        } finally {
+            document.close()
+        }
+        return Uri.fromFile(file)
+    }
+
+    private fun data() = runBlocking { ScanData.get(context) }
+
+    private fun noModels() = runBlocking {
+        val source = data()
+        source.models.listModels().forEach { source.models.deleteModel(it.id) }
+    }
+
+    private fun import(target: String?, uris: List<Uri>, scan: Boolean, kind: String = "IMAGE"): String {
+        ui.activityRule.scenario.onActivity { activity ->
+            vm = ViewModelProvider(activity)[DocumentsViewModel::class.java]
+            vm.import(target, uris, kind, openHandwritingAfterImport = scan)
+        }
+        ui.waitUntil(30_000) { !vm.busy.value && vm.selected.value != null }
+        return checkNotNull(vm.selected.value).also { docs.add(it) }
+    }
+
+    private fun pages(id: String): List<String> = runBlocking { data().documents.pages(id).map { it.id } }
+
+    private fun awaitTag(tag: String) {
+        ui.waitUntil(30_000) { ui.onAllNodesWithTag(tag).fetchSemanticsNodes().isNotEmpty() }
+    }
+
+    private fun awaitEnabled(tag: String) {
+        ui.waitUntil(30_000) {
+            ui.onAllNodes(hasTestTag(tag) and isEnabled()).fetchSemanticsNodes().isNotEmpty()
+        }
+    }
+
+    private fun back() {
+        inst.sendKeyDownUpSync(KeyEvent.KEYCODE_BACK)
+        ui.waitForIdle()
+    }
+
+    private fun assertBatchScope(count: Int) {
+        awaitTag("batch-scope-label")
+        ui.onNodeWithTag("batch-scope-label")
+            .assertTextEquals(context.getString(R.string.batch_scope_selected, count))
+        awaitTag("batch-ai-import-model")
+        ui.onNodeWithTag("batch-ai-start").assertIsNotEnabled()
+    }
+
+    @After fun clean() {
+        runBlocking { if (docs.isNotEmpty()) data().documents.deleteDocuments(docs) }
+        files.forEach { it.delete() }
+    }
+
+    @Test fun singleNewAndAppendOpenAiOnlyOncePerEditorSession() {
+        noModels()
+        val doc = import(null, listOf(image()), true)
+        awaitEnabled("ai-import-model")
+        ui.onNodeWithTag("ai-run").assertIsNotEnabled()
+        back()
+        awaitEnabled("editor-done")
+        ui.onNodeWithTag("ai-import-model").assertDoesNotExist()
+        ui.activityRule.scenario.recreate()
+        awaitEnabled("editor-done")
+        ui.onNodeWithTag("ai-import-model").assertDoesNotExist()
+        back()
+        awaitEnabled("page-" + pages(doc).single())
+
+        import(doc, listOf(image()), true)
+        awaitEnabled("ai-import-model")
+        back()
+        awaitEnabled("editor-previous")
+        ui.onNodeWithTag("editor-previous").performClick()
+        awaitEnabled("editor-next")
+        ui.onNodeWithTag("ai-import-model").assertDoesNotExist()
+        ui.onNodeWithTag("editor-next").performClick()
+        awaitEnabled("editor-previous")
+        ui.onNodeWithTag("ai-import-model").assertDoesNotExist()
+        back()
+        awaitEnabled("document-ai")
+    }
+
+    @Test fun dismissedInitialPanelDoesNotReplayWithFreshViewModelAndRestoredActivityState() {
+        noModels()
+        val doc = import(null, listOf(image()), true)
+        val pageId = pages(doc).single()
+        awaitEnabled("ai-import-model")
+        back()
+        awaitEnabled("editor-done")
+        ui.onNodeWithTag("ai-import-model").assertDoesNotExist()
+
+        // Recreate with saved activity state but without retained ViewModels. Unlike
+        // recreate() alone, this approximates the process-death navigation boundary.
+        val scenario = ui.activityRule.scenario
+        lateinit var before: EditorViewModel
+        scenario.onActivity { activity ->
+            before = ViewModelProvider(activity)["page-editor", EditorViewModel::class.java]
+        }
+        scenario.moveToState(Lifecycle.State.CREATED)
+        scenario.onActivity { it.viewModelStore.clear() }
+        scenario.recreate()
+        scenario.moveToState(Lifecycle.State.RESUMED)
+        awaitEnabled("editor-done")
+        scenario.onActivity { activity ->
+            val after = ViewModelProvider(activity)["page-editor", EditorViewModel::class.java]
+            assertNotSame(before, after)
+            assertEquals(pageId, after.state.value.snapshot?.page?.id)
+        }
+        ui.onNodeWithTag("ai-import-model").assertDoesNotExist()
+        // The normal manual entry remains available after consuming the auto request.
+        ui.onNodeWithTag("editor-tab-3").performClick()
+        awaitEnabled("ai-import-model")
+        back()
+        awaitEnabled("editor-done")
+        back()
+        awaitEnabled("page-$pageId")
+    }
+
+    @Test fun singleAutoPanelShowsBatchConflictAndDisablesRealAiWithModelInstalled() {
+        noModels()
+        val source = data()
+        val model = runBlocking {
+            source.models.importModel("strnet2-256.onnx") {
+                inst.context.assets.open("generated/strnet2-256.onnx")
+            }
+        }
+        try {
+            val doc = import(null, listOf(image()), false)
+            awaitEnabled("document-ai")
+            // A queued job is active without launching inference or a foreground service.
+            val job = runBlocking { source.batch.createJob(doc) }
+            try {
+                import(doc, listOf(image()), true)
+                awaitTag("ai-local-card")
+                val conflict = context.getString(R.string.batch_active_conflict)
+                ui.waitUntil(30_000) {
+                    ui.onAllNodesWithText(conflict).fetchSemanticsNodes().isNotEmpty()
+                }
+                ui.onNodeWithText(conflict).assertExists()
+                ui.onNodeWithTag("ai-run").assertIsNotEnabled()
+
+                runBlocking { source.batch.cancelJob(job.id) }
+                awaitEnabled("ai-run")
+                ui.onNodeWithText(conflict).assertDoesNotExist()
+                back()
+                awaitEnabled("editor-done")
+                back()
+                awaitEnabled("document-ai")
+            } finally {
+                runBlocking {
+                    source.batch.cancelJob(job.id)
+                    source.batch.dismissJob(job.id)
+                }
+            }
+        } finally {
+            runBlocking { source.models.deleteModel(model.id) }
+        }
+    }
+
+    @Test fun newMultiAndAppendSelectOnlyNewPagesAndKeepSelectionAfterDismissal() {
+        noModels()
+        val doc = import(null, listOf(image(), image()), true)
+        assertBatchScope(2)
+        back()
+        awaitEnabled("selection-ai")
+        ui.onNodeWithText(context.getString(R.string.selected_count, 2)).assertExists()
+        ui.onNodeWithTag("selection-close").performClick()
+        val old = pages(doc)
+
+        import(doc, listOf(image(), image()), true)
+        assertBatchScope(2)
+        ui.activityRule.scenario.recreate()
+        assertBatchScope(2)
+        back()
+        awaitEnabled("selection-ai")
+        ui.onNodeWithText(context.getString(R.string.selected_count, 2)).assertExists()
+        val added = pages(doc).filterNot { it in old }
+        assertEquals(2, added.size)
+        ui.onNodeWithTag("page-" + old.first()).performClick()
+        ui.onNodeWithText(context.getString(R.string.selected_count, 3)).assertExists()
+        ui.onNodeWithTag("page-" + old.first()).performClick()
+        ui.onNodeWithTag("selection-ai").performClick()
+        assertBatchScope(2)
+        back()
+        awaitEnabled("selection-close")
+        ui.onNodeWithTag("selection-close").performClick()
+        awaitEnabled("document-ai")
+    }
+
+    @Test fun ordinaryImagePdfAndPartialFailureDoNotHandoff() {
+        val doc = import(null, listOf(image()), false)
+        awaitEnabled("document-ai")
+        ui.onNodeWithTag("batch-scope-label").assertDoesNotExist()
+        import(doc, listOf(pdf()), false, "PDF")
+        assertEquals(2, pages(doc).size)
+        awaitEnabled("document-ai")
+        val absent = Uri.fromFile(File(context.cacheDir, "absent-post-scan-${java.util.UUID.randomUUID()}.png"))
+        import(doc, listOf(image(), absent), true)
+        assertEquals(3, pages(doc).size)
+        awaitEnabled("document-ai")
+        ui.onNodeWithTag("batch-scope-label").assertDoesNotExist()
+        ui.onNodeWithTag("editor-done").assertDoesNotExist()
+        assertNull(vm.postScanHandoff.value)
+    }
+}
