@@ -422,7 +422,9 @@
     <string name="geometry_rotate_right">Right 90°</string>
     <string name="geometry_flip_horizontal">Horizontal</string>
     <string name="geometry_flip_vertical">Vertical</string>
-    <string name="geometry_ratio_original_short">Original</string>
+    <string name="geometry_ratio_free_rectangle">Free rectangle</string>
+    <string name="geometry_ratio_free_short">Free rect</string>
+    <string name="geometry_ratio_original_short">Orig.</string>
     <string name="geometry_ratio_paper_portrait">A/B portrait</string>
     <string name="geometry_ratio_paper_landscape">A/B landscape</string>
     <string name="geometry_angle_reset">Zero</string>
@@ -431,8 +433,8 @@
     <string name="geometry_panel_collapsed">Collapsed</string>
     <string name="geometry_mode_active">Active</string>
     <string name="geometry_mode_inactive">Inactive</string>
-    <string name="geometry_straighten_exits_perspective">Adjusting the angle switches to a rectangular crop on the original image.</string>
-    <string name="geometry_ratio_exits_perspective">Choosing a ratio replaces the four-point selection with a rectangle on the original image.</string>
+    <string name="geometry_straighten_exits_perspective">Adjusting the angle first makes a rectangle on the current canvas; perspective corners remain editable.</string>
+    <string name="geometry_ratio_exits_perspective">Choosing a rectangular ratio replaces the four-point selection with a rectangle.</string>
     <string name="geometry_ratio_square" translatable="false">1:1</string>
     <string name="geometry_ratio_three_four" translatable="false">3:4</string>
     <string name="geometry_ratio_four_three" translatable="false">4:3</string>

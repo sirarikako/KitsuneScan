@@ -49,7 +49,6 @@ internal enum class GeometryTool(val icon: ScanIcon, val label: Int, val tag: St
     ROTATE(ScanIcon.ROTATE, R.string.geometry_rotate, "geometry-rotate", GeometryPanel.ROTATE),
     FLIP(ScanIcon.FLIP, R.string.geometry_flip, "geometry-flip", GeometryPanel.FLIP),
     STRAIGHTEN(ScanIcon.ADJUST, R.string.editor_straighten, "geometry-straighten", GeometryPanel.STRAIGHTEN),
-    PERSPECTIVE(ScanIcon.PERSPECTIVE, R.string.geometry_perspective, "geometry-perspective"),
     RATIO(ScanIcon.CROP, R.string.geometry_ratio, "geometry-ratio", GeometryPanel.RATIO)
 }
 
@@ -70,7 +69,7 @@ internal fun GeometryToolPanel(panel: GeometryPanel, session: GeometrySession, a
                             style = MaterialTheme.typography.labelLarge, maxLines = 1,
                             modifier = Modifier.testTag("straighten-value"))
                     }
-                    TextButton(onClick = { session.straighten(0f) }, enabled = enabled,
+                    TextButton(onClick = { session.resetStraighten() }, enabled = enabled,
                         modifier = Modifier.testTag("straighten-reset")) {
                         Text(stringResource(R.string.geometry_angle_reset))
                     }
@@ -100,14 +99,17 @@ internal fun GeometryToolPanel(panel: GeometryPanel, session: GeometrySession, a
                     }
                 }
                 GeometryPanel.STRAIGHTEN -> {
-                    if (session.perspective) {
+                    if (session.hasNonRectangularSelection) {
                         Text(stringResource(R.string.geometry_straighten_exits_perspective),
                             style = MaterialTheme.typography.bodySmall)
                     }
                     StraightenRuler(session, enabled)
                 }
                 GeometryPanel.RATIO -> {
-                    if (session.perspective) {
+                    GeometryRatioChip(stringResource(R.string.geometry_perspective),
+                        stringResource(R.string.geometry_perspective), session.perspective, enabled,
+                        Modifier.fillMaxWidth().testTag("geometry-ratio-perspective"), session::choosePerspective)
+                    if (session.hasNonRectangularSelection) {
                         Text(stringResource(R.string.geometry_ratio_exits_perspective),
                             style = MaterialTheme.typography.bodySmall)
                     }
@@ -115,28 +117,19 @@ internal fun GeometryToolPanel(panel: GeometryPanel, session: GeometrySession, a
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(ScanSpacing.small)) {
                             row.forEach { option ->
                                 val selected = !session.perspective && option == session.ratio
-                                FilterChip(selected = selected, enabled = enabled && session.ratioFrame(option, aspect) != null,
-                                    onClick = { session.chooseRatio(option, aspect) },
-                                    label = {
-                                        val fullLabel = stringResource(option.label)
-                                        val label = when (option) {
-                                            CropRatio.PAPER_PORTRAIT -> "↕A/B"
-                                            CropRatio.PAPER_LANDSCAPE -> "↔A/B"
-                                            CropRatio.ORIGINAL -> stringResource(R.string.geometry_ratio_original_short)
-                                            else -> fullLabel
-                                        }
-                                        Text(label, Modifier.fillMaxWidth().clearAndSetSemantics {
-                                            text = AnnotatedString(fullLabel)
-                                        }, style = MaterialTheme.typography.labelMedium, textAlign = TextAlign.Center,
-                                            maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                    },
-                                    leadingIcon = if (selected) {
-                                        {
-                                            Icon(androidx.compose.ui.res.painterResource(R.drawable.ic_scan_check),
-                                                contentDescription = null, modifier = Modifier.size(FilterChipDefaults.IconSize))
-                                        }
-                                    } else null,
-                                    modifier = Modifier.weight(1f).testTag("geometry-ratio-${option.name.lowercase()}"))
+                                val fullLabel = stringResource(option.label)
+                                val label = when (option) {
+                                    CropRatio.FREE -> stringResource(R.string.geometry_ratio_free_short)
+                                    CropRatio.PAPER_PORTRAIT -> "↕A/B"
+                                    CropRatio.PAPER_LANDSCAPE -> "↔A/B"
+                                    CropRatio.ORIGINAL -> stringResource(R.string.geometry_ratio_original_short)
+                                    else -> fullLabel
+                                }
+                                GeometryRatioChip(label, fullLabel, selected,
+                                    enabled && session.ratioFrame(option, aspect) != null,
+                                    Modifier.weight(1f).testTag("geometry-ratio-${option.name.lowercase()}")) {
+                                    session.chooseRatio(option, aspect)
+                                }
                             }
                         }
                     }
@@ -144,6 +137,28 @@ internal fun GeometryToolPanel(panel: GeometryPanel, session: GeometrySession, a
             }
         }
     }
+}
+
+@Composable
+private fun GeometryRatioChip(label: String, fullLabel: String, selected: Boolean, enabled: Boolean,
+    modifier: Modifier, onClick: () -> Unit) {
+    // Keep full accessibility names and one-line labels in the fixed three-column
+    // grid, including at enlarged font scale. Touch targets remain M3 defaults.
+    val density = LocalDensity.current
+    val typography = MaterialTheme.typography.labelMedium
+    val compact = typography.copy(fontSize = typography.fontSize /
+        maxOf(1f, density.fontScale / 1.15f))
+    FilterChip(selected = selected, enabled = enabled, onClick = onClick,
+        label = {
+            Text(label, Modifier.fillMaxWidth().clearAndSetSemantics {
+                text = AnnotatedString(fullLabel)
+            }, style = compact, textAlign = TextAlign.Center, maxLines = 1, softWrap = false,
+                overflow = TextOverflow.Clip)
+        },
+        leadingIcon = if (selected) {
+            { Icon(androidx.compose.ui.res.painterResource(R.drawable.ic_scan_check),
+                contentDescription = null, modifier = Modifier.size(FilterChipDefaults.IconSize)) }
+        } else null, modifier = modifier)
 }
 
 @Composable
