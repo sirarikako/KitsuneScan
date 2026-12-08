@@ -396,16 +396,15 @@
     <string name="brush_entry_summary">Paint back binary details or erase to white</string>
     <string name="brush_region_summary">Use rectangles to restore original scan pixels</string>
     <string name="brush_region_summary_count">Use rectangles to restore original scan pixels · %1$d</string>
-    <string name="brush_original_hint">Switch to the result to paint.</string>
     <string name="brush_original">Original</string>
     <string name="brush_result">Result</string>
-    <string name="brush_hold_original">Hold for original</string>
+    <string name="brush_hold_original">Hold original</string>
     <string name="brush_restore">Restore</string>
     <string name="brush_erase">Erase</string>
     <string name="brush_restore_label">Restore brush</string>
     <string name="brush_erase_label">Erase brush</string>
     <string name="brush_size">Brush size</string>
-    <string name="brush_percent">%1$d%%</string>
+    <string name="brush_percent">%1$.1f%%</string>
     <string name="brush_missing_reference">Binary reference unavailable. Reprocess the full page.</string>
     <string name="brush_missing_white">White background value unavailable. Reprocess the full page.</string>
     <string name="brush_adjustment_hint">Page adjustments affect the edited tones.</string>
@@ -438,4 +437,16 @@
     <string name="geometry_ratio_sixteen_nine" translatable="false">16:9</string>
     <string name="geometry_angle_value">%1$.1f°</string>
     <string name="geometry_corner_magnifying">Corner magnified</string>
+    <string name="compare_slide_short">Slide</string>
+    <string name="compare_slide">Slide comparison</string>
+    <string name="compare_side_short">Both</string>
+    <string name="compare_side">Side-by-side comparison</string>
+    <string name="compare_discard_title">Discard this result?</string>
+    <string name="compare_discard_message">The AI result and local edits are still unapplied. Going back will discard them.</string>
+    <string name="compare_discard_action">Discard result</string>
+    <string name="compare_reprocess_title">Reprocess this page?</string>
+    <string name="compare_reprocess_message">Reprocessing will discard this result and its local edits.</string>
+    <string name="compare_mock_discard_title">Discard the mock result?</string>
+    <string name="compare_mock_discard_message">The mock result and its local edits will be discarded.</string>
+    <string name="brush_lens">Brush magnifier</string>
 </resources>

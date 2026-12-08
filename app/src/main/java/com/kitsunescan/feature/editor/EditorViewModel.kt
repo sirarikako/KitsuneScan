@@ -19,19 +19,11 @@ import java.util.UUID
 
 internal enum class BrushView { RESULT, ORIGINAL, SLIDE, SIDE }
 
-internal data class BrushViewport(
-    val view: BrushView = BrushView.RESULT,
-    val split: Float = .5f,
-    val handleY: Float = .5f,
-    val zoom: Float = 1f,
-    val pan: androidx.compose.ui.geometry.Offset = androidx.compose.ui.geometry.Offset.Zero
-)
-
 internal data class BrushSession(
     val snapshot: RenderSnapshot,
     val draft: EditDraftRow,
     val candidateId: String?,
-    val viewport: BrushViewport,
+    val view: BrushView,
     val added: List<BrushStroke> = emptyList(),
     val undone: List<BrushStroke> = emptyList()
 )
@@ -150,7 +142,7 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
         )
     }
 
-    internal fun openBrush(viewport: BrushViewport? = null) {
+    internal fun openBrush(view: BrushView = BrushView.RESULT) {
         val current = _state.value
         val snap = current.snapshot ?: return
         val active = draft ?: return
@@ -161,7 +153,7 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
             mask = BrushStrokes.mask(candidate.row.geometryId, current.candidateMaskRegions, candidateStrokes)
         )
         if (!hasAlignedRestoration(input)) return
-        _brushSession.value = BrushSession(input, active, candidate?.row?.id, viewport ?: BrushViewport())
+        _brushSession.value = BrushSession(input, active, candidate?.row?.id, view)
     }
 
     internal fun addBrushStroke(stroke: BrushStroke) {

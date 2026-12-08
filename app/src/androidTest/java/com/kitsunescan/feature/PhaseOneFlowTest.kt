@@ -128,6 +128,10 @@ class PhaseOneFlowTest {
         ui.onNodeWithTag("compare-handle").assertExists()
         ui.onNodeWithTag("compare-handle").performTouchInput { swipe(center, center + Offset(30f, 0f)) }
         click("mock-reject")
+        click("compare-continue")
+        awaitEnabled("mock-apply")
+        click("mock-reject")
+        click("compare-confirm-discard")
         awaitEnabled("mock-run")
         assertNull(runBlocking { data().documents.renderSnapshot(page).restoration })
         click("mock-run")

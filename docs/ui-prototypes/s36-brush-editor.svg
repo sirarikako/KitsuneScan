@@ -1,0 +1,75 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1120 704" width="1120" height="704" role="img">
+  <title>S36 局部修整默认状态、擦除放大镜及滑动手柄</title>
+  <defs>
+    <g id="screen">
+      <rect width="360" height="676" rx="12" fill="#FDF8FF"/>
+      <text x="16" y="40" font-size="22" fill="#211B2C">‹</text>
+      <text x="48" y="40" font-size="22" fill="#211B2C">局部修整</text>
+      <g transform="translate(182 20)" fill="none" stroke="#625C68" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M12 5H4v14h16V5h-8m0-2v18M5 16l4-4 3 3m4-6h.01"/>
+      </g>
+      <g fill="#625C68" font-size="22" text-anchor="middle" opacity=".5">
+        <text x="242" y="40">↶</text><text x="290" y="40">↷</text><text x="336" y="40">✓</text>
+      </g>
+      <rect x="12" y="68" width="336" height="48" rx="24" fill="none" stroke="#837D89"/>
+      <path d="M36 69h59v46H36a23 23 0 1 1 0-46z" fill="#EADDFF"/>
+      <path d="M96 68v48m84-48v48m84-48v48" stroke="#837D89"/>
+      <g font-size="14" text-anchor="middle" fill="#211B2C">
+        <text x="54" y="97">结果</text><text x="138" y="97">原图</text><text x="222" y="97">滑动</text><text x="306" y="97">双图</text>
+      </g>
+      <rect y="120" width="360" height="392" fill="#383838"/>
+      <rect x="46" y="136" width="268" height="360" fill="white"/>
+      <path d="M90 170h180M72 205h198m-198 27h215m-215 27h198m-198 27h215m-215 27h198m-198 27h215m-215 27h198m-198 27h215m-215 27h198m-198 27h215m-215 27h198" stroke="#AAA" stroke-width="3" fill="none"/>
+      <path d="M0 676V524q0-12 12-12h336q12 0 12 12v152z" fill="#F1ECF5"/>
+      <text x="12" y="537" font-size="14" fill="#211B2C">笔刷大小</text>
+      <text x="348" y="537" font-size="14" fill="#211B2C" text-anchor="end">2.5%</text>
+      <path d="M36 560H320" stroke="#C8BED2" stroke-width="4" stroke-linecap="round"/>
+      <circle cx="20" cy="560" r="2" fill="#625C68"/><circle cx="337" cy="560" r="6" fill="#625C68"/>
+      <circle cx="88" cy="560" r="8" fill="#67558D"/>
+      <path d="M12 584H348" stroke="#C8BED2"/>
+      <rect x="12" y="592" width="164" height="48" rx="12" fill="#E8E0ED"/>
+      <rect x="184" y="592" width="164" height="48" rx="12" fill="#E8E0ED"/>
+      <text x="94" y="622" fill="#211B2C" font-size="14" text-anchor="middle">↶　恢复</text>
+    </g>
+    <clipPath id="lens"><rect x="100" y="0" width="160" height="120" rx="16"/></clipPath>
+    <g id="erase-label" fill="#211B2C">
+      <path transform="translate(232 603)" d="M3.5 14.5l9.6-9.6a1.5 1.5 0 0 1 2.1 0l5 5a1.5 1.5 0 0 1 0 2.1l-7 7h-5zM8 10l7 7m-2 2h7" fill="none" stroke="#211B2C" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+      <text x="267" y="622" font-size="14">擦除</text>
+    </g>
+  </defs>
+  <rect width="1120" height="704" fill="#E3E0E5"/>
+  <g font-family="Noto Sans CJK SC, Microsoft YaHei, sans-serif">
+    <g transform="translate(8 16)">
+      <use href="#screen"/>
+      <use href="#erase-label"/>
+    </g>
+    <g transform="translate(380 16)">
+      <use href="#screen"/>
+      <rect x="184" y="592" width="164" height="48" rx="12" fill="#EADDFF"/>
+      <use href="#erase-label"/>
+      <circle cx="146" cy="313" r="4" fill="white" stroke="#211B2C"/>
+      <g clip-path="url(#lens)">
+        <rect x="100" y="0" width="160" height="120" fill="white"/>
+        <path d="M100 20h160m-160 40h74m12 0h74m-160 40h160" stroke="#AAA" stroke-width="4.5"/>
+        <circle cx="180" cy="60" r="6" fill="none" stroke="#211B2C" stroke-width="2"/>
+      </g>
+      <rect x="101.5" y="1.5" width="157" height="117" rx="14.5" fill="none" stroke="#000" stroke-width="3"/>
+      <rect x="101.5" y="1.5" width="157" height="117" rx="14.5" fill="none" stroke="#FFF" stroke-width=".825"/>
+    </g>
+    <g transform="translate(752 16)">
+      <use href="#screen"/>
+      <rect y="64" width="360" height="56" fill="#FDF8FF"/>
+      <rect x="12" y="68" width="336" height="48" rx="24" fill="none" stroke="#837D89"/>
+      <rect x="181" y="69" width="82" height="46" fill="#EADDFF"/>
+      <path d="M96 68v48m84-48v48m84-48v48" stroke="#837D89"/>
+      <g font-size="14" text-anchor="middle" fill="#211B2C">
+        <text x="54" y="97">结果</text><text x="138" y="97">原图</text><text x="222" y="97">滑动</text><text x="306" y="97">双图</text>
+      </g>
+      <path d="M91 246q22-21 66-5m-62 90q32-23 64 1" fill="none" stroke="#5473A0" stroke-width="2"/>
+      <path d="M180 136v360" stroke="#B6ABB9" stroke-width="2"/>
+      <rect x="154" y="391" width="52" height="30" rx="15" fill="#EADDFF"/>
+      <text x="180" y="413" text-anchor="middle" fill="#211B2C" font-size="20">‹ ›</text>
+      <use href="#erase-label"/>
+    </g>
+  </g>
+</svg>
