@@ -431,7 +431,6 @@
     <string name="geometry_collapse">Collapse tools</string>
     <string name="geometry_panel_expanded">Expanded</string>
     <string name="geometry_panel_collapsed">Collapsed</string>
-    <string name="geometry_straighten_exits_perspective">Adjusting the angle first makes a rectangle on the current canvas; perspective corners remain editable.</string>
     <string name="geometry_ratio_exits_perspective">Choosing a rectangular ratio replaces the four-point selection with a rectangle.</string>
     <string name="geometry_ratio_square" translatable="false">1:1</string>
     <string name="geometry_ratio_three_four" translatable="false">3:4</string>
