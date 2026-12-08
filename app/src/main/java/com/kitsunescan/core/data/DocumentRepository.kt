@@ -262,10 +262,14 @@ class DocumentRepository internal constructor(private val db: ScanDatabase, priv
         db.withTransaction {
             val active = requireDraft(draft.pageId, draft.token, draft.generation)
             val prior = checkNotNull(dao.revision(active.workingRevisionId))
-            geometry?.let { require(it.pageId == draft.pageId); addGeometry(it) }
+            geometry?.let { require(it.pageId == draft.pageId) }
+            val previousGeometry = checkNotNull(dao.geometry(prior.geometryId))
+            val effectiveGeometry = geometry?.takeUnless { it.hasEquivalentCropGeometry(previousGeometry) }
+            if (effectiveGeometry == null && adjustment == null) return@withTransaction active
+            effectiveGeometry?.let { addGeometry(it) }
             adjustment?.let { require(it.pageId == draft.pageId); addAdjustment(it) }
-            val changedGeometry = geometry != null && geometry.id != prior.geometryId
-            saveDraft(draft.pageId, draft.token, draft.generation, geometry?.id ?: prior.geometryId,
+            val changedGeometry = effectiveGeometry != null
+            saveDraft(draft.pageId, draft.token, draft.generation, effectiveGeometry?.id ?: prior.geometryId,
                 if (changedGeometry) null else prior.restorationId,
                 if (changedGeometry) null else prior.maskId,
                 adjustment?.id ?: prior.adjustmentId)
@@ -553,6 +557,15 @@ internal fun GeometryRow.hasSamePixelGeometry(other: GeometryRow): Boolean {
     val current = runCatching { Quad.parse(transformJson) }.getOrNull() ?: return false
     val target = runCatching { Quad.parse(other.transformJson) }.getOrNull() ?: return false
     return current == target
+}
+
+/** Crop commits ignore generated IDs and subpixel floating-point noise, not output dimensions. */
+internal fun GeometryRow.hasEquivalentCropGeometry(other: GeometryRow): Boolean {
+    if (pageId != other.pageId || width != other.width || height != other.height) return false
+    if (transformJson == other.transformJson) return true
+    val a = runCatching { Quad.parse(transformJson).points }.getOrNull() ?: return false
+    val b = runCatching { Quad.parse(other.transformJson).points }.getOrNull() ?: return false
+    return a.indices.all { kotlin.math.abs(a[it] - b[it]) <= 0.000001f }
 }
 
 data class PageRevisionEntry(
