@@ -89,8 +89,8 @@ internal fun GeometryCanvas(bitmap: Bitmap, viewport: GeometryViewport, session:
     val errorColor = MaterialTheme.colorScheme.error
     val drawCache = remember { GeometryDrawCache() }
     var active by remember { mutableStateOf<CornerTouch?>(null) }
-    var zoom by remember(session) { mutableStateOf(1f) }
-    var pan by remember(session) { mutableStateOf(Offset.Zero) }
+    var zoom by remember(session, session.viewportReset) { mutableStateOf(1f) }
+    var pan by remember(session, session.viewportReset) { mutableStateOf(Offset.Zero) }
     val description = stringResource(R.string.preview)
     val magnifying = stringResource(R.string.geometry_corner_magnifying)
     Canvas(modifier.fillMaxSize().background(tone).testTag("geometry-canvas")
@@ -98,13 +98,14 @@ internal fun GeometryCanvas(bitmap: Bitmap, viewport: GeometryViewport, session:
             contentDescription = description
             if (active != null) stateDescription = magnifying
         }
-        .pointerInput(session, session.base, session.perspective, session.ratio, session.angle) {
+        .pointerInput(session, session.base, session.perspective, session.ratio, session.angle, session.viewportReset) {
             awaitEachGesture {
                 val down = awaitFirstDown()
                 val initialSize = size
                 val canvasSize = Size(size.width.toFloat(), size.height.toFloat())
                 val margin = 24.dp.toPx()
                 val image = geometryImageRect(canvasSize, currentAspect, margin, zoom, pan)
+                if (image.isEmpty) return@awaitEachGesture
                 val corner = geometryCornerAt(down.position, image, session.points, 48.dp.toPx())
                 if (corner == null) {
                     // The corner owns its gesture. Other gestures navigate the source cache only.
