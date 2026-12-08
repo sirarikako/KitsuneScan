@@ -31,18 +31,18 @@ data class CropFrame(val left:Float=0f,val top:Float=0f,val right:Float=1f,val b
         return CropFrame(x, y, x + width, y + height)
     }
 
-    fun drag(corner:Int,x:Float,y:Float,imageAspect:Float,ratio:Float?):CropFrame {
+    fun drag(corner:Int,x:Float,y:Float,imageAspect:Float,ratio:Float?,minWidth:Float=MIN,minHeight:Float=MIN):CropFrame {
         require(corner in 0..3)
         val west=corner==0||corner==3;val north=corner<2
         if(ratio==null)return CropFrame(
-            if(west)x.coerceIn(0f,(right-MIN).coerceAtLeast(0f))else left,
-            if(north)y.coerceIn(0f,(bottom-MIN).coerceAtLeast(0f))else top,
-            if(west)right else x.coerceIn((left+MIN).coerceAtMost(1f),1f),
-            if(north)bottom else y.coerceIn((top+MIN).coerceAtMost(1f),1f))
+            if(west)x.coerceIn(0f,(right-minWidth).coerceAtLeast(0f))else left,
+            if(north)y.coerceIn(0f,(bottom-minHeight).coerceAtLeast(0f))else top,
+            if(west)right else x.coerceIn((left+minWidth).coerceAtMost(1f),1f),
+            if(north)bottom else y.coerceIn((top+minHeight).coerceAtMost(1f),1f))
         val k=ratio/imageAspect
         val ax=if(west)right else left;val ay=if(north)bottom else top
         val maxW=if(west)ax else 1-ax;val maxH=if(north)ay else 1-ay
-        val lower=maxOf(MIN,MIN*k);val upper=minOf(maxW,maxH*k)
+        val lower=maxOf(minWidth,minHeight*k);val upper=minOf(maxW,maxH*k)
         if(lower>upper)return this
         // Project the requested corner onto the ratio-locked diagonal.
         val dx=if(west)ax-x else x-ax;val dy=if(north)ay-y else y-ay
