@@ -117,16 +117,15 @@ class OutputIntegrationTest {
         val placement = OutputPage(expanded, rules).placement()
         assertEquals(90.0, placement.image.right - placement.image.left, .0001)
         assertEquals(135.0, placement.image.bottom - placement.image.top, .0001)
-        val zipFile = File(root, "expanded.zip")
-        ImageExporter(renderer).write(listOf(expanded), zipFile)
-        ZipFile(zipFile).use { zip ->
-            val bitmap = zip.getInputStream(zip.getEntry("page-0001.png")).use { BitmapFactory.decodeStream(it) }
-            try {
-                assertEquals(180, bitmap.width)
-                assertEquals(270, bitmap.height)
-                assertEquals(Color.RED, bitmap.getPixel(20, 20))
-            } finally { bitmap.recycle() }
-        }
+        // The existing export contract is PNG for one page and ZIP for multiple pages.
+        val pngFile = File(root, "expanded.png")
+        ImageExporter(renderer).write(listOf(expanded), pngFile)
+        val bitmap = checkNotNull(BitmapFactory.decodeFile(pngFile.absolutePath))
+        try {
+            assertEquals(180, bitmap.width)
+            assertEquals(270, bitmap.height)
+            assertEquals(Color.RED, bitmap.getPixel(20, 20))
+        } finally { bitmap.recycle() }
         val restored = GeometrySession(expanded.geometry, expanded.sourceWidth, expanded.sourceHeight, expanded.sourceGeometry)
         restored.restoreOriginalRange()
         assertEquals(200, restored.result().width)
