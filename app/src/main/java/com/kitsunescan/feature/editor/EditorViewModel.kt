@@ -129,10 +129,7 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
         checkNotNull(data).renderer.render(snapshot, RenderSpec(maxEdge = null))
 
     internal suspend fun prepareGeometryPreview(snapshot: RenderSnapshot, maxEdge: Int): Bitmap =
-        checkNotNull(data).renderer.render(
-            snapshot.copy(restoration = null, mask = null),
-            RenderSpec(maxEdge = maxEdge)
-        )
+        checkNotNull(data).renderer.renderSourcePreview(snapshot, maxEdge)
 
     suspend fun renderFilter(snapshot: RenderSnapshot, filter: PageFilter): Bitmap {
         val a = Adjustment.parse(snapshot.adjustment?.parametersJson).copy(filter = filter)
