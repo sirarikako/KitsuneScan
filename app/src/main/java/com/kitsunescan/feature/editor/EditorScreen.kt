@@ -137,21 +137,19 @@ fun EditorScreen(
             title = { Text(stringResource(R.string.editor_exit)) },
             text = { Text(stringResource(R.string.editor_exit_message)) },
             confirmButton = {
-                TextButton(
-                    onClick = { askExit = false; vm.finish(true) },
-                    modifier = Modifier.testTag("editor-save")
-                ) { Text(stringResource(R.string.save)) }
-            },
-            dismissButton = {
-                Row {
-                    TextButton(
-                        onClick = { askExit = false; destination = null },
-                        modifier = Modifier.testTag("editor-continue")
-                    ) { Text(stringResource(R.string.editor_continue)) }
-                    TextButton(
-                        onClick = { askExit = false; vm.finish(false) },
-                        modifier = Modifier.testTag("editor-discard")
-                    ) { Text(stringResource(R.string.editor_discard)) }
+                ScanDialogActionRow {
+                    ScanDialogAction(ScanDialogActionRole.Destructive,
+                            onClick = { askExit = false; vm.finish(false) },
+                            modifier = Modifier.testTag("editor-discard")
+                        ) { Text(stringResource(R.string.editor_discard)) }
+                    ScanDialogAction(ScanDialogActionRole.Secondary,
+                            onClick = { askExit = false; destination = null },
+                            modifier = Modifier.testTag("editor-continue")
+                        ) { Text(stringResource(R.string.editor_continue)) }
+                    ScanDialogAction(ScanDialogActionRole.Primary,
+                            onClick = { askExit = false; vm.finish(true) },
+                            modifier = Modifier.testTag("editor-save")
+                        ) { Text(stringResource(R.string.save)) }
                 }
             }
         )
@@ -869,7 +867,7 @@ private fun RestorationProgressDialog(
             }
         },
         confirmButton = {
-            TextButton(onClick = cancel, modifier = Modifier.testTag("ai-cancel")) {
+            ScanDialogAction(ScanDialogActionRole.Neutral, onClick = cancel, modifier = Modifier.testTag("ai-cancel")) {
                 Text(stringResource(R.string.cancel))
             }
         }
@@ -945,17 +943,16 @@ private fun CompareScreen(
             title = { Text(stringResource(title)) },
             text = { Text(stringResource(message)) },
             confirmButton = {
-                Button(onClick = { pendingExit = null }, modifier = Modifier.testTag("compare-continue")) {
+                ScanDialogAction(ScanDialogActionRole.Primary, onClick = { pendingExit = null }, modifier = Modifier.testTag("compare-continue")) {
                     Text(stringResource(R.string.editor_continue))
                 }
             },
             dismissButton = {
-                TextButton(
+                ScanDialogAction(ScanDialogActionRole.Destructive,
                     onClick = {
                         pendingExit = null
                         reject()
                     },
-                    colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error),
                     modifier = Modifier.testTag("compare-confirm-discard")
                 ) {
                     Text(stringResource(if (reprocess) R.string.ai_compare_reprocess else R.string.compare_discard_action))
