@@ -362,8 +362,9 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
     fun geometry(transform: (GeometryRow) -> GeometryRow) = operation { source, active ->
         val original = checkNotNull(_state.value.snapshot).geometry
         val changed = transform(original)
-        if (changed == original) return@operation
+        if (changed.hasEquivalentCropGeometry(original)) return@operation
         val next = source.documents.saveEditorChange(active, changed, null)
+        if (next == active) return@operation
         draft = next
         undo.addLast(active.workingRevisionId)
         redo.clear()
