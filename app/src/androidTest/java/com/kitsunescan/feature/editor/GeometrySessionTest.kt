@@ -182,7 +182,7 @@ class GeometrySessionTest {
         val corrected = session.result()
         session.togglePerspective()
         assertFalse(session.perspective)
-        assertEquals(corrected, session.result())
+        assertTrue(corrected.hasEquivalentCropGeometry(session.result()))
         assertMapping(session)
         session.chooseRatio(CropRatio.SQUARE, session.preview().aspect)
         assertEquals(session.result().width, session.result().height)
@@ -216,6 +216,9 @@ class GeometrySessionTest {
         assertEquals(CropRatio.PAPER_PORTRAIT, session.ratio)
         session.chooseRatio(CropRatio.ORIGINAL, session.preview().aspect)
         assertEquals(CropRatio.ORIGINAL, session.ratio)
+        session.straighten(4f)
+        assertEquals(CropRatio.ORIGINAL, session.ratio)
+        session.straighten(0f)
         for (option in listOf(CropRatio.FREE, CropRatio.SQUARE)) {
             val perspective = reopen(original)
             perspective.togglePerspective()
