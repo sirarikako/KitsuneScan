@@ -1064,8 +1064,11 @@ private fun CompareScreen(
                             ) { Image(after, null, transform, contentScale = ContentScale.Fit) }
                         }
                         Canvas(Modifier.fillMaxSize()) { drawComparisonDivider(x, visible.top, visible.bottom) }
-                        ComparisonHandle(canvas, page, viewportState, "compare-handle",
-                            canStartDrag = { !canvasOwnsTouch })
+                        ComparisonHandle(
+                            canvas, page, viewportState, "compare-handle",
+                            enabled = actionsEnabled,
+                            canStartDrag = { !canvasOwnsTouch }
+                        )
                     } else {
                         val image = if (showingOriginal) before else after
                         image?.let { Image(it, null, transform, contentScale = ContentScale.Fit) }
@@ -1145,21 +1148,20 @@ private fun CompareScreen(
                             sliding -> stringResource(R.string.compare_split_status, beforeLabel, afterLabel)
                             else -> afterLabel
                         }
-                        Row(
-                            Modifier.weight(1f),
-                            horizontalArrangement = Arrangement.spacedBy(ScanSpacing.small),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Text(status, maxLines = 1, overflow = TextOverflow.Ellipsis,
-                                style = MaterialTheme.typography.labelMedium, modifier = Modifier.weight(1f, fill = false))
+                        Column(Modifier.weight(1f)) {
+                            Text(
+                                status,
+                                modifier = Modifier.testTag("compare-status"),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                style = MaterialTheme.typography.labelMedium
+                            )
                             if (regions.isNotEmpty()) {
                                 Text(
                                     pluralStringResource(R.plurals.ai_compare_regions_badge, regions.size, regions.size),
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.testTag("compare-regions-badge"),
                                     style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.primary,
-                                    modifier = Modifier.weight(1.25f, fill = false).testTag("compare-regions-badge")
+                                    color = MaterialTheme.colorScheme.primary
                                 )
                             }
                         }

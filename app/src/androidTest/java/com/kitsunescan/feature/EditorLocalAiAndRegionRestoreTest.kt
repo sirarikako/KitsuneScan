@@ -227,7 +227,11 @@ class EditorLocalAiAndRegionRestoreTest {
         ui.onNodeWithTag("compare-handle").assertExists()
 
         click("compare-back")
+        ui.onNodeWithTag("compare-handle").assertIsNotEnabled()
+            .assert(SemanticsMatcher.keyNotDefined(SemanticsActions.SetProgress))
         click("compare-continue")
+        ui.onNodeWithTag("compare-handle").assertIsEnabled()
+            .assert(SemanticsMatcher.keyIsDefined(SemanticsActions.SetProgress))
         ui.onNodeWithTag("compare-slide-toggle").assertIsOn()
 
         // Open S31 Region Restore from S13, add 2 rects, undo 1, apply 1 rect.
@@ -426,9 +430,11 @@ class EditorLocalAiAndRegionRestoreTest {
             if (sliding) handle.assertExists() else handle.assertDoesNotExist()
             original.assertIsEnabled().performTouchInput { down(center) }
             original.assert(originalOn)
+            slide.assertIsNotEnabled()
             handle.assertDoesNotExist()
             if (sliding) original.performTouchInput { up() } else original.performTouchInput { cancel() }
             original.assert(originalOff)
+            slide.assertIsEnabled()
             if (sliding) {
                 handle.assertExists()
                 slide.performClick().assertIsOff()
@@ -437,8 +443,10 @@ class EditorLocalAiAndRegionRestoreTest {
         }
         original.performSemanticsAction(SemanticsActions.OnClick)
         original.assert(originalOn)
+        slide.assertIsOff().assertIsNotEnabled()
         original.performSemanticsAction(SemanticsActions.OnClick)
         original.assert(originalOff)
+        slide.assertIsOff().assertIsEnabled()
 
         val brush = ui.onNodeWithTag("compare-local-brush").performScrollTo().assertIsDisplayed()
         val apply = ui.onNodeWithTag("mock-apply").assertIsDisplayed()
@@ -473,6 +481,32 @@ class EditorLocalAiAndRegionRestoreTest {
         ui.onNodeWithTag("compare-handle").assertDoesNotExist()
         click("compare-slide-toggle")
         ui.onNodeWithTag("compare-handle").assertIsDisplayed()
+
+        click("compare-more")
+        click("compare-region-restore")
+        click("region-add")
+        click("region-apply")
+        awaitEnabled("compare-slide-toggle")
+        val status = ui.onNodeWithTag("compare-status").assertIsDisplayed()
+        val badge = ui.onNodeWithTag("compare-regions-badge").assertIsDisplayed()
+        for (label in listOf(status, badge)) {
+            label.performSemanticsAction(SemanticsActions.GetTextLayoutResult) { readLayout ->
+                val layouts = mutableListOf<androidx.compose.ui.text.TextLayoutResult>()
+                assertTrue(readLayout(layouts))
+                assertTrue(layouts.none { it.hasVisualOverflow })
+            }
+        }
+        val badgeBounds = badge.fetchSemanticsNode().boundsInRoot
+        assertTrue(status.fetchSemanticsNode().boundsInRoot.bottom <= badgeBounds.top)
+        val canvasWithBadge = ui.onNodeWithTag("compare-canvas").fetchSemanticsNode().boundsInRoot
+        original.performSemanticsAction(SemanticsActions.OnClick)
+        original.assert(originalOn)
+        slide.assertIsOn().assertIsNotEnabled()
+        assertEquals(canvasWithBadge, ui.onNodeWithTag("compare-canvas").fetchSemanticsNode().boundsInRoot)
+        assertEquals(badgeBounds, badge.fetchSemanticsNode().boundsInRoot)
+        original.performSemanticsAction(SemanticsActions.OnClick)
+        original.assert(originalOff)
+        slide.assertIsOn().assertIsEnabled()
         screenshot("s13-adaptive-layout", captureComposeFrame = true)
     }
 
@@ -672,18 +706,23 @@ class EditorLocalAiAndRegionRestoreTest {
         assertEquals(splitBeforeSecondFinger, split(), .001f)
 
         handle.performSemanticsAction(SemanticsActions.SetProgress) { it(.15f) }
-        fun assertPanLimitShowsDocument() {
+        fun assertPanLimitShowsDocument(endFraction: Float = -2f) {
             canvas.performTouchInput {
-                swipe(percentOffset(.25f, .30f), percentOffset(-2f, -2f))
+                swipe(percentOffset(.25f, .30f), percentOffset(endFraction, endFraction))
             }
             val pixels = canvas.captureToImage().toPixelMap()
             assertTrue(pixels[pixels.width / 2, pixels.height / 2] != CanvasTone.DARK_GRAY.color)
         }
         click("compare-slide-toggle")
         assertPanLimitShowsDocument()
-        click("compare-hold-original")
-        assertPanLimitShowsDocument()
-        click("compare-hold-original")
+        val original = ui.onNodeWithTag("compare-hold-original")
+        original.performSemanticsAction(SemanticsActions.OnClick)
+        original.assert(originalPreviewState(R.string.compare_original_preview_on))
+        // Pan toward the opposite limit so this gesture actually moves the original preview.
+        assertPanLimitShowsDocument(endFraction = 2f)
+        original.assert(originalPreviewState(R.string.compare_original_preview_on))
+        original.performSemanticsAction(SemanticsActions.OnClick)
+        original.assert(originalPreviewState(R.string.compare_original_preview_off))
         click("compare-slide-toggle")
         assertPanLimitShowsDocument()
         val edge = handle.assertIsDisplayed().fetchSemanticsNode().boundsInRoot
@@ -877,6 +916,7 @@ class EditorLocalAiAndRegionRestoreTest {
         }
         val resultPixel = sampleResultSide()
         fun assertReadOnly() {
+            ui.onNodeWithTag("brush-slide-toggle").assertIsNotEnabled()
             for (tag in listOf("brush-tool-restore", "brush-tool-erase", "brush-size", "brush-undo", "brush-redo")) {
                 ui.onNodeWithTag(tag).assertIsNotEnabled()
             }
@@ -898,6 +938,7 @@ class EditorLocalAiAndRegionRestoreTest {
         val inactivePixels = original.captureToImage().toPixelMap()
         original.performSemanticsAction(SemanticsActions.OnClick)
         original.assert(showingOriginal)
+        assertReadOnly()
         val activePixels = original.captureToImage().toPixelMap()
         assertTrue(inactivePixels[inactivePixels.width / 3, inactivePixels.height / 2] !=
             activePixels[activePixels.width / 3, activePixels.height / 2])
@@ -913,6 +954,7 @@ class EditorLocalAiAndRegionRestoreTest {
         canvas.performTouchInput { down(1, center); up(1) }
         original.performTouchInput { up() }
         original.assert(previewOff)
+        ui.onNodeWithTag("brush-slide-toggle").assertIsOn().assertIsEnabled()
         handle.assertExists()
         assertEquals(canvasBounds, canvas.fetchSemanticsNode().boundsInRoot)
         click("brush-slide-toggle")

@@ -32,6 +32,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.ProgressBarRangeInfo
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.disabled
 import androidx.compose.ui.semantics.progressBarRangeInfo
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.setProgress
@@ -70,7 +71,7 @@ internal fun ComparisonActions(
     IconToggleButton(
         checked = sliding,
         onCheckedChange = onToggleSlide,
-        enabled = slideEnabled,
+        enabled = slideEnabled && !showingOriginal,
         colors = IconButtonDefaults.iconToggleButtonColors(
             checkedContainerColor = colors.primaryContainer,
             checkedContentColor = colors.onPrimaryContainer
@@ -180,9 +181,13 @@ internal fun BoxScope.ComparisonHandle(
             .semantics {
                 contentDescription = description
                 progressBarRangeInfo = ProgressBarRangeInfo(viewport.value.split, 0f..1f)
-                if (enabled) setProgress { value ->
-                    viewport.value = viewport.value.copy(split = value.coerceIn(0f, 1f))
-                    true
+                if (enabled) {
+                    setProgress { value ->
+                        viewport.value = viewport.value.copy(split = value.coerceIn(0f, 1f))
+                        true
+                    }
+                } else {
+                    disabled()
                 }
             }
             .pointerInput(viewport, enabled) {
