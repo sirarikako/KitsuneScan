@@ -247,15 +247,8 @@ jobs:
           emulator-options: -no-snapshot-save -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
           disable-animations: true
           script: |
-            python3 scripts/run_instrument_shard.py \
-              --app-apk app/build/outputs/apk/standard/debug/app-standard-debug.apk \
-              --test-apk app/build/outputs/apk/androidTest/standard/debug/app-standard-debug-androidTest.apk \
-              --shard "${{ matrix.shard }}" \
-              --total-shards 2 \
-              --report-dir app/build/outputs/androidTest-results
-            if [ "${{ matrix.shard }}" = "0" ] && [ "${{ needs.detect-changes.outputs.capture_screenshots }}" = "true" ]; then
-              bash scripts/capture_comparison_screenshots.sh app/build/comparison-screenshots
-            fi
+            python3 scripts/run_instrument_shard.py --app-apk app/build/outputs/apk/standard/debug/app-standard-debug.apk --test-apk app/build/outputs/apk/androidTest/standard/debug/app-standard-debug-androidTest.apk --shard "${{ matrix.shard }}" --total-shards 2 --report-dir app/build/outputs/androidTest-results
+            if [ "${{ matrix.shard }}" = "0" ] && [ "${{ needs.detect-changes.outputs.capture_screenshots }}" = "true" ]; then bash scripts/capture_comparison_screenshots.sh app/build/comparison-screenshots; fi
       - uses: actions/upload-artifact@v4
         if: always() && matrix.shard == 0 && needs.detect-changes.outputs.capture_screenshots == 'true'
         with:
