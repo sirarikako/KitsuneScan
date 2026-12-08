@@ -4,6 +4,8 @@ import androidx.annotation.DrawableRes
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
@@ -13,6 +15,7 @@ import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.dp
 import com.kitsunescan.R
 
@@ -117,40 +120,53 @@ fun ScanDialogAction(
     enabled: Boolean = true,
     content: @Composable RowScope.() -> Unit
 ) {
-    val touch = modifier.sizeIn(minWidth = ScanSpacing.touch, minHeight = ScanSpacing.touch)
+    // M3 buttons already reserve minimumInteractiveComponentSize() around the
+    // default 40dp visual shape. Do not force the visible capsule to 48dp.
     when (role) {
-        ScanDialogActionRole.Primary -> Button(onClick, touch, enabled = enabled, content = content)
-        ScanDialogActionRole.Secondary -> OutlinedButton(onClick, touch, enabled = enabled, content = content)
-        ScanDialogActionRole.Neutral -> TextButton(onClick, touch, enabled = enabled, content = content)
+        ScanDialogActionRole.Primary -> Button(onClick, modifier, enabled = enabled, content = content)
+        ScanDialogActionRole.Secondary -> OutlinedButton(onClick, modifier, enabled = enabled, content = content)
+        ScanDialogActionRole.Neutral -> TextButton(onClick, modifier, enabled = enabled, content = content)
         ScanDialogActionRole.Destructive -> TextButton(
-            onClick = onClick, modifier = touch, enabled = enabled,
+            onClick = onClick, modifier = modifier, enabled = enabled,
             colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error),
             content = content
         )
     }
 }
 
-/** Measure actual translated labels; stack all actions if the complete row cannot fit. */
+/** Horizontal: destructive to primary. Stacked: primary to destructive, equal full width. */
 @Composable
 fun ScanDialogActionRow(content: @Composable () -> Unit) {
-    Layout(content = content, modifier = Modifier.fillMaxWidth()) { measurables, constraints ->
+    // Allow all actions to remain reachable on very short screens as well.
+    Layout(content = content, modifier = Modifier.fillMaxWidth().verticalScroll(rememberScrollState())) {
+            measurables, constraints ->
         val gap = ScanSpacing.small.roundToPx()
-        val children = measurables.map {
-            it.measure(constraints.copy(minWidth = 0, minHeight = 0))
+        val spacing = gap * (measurables.size - 1).coerceAtLeast(0)
+        // Intrinsic queries select the arrangement before the one permitted measurement
+        // of each child. Never measure the same Measurable twice in a layout pass.
+        val naturalWidths = measurables.map {
+            maxOf(it.maxIntrinsicWidth(Constraints.Infinity), ScanSpacing.touch.roundToPx())
         }
-        val spacing = gap * (children.size - 1).coerceAtLeast(0)
+        val naturalWidth = naturalWidths.sumOf { it.toLong() } + spacing
+        val stacked = constraints.hasBoundedWidth && naturalWidth > constraints.maxWidth
+        val width = if (stacked) constraints.maxWidth else
+            naturalWidth.coerceAtMost(Int.MAX_VALUE.toLong()).toInt()
+                .coerceIn(constraints.minWidth, constraints.maxWidth)
+        val children = measurables.map {
+            it.measure(
+                if (stacked) Constraints.fixedWidth(width)
+                else Constraints(maxWidth = width)
+            )
+        }
         val rowWidth = children.sumOf { it.width } + spacing
-        val stacked = rowWidth > constraints.maxWidth
-        val width = (if (stacked) children.maxOfOrNull { it.width } ?: 0 else rowWidth)
-            .coerceIn(constraints.minWidth, constraints.maxWidth)
-        val height = (if (stacked) children.sumOf { it.height } + spacing
-            else children.maxOfOrNull { it.height } ?: 0)
-            .coerceIn(constraints.minHeight, constraints.maxHeight)
+        val contentHeight = if (stacked) children.sumOf { it.height } + spacing
+            else children.maxOfOrNull { it.height } ?: 0
+        val height = contentHeight.coerceIn(constraints.minHeight, constraints.maxHeight)
         layout(width, height) {
             if (stacked) {
                 var y = 0
-                children.forEach { child ->
-                    child.placeRelative(width - child.width, y)
+                children.asReversed().forEach { child ->
+                    child.placeRelative(0, y)
                     y += child.height + gap
                 }
             } else {
