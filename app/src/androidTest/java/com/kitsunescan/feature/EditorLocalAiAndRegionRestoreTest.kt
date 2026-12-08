@@ -6,6 +6,9 @@ import android.graphics.Color
 import android.graphics.Paint
 import android.os.ParcelFileDescriptor
 import androidx.compose.ui.geometry.Offset
+import com.kitsunescan.engine.renderer.Adjustment
+import com.kitsunescan.core.data.AdjustmentRow
+import com.kitsunescan.core.data.MaskRow
 import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.graphics.toPixelMap
 import androidx.compose.ui.semantics.SemanticsActions
@@ -298,6 +301,77 @@ class EditorLocalAiAndRegionRestoreTest {
         } finally {
             rendered.recycle()
         }
+    }
+
+    @Test
+    fun cropConfirmationPreservesAiAndManualResultsUntilRealChangeIsAccepted() {
+        val pageId = seedAlignedRestoration()
+        val original = runBlocking {
+            val source = data()
+            val snapshot = source.documents.renderSnapshot(pageId)
+            val draft = source.documents.beginDraft(pageId)
+            val mask = MaskRow(UUID.randomUUID().toString(), snapshot.geometry.id, "[[0.1,0.1,0.4,0.4]]")
+            val masked = source.documents.saveMaskChange(draft, mask)
+            val adjusted = source.documents.saveEditorChange(masked, null,
+                AdjustmentRow(UUID.randomUUID().toString(), pageId, Adjustment(brightness = 10).json()))
+            source.documents.commitDraft(pageId, adjusted.token, adjusted.generation)
+            source.documents.renderSnapshot(pageId)
+        }
+        openEditor(pageId)
+        fun enter() {
+            click("editor-tab-0")
+            awaitEnabled("geometry-apply")
+        }
+        fun draftSnapshot() = runBlocking {
+            val source = data()
+            val draft = source.documents.beginDraft(pageId)
+            source.documents.renderSnapshot(pageId, draft.workingRevisionId)
+        }
+        fun assertPreserved() {
+            val snap = draftSnapshot()
+            assertEquals(original.revision.id, snap.revision.id)
+            assertEquals(original.restoration?.id, snap.restoration?.id)
+            assertEquals(original.mask?.id, snap.mask?.id)
+            assertEquals(original.adjustment?.id, snap.adjustment?.id)
+        }
+        enter()
+        click("geometry-apply")
+        awaitEnabled("editor-done")
+        assertPreserved()
+        enter()
+        click("geometry-rotate")
+        click("editor-rotate")
+        click("geometry-rotate-left")
+        click("geometry-apply")
+        awaitEnabled("editor-done")
+        assertPreserved()
+        enter()
+        click("geometry-rotate")
+        click("editor-rotate")
+        click("geometry-cancel")
+        awaitEnabled("editor-done")
+        assertPreserved()
+        enter()
+        click("geometry-rotate")
+        click("editor-rotate")
+        click("geometry-apply")
+        awaitTag("geometry-confirm-invalidate")
+        click("geometry-keep-editing")
+        awaitEnabled("geometry-apply")
+        assertPreserved()
+        click("geometry-apply")
+        click("geometry-confirm-invalidate")
+        awaitEnabled("editor-undo")
+        val updated = draftSnapshot()
+        assertNull(updated.restoration)
+        assertNull(updated.mask)
+        assertEquals(original.adjustment?.id, updated.adjustment?.id)
+        assertEquals(original.geometry.height, updated.geometry.width)
+        click("editor-undo")
+        awaitEnabled("editor-redo")
+        assertPreserved()
+        click("editor-done")
+        awaitEnabled("page-$pageId")
     }
 
     @Test
