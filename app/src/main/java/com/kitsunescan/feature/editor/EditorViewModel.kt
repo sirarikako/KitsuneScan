@@ -17,13 +17,11 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import java.util.UUID
 
-internal enum class BrushView { RESULT, ORIGINAL, SLIDE, SIDE }
-
 internal data class BrushSession(
     val snapshot: RenderSnapshot,
     val draft: EditDraftRow,
     val candidateId: String?,
-    val view: BrushView,
+    val initialSliding: Boolean,
     val added: List<BrushStroke> = emptyList(),
     val undone: List<BrushStroke> = emptyList()
 )
@@ -139,7 +137,7 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
         )
     }
 
-    internal fun openBrush(view: BrushView = BrushView.RESULT) {
+    internal fun openBrush(sliding: Boolean = false) {
         val current = _state.value
         val snap = current.snapshot ?: return
         val active = draft ?: return
@@ -150,7 +148,7 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
             mask = BrushStrokes.mask(candidate.row.geometryId, current.candidateMaskRegions, candidateStrokes)
         )
         if (!hasAlignedRestoration(input)) return
-        _brushSession.value = BrushSession(input, active, candidate?.row?.id, view)
+        _brushSession.value = BrushSession(input, active, candidate?.row?.id, sliding)
     }
 
     internal fun addBrushStroke(stroke: BrushStroke) {

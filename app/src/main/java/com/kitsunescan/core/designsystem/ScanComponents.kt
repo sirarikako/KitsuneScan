@@ -27,6 +27,7 @@ enum class ScanIcon(@DrawableRes val drawable: Int) {
     BACK(R.drawable.ic_scan_back),
     CHECK(R.drawable.ic_scan_check),
     COMPARE(R.drawable.ic_scan_compare),
+    PREVIEW_ORIGINAL(R.drawable.ic_scan_preview_original),
     ERASER(R.drawable.ic_scan_eraser),
     SETTINGS(R.drawable.ic_scan_settings),
     ADD(R.drawable.ic_scan_add),

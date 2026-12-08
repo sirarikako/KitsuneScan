@@ -79,8 +79,6 @@
     <string name="mock_saving">Saving test result</string>
     <string name="mock_compare">Compare mock result</string>
     <string name="mock_split">Split</string>
-    <string name="mock_before">Before</string>
-    <string name="mock_after">After</string>
     <string name="mock_side">Side by side</string>
     <string name="mock_apply">Apply test result</string>
     <string name="mock_cancelled">Simulation cancelled. No result applied.</string>
@@ -315,7 +313,10 @@
     <string name="ai_compare_after">After</string>
     <string name="ai_compare_reprocess">Reprocess</string>
     <string name="ai_compare_apply">Apply result</string>
-    <string name="ai_compare_regions_badge">%1$d restored region(s)</string>
+    <plurals name="ai_compare_regions_badge">
+        <item quantity="one">%1$d restored region</item>
+        <item quantity="other">%1$d restored regions</item>
+    </plurals>
     <string name="ai_compare_preview_updating">Updating comparison preview…</string>
     <string name="ai_compare_preview_failed">Could not refresh comparison preview. Retry before applying.</string>
     <string name="region_restore_title">Region restore</string>
@@ -400,7 +401,6 @@
     <string name="brush_region_summary_count">Use rectangles to restore original scan pixels · %1$d</string>
     <string name="brush_original">Original</string>
     <string name="brush_result">Result</string>
-    <string name="brush_hold_original">Hold original</string>
     <string name="brush_restore">Restore</string>
     <string name="brush_erase">Erase</string>
     <string name="brush_restore_label">Restore brush</string>
@@ -440,10 +440,12 @@
     <string name="geometry_ratio_sixteen_nine" translatable="false">16:9</string>
     <string name="geometry_angle_value">%1$.1f°</string>
     <string name="geometry_corner_magnifying">Corner magnified</string>
-    <string name="compare_slide_short">Slide</string>
     <string name="compare_slide">Slide comparison</string>
-    <string name="compare_side_short">Both</string>
-    <string name="compare_side">Side-by-side comparison</string>
+    <string name="compare_hold_original">Hold to preview original</string>
+    <string name="compare_original_preview_on">Original preview on</string>
+    <string name="compare_original_preview_off">Original preview off</string>
+    <string name="compare_split_status">%1$s / %2$s</string>
+    <string name="brush_size_status">%1$s · %2$s</string>
     <string name="compare_discard_title">Discard this result?</string>
     <string name="compare_discard_message">The AI result and local edits are still unapplied. Going back will discard them.</string>
     <string name="compare_discard_action">Discard result</string>

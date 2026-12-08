@@ -79,8 +79,6 @@
     <string name="mock_saving">保存测试结果</string>
     <string name="mock_compare">模拟结果比较</string>
     <string name="mock_split">分割</string>
-    <string name="mock_before">处理前</string>
-    <string name="mock_after">模拟结果</string>
     <string name="mock_side">并排</string>
     <string name="mock_apply">应用测试结果</string>
     <string name="mock_cancelled">模拟已取消，未应用结果。</string>
@@ -315,7 +313,9 @@
     <string name="ai_compare_after">处理后</string>
     <string name="ai_compare_reprocess">重新处理</string>
     <string name="ai_compare_apply">应用结果</string>
-    <string name="ai_compare_regions_badge">已选 %1$d 个恢复区域</string>
+    <plurals name="ai_compare_regions_badge">
+        <item quantity="other">已恢复 %1$d 个区域</item>
+    </plurals>
     <string name="ai_compare_preview_updating">正在刷新比较预览…</string>
     <string name="ai_compare_preview_failed">比较预览刷新失败，请重试后再应用结果。</string>
     <string name="region_restore_title">区域恢复</string>
@@ -400,7 +400,6 @@
     <string name="brush_region_summary_count">用矩形恢复原图内容 · %1$d 个区域</string>
     <string name="brush_original">原图</string>
     <string name="brush_result">结果</string>
-    <string name="brush_hold_original">按住原图</string>
     <string name="brush_restore">恢复</string>
     <string name="brush_erase">擦除</string>
     <string name="brush_restore_label">自由恢复笔刷</string>
@@ -435,10 +434,12 @@
     <string name="geometry_ratio_exits_perspective">选择矩形比例会将当前四点转换为矩形。</string>
     <string name="geometry_angle_value">%1$.1f°</string>
     <string name="geometry_corner_magnifying">正在放大角点</string>
-    <string name="compare_slide_short">滑动</string>
     <string name="compare_slide">滑动对照</string>
-    <string name="compare_side_short">双图</string>
-    <string name="compare_side">双图对照</string>
+    <string name="compare_hold_original">按住看原图</string>
+    <string name="compare_original_preview_on">原图预览已开启</string>
+    <string name="compare_original_preview_off">原图预览已关闭</string>
+    <string name="compare_split_status">%1$s / %2$s</string>
+    <string name="brush_size_status">%1$s · %2$s</string>
     <string name="compare_discard_title">放弃本次处理结果？</string>
     <string name="compare_discard_message">本次 AI 处理结果及局部修整内容尚未应用。返回后，这些内容将被丢弃。</string>
     <string name="compare_discard_action">放弃结果</string>
