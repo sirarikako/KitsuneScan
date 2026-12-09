@@ -30,6 +30,7 @@ internal fun QualityPresetSettingsContent(preferences: LocalAiPreferences) {
     fun modify(transform: (QualityComposition) -> QualityComposition) {
         preferences.updatePreset(selected) { it.copy(composition = transform(it.composition)) }
     }
+    key(selected) {
     Column(Modifier.fillMaxWidth().padding(horizontal = ScanSpacing.page),
         verticalArrangement = Arrangement.spacedBy(ScanSpacing.small)) {
         QualityChoices(stringResource(R.string.quality_mode_title), QualityPreset.entries, selected,
@@ -126,6 +127,7 @@ internal fun QualityPresetSettingsContent(preferences: LocalAiPreferences) {
             Text(stringResource(R.string.quality_reset_preset))
         }
         Spacer(Modifier.height(ScanSpacing.page))
+    }
     }
     if (confirmReset) {
         ScanDialog(onDismissRequest = { confirmReset = false },
