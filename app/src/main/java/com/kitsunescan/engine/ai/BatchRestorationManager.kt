@@ -100,10 +100,14 @@ class BatchRestorationManager internal constructor(
      * Create a durable multi-page batch job freezing the current default model, AI parameters,
      * and each target page's committed head/geometry revision.
      */
-    suspend fun createJob(documentId: String, selectedPageIds: Set<String>? = null): ProcessingJobRow {
+    suspend fun createJob(
+        documentId: String,
+        selectedPageIds: Set<String>? = null,
+        parameters: LocalRestorationParameters = aiPreferences.current
+    ): ProcessingJobRow {
         val model = models.defaultModel()
             ?: throw IllegalStateException("No local AI model installed")
-        val config = aiPreferences.current.toRestorationConfig()
+        val config = parameters.toRestorationConfig()
         val now = System.currentTimeMillis()
         val jobId = UUID.randomUUID().toString()
         return db.withTransaction {
@@ -121,6 +125,7 @@ class BatchRestorationManager internal constructor(
             val items = targetPages.mapIndexed { index, page ->
                 val head = documents.head(page.id)
                 val snapshot = documents.renderSnapshot(page.id, head.revisionId)
+                parameters.resolveQuality(snapshot.geometry.width, snapshot.geometry.height)
                 ProcessingJobItemRow(
                     id = UUID.randomUUID().toString(),
                     jobId = jobId,
