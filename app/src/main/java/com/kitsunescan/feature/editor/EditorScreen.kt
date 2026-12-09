@@ -52,6 +52,10 @@ import com.kitsunescan.engine.renderer.*
 import com.kitsunescan.feature.output.PhysicalSizeDialog
 import com.kitsunescan.feature.settings.SettingsStart
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.withContext
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -173,6 +177,10 @@ fun EditorScreen(
     }
 
     val candidate = state.candidate
+    DisposableEffect(candidate?.beforeLease, candidate?.afterLease) {
+        val leases = listOfNotNull(candidate?.beforeLease, candidate?.afterLease).filter { it.acquire() }
+        onDispose { leases.forEach { it.release() } }
+    }
     val editorBitmap = state.bitmap
     val brushSession = brushes
     val comparisonViewport = rememberSaveable(session, candidate?.row?.id, stateSaver = BrushViewportSaver) {
@@ -206,6 +214,7 @@ fun EditorScreen(
                     busy = state.busy,
                     previewUpdating = state.candidatePreviewUpdating,
                     previewFailed = state.candidatePreviewFailed,
+                    quality = state.candidateQuality,
                     vm = vm,
                     viewportState = comparisonViewport,
                     reject = vm::rejectCandidate,
@@ -893,6 +902,7 @@ private fun CompareScreen(
     busy: Boolean,
     previewUpdating: Boolean,
     previewFailed: Boolean,
+    quality: CandidateQualityEdit?,
     vm: EditorViewModel,
     viewportState: MutableState<BrushViewport>,
     reject: () -> Unit,
@@ -907,27 +917,67 @@ private fun CompareScreen(
     var viewport by viewportState
     var canvasOwnsTouch by remember(candidate.row.id) { mutableStateOf(false) }
     val zoomed = viewport.zoom > 1f
-    val editsEnabled = !previewUpdating && !previewFailed
+    val editsEnabled = !previewUpdating && !previewFailed && quality?.pending != true
     // Reset synchronously when the edited preview changes. The previous coroutine's
     // result may still exist until cancellation has reached the renderer.
     val native by key(candidate.after, regions, editsEnabled, zoomed) {
         produceState<Pair<Bitmap, Bitmap>?>(null) {
             if (zoomed && editsEnabled) {
+                var owned: Pair<Bitmap, Bitmap>? = null
                 try {
-                    value = vm.renderComparison(snapshot, candidate, regions)
+                    owned = withContext(NonCancellable) { vm.renderComparison(snapshot, candidate, regions) }
+                    currentCoroutineContext().ensureActive()
+                    value = owned
+                    awaitDispose { }
                 } catch (failure: CancellationException) {
                     throw failure
                 } catch (_: Exception) {
                     value = null
                 } catch (_: OutOfMemoryError) {
                     value = null
+                } finally {
+                    owned?.let { (a, b) -> a.recycle(); b.recycle() }
                 }
             }
         }
     }
-    val before = (native?.first ?: candidate.before).asImageBitmap()
-    val after = if (editsEnabled) (native?.second ?: candidate.after).asImageBitmap() else null
-    val beforeLabel = stringResource(R.string.brush_original)
+    val binaryAvailable = !isMock && candidate.row.binaryReferenceAssetId != null
+    var useBinary by rememberSaveable(candidate.row.id) { mutableStateOf(false) }
+    var binaryFailed by remember(candidate.row.id, useBinary) { mutableStateOf(false) }
+    val binary by key(candidate.row.binaryReferenceAssetId, useBinary) {
+        produceState<Bitmap?>(null) {
+            if (binaryAvailable && useBinary) {
+                var owned: Bitmap? = null
+                try {
+                    owned = withContext(NonCancellable) { vm.renderBinaryComparison(snapshot, candidate) }
+                    currentCoroutineContext().ensureActive()
+                    value = owned
+                    awaitDispose { }
+                } catch (failure: CancellationException) {
+                    throw failure
+                } catch (_: Exception) {
+                    binaryFailed = true
+                } catch (_: OutOfMemoryError) {
+                    binaryFailed = true
+                } finally { owned?.recycle() }
+            }
+        }
+    }
+    val fastPreview = quality?.preview
+    DisposableEffect(fastPreview) {
+        val acquired = fastPreview?.acquire() == true
+        onDispose { if (acquired) fastPreview?.release() }
+    }
+    val original = (native?.first ?: candidate.before).asImageBitmap()
+    val before = if (useBinary && binary != null) checkNotNull(binary).asImageBitmap() else original
+    val after = when {
+        editsEnabled -> (native?.second ?: candidate.after).asImageBitmap()
+        fastPreview != null && !fastPreview.bitmap.isRecycled -> fastPreview.bitmap.asImageBitmap()
+        quality?.dragging == true && !previewFailed -> candidate.after.asImageBitmap()
+        else -> null
+    }
+    val originalLabel = stringResource(R.string.brush_original)
+    val beforeLabel = if (useBinary && binary != null) stringResource(R.string.compare_binary_reference) else originalLabel
     val afterLabel = stringResource(R.string.brush_result)
     var moreOpen by remember { mutableStateOf(false) }
     var pendingExit by rememberSaveable(candidate.row.id) { mutableStateOf<CompareExit?>(null) }
@@ -1099,7 +1149,7 @@ private fun CompareScreen(
                             canStartDrag = { !canvasOwnsTouch }
                         )
                     } else {
-                        val image = if (showingOriginal) before else after
+                        val image = if (showingOriginal) original else after
                         image?.let { Image(it, null, transform, contentScale = ContentScale.Fit) }
                     }
                     if (isMock) {
@@ -1114,7 +1164,7 @@ private fun CompareScreen(
                                 style = MaterialTheme.typography.bodySmall)
                         }
                     }
-                    if (previewUpdating) {
+                    if (previewUpdating && quality?.dragging != true) {
                         Surface(
                             Modifier.align(Alignment.Center).padding(ScanSpacing.page).testTag("compare-preview-loading"),
                             shape = MaterialTheme.shapes.medium,
@@ -1156,7 +1206,7 @@ private fun CompareScreen(
                                 }
                             }
                         }
-                    } else if (zoomed && native == null) {
+                    } else if (zoomed && native == null && editsEnabled) {
                         Surface(Modifier.align(Alignment.BottomCenter).padding(8.dp)) {
                             Text(
                                 stringResource(R.string.editor_compare_hd_pending),
@@ -1166,14 +1216,36 @@ private fun CompareScreen(
                         }
                     }
                 }
-                ComparisonPanel(panelHeight) {
+                val footer: @Composable ColumnScope.() -> Unit = {
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(ScanSpacing.small)) {
+                        FilledTonalButton(
+                            onClick = { openBrush(sliding) },
+                            enabled = actionsEnabled,
+                            modifier = Modifier.weight(1f).testTag("compare-local-brush"),
+                            contentPadding = PaddingValues(horizontal = ScanSpacing.small, vertical = ScanSpacing.small)
+                        ) {
+                            ComparisonActionLabel(ScanIcon.ADJUST, stringResource(R.string.brush_title))
+                        }
+                        Button(
+                            onClick = apply,
+                            enabled = actionsEnabled,
+                            modifier = Modifier.weight(1f).testTag("mock-apply"),
+                            contentPadding = PaddingValues(horizontal = ScanSpacing.small, vertical = ScanSpacing.small)
+                        ) {
+                            val label = stringResource(if (isMock) R.string.mock_apply else R.string.ai_compare_apply)
+                            ComparisonActionLabel(ScanIcon.CHECK, label)
+                        }
+                    }
+                }
+                ComparisonPanel(panelHeight, fixedHeight = quality != null,
+                    footer = if (quality != null) footer else null) {
                     Row(
                         Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(ScanSpacing.small),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         val status = when {
-                            showingOriginal -> beforeLabel
+                            showingOriginal -> originalLabel
                             sliding -> stringResource(R.string.compare_split_status, beforeLabel, afterLabel)
                             else -> afterLabel
                         }
@@ -1206,25 +1278,25 @@ private fun CompareScreen(
                             tagPrefix = "compare"
                         )
                     }
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(ScanSpacing.small)) {
-                        FilledTonalButton(
-                            onClick = { openBrush(sliding) },
-                            enabled = actionsEnabled,
-                            modifier = Modifier.weight(1f).testTag("compare-local-brush"),
-                            contentPadding = PaddingValues(horizontal = ScanSpacing.small, vertical = ScanSpacing.small)
-                        ) {
-                            ComparisonActionLabel(ScanIcon.ADJUST, stringResource(R.string.brush_title))
-                        }
-                        Button(
-                            onClick = apply,
-                            enabled = actionsEnabled,
-                            modifier = Modifier.weight(1f).testTag("mock-apply"),
-                            contentPadding = PaddingValues(horizontal = ScanSpacing.small, vertical = ScanSpacing.small)
-                        ) {
-                            val label = stringResource(if (isMock) R.string.mock_apply else R.string.ai_compare_apply)
-                            ComparisonActionLabel(ScanIcon.CHECK, label)
+                    if (binaryAvailable) {
+                        com.kitsunescan.feature.quality.QualityChoices(
+                            stringResource(R.string.compare_reference_title), listOf(false, true), useBinary,
+                            { binaryChoice -> stringResource(if (binaryChoice) R.string.compare_binary_reference else R.string.compare_l1_reference) },
+                            { useBinary = it }, enabled = { !busy && pendingExit == null },
+                            tag = "compare-reference"
+                        )
+                        if (useBinary && binary == null) {
+                            Text(stringResource(if (binaryFailed) R.string.compare_binary_unavailable else R.string.compare_binary_loading),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = if (binaryFailed) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant)
                         }
                     }
+                    if (quality != null) {
+                        ComparisonQualityControls(quality, !busy && pendingExit == null,
+                            vm::selectComparisonPreset, vm::adjustComparisonQuality, vm::resetComparisonPreset)
+                    }
+                    if (quality == null) footer()
+
                 }
             }
         }
