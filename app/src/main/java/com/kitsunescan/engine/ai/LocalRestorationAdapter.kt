@@ -270,6 +270,7 @@ internal object LocalRestorationMetadata {
             append(",\"scaleMs\":").append(exec.scaleMs)
             append(",\"restoreGridMs\":").append(exec.restoreGridMs)
             append(",\"tileCount\":").append(exec.tileCount)
+            append(",\"modelRunCount\":").append(exec.modelRunCount)
             append(",\"peakSampledPssMiB\":").append(exec.peakSampledPssMiB)
             append('}')
             append('}')
