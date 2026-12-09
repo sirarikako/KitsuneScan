@@ -524,4 +524,12 @@
     <string name="compare_reset_mode">Reset current mode parameters</string>
     <string name="compare_drag_preview_loading">Updating preview…</string>
     <string name="compare_drag_pending">Release to compute the exact result.</string>
+    <string name="settings_mlkit_mode">ML Kit scan mode</string>
+    <string name="settings_mlkit_base">Basic</string>
+    <string name="settings_mlkit_filter">Enhanced</string>
+    <string name="settings_mlkit_full">Full (recommended)</string>
+    <string name="settings_mlkit_base_summary">Auto capture, edge detection, cropping and perspective correction.</string>
+    <string name="settings_mlkit_filter_summary">Basic scanning features plus image enhancement filters.</string>
+    <string name="settings_mlkit_full_summary">Enhanced features plus AI image cleaning (such as stains and fingers).</string>
+    <string name="settings_mlkit_mode_hint">Applies the next time the ML Kit scanner opens. Returned JPEGs are processed by ML Kit; the original before processing is unavailable.</string>
 </resources>
