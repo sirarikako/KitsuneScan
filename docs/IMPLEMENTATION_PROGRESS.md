@@ -246,3 +246,9 @@ PR #20 Review 修正（4 P2，零 Room Schema 变更）：① `DocumentRepositor
 - 基线 main `bcdbf9e2bb0e1f908984059fb21b8d86f8863630`，经 Lab PR #26 候选 `4179c825e749194cbbf005cceaf83b6818d9accd`（Lab Run 48274219923 全绿）与主 App PR #45 CI Run 48289261591（8/8 通过，`0.1.0-dev-qnn+b203.1b9fd7e` / `vc2031`）完成 S25 ARM64 真机联合验收；Lab PR #26 已通过 Merge commit `d544efefd764a6b375562f7361f12300abcc3c4a` 合入 Lab `main` 并冻结不可变注释 tag `engine-v1.0.0-rc3`（验收档案 `docs/releases/engine-v1.0.0-rc3.md`）。
 - Android：三预设、S18 独立全参数配置、S11 共享模式及本次覆盖、自动倍率/网格换算、一次性推理和任务参数持久化；Room v5、签名、发布及 CI 流程不变。S13 免重推理快照与彩笔留待后续阶段。
 - 本提交将 `external/engine` 正式切换至不可变冻结 tag `engine-v1.0.0-rc3`（`d544efefd764a6b375562f7361f12300abcc3c4a`，引擎代码与实测候选等价），待最终 CI 与 `Formal engine for main` 全绿后合入 `main`。
+
+## S13 免重新推理与二值图比较（PR 2）
+
+- 设计：正式单页快照、S13 三模式与阈值/高级调整、KBR1 参考切换、L2 重合成与 L3 无损协同。
+- Android：候选实现与 JVM／API 36 回归测试已提交；引擎 rc3、Room v5、批量一次性处理与 CI/签名保持不变。
+- 验证：以本 PR 精确 head 的 Required verification 与 Formal engine for main 实际结果为准。S25 QNN 真机、画质、200% 字体/窄屏视觉及内存峰值需单独实测确认；未宣称验收完成。
