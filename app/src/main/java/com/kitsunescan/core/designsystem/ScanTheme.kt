@@ -28,7 +28,8 @@ data class UiSettings(
     val pdfDpi: Int = 300,
     val defaultFilter: PageFilter = PageFilter.ORIGINAL,
     val homeGrid: Boolean = true,
-    val homeSortByName: Boolean = false
+    val homeSortByName: Boolean = false,
+    val mlKitScannerMode: MlKitScannerMode = MlKitScannerMode.FULL
 )
 
 /** One owner of persistent UI preferences; never stores document state. */
@@ -46,7 +47,8 @@ class UiPreferences(context: Context) {
         pdfDpi = prefs.getInt("pdf_dpi", 300).takeIf { it in listOf(150, 200, 300, 600) } ?: 300,
         defaultFilter = read("default_filter", PageFilter.ORIGINAL),
         homeGrid = prefs.getBoolean("home_grid", true),
-        homeSortByName = prefs.getBoolean("home_sort_by_name", false)
+        homeSortByName = prefs.getBoolean("home_sort_by_name", false),
+        mlKitScannerMode = MlKitScannerMode.fromStored(prefs.all["mlkit_scanner_mode"])
     ))
         private set
 
@@ -59,7 +61,8 @@ class UiPreferences(context: Context) {
             .putString("canvas", settings.canvas.name).putString("scanner", settings.scanner.name)
             .putInt("pdf_dpi", settings.pdfDpi).putString("default_filter", settings.defaultFilter.name)
             .putBoolean("home_grid", settings.homeGrid)
-            .putBoolean("home_sort_by_name", settings.homeSortByName).apply()
+            .putBoolean("home_sort_by_name", settings.homeSortByName)
+            .putString("mlkit_scanner_mode", settings.mlKitScannerMode.name).apply()
     }
 }
 
