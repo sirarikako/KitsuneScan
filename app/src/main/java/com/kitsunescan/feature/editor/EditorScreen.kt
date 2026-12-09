@@ -41,6 +41,10 @@ import com.kitsunescan.R
 import com.kitsunescan.core.data.RenderSnapshot
 import com.kitsunescan.core.designsystem.*
 import com.kitsunescan.engine.ai.LocalBackendChoice
+import com.kitsunescan.engine.ai.LocalRestorationParameters
+import com.kitsunescan.engine.ai.QualityPreset
+import com.kitsunescan.engine.ai.RestorationScalePlanner
+import com.kitsunescan.feature.quality.QualitySheetControls
 import com.kitsunescan.engine.ai.RestorationCandidate
 import com.kitsunescan.engine.ai.RestorationEvent
 import com.kitsunescan.engine.output.MmSize
@@ -417,7 +421,8 @@ fun EditorScreen(
                 hasActiveBatchJob = hasActiveBatchJob,
                 canRegionRestore = vm.hasAlignedRestoration(snapshot),
                 onDismiss = { vm.setPanel(EditorPanel.MAIN) },
-                onStartLocalAi = vm::startLocalAi,
+                onStartLocalAi = { vm.startLocalAi(it) },
+                onSelectPreset = vm::selectQualityPreset,
                 onOpenModels = { openSettings(SettingsStart.MODELS) },
                 onOpenLocalAiSettings = { openSettings(SettingsStart.LOCAL_AI) },
                 onOpenBrush = { vm.openBrush() },
@@ -437,7 +442,8 @@ private fun AiMethodSheet(
     hasActiveBatchJob: Boolean,
     canRegionRestore: Boolean,
     onDismiss: () -> Unit,
-    onStartLocalAi: () -> Unit,
+    onStartLocalAi: (LocalRestorationParameters) -> Unit,
+    onSelectPreset: (QualityPreset) -> Unit,
     onOpenModels: () -> Unit,
     onOpenLocalAiSettings: () -> Unit,
     onOpenBrush: () -> Unit,
@@ -525,6 +531,11 @@ private fun AiMethodSheet(
                 }
             }
 
+            val taskParams = QualitySheetControls(state.aiParams, onSelectPreset,
+                snapshot.geometry.width, snapshot.geometry.height, enabled)
+            val scaleValid = runCatching {
+                RestorationScalePlanner.plan(snapshot.geometry.width, snapshot.geometry.height, taskParams.effectiveQuality.scaleMode)
+            }.isSuccess
             SettingsEntry(
                 icon = ScanIcon.SETTINGS,
                 title = stringResource(R.string.ai_processing_settings),
@@ -542,8 +553,8 @@ private fun AiMethodSheet(
             }
 
             Button(
-                enabled = enabled && defaultModel != null && !hasActiveBatchJob,
-                onClick = onStartLocalAi,
+                enabled = enabled && defaultModel != null && !hasActiveBatchJob && scaleValid,
+                onClick = { onStartLocalAi(taskParams) },
                 modifier = Modifier.fillMaxWidth().testTag("ai-run")
             ) {
                 Text(stringResource(R.string.ai_start_processing))
