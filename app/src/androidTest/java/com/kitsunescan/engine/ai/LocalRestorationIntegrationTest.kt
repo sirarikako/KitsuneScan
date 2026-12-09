@@ -259,7 +259,7 @@ class LocalRestorationIntegrationTest {
                     com.kitsunescan.restoration.BinaryReference.read(it, snapshot.geometry.width, snapshot.geometry.height)
                 }
                 assertEquals(snapshot.geometry.width, reference.width)
-                val bitmap = store.openVerified(completed.outputAssetId).use { android.graphics.BitmapFactory.decodeStream(it) }
+                val bitmap = store.openVerified(checkNotNull(completed.outputAssetId)).use { checkNotNull(android.graphics.BitmapFactory.decodeStream(it)) }
                 try {
                     assertEquals(snapshot.geometry.width, bitmap.width)
                     assertEquals(snapshot.geometry.height, bitmap.height)
