@@ -8,6 +8,9 @@ import com.kitsunescan.core.storage.AssetStore
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
@@ -28,6 +31,9 @@ class RetainedQualitySession internal constructor(
     private val assets: AssetStore
 ) : AutoCloseable {
     private val closed = AtomicBoolean(false)
+    private val gate = Mutex()
+    private val closedCompletion = CompletableDeferred<Unit>()
+    internal suspend fun awaitClosed() = closedCompletion.await()
     val isClosed: Boolean get() = closed.get()
     private val ownedOutputs = linkedSetOf<String>()
     private var ownedReference: String? = null
@@ -52,13 +58,13 @@ class RetainedQualitySession internal constructor(
 
     /** The inference settings are frozen; only the base-grid composition may change. */
     fun effective(composition: QualityComposition): QualityComposition =
-        parameters.resolveQuality(width, height).let { original ->
-            // Use the original explicit scale, not the selected preset's preprocessing.
-            val mode = QualityScaleMode.entries.first { it.factor == original.scale.scale }
-            QualityPresetResolver.resolve(
-                parameters.effectiveQuality.copy(scaleMode = mode, composition = composition),
-                width, height
-            ).options.composition
+        snapshot.initialOutput.effectiveConfig.let { actual ->
+            val mode = QualityScaleMode.entries.first { it.factor == actual.profile.scale }
+            val resolved = QualityPresetResolver.resolve(
+                parameters.effectiveQuality.copy(scaleMode = mode, composition = composition), width, height
+            )
+            check(resolved.scale.width == actual.inferenceWidth && resolved.scale.height == actual.inferenceHeight)
+            resolved.options.composition
         }
 
     suspend fun preview(composition: QualityComposition): Bitmap =
@@ -70,7 +76,7 @@ class RetainedQualitySession internal constructor(
     private suspend fun <T : Any> runOwned(
         run: (() -> Boolean) -> T,
         dispose: (T) -> Unit
-    ): T {
+    ): T = gate.withLock {
         val job = currentCoroutineContext().job
         val pending = AtomicReference<T?>(null)
         try {
@@ -80,7 +86,7 @@ class RetainedQualitySession internal constructor(
             }
             job.ensureActive()
             check(!isClosed)
-            return checkNotNull(pending.getAndSet(null))
+            checkNotNull(pending.getAndSet(null))
         } finally {
             pending.getAndSet(null)?.let(dispose)
         }
@@ -93,7 +99,10 @@ class RetainedQualitySession internal constructor(
             val reference = ownedReference
             ownedOutputs.clear()
             ownedReference = null
-            cleanup.execute { snapshot.close() }
+            cleanup.execute {
+                try { snapshot.close(); closedCompletion.complete(Unit) }
+                catch (failure: Throwable) { closedCompletion.completeExceptionally(failure) }
+            }
             // Atomic draft apply, if completed, protects the committed output/reference via the DAO.
             cleanupScope.launch {
                 for (id in outputs) runCatching { assets.discardRestoration(id) }
