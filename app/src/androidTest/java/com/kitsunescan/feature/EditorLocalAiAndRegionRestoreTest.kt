@@ -141,7 +141,9 @@ class EditorLocalAiAndRegionRestoreTest {
 
     private fun click(tag: String, timeoutMs: Long = 30_000) {
         awaitEnabled(tag, timeoutMs)
-        ui.onNodeWithTag(tag).performClick()
+        val node = ui.onNodeWithTag(tag)
+        if (tag in listOf("ai-run", "ai-import-model", "ai-open-settings", "editor-region-restore", "editor-brush-entry") || tag.startsWith("quality-")) node.performScrollTo()
+        node.performClick()
     }
 
     private fun openEditor(pageId: String) {
@@ -195,6 +197,35 @@ class EditorLocalAiAndRegionRestoreTest {
         click("settings-back")
         awaitTag("ai-no-model-card")
         assertNull(runBlocking { data().documents.renderSnapshot(pageId).restoration })
+    }
+
+    @Test
+    fun s11ModeSelectionAndAdvancedOverrideAreScopedToCurrentTask() {
+        clearAllModels()
+        importSyntheticModel()
+        val pageId = seedPage()
+        openEditor(pageId)
+        click("editor-tab-3")
+        awaitTag("quality-preset-BALANCED")
+        click("quality-preset-PRESERVE_CONTENT")
+        click("quality-advanced")
+        awaitTag("quality-scale-estimate")
+        click("quality-scale-X1")
+        click("quality-mirror")
+        val stored = LocalAiPreferences(context).current
+        assertEquals(com.kitsunescan.engine.ai.QualityPreset.PRESERVE_CONTENT, stored.preset)
+        assertEquals(com.kitsunescan.engine.ai.QualityScaleMode.AUTO, stored.effectiveQuality.scaleMode)
+        assertEquals(com.kitsunescan.restoration.MirrorEnhancement.NONE, stored.effectiveQuality.mirror)
+        click("ai-run")
+        awaitEnabled("mock-apply", timeoutMs = 45_000)
+        click("mock-apply")
+        awaitEnabled("editor-done")
+        click("editor-done")
+        val row = runBlocking { data().documents.renderSnapshot(pageId).restoration }
+        val effective = org.json.JSONObject(checkNotNull(row).configJson).getJSONObject("effectiveConfig")
+        assertEquals("PRESERVE_CONTENT", effective.getString("preset"))
+        assertEquals(1.0, effective.getDouble("scale"), 0.0)
+        assertEquals("HORIZONTAL_FLIP", effective.getString("mirror"))
     }
 
     @Test
