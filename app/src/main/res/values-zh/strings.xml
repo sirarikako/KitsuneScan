@@ -506,4 +506,16 @@
     <string name="quality_near_ai_erased">要求靠近 AI 已擦除区域</string>
     <string name="quality_reset_preset">恢复此预设默认参数</string>
     <string name="quality_reset_confirm">恢复「%1$s」的出厂参数？其他预设保持不变。</string>
+    <string name="compare_reference_title">比较基准</string>
+    <string name="compare_l1_reference">L1 原图</string>
+    <string name="compare_binary_reference">二值图</string>
+    <string name="compare_binary_loading">正在读取二值参照…</string>
+    <string name="compare_binary_unavailable">二值参照不可用，暂显示原图。</string>
+    <string name="compare_full_threshold_disabled">完整修复模式下手写分数阈值不生效。</string>
+    <string name="compare_spatial_on_release">松手后将重新合成空间清理效果。</string>
+    <string name="compare_quality_advanced">高级调整</string>
+    <string name="compare_morphological_retained">当前保留预设的椭圆扩张；开启后切换为连通扩张。</string>
+    <string name="compare_reset_mode">恢复当前模式默认参数</string>
+    <string name="compare_drag_preview_loading">正在更新预览…</string>
+    <string name="compare_drag_pending">松手后生成精确结果。</string>
 </resources>
