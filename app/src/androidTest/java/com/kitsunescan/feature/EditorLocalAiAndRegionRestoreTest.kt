@@ -125,7 +125,7 @@ class EditorLocalAiAndRegionRestoreTest {
                 ui.onAllNodesWithTag(tag).fetchSemanticsNodes().isNotEmpty()
             }
         } catch (e: ComposeTimeoutException) {
-            throw AssertionError("Timed out waiting for tag $tag\n" + ui.onRoot().printToString(), e)
+            throw AssertionError("Timed out waiting for tag $tag\n" + ui.onAllNodes(isRoot()).fetchSemanticsNodes().joinToString("\n"), e)
         }
     }
 
@@ -135,14 +135,14 @@ class EditorLocalAiAndRegionRestoreTest {
                 ui.onAllNodes(hasTestTag(tag) and isEnabled()).fetchSemanticsNodes().isNotEmpty()
             }
         } catch (e: ComposeTimeoutException) {
-            throw AssertionError("Timed out waiting for enabled $tag\n" + ui.onRoot().printToString(), e)
+            throw AssertionError("Timed out waiting for enabled $tag\n" + ui.onAllNodes(isRoot()).fetchSemanticsNodes().joinToString("\n"), e)
         }
     }
 
     private fun click(tag: String, timeoutMs: Long = 30_000) {
         awaitEnabled(tag, timeoutMs)
         val node = ui.onNodeWithTag(tag)
-        if (tag in listOf("ai-run", "ai-import-model", "ai-open-settings", "editor-region-restore", "editor-brush-entry") || tag.startsWith("quality-")) node.performScrollTo()
+        if (tag in listOf("ai-run", "ai-import-model", "ai-open-settings", "editor-region-restore", "editor-local-brush", "mock-run", "mock-fail") || tag.startsWith("quality-")) node.performScrollTo()
         node.performClick()
     }
 
