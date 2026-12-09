@@ -102,9 +102,10 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
         val current = _state.value
         if (current.closed) return
         if (panel == EditorPanel.REGION_RESTORE) {
-            val allowed = (current.candidate != null && !current.candidatePreviewUpdating &&
-                !current.candidatePreviewFailed && current.candidateQuality?.pending != true) ||
-                (!current.busy && hasAlignedRestoration(current.snapshot))
+            val allowed = if (current.candidate != null) {
+                !current.busy && !current.candidatePreviewUpdating && !current.candidatePreviewFailed &&
+                    current.candidateQuality?.pending != true
+            } else !current.busy && hasAlignedRestoration(current.snapshot)
             if (!allowed) return
             _state.value = current.copy(panel = panel)
             return
@@ -632,13 +633,16 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
         )
         val candidateId = currentCandidate.row.id
         candidatePreviewJob = viewModelScope.launch {
+            var owned: Bitmap? = null
             try {
                 val baseline = snapshot.copy(restoration = null, mask = null)
                 val maskRow = BrushStrokes.mask(currentCandidate.row.geometryId, regions, strokes, id = "candidate-mask-preview")
-                val updatedAfter = source.renderer.render(
-                    baseline.copy(restoration = currentCandidate.row, mask = maskRow),
-                    RenderSpec(maxEdge = 1024)
-                )
+                val updatedAfter = withContext(NonCancellable) {
+                    source.renderer.render(baseline.copy(restoration = currentCandidate.row, mask = maskRow),
+                        RenderSpec(maxEdge = 1024))
+                }
+                owned = updatedAfter
+                currentCoroutineContext().ensureActive()
                 val latest = _state.value.candidate
                 if (generation == candidatePreviewGeneration && latest != null && latest.row.id == candidateId) {
                     _state.value = _state.value.copy(
@@ -647,8 +651,7 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
                         candidatePreviewFailed = false
                     )
                     latest.afterLease?.retire()
-                } else {
-                    updatedAfter.recycle()
+                    owned = null
                 }
             } catch (e: CancellationException) {
                 throw e
@@ -660,7 +663,7 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
                         candidatePreviewFailed = true
                     )
                 }
-            }
+            } finally { owned?.recycle() }
         }
     }
 
@@ -816,6 +819,7 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
                 val maskRow = BrushStrokes.mask(candidate.row.geometryId, regions, candidateStrokes)
                 candidateStrokes = emptyList()
                 draft = source.restoration.apply(candidate, maskRow)
+                candidate.retained?.close()
                 undo.addLast(active.workingRevisionId)
                 redo.clear()
                 refresh()
