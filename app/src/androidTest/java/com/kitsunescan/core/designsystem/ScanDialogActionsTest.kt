@@ -107,18 +107,30 @@ class ScanDialogActionsTest {
         val labelLayouts = mutableMapOf<String, TextLayoutResult>()
         ui.setContent {
             MaterialTheme {
-                val density = LocalDensity.current
-                CompositionLocalProvider(LocalDensity provides Density(density.density, fontScale = 2f)) {
-                    ScanDialog(
-                        onDismissRequest = { selected.add("dismiss") },
-                        title = { Text("Exit editing?") },
-                        text = { Text("Keep your changes?") },
-                        confirmButton = {
+                ScanDialog(
+                    onDismissRequest = { selected.add("dismiss") },
+                    // The dialog has its own Compose root and resets LocalDensity.
+                    // Override font scale inside each dialog slot, not the caller.
+                    title = {
+                        val density = LocalDensity.current
+                        CompositionLocalProvider(LocalDensity provides Density(density.density, fontScale = 2f)) {
+                            Text("Exit editing?")
+                        }
+                    },
+                    text = {
+                        val density = LocalDensity.current
+                        CompositionLocalProvider(LocalDensity provides Density(density.density, fontScale = 2f)) {
+                            Text("Keep your changes?")
+                        }
+                    },
+                    confirmButton = {
+                        val density = LocalDensity.current
+                        CompositionLocalProvider(LocalDensity provides Density(density.density, fontScale = 2f)) {
                             ExitActions({ selected.add(it) }, "Keep editing", "Apply touch-up",
                                 onLabelLayout = { tag, result -> labelLayouts[tag] = result })
                         }
-                    )
-                }
+                    }
+                )
             }
         }
         ui.onNodeWithText("Exit editing?").assertIsDisplayed()

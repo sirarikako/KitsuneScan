@@ -170,7 +170,7 @@ fun ScanDialogActionRow(content: @Composable () -> Unit) {
                     y += child.height + gap
                 }
             } else {
-                var x = width - rowWidth
+                var x = (width - rowWidth).coerceAtLeast(0)
                 children.forEach { child ->
                     child.placeRelative(x, (height - child.height) / 2)
                     x += child.width + gap
