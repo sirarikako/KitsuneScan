@@ -26,6 +26,12 @@ internal interface AssetDao {
         )
     """)
     suspend fun removeUnreferencedBinaryReference(id: String): Int
+    @Query("""
+        DELETE FROM assets WHERE id = :id AND kind = 'RESTORATION' AND NOT EXISTS (
+            SELECT 1 FROM restorations WHERE outputAssetId = :id OR inputAssetId = :id
+        ) AND NOT EXISTS (SELECT 1 FROM pages WHERE sourceAssetId = :id)
+    """)
+    suspend fun removeUnreferencedRestoration(id: String): Int
     @Insert suspend fun insert(row: AssetRow)
     @Query("SELECT * FROM assets WHERE id = :id") suspend fun get(id: String): AssetRow?
     @Query("SELECT * FROM assets WHERE state IN ('WRITING','PREPARED','READY') ORDER BY createdAt")
