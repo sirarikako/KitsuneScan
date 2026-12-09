@@ -637,10 +637,8 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
             try {
                 val baseline = snapshot.copy(restoration = null, mask = null)
                 val maskRow = BrushStrokes.mask(currentCandidate.row.geometryId, regions, strokes, id = "candidate-mask-preview")
-                val updatedAfter = withContext(NonCancellable) {
-                    source.renderer.render(baseline.copy(restoration = currentCandidate.row, mask = maskRow),
-                        RenderSpec(maxEdge = 1024))
-                }
+                val updatedAfter = source.renderer.render(baseline.copy(restoration = currentCandidate.row, mask = maskRow),
+                    RenderSpec(maxEdge = 1024))
                 owned = updatedAfter
                 currentCoroutineContext().ensureActive()
                 val latest = _state.value.candidate
@@ -697,7 +695,8 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
 
         val generation = ++candidatePreviewGeneration
         candidatePreviewJob?.cancel()
-        val requested = edit.copy(preset = preset, composition = composition, dragging = dragging, preview = null)
+        val requested = edit.copy(preset = preset, composition = composition, dragging = dragging,
+            preview = edit.preview.takeIf { dragging })
         val effective = retained.effective(composition)
         val spatialDrag = dragging && effective.hasSpatialPostprocessing
         _state.value = current.copy(
@@ -705,7 +704,7 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
             candidatePreviewUpdating = !spatialDrag,
             candidatePreviewFailed = false
         )
-        edit.preview?.retire()
+        if (!dragging) edit.preview?.retire()
         if (spatialDrag) return
 
         val regions = current.candidateMaskRegions
@@ -723,9 +722,7 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
                     val raw = retained.preview(composition)
                     try {
                         // Bounded UI rendering: use the same L3/L4 path even during fast preview.
-                        rendered = withContext(NonCancellable) {
-                            source.renderer.renderComposedPreview(baseline, raw, maxEdge = 1024)
-                        }
+                        rendered = source.renderer.renderComposedPreview(baseline, raw, maxEdge = 1024)
                     } finally { raw.recycle() }
                     currentCoroutineContext().ensureActive()
                     if (isLatest()) {
@@ -734,6 +731,7 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
                             candidateQuality = requested.copy(preview = lease),
                             candidatePreviewUpdating = false
                         )
+                        edit.preview?.retire()
                         rendered = null
                     }
                 } else {
@@ -744,9 +742,7 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
                     } finally { result.output.bitmap.recycle() }
                     currentCoroutineContext().ensureActive()
                     val row = checkNotNull(stagedRow)
-                    rendered = withContext(NonCancellable) {
-                        source.renderer.render(baseline.copy(restoration = row), RenderSpec(maxEdge = 1024))
-                    }
+                    rendered = source.renderer.render(baseline.copy(restoration = row), RenderSpec(maxEdge = 1024))
                     currentCoroutineContext().ensureActive()
                     if (isLatest()) {
                         val latest = checkNotNull(_state.value.candidate)
@@ -768,13 +764,15 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
             } catch (failure: CancellationException) {
                 throw failure
             } catch (_: Exception) {
+                if (isLatest()) edit.preview?.retire()
                 if (isLatest()) _state.value = _state.value.copy(
-                    candidateQuality = requested.copy(dragging = false),
+                    candidateQuality = requested.copy(dragging = false, preview = null),
                     candidatePreviewUpdating = false, candidatePreviewFailed = true
                 )
             } catch (_: OutOfMemoryError) {
+                if (isLatest()) edit.preview?.retire()
                 if (isLatest()) _state.value = _state.value.copy(
-                    candidateQuality = requested.copy(dragging = false),
+                    candidateQuality = requested.copy(dragging = false, preview = null),
                     candidatePreviewUpdating = false, candidatePreviewFailed = true
                 )
             } finally {
