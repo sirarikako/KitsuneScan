@@ -11,7 +11,6 @@ import com.kitsunescan.R
 import com.kitsunescan.engine.ai.QualityPreset
 import com.kitsunescan.engine.ai.QualityPresetResolver
 import com.kitsunescan.feature.quality.QualityChoices
-import com.kitsunescan.feature.quality.QualityInt
 import com.kitsunescan.feature.quality.QualitySwitch
 import com.kitsunescan.feature.quality.titleId
 import com.kitsunescan.restoration.AiMaskExpansionMode
@@ -74,9 +73,10 @@ internal fun ComparisonQualityControls(
             summary = if (c.expansionMode == AiMaskExpansionMode.MORPHOLOGICAL)
                 stringResource(R.string.compare_morphological_retained) else null)
         if (c.expansionMode == AiMaskExpansionMode.HYSTERESIS_CONNECTED) {
-            QualityInt(stringResource(R.string.quality_connected_distance), c.connectedMaxDistance, 1..12,
-                { onAdjust(c.copy(connectedMaxDistance = it), false) }, "compare-connected-distance",
-                enabled = enabled && !edit.dragging && c.mode != AiOutputMode.FULL)
+            ComparisonDistanceSlider(stringResource(R.string.quality_connected_distance), c.connectedMaxDistance,
+                enabled && c.mode != AiOutputMode.FULL, "compare-connected-distance") { value, dragging ->
+                onAdjust(c.copy(connectedMaxDistance = value), dragging)
+            }
         }
         QualitySwitch(stringResource(R.string.quality_residual_section), c.residualCleanup.enabled,
             { onAdjust(c.copy(residualCleanup = c.residualCleanup.copy(enabled = it)), false) },
@@ -98,13 +98,31 @@ private fun ComparisonScoreSlider(
 ) {
     // Value in the VM is authoritative; latestValue also covers rapid events before recomposition.
     var latestValue by remember { mutableFloatStateOf(value) }
+    var activeDrag by remember { mutableStateOf(false) }
     val callback by rememberUpdatedState(onChange)
-    LaunchedEffect(value) { latestValue = value }
+    LaunchedEffect(value) { if (!activeDrag) latestValue = value }
     Text(label + " · " + String.format(java.util.Locale.ROOT, "%.2f", latestValue),
         style = MaterialTheme.typography.labelLarge)
     Slider(value = latestValue, onValueChange = {
+        activeDrag = true
         latestValue = (it * 20).roundToInt() / 20f
         callback(latestValue, true)
-    }, onValueChangeFinished = { callback(latestValue, false) },
+    }, onValueChangeFinished = { activeDrag = false; callback(latestValue, false) },
         valueRange = 0f..1f, steps = 19, enabled = enabled, modifier = Modifier.testTag(tag))
+}
+
+@Composable
+private fun ComparisonDistanceSlider(label: String, value: Int, enabled: Boolean, tag: String,
+    onChange: (Int, Boolean) -> Unit) {
+    var latest by remember { mutableIntStateOf(value) }
+    var activeDrag by remember { mutableStateOf(false) }
+    val callback by rememberUpdatedState(onChange)
+    LaunchedEffect(value) { if (!activeDrag) latest = value }
+    Text(label + " · " + latest, style = MaterialTheme.typography.labelLarge)
+    Slider(value = latest.toFloat(), onValueChange = {
+        activeDrag = true
+        latest = it.roundToInt().coerceIn(1, 12)
+        callback(latest, true)
+    }, onValueChangeFinished = { activeDrag = false; callback(latest, false) },
+        valueRange = 1f..12f, steps = 10, enabled = enabled, modifier = Modifier.testTag(tag))
 }
