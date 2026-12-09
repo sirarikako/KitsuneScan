@@ -13,6 +13,8 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import com.kitsunescan.R
 import com.kitsunescan.core.designsystem.ScanDialog
+import com.kitsunescan.core.designsystem.ScanDialogAction
+import com.kitsunescan.core.designsystem.ScanDialogActionRole
 import com.kitsunescan.engine.output.*
 import kotlin.math.abs
 
@@ -67,7 +69,7 @@ fun PhysicalSizeDialog(initial:MmSize?,aspect:Double?,title:String,dismiss:()->U
                     Text(stringResource(R.string.output_aspect_warning),color=MaterialTheme.colorScheme.error)
             }
         }
-    },confirmButton={TextButton(enabled=unknown||(size!=null&&(mode!=1||matchingPaper(w,h)!=null)),onClick={apply(if(unknown)null else size)}){
+    },confirmButton={ScanDialogAction(ScanDialogActionRole.Primary, enabled=unknown||(size!=null&&(mode!=1||matchingPaper(w,h)!=null)),onClick={apply(if(unknown)null else size)}){
         Text(stringResource(R.string.editor_apply))
-    }},dismissButton={TextButton(onClick=dismiss){Text(stringResource(R.string.cancel))}})
+    }},dismissButton={ScanDialogAction(ScanDialogActionRole.Neutral, onClick=dismiss){Text(stringResource(R.string.cancel))}})
 }

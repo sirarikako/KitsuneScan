@@ -4,14 +4,18 @@ import androidx.annotation.DrawableRes
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.dp
 import com.kitsunescan.R
 
@@ -101,6 +105,77 @@ fun ScanTool(icon: ScanIcon, label: String, onClick: () -> Unit, modifier: Modif
             verticalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterVertically)) {
             ScanGlyph(icon)
             Text(label, style = MaterialTheme.typography.labelMedium, textAlign = TextAlign.Center)
+        }
+    }
+}
+
+/** Visual roles for actions in modal dialogs; callers retain control of the action itself. */
+enum class ScanDialogActionRole { Primary, Secondary, Neutral, Destructive }
+
+@Composable
+fun ScanDialogAction(
+    role: ScanDialogActionRole,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+    content: @Composable RowScope.() -> Unit
+) {
+    // M3 buttons already reserve minimumInteractiveComponentSize() around the
+    // default 40dp visual shape. Do not force the visible capsule to 48dp.
+    when (role) {
+        ScanDialogActionRole.Primary -> Button(onClick, modifier, enabled = enabled, content = content)
+        ScanDialogActionRole.Secondary -> OutlinedButton(onClick, modifier, enabled = enabled, content = content)
+        ScanDialogActionRole.Neutral -> TextButton(onClick, modifier, enabled = enabled, content = content)
+        ScanDialogActionRole.Destructive -> TextButton(
+            onClick = onClick, modifier = modifier, enabled = enabled,
+            colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error),
+            content = content
+        )
+    }
+}
+
+/** Horizontal: destructive to primary. Stacked: primary to destructive, equal full width. */
+@Composable
+fun ScanDialogActionRow(content: @Composable () -> Unit) {
+    // Allow all actions to remain reachable on very short screens as well.
+    Layout(content = content, modifier = Modifier.fillMaxWidth().verticalScroll(rememberScrollState())) {
+            measurables, constraints ->
+        val gap = ScanSpacing.small.roundToPx()
+        val spacing = gap * (measurables.size - 1).coerceAtLeast(0)
+        // Intrinsic queries select the arrangement before the one permitted measurement
+        // of each child. Never measure the same Measurable twice in a layout pass.
+        val naturalWidths = measurables.map {
+            maxOf(it.maxIntrinsicWidth(Constraints.Infinity), ScanSpacing.touch.roundToPx())
+        }
+        val naturalWidth = naturalWidths.sumOf { it.toLong() } + spacing
+        val stacked = constraints.hasBoundedWidth && naturalWidth > constraints.maxWidth
+        val width = if (stacked) constraints.maxWidth else
+            naturalWidth.coerceAtMost(Int.MAX_VALUE.toLong()).toInt()
+                .coerceIn(constraints.minWidth, constraints.maxWidth)
+        val children = measurables.map {
+            it.measure(
+                if (stacked) Constraints.fixedWidth(width)
+                else Constraints(maxWidth = width)
+            )
+        }
+        val rowWidth = children.sumOf { it.width } + spacing
+        val contentHeight = if (stacked) children.sumOf { it.height } + spacing
+            else children.maxOfOrNull { it.height } ?: 0
+        val height = contentHeight.coerceIn(constraints.minHeight, constraints.maxHeight)
+        layout(width, height) {
+            if (stacked) {
+                var y = 0
+                children.asReversed().forEach { child ->
+                    child.placeRelative(0, y)
+                    y += child.height + gap
+                }
+            } else {
+                var x = (width - rowWidth).coerceAtLeast(0)
+                children.forEach { child ->
+                    child.placeRelative(x, (height - child.height) / 2)
+                    x += child.width + gap
+                }
+            }
         }
     }
 }

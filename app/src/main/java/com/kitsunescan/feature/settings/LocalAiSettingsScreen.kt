@@ -27,6 +27,8 @@ import com.kitsunescan.core.data.ModelImportFailure
 import com.kitsunescan.core.data.ModelPackageRow
 import com.kitsunescan.core.data.ScanData
 import com.kitsunescan.core.designsystem.ScanDialog
+import com.kitsunescan.core.designsystem.ScanDialogAction
+import com.kitsunescan.core.designsystem.ScanDialogActionRole
 import com.kitsunescan.core.designsystem.ScanGlyph
 import com.kitsunescan.core.designsystem.ScanIcon
 import com.kitsunescan.core.designsystem.ScanIconButton
@@ -308,7 +310,7 @@ internal fun ModelManagementContent(
             title = { Text(stringResource(R.string.models_delete_title)) },
             text = { Text(stringResource(R.string.models_delete_message, target.displayName)) },
             confirmButton = {
-                TextButton(
+                ScanDialogAction(ScanDialogActionRole.Destructive,
                     onClick = {
                         val id = target.id
                         deleteTarget = null
@@ -320,7 +322,7 @@ internal fun ModelManagementContent(
                 }
             },
             dismissButton = {
-                TextButton(onClick = { deleteTarget = null }) {
+                ScanDialogAction(ScanDialogActionRole.Secondary, onClick = { deleteTarget = null }) {
                     Text(stringResource(R.string.cancel))
                 }
             }
@@ -499,7 +501,7 @@ internal fun ModelDetailsContent(
             title = { Text(stringResource(R.string.models_delete_title)) },
             text = { Text(stringResource(R.string.models_delete_message, model.displayName)) },
             confirmButton = {
-                TextButton(
+                ScanDialogAction(ScanDialogActionRole.Destructive,
                     onClick = {
                         confirmDelete = false
                         scope.launch {
@@ -513,7 +515,7 @@ internal fun ModelDetailsContent(
                 }
             },
             dismissButton = {
-                TextButton(onClick = { confirmDelete = false }) {
+                ScanDialogAction(ScanDialogActionRole.Secondary, onClick = { confirmDelete = false }) {
                     Text(stringResource(R.string.cancel))
                 }
             }

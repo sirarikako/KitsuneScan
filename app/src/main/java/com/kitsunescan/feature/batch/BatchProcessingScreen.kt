@@ -219,7 +219,7 @@ internal fun BatchProgressScreen(
             title = { Text(stringResource(R.string.batch_cancel_confirm_title)) },
             text = { Text(stringResource(R.string.batch_cancel_confirm_message)) },
             confirmButton = {
-                TextButton(
+                ScanDialogAction(ScanDialogActionRole.Destructive,
                     onClick = {
                         askCancel = false
                         actionBusy = true
@@ -237,7 +237,7 @@ internal fun BatchProgressScreen(
                 }
             },
             dismissButton = {
-                TextButton(onClick = { askCancel = false }) {
+                ScanDialogAction(ScanDialogActionRole.Secondary, onClick = { askCancel = false }) {
                     Text(stringResource(R.string.cancel))
                 }
             }
@@ -572,7 +572,7 @@ internal fun RecoveryCenterDialog(
             title = { Text(stringResource(R.string.batch_cancel_confirm_title)) },
             text = { Text(stringResource(R.string.batch_cancel_confirm_message)) },
             confirmButton = {
-                TextButton(
+                ScanDialogAction(ScanDialogActionRole.Destructive,
                     onClick = {
                         confirmCancelJob = null
                         onCancelJob(target)
@@ -583,7 +583,7 @@ internal fun RecoveryCenterDialog(
                 }
             },
             dismissButton = {
-                TextButton(onClick = { confirmCancelJob = null }) {
+                ScanDialogAction(ScanDialogActionRole.Secondary, onClick = { confirmCancelJob = null }) {
                     Text(stringResource(R.string.cancel))
                 }
             }
@@ -691,7 +691,7 @@ internal fun RecoveryCenterDialog(
             }
         },
         confirmButton = {
-            TextButton(onClick = onDismiss) { Text(stringResource(R.string.close)) }
+            ScanDialogAction(ScanDialogActionRole.Neutral, onClick = onDismiss) { Text(stringResource(R.string.close)) }
         }
     )
 }
