@@ -200,6 +200,20 @@ class EditorLocalAiAndRegionRestoreTest {
     }
 
     @Test
+    fun s11DisablesScaleOptionsBeyondInferencePixelLimit() {
+        clearAllModels()
+        val pageId = seedPage(width = 2400, height = 2000)
+        openEditor(pageId)
+        click("editor-tab-3")
+        click("quality-advanced")
+        awaitTag("quality-scale-X2")
+        ui.onNodeWithTag("quality-scale-X2").performScrollTo().assertIsNotEnabled()
+        ui.onNodeWithTag("quality-scale-X2_5").performScrollTo().assertIsNotEnabled()
+        ui.onNodeWithTag("quality-scale-X1_5").performScrollTo().assertIsEnabled()
+        ui.onNodeWithTag("quality-scale-estimate").performScrollTo().assertIsDisplayed()
+    }
+
+    @Test
     fun s11ModeSelectionAndAdvancedOverrideAreScopedToCurrentTask() {
         clearAllModels()
         importSyntheticModel()
