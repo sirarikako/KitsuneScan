@@ -24,8 +24,18 @@ data class RestorationCandidate(
     val row: RestorationRow,
     val before: Bitmap,
     val after: Bitmap,
-    val retained: RetainedQualitySession? = null
-)
+    val retained: RetainedQualitySession? = null,
+    val beforeLease: ComparisonBitmapLease? = null,
+    val afterLease: ComparisonBitmapLease? = null
+) {
+    internal fun withAfter(bitmap: Bitmap, row: RestorationRow = this.row): RestorationCandidate =
+        copy(row = row, after = bitmap, afterLease = retained?.let { ComparisonBitmapLease(bitmap) })
+
+    internal fun retireBitmaps() {
+        beforeLease?.retire()
+        afterLease?.retire()
+    }
+}
 
 /** Serializes engine collection; candidate confirmation is separate from processing. */
 class RestorationCoordinator internal constructor(
@@ -86,7 +96,9 @@ class RestorationCoordinator internal constructor(
         val before = renderer.render(baseline.copy(adjustment = null), RenderSpec(maxEdge = 1024))
         try {
             val after = renderer.render(baseline.copy(restoration = row), RenderSpec(maxEdge = 1024))
-            RestorationCandidate(draft, snapshot.revision.id, row, before, after, retained.get()).also { transferred = true }
+            val session = retained.get()
+            RestorationCandidate(draft, snapshot.revision.id, row, before, after, session,
+                session?.let { ComparisonBitmapLease(before) }, session?.let { ComparisonBitmapLease(after) }).also { transferred = true }
         } catch (e: Throwable) {
             before.recycle()
             throw e
