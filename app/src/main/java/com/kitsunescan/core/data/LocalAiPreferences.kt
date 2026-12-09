@@ -3,63 +3,106 @@ package com.kitsunescan.core.data
 import android.content.Context
 import com.kitsunescan.engine.ai.LocalBackendChoice
 import com.kitsunescan.engine.ai.LocalRestorationParameters
+import com.kitsunescan.engine.ai.QualityConfigCodec
+import com.kitsunescan.engine.ai.QualityPreset
+import com.kitsunescan.engine.ai.QualityPresetConfig
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 
-/**
- * Persists local AI execution settings (S18). Changes affect future jobs only
- * and never modify historical restoration revisions.
- */
+/** S18 preferences; immutable task configurations are captured separately at task creation. */
 class LocalAiPreferences(context: Context) {
     private val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+    private val _presets = MutableStateFlow(readPresets())
+    val presets: StateFlow<Map<QualityPreset, QualityPresetConfig>> = _presets.asStateFlow()
     private val _state = MutableStateFlow(read())
     val state: StateFlow<LocalRestorationParameters> = _state.asStateFlow()
-
     val current: LocalRestorationParameters get() = _state.value
 
+    init {
+        // Persist migration once so changing a different preset never inherits later legacy values.
+        if (!prefs.contains(KEY_SELECTED) || QualityPreset.entries.any { !prefs.contains(key(it)) }) {
+            persist(current, _presets.value)
+        }
+    }
+
+    fun selectPreset(preset: QualityPreset) {
+        val next = current.withPreset(preset, _presets.value.getValue(preset))
+        persist(next, _presets.value)
+        _state.value = next
+    }
+
+    fun updatePreset(preset: QualityPreset, transform: (QualityPresetConfig) -> QualityPresetConfig) {
+        val updated = _presets.value + (preset to transform(_presets.value.getValue(preset)))
+        val next = if (current.preset == preset) current.withPreset(preset, updated.getValue(preset)) else current
+        persist(next, updated)
+        _presets.value = updated
+        _state.value = next
+    }
+
+    fun resetPreset(preset: QualityPreset) = updatePreset(preset) { QualityPresetConfig.factory(preset) }
+
     fun update(transform: (LocalRestorationParameters) -> LocalRestorationParameters) {
-        val next = transform(_state.value)
-        write(next)
+        val requested = transform(current)
+        val selected = requested.preset ?: current.preset ?: QualityPreset.BALANCED
+        val updated = _presets.value + (selected to requested.effectiveQuality)
+        val next = requested.withPreset(selected, updated.getValue(selected))
+        persist(next, updated)
+        _presets.value = updated
         _state.value = next
     }
 
     fun resetDefaults() {
-        val defaults = LocalRestorationParameters()
-        write(defaults)
-        _state.value = defaults
+        val defaults = QualityPreset.entries.associateWith(QualityPresetConfig::factory)
+        val next = LocalRestorationParameters().withPreset(QualityPreset.BALANCED, defaults.getValue(QualityPreset.BALANCED))
+        persist(next, defaults)
+        _presets.value = defaults
+        _state.value = next
+    }
+
+    private fun legacyWindow() = runCatching { prefs.getInt(KEY_WINDOW, 101) }.getOrDefault(101)
+        .takeIf { it in 11..151 && it % 2 == 1 } ?: 101
+    private fun legacyOffset() = runCatching { prefs.getInt(KEY_OFFSET, 10) }.getOrDefault(10)
+        .takeIf { it in 0..30 } ?: 10
+
+    private fun readPresets(): Map<QualityPreset, QualityPresetConfig> = QualityPreset.entries.associateWith { preset ->
+        val defaults = QualityPresetConfig.factory(preset)
+        if (!prefs.contains(key(preset))) {
+            defaults.copy(window = legacyWindow(), offset = legacyOffset())
+        } else runCatching {
+            val raw = checkNotNull(prefs.getString(key(preset), null))
+            QualityConfigCodec.decode(QualityConfigCodec.parse(raw), defaults)
+        }.getOrDefault(defaults)
     }
 
     private fun read(): LocalRestorationParameters {
         val backend = runCatching {
             LocalBackendChoice.valueOf(prefs.getString(KEY_BACKEND, LocalBackendChoice.AUTO.name).orEmpty())
         }.getOrDefault(LocalBackendChoice.AUTO)
-        val threads = prefs.getInt(KEY_THREADS, 4).takeIf { it in 1..16 } ?: 4
-        val strict = prefs.getBoolean(KEY_STRICT, false)
-        val window = prefs.getInt(KEY_WINDOW, 101).takeIf { it in 11..151 && it % 2 == 1 } ?: 101
-        val offset = prefs.getInt(KEY_OFFSET, 10).takeIf { it in 0..30 } ?: 10
-        val reuseSession = prefs.getBoolean(KEY_REUSE_SESSION, true)
+        val selected = runCatching {
+            QualityPreset.valueOf(prefs.getString(KEY_SELECTED, QualityPreset.BALANCED.name).orEmpty())
+        }.getOrDefault(QualityPreset.BALANCED)
+        val threads = runCatching { prefs.getInt(KEY_THREADS, 4) }.getOrDefault(4).takeIf { it in 1..16 } ?: 4
         return LocalRestorationParameters(
-            backend = backend,
-            threads = threads,
-            strict = strict,
-            window = window,
-            offset = offset,
-            reuseSession = reuseSession
-        )
+            backend = backend, threads = threads,
+            strict = runCatching { prefs.getBoolean(KEY_STRICT, false) }.getOrDefault(false),
+            reuseSession = runCatching { prefs.getBoolean(KEY_REUSE_SESSION, true) }.getOrDefault(true)
+        ).withPreset(selected, _presets.value.getValue(selected))
     }
 
-    private fun write(params: LocalRestorationParameters) {
-        check(
-            prefs.edit()
-                .putString(KEY_BACKEND, params.backend.name)
-                .putInt(KEY_THREADS, params.threads)
-                .putBoolean(KEY_STRICT, params.strict)
-                .putInt(KEY_WINDOW, params.window)
-                .putInt(KEY_OFFSET, params.offset)
-                .putBoolean(KEY_REUSE_SESSION, params.reuseSession)
-                .commit()
-        )
+    private fun persist(params: LocalRestorationParameters, presets: Map<QualityPreset, QualityPresetConfig>) {
+        val editor = prefs.edit()
+            .putString(KEY_BACKEND, params.backend.name)
+            .putInt(KEY_THREADS, params.threads)
+            .putBoolean(KEY_STRICT, params.strict)
+            .putInt(KEY_WINDOW, params.window)
+            .putInt(KEY_OFFSET, params.offset)
+            .putBoolean(KEY_REUSE_SESSION, params.reuseSession)
+            .putString(KEY_SELECTED, (params.preset ?: QualityPreset.BALANCED).name)
+        presets.forEach { (preset, config) ->
+            editor.putString(key(preset), QualityConfigCodec.encode(QualityConfigCodec.fields(config)))
+        }
+        check(editor.commit())
     }
 
     fun hasMigratedLegacyLocalImportHtp(): Boolean =
@@ -77,6 +120,8 @@ class LocalAiPreferences(context: Context) {
         private const val KEY_WINDOW = "window"
         private const val KEY_OFFSET = "offset"
         private const val KEY_REUSE_SESSION = "reuse_session"
+        private const val KEY_SELECTED = "selectedPreset"
         private const val KEY_MIGRATED_LEGACY_LOCAL_HTP = "migrated_legacy_local_import_htp"
+        private fun key(preset: QualityPreset) = "qualityPreset_" + preset.name
     }
 }
