@@ -47,7 +47,8 @@ import java.util.Locale
 internal fun LocalAiSettingsContent(
     data: ScanData,
     openModels: () -> Unit,
-    onMessage: (String) -> Unit
+    onMessage: (String) -> Unit,
+    openPresets: () -> Unit = {}
 ) {
     val scope = rememberCoroutineScope()
     val params by data.aiPreferences.state.collectAsStateWithLifecycle()
@@ -103,10 +104,12 @@ internal fun LocalAiSettingsContent(
     }
 
     SettingsGroup(stringResource(R.string.ai_profile_section))
-    ListItem(
-        headlineContent = { Text(stringResource(R.string.ai_profile_default_title)) },
-        supportingContent = { Text(stringResource(R.string.ai_profile_default_summary)) },
-        colors = ListItemDefaults.colors(containerColor = Color.Transparent)
+    SettingsEntry(
+        icon = ScanIcon.ADJUST,
+        title = stringResource(R.string.quality_settings_title),
+        onClick = openPresets,
+        modifier = Modifier.testTag("local-ai-quality-presets"),
+        summary = stringResource(R.string.quality_future_only)
     )
 
     SettingsGroup(stringResource(R.string.ai_advanced_section))
