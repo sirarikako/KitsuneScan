@@ -533,7 +533,7 @@ class EditorLocalAiAndRegionRestoreTest {
         original.assert(originalOff)
         slide.assertIsOff().assertIsEnabled()
 
-        val brush = ui.onNodeWithTag("compare-local-brush").performScrollTo().assertIsDisplayed()
+        val brush = ui.onNodeWithTag("compare-local-brush").assertIsDisplayed()
         val apply = ui.onNodeWithTag("mock-apply").assertIsDisplayed()
         val brushBounds = brush.fetchSemanticsNode().boundsInRoot
         val applyBounds = apply.fetchSemanticsNode().boundsInRoot
