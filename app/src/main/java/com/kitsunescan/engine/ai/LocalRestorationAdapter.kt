@@ -385,6 +385,7 @@ class LocalRestorationAdapter(
                 val profile = resolved.profile
                 val runtime = params.toRuntimeConfig(nativeLibraryDir, engineCacheDir)
                 val outputRef = AtomicReference<RestorationOutput?>(null)
+                val retainedRef = AtomicReference<RetainedQualitySession?>(null)
                 var unpublishedReference: String? = null
                 var unpublishedOutput: String? = null
                 try {
@@ -409,8 +410,9 @@ class LocalRestorationAdapter(
                                 runtime = runtime, options = resolved.options,
                                 cancelled = cancelled, progress = progress
                             )
-                            val retained = RetainedQualitySession(snapshot, params, width, height)
+                            val retained = RetainedQualitySession(snapshot, params, width, height, assets)
                             try {
+                                retainedRef.set(retained)
                                 onSnapshot(retained)
                             } catch (failure: Throwable) {
                                 retained.close()
@@ -440,6 +442,7 @@ class LocalRestorationAdapter(
                     check(reference.width == width && reference.height == height)
                     val referenceAsset = assets.ingest("BINARY_REFERENCE") { reference.openStream() }
                     unpublishedReference = referenceAsset.id
+                    retainedRef.get()?.trackReference(referenceAsset.id)
                     assets.verifiedFile(referenceAsset.id).inputStream().buffered().use {
                         BinaryReference.read(it, width, height)
                     }
@@ -461,6 +464,7 @@ class LocalRestorationAdapter(
                         temp.delete()
                     }
                     unpublishedOutput = asset.id
+                    retainedRef.get()?.trackOutput(asset.id)
                     if (isCancelled() || !currentCoroutineContext().isActive) {
                         throw CancellationException("Restoration cancelled before emitting completion")
                     }
