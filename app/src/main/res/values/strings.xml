@@ -512,4 +512,16 @@
     <string name="quality_near_ai_erased">Require proximity to AI-erased ink</string>
     <string name="quality_reset_preset">Reset this preset</string>
     <string name="quality_reset_confirm">Restore factory parameters for %1$s? Other presets will not change.</string>
+    <string name="compare_reference_title">Comparison reference</string>
+    <string name="compare_l1_reference">Original (L1)</string>
+    <string name="compare_binary_reference">Binary image</string>
+    <string name="compare_binary_loading">Loading binary reference…</string>
+    <string name="compare_binary_unavailable">Binary reference unavailable; showing original.</string>
+    <string name="compare_full_threshold_disabled">Handwriting threshold has no effect in Full mode.</string>
+    <string name="compare_spatial_on_release">Spatial cleanup will be recomputed when you release.</string>
+    <string name="compare_quality_advanced">Advanced adjustments</string>
+    <string name="compare_morphological_retained">Elliptical expansion from the preset is retained. Turn on to switch to connected expansion.</string>
+    <string name="compare_reset_mode">Reset current mode parameters</string>
+    <string name="compare_drag_preview_loading">Updating preview…</string>
+    <string name="compare_drag_pending">Release to compute the exact result.</string>
 </resources>
