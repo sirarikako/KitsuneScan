@@ -52,10 +52,8 @@ import com.kitsunescan.engine.renderer.*
 import com.kitsunescan.feature.output.PhysicalSizeDialog
 import com.kitsunescan.feature.settings.SettingsStart
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
-import kotlinx.coroutines.withContext
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -925,7 +923,7 @@ private fun CompareScreen(
             if (zoomed && editsEnabled) {
                 var owned: Pair<Bitmap, Bitmap>? = null
                 try {
-                    owned = withContext(NonCancellable) { vm.renderComparison(snapshot, candidate, regions) }
+                    owned = vm.renderComparison(snapshot, candidate, regions)
                     currentCoroutineContext().ensureActive()
                     value = owned
                     awaitDispose { }
@@ -949,7 +947,7 @@ private fun CompareScreen(
             if (binaryAvailable && useBinary) {
                 var owned: Bitmap? = null
                 try {
-                    owned = withContext(NonCancellable) { vm.renderBinaryComparison(snapshot, candidate) }
+                    owned = vm.renderBinaryComparison(snapshot, candidate)
                     currentCoroutineContext().ensureActive()
                     value = owned
                     awaitDispose { }
