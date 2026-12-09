@@ -66,7 +66,9 @@ data class LocalRestorationParameters(
     val strict: Boolean = false,
     val window: Int = 101,
     val offset: Int = 10,
-    val reuseSession: Boolean = true
+    val reuseSession: Boolean = true,
+    val preset: QualityPreset? = null,
+    val quality: QualityPresetConfig? = null
 ) {
     init {
         require(threads > 0) { "threads must be positive: $threads" }
@@ -74,23 +76,27 @@ data class LocalRestorationParameters(
         require(offset in 0..30) { "offset must be in 0..30: $offset" }
     }
 
-    fun toRestorationConfig(): RestorationConfig = RestorationConfig(
-        backend = backend.name,
-        serializedParameters = buildString {
-            append('{')
-            append("\"threads\":").append(threads)
-            append(",\"strict\":").append(strict)
-            append(",\"window\":").append(window)
-            append(",\"offset\":").append(offset)
-            append(",\"reuseSession\":").append(reuseSession)
-            append('}')
-        }
-    )
+    val effectiveQuality: QualityPresetConfig
+        get() = (quality ?: QualityPresetConfig.legacy()).copy(window = window, offset = offset)
 
-    fun toProcessingProfile(): ProcessingProfile = ProcessingProfile(
-        window = window,
-        offset = offset
-    )
+    fun withPreset(preset: QualityPreset, config: QualityPresetConfig): LocalRestorationParameters =
+        copy(window = config.window, offset = config.offset, preset = preset, quality = config)
+
+    fun toRestorationConfig(): RestorationConfig {
+        val fields = linkedMapOf<String, Any>(
+            "threads" to threads, "strict" to strict, "window" to window,
+            "offset" to offset, "reuseSession" to reuseSession
+        )
+        preset?.let { fields["preset"] = it }
+        if (quality != null) fields.putAll(QualityConfigCodec.fields(effectiveQuality))
+        return RestorationConfig(backend = backend.name, serializedParameters = QualityConfigCodec.encode(fields))
+    }
+
+    // Kept for legacy callers; dimension-dependent production calls use resolveQuality.
+    fun toProcessingProfile(): ProcessingProfile = ProcessingProfile(window = window, offset = offset)
+
+    fun resolveQuality(width: Int, height: Int): ResolvedQuality =
+        QualityPresetResolver.resolve(effectiveQuality, width, height)
 
     fun toRuntimeConfig(nativeLibraryDir: String, cacheDir: File?): RuntimeConfig = when (backend) {
         LocalBackendChoice.AUTO -> RuntimeConfig(
@@ -123,31 +129,27 @@ data class LocalRestorationParameters(
     }
 
     companion object {
-        private val INT_FIELD = Regex("\"([A-Za-z0-9_]+)\"\\s*:\\s*(-?[0-9]+)")
-        private val BOOL_FIELD = Regex("\"([A-Za-z0-9_]+)\"\\s*:\\s*(true|false)")
-
         fun parse(config: RestorationConfig): LocalRestorationParameters {
             val backendChoice = runCatching {
                 LocalBackendChoice.valueOf(config.backend.trim().uppercase())
-            }.getOrElse {
-                throw IllegalArgumentException("Unsupported local restoration backend: ${config.backend}")
+            }.getOrElse { throw IllegalArgumentException("Unsupported local restoration backend") }
+            val fields = QualityConfigCodec.parse(config.serializedParameters.ifBlank { "{}" })
+            val preset = fields["preset"]?.let {
+                require(it.startsWith('"') && it.endsWith('"'))
+                QualityPreset.valueOf(it.substring(1, it.lastIndex))
             }
-            val raw = config.serializedParameters.trim()
-            if (raw.isEmpty() || raw == "{}") {
-                return LocalRestorationParameters(backend = backendChoice)
-            }
-            require(raw.startsWith("{") && raw.endsWith("}")) {
-                "Invalid serializedParameters JSON object"
-            }
-            val ints = INT_FIELD.findAll(raw).associate { it.groupValues[1] to it.groupValues[2].toInt() }
-            val bools = BOOL_FIELD.findAll(raw).associate { it.groupValues[1] to it.groupValues[2].toBoolean() }
+            val window = fields["window"]?.toInt() ?: 101
+            val offset = fields["offset"]?.toInt() ?: 10
+            val quality = if (preset != null || fields.containsKey("scaleMode")) {
+                QualityConfigCodec.decode(fields, QualityPresetConfig.legacy(window, offset))
+            } else null
             return LocalRestorationParameters(
                 backend = backendChoice,
-                threads = ints["threads"] ?: 4,
-                strict = bools["strict"] ?: false,
-                window = ints["window"] ?: 101,
-                offset = ints["offset"] ?: 10,
-                reuseSession = bools["reuseSession"] ?: true
+                threads = fields["threads"]?.toInt() ?: 4,
+                strict = fields["strict"]?.toBooleanStrict() ?: false,
+                window = window, offset = offset,
+                reuseSession = fields["reuseSession"]?.toBooleanStrict() ?: true,
+                preset = preset, quality = quality
             )
         }
     }
@@ -183,6 +185,8 @@ internal object LocalRestorationMetadata {
     internal fun formatConfigJson(requested: RestorationConfig, output: RestorationOutput): String {
         val cfg = output.effectiveConfig
         val exec = output.execution
+        val parameters = LocalRestorationParameters.parse(requested)
+        val quality = parameters.resolveQuality(cfg.inputWidth, cfg.inputHeight)
         val providersJson = exec.actualProviders.entries
             .sortedBy { it.key }
             .joinToString(prefix = "{", postfix = "}") { (provider, stats) ->
@@ -228,6 +232,9 @@ internal object LocalRestorationMetadata {
             append(",\"scale\":").append(cfg.profile.scale)
             append(",\"interpolation\":").append(quote(cfg.profile.interpolation.name))
             append(",\"scaleWindow\":").append(cfg.profile.scaleWindow)
+            append(",\"preset\":").append(parameters.preset?.name?.let(::quote) ?: "null")
+            append(",\"mirror\":").append(quote(quality.options.mirror.name))
+            append(",\"composition\":").append(QualityConfigCodec.encode(QualityConfigCodec.compositionFields(quality.options.composition)))
             append(",\"contentProtection\":").append(quote(cfg.profile.contentProtection.name))
             append(",\"inputWidth\":").append(cfg.inputWidth)
             append(",\"inputHeight\":").append(cfg.inputHeight)
@@ -339,10 +346,7 @@ class LocalRestorationAdapter(
 
             val width = snapshot.geometry.width
             val height = snapshot.geometry.height
-            val inputPixels = width.toLong() * height.toLong()
-            require(inputPixels <= OutputGrid.MAX_INFERENCE_PIXELS) {
-                "页面尺寸 ${width}×${height} 超出本地 AI 像素上限（${OutputGrid.MAX_INFERENCE_PIXELS}）"
-            }
+            val resolved = params.resolveQuality(width, height)
 
             val descriptor = modelResolver(request.model)
             require(
@@ -365,7 +369,7 @@ class LocalRestorationAdapter(
                 currentCoroutineContext().ensureActive()
                 send(RestorationEvent.LoadingModel)
 
-                val profile = params.toProcessingProfile()
+                val profile = resolved.profile
                 val runtime = params.toRuntimeConfig(nativeLibraryDir, engineCacheDir)
                 val outputRef = AtomicReference<RestorationOutput?>(null)
                 var unpublishedReference: String? = null
@@ -377,6 +381,7 @@ class LocalRestorationAdapter(
                             source = sourceBitmap,
                             profile = profile,
                             runtime = runtime,
+                            options = resolved.options,
                             cancelled = { isCancelled() || !workerJob.isActive }
                         ) { done, total ->
                             if (!isCancelled() && workerJob.isActive) {
