@@ -27,6 +27,7 @@ import com.kitsunescan.R
 import com.kitsunescan.core.data.ScanData
 import com.kitsunescan.core.designsystem.*
 import com.kitsunescan.engine.renderer.PageFilter
+import com.kitsunescan.feature.quality.QualityPresetSettingsContent
 import kotlinx.coroutines.launch
 
 enum class SettingsStart { HOME, LOCAL_AI, MODELS }
@@ -34,7 +35,7 @@ enum class SettingsStart { HOME, LOCAL_AI, MODELS }
 private enum class SettingsPage(@StringRes val title: Int) {
     HOME(R.string.settings), APPEARANCE(R.string.settings_appearance), LANGUAGE(R.string.settings_language),
     SCANNER(R.string.settings_scanner), EDITOR(R.string.settings_editor),
-    LOCAL_AI(R.string.settings_local_ai), MODELS(R.string.settings_models), MODEL_DETAIL(R.string.model_detail_title),
+    LOCAL_AI(R.string.settings_local_ai), QUALITY_PRESETS(R.string.quality_settings_title), MODELS(R.string.settings_models), MODEL_DETAIL(R.string.model_detail_title),
     ABOUT(R.string.settings_about), LICENSES(R.string.settings_licenses)
 }
 
@@ -69,6 +70,7 @@ fun SettingsScreen(activity: Activity, start: SettingsStart = SettingsStart.HOME
                 if (start == SettingsStart.MODELS) close()
                 else navigate(SettingsPage.valueOf(modelsReturnPage))
             }
+            SettingsPage.QUALITY_PRESETS -> navigate(SettingsPage.LOCAL_AI)
             SettingsPage.LOCAL_AI -> {
                 if (start == SettingsStart.LOCAL_AI) close()
                 else navigate(SettingsPage.HOME)
@@ -167,8 +169,17 @@ fun SettingsScreen(activity: Activity, start: SettingsStart = SettingsStart.HOME
                                     modelsReturnPage = SettingsPage.LOCAL_AI.name
                                     navigate(SettingsPage.MODELS)
                                 },
-                                onMessage = { msg -> scope.launch { snackbarHostState.showSnackbar(msg) } }
+                                onMessage = { msg -> scope.launch { snackbarHostState.showSnackbar(msg) } },
+                                openPresets = { navigate(SettingsPage.QUALITY_PRESETS) }
                             )
+                        }
+                    }
+                    SettingsPage.QUALITY_PRESETS -> {
+                        val loaded = scanData
+                        if (loaded == null) {
+                            LinearProgressIndicator(Modifier.fillMaxWidth().padding(ScanSpacing.page))
+                        } else {
+                            QualityPresetSettingsContent(loaded.aiPreferences)
                         }
                     }
                     SettingsPage.MODELS -> {
