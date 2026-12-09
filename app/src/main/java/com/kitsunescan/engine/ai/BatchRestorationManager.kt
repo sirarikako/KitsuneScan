@@ -125,7 +125,10 @@ class BatchRestorationManager internal constructor(
             val items = targetPages.mapIndexed { index, page ->
                 val head = documents.head(page.id)
                 val snapshot = documents.renderSnapshot(page.id, head.revisionId)
-                parameters.resolveQuality(snapshot.geometry.width, snapshot.geometry.height)
+                // Active drafts remain skipped by the existing execution conflict check.
+                if (!documents.hasActiveDraft(page.id)) {
+                    parameters.resolveQuality(snapshot.geometry.width, snapshot.geometry.height)
+                }
                 ProcessingJobItemRow(
                     id = UUID.randomUUID().toString(),
                     jobId = jobId,
