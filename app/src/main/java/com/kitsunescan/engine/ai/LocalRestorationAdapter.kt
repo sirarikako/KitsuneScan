@@ -333,7 +333,19 @@ class LocalRestorationAdapter(
 
     override val managesSessionLifecycle: Boolean = true
 
-    override fun process(request: RestorationRequest): Flow<RestorationEvent> = channelFlow {
+    override fun process(request: RestorationRequest): Flow<RestorationEvent> =
+        processInternal(request, null)
+
+    /** Only the interactive editor coordinator may request retained inference. */
+    internal fun processRetained(
+        request: RestorationRequest,
+        onSnapshot: (RetainedQualitySession) -> Unit
+    ): Flow<RestorationEvent> = processInternal(request, onSnapshot)
+
+    private fun processInternal(
+        request: RestorationRequest,
+        onSnapshot: ((RetainedQualitySession) -> Unit)?
+    ): Flow<RestorationEvent> = channelFlow {
         val flowJob = coroutineContext.job
         fun isCancelled(): Boolean = !flowJob.isActive
         synchronized(lifecycleLock) { activeSingleCount++ }
@@ -377,17 +389,34 @@ class LocalRestorationAdapter(
                 try {
                     withContext(workerDispatcher) {
                         val workerJob = coroutineContext.job
-                        val produced = engine.restore(
+                        val cancelled = { isCancelled() || !workerJob.isActive }
+                        val progress: (Int, Int) -> Unit = { done, total ->
+                            if (!isCancelled() && workerJob.isActive) {
+                                trySend(RestorationEvent.Progress(done, total))
+                            }
+                        }
+                        val produced = if (onSnapshot == null) engine.restore(
                             model = modelPackage,
                             source = sourceBitmap,
                             profile = profile,
                             runtime = runtime,
                             options = resolved.options,
-                            cancelled = { isCancelled() || !workerJob.isActive }
-                        ) { done, total ->
-                            if (!isCancelled() && workerJob.isActive) {
-                                trySend(RestorationEvent.Progress(done, total))
+                            cancelled = cancelled, progress = progress
+                        ) else {
+                            val snapshot = engine.restoreRecomposable(
+                                model = modelPackage, source = sourceBitmap, profile = profile,
+                                runtime = runtime, options = resolved.options,
+                                cancelled = cancelled, progress = progress
+                            )
+                            val retained = RetainedQualitySession(snapshot, params, width, height)
+                            try {
+                                onSnapshot(retained)
+                            } catch (failure: Throwable) {
+                                retained.close()
+                                snapshot.initialOutput.bitmap.recycle()
+                                throw failure
                             }
+                            snapshot.initialOutput
                         }
                         if (isCancelled() || !workerJob.isActive) {
                             if (!produced.bitmap.isRecycled) {
