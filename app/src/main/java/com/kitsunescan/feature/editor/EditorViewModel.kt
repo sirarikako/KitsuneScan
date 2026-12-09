@@ -420,13 +420,17 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
 
     val mockAvailable: Boolean get() = DevelopmentRestoration.available
 
-    fun startLocalAi() {
+    fun selectQualityPreset(preset: com.kitsunescan.engine.ai.QualityPreset) {
+        data?.aiPreferences?.selectPreset(preset)
+    }
+
+    fun startLocalAi(overrideParameters: com.kitsunescan.engine.ai.LocalRestorationParameters? = null) {
         if (_state.value.busy || _state.value.closed || _state.value.candidate != null || _state.value.restorationRunning) return
         val source = data ?: return
         val active = draft ?: return
         val snapshot = _state.value.snapshot ?: return
         val model = _state.value.defaultModel ?: return
-        val params = source.aiPreferences.current
+        val params = overrideParameters ?: source.aiPreferences.current
         cancelPreview()
         _state.value = _state.value.copy(
             busy = true,
