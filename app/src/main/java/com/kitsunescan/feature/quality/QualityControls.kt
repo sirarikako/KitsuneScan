@@ -105,7 +105,7 @@ internal fun QualityInt(
         val shown = (range.first + pending.roundToInt() * increment).coerceIn(range.first, range.last)
         Text(label + " · " + shown, style = MaterialTheme.typography.labelLarge)
         Slider(value = pending, onValueChange = { pending = it },
-            onValueChangeFinished = { onChange(shown) },
+            onValueChangeFinished = { onChange((range.first + pending.roundToInt() * increment).coerceIn(range.first, range.last)) },
             valueRange = 0f..count.toFloat(), steps = (count - 1).coerceAtLeast(0),
             enabled = enabled, modifier = Modifier.testTag(tag))
     }
