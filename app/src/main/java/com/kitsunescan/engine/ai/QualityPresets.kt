@@ -157,7 +157,7 @@ internal object QualityConfigCodec {
         }
     }
 
-    private inline fun <reified E : Enum<E>> Map<String, String>.enum(key: String, default: E): E =
+    private inline fun <reified E : Enum<E>> Map<String, String>.enumField(key: String, default: E): E =
         get(key)?.let { raw -> require(raw.startsWith('"') && raw.endsWith('"')); enumValueOf<E>(raw.substring(1, raw.lastIndex)) } ?: default
     private fun Map<String, String>.int(key: String, default: Int) = get(key)?.toInt() ?: default
     private fun Map<String, String>.float(key: String, default: Float) = get(key)?.toFloat() ?: default
@@ -185,12 +185,12 @@ internal object QualityConfigCodec {
         val c = fallback.composition
         QualityPresetConfig(
             window = int("window", fallback.window), offset = int("offset", fallback.offset),
-            scaleMode = enum("scaleMode", fallback.scaleMode), interpolation = enum("interpolation", fallback.interpolation),
-            scaleWindowOverride = enum("scaleWindowOverride", fallback.scaleWindowOverride), mirror = enum("mirror", fallback.mirror),
+            scaleMode = enumField("scaleMode", fallback.scaleMode), interpolation = enumField("interpolation", fallback.interpolation),
+            scaleWindowOverride = enumField("scaleWindowOverride", fallback.scaleWindowOverride), mirror = enumField("mirror", fallback.mirror),
             composition = QualityComposition(
-                mode = enum("mode", c.mode), handwritingThreshold = float("handwritingThreshold", c.handwritingThreshold),
-                hardEraseThreshold = float("hardEraseThreshold", c.hardEraseThreshold), expansionMode = enum("expansionMode", c.expansionMode),
-                dilationRadius = int("dilationRadius", c.dilationRadius), expansionTarget = enum("expansionTarget", c.expansionTarget),
+                mode = enumField("mode", c.mode), handwritingThreshold = float("handwritingThreshold", c.handwritingThreshold),
+                hardEraseThreshold = float("hardEraseThreshold", c.hardEraseThreshold), expansionMode = enumField("expansionMode", c.expansionMode),
+                dilationRadius = int("dilationRadius", c.dilationRadius), expansionTarget = enumField("expansionTarget", c.expansionTarget),
                 connectedSeedThreshold = float("connectedSeedThreshold", c.connectedSeedThreshold),
                 connectedCandidateThreshold = float("connectedCandidateThreshold", c.connectedCandidateThreshold),
                 connectedMaxDistance = int("connectedMaxDistance", c.connectedMaxDistance),
