@@ -61,12 +61,14 @@ class PhaseOneFlowTest {
                 ui.onAllNodes(hasTestTag(tag) and isEnabled()).fetchSemanticsNodes().isNotEmpty()
             }
         } catch (e: ComposeTimeoutException) {
-            throw AssertionError("Timed out waiting for enabled $tag\n" + ui.onRoot().printToString(), e)
+            throw AssertionError("Timed out waiting for enabled $tag\n" + ui.onAllNodes(isRoot()).fetchSemanticsNodes().joinToString("\n"), e)
         }
     }
     private fun click(tag:String) {
         awaitEnabled(tag)
-        ui.onNodeWithTag(tag).performClick()
+        val node = ui.onNodeWithTag(tag)
+        if (tag == "mock-run" || tag == "mock-fail") node.performScrollTo()
+        node.performClick()
     }
     private fun enterGeometry() {
         awaitEnabled("editor-tab-0")
