@@ -39,7 +39,32 @@ class PageRenderer internal constructor(private val store: AssetStore) {
             height = snapshot.sourceHeight, transformJson = Quad.IDENTITY.json()),
             restoration = null, mask = null, adjustment = null), RenderSpec(maxEdge = maxEdge))
 
-    private suspend fun renderLayers(snapshot: RenderSnapshot, spec: RenderSpec, applyAdjustment: Boolean): Bitmap = withContext(Dispatchers.IO) {
+    /** Transient preview is borrowed; never mutates or persists it. L3/L4 use the same renderer. */
+    internal suspend fun renderComposedPreview(snapshot: RenderSnapshot, preview: Bitmap, maxEdge: Int): Bitmap =
+        renderLayers(snapshot, RenderSpec(maxEdge = maxEdge), true, preview)
+
+    /** KBR1 is read on the L1 grid and sampled directly into a bounded preview. */
+    internal suspend fun renderBinaryPreview(snapshot: RenderSnapshot, maxEdge: Int = 1024): Bitmap = withContext(Dispatchers.IO) {
+        val reference = checkNotNull(loadReference(snapshot)) { "Binary reference is missing or unreadable" }
+        val (w, h) = RenderSpec(maxEdge = maxEdge).size(reference.width, reference.height)
+        val result = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+        try {
+            val pixels = IntArray(w)
+            for (y in 0 until h) {
+                coroutineContext.ensureActive()
+                for (x in 0 until w) {
+                    pixels[x] = if (BinaryPreviewGrid.isBlack(reference, x, y, w, h)) Color.BLACK else Color.WHITE
+                }
+                result.setPixels(pixels, 0, w, 0, y, w, 1)
+            }
+            result
+        } catch (failure: Throwable) {
+            result.recycle()
+            throw failure
+        }
+    }
+
+    private suspend fun renderLayers(snapshot: RenderSnapshot, spec: RenderSpec, applyAdjustment: Boolean, restorationOverride: Bitmap? = null): Bitmap = withContext(Dispatchers.IO) {
         gate.withLock {
             val g = snapshot.geometry
             val (w,h) = spec.size(g.width,g.height)
@@ -64,7 +89,7 @@ class PageRenderer internal constructor(private val store: AssetStore) {
                 val restored = snapshot.restoration
                 if (restored != null) {
                     require(restored.aligned && restored.geometryId == g.id) { "Unaligned restoration is not renderable" }
-                    val bitmap = decode(store.verifiedFile(restored.outputAssetId),null,maxOf(w,h),spec.maxEdge != null,spec.maxPixels,restored.width to restored.height)
+                    val bitmap = restorationOverride ?: decode(store.verifiedFile(restored.outputAssetId),null,maxOf(w,h),spec.maxEdge != null,spec.maxPixels,restored.width to restored.height)
                     try {
                         canvas.drawBitmap(bitmap,null,Rect(0,0,w,h),paint)
                         snapshot.mask?.let { mask ->
@@ -82,7 +107,7 @@ class PageRenderer internal constructor(private val store: AssetStore) {
                                 canvas.restore()
                             }
                         }
-                    } finally { bitmap.recycle() }
+                    } finally { if (restorationOverride == null) bitmap.recycle() }
                 }
                 val strokes = BrushStrokes.parse(snapshot.mask?.strokesJson)
                 if (strokes.isNotEmpty()) {
