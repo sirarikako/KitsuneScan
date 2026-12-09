@@ -87,7 +87,9 @@ class BatchProcessingUiTest {
 
     private fun click(tag: String, timeoutMs: Long = 45_000) {
         awaitEnabled(tag, timeoutMs)
-        ui.onNodeWithTag(tag).performClick()
+        val node = ui.onNodeWithTag(tag)
+        if (tag == "batch-ai-start" || tag.startsWith("quality-")) node.performScrollTo()
+        node.performClick()
     }
 
     @After
@@ -115,6 +117,11 @@ class BatchProcessingUiTest {
         click("document-$docId")
         click("document-ai")
         awaitTag("batch-ai-local-card")
+        click("quality-preset-REMOVE_HANDWRITING")
+        click("quality-advanced")
+        click("quality-scale-X1")
+        assertEquals(com.kitsunescan.engine.ai.QualityPreset.REMOVE_HANDWRITING, LocalAiPreferences(context).current.preset)
+        assertEquals(com.kitsunescan.engine.ai.QualityScaleMode.AUTO, LocalAiPreferences(context).current.effectiveQuality.scaleMode)
         click("batch-ai-start")
 
         // Real BatchRestorationService (mediaProcessing FGS) executes both pages and completes S12.
@@ -130,6 +137,9 @@ class BatchProcessingUiTest {
                 val snap = d.documents.renderSnapshot(pageId)
                 assertNotNull(snap.restoration)
                 assertEquals("CPU", snap.restoration!!.actualBackend)
+                val effective = org.json.JSONObject(snap.restoration!!.configJson).getJSONObject("effectiveConfig")
+                assertEquals("REMOVE_HANDWRITING", effective.getString("preset"))
+                assertEquals(1.0, effective.getDouble("scale"), 0.0)
             }
         }
     }
