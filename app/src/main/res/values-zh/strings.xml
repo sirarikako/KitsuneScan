@@ -518,4 +518,12 @@
     <string name="compare_reset_mode">恢复当前模式默认参数</string>
     <string name="compare_drag_preview_loading">正在更新预览…</string>
     <string name="compare_drag_pending">松手后生成精确结果。</string>
+    <string name="settings_mlkit_mode">ML Kit 扫描模式</string>
+    <string name="settings_mlkit_base">基础模式</string>
+    <string name="settings_mlkit_filter">增强模式</string>
+    <string name="settings_mlkit_full">完整模式（推荐）</string>
+    <string name="settings_mlkit_base_summary">自动拍摄、边缘识别、裁剪及透视校正。</string>
+    <string name="settings_mlkit_filter_summary">基础扫描功能及图像增强滤镜。</string>
+    <string name="settings_mlkit_full_summary">增强模式功能及 AI 图像清理（如污渍、手指）。</string>
+    <string name="settings_mlkit_mode_hint">仅影响下次启动的 ML Kit 扫描器。返回的 JPEG 已经过 ML Kit 处理，无法获取处理前原始图。</string>
 </resources>

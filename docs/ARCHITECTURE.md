@@ -1,6 +1,6 @@
 # 架构 V0.2
 
-Kotlin + Jetpack Compose Material 3、ViewModel/StateFlow、Coroutines、Room、DataStore、SAF/Photo Picker、ML Kit BASE、PdfRenderer、Coil/区域渲染、OpenCV/C++、ORT/QNN/JNI、OkHttp、Android Print Framework、WorkManager、Keystore。minSdk 36 / targetSdk 37 / compileSdk 37 系列，生产 Native ABI arm64-v8a。当前工具链借鉴 KitsuneApp 已用配置，37.1 minor 平台仅为构建依赖兼容，需 CI 验证。
+Kotlin + Jetpack Compose Material 3、ViewModel/StateFlow、Coroutines、Room、DataStore、SAF/Photo Picker、ML Kit 文档扫描（可配置模式，默认 FULL）、PdfRenderer、Coil/区域渲染、OpenCV/C++、ORT/QNN/JNI、OkHttp、Android Print Framework、WorkManager、Keystore。minSdk 36 / targetSdk 37 / compileSdk 37 系列，生产 Native ABI arm64-v8a。当前工具链借鉴 KitsuneApp 已用配置，37.1 minor 平台仅为构建依赖兼容，需 CI 验证。
 
 分层：UI -> application/domain -> repository/engine interfaces -> Android/Native。初期使用单 app Gradle module 下的逻辑包；共享 AI/Native 引擎明确隔离，作为版本化 Android Library（`:engine-android`，主仓通过子模块挂载为 `:engine` 源码编译），不依赖 UI。唯一源码位置及两仓库职责见下文。
 

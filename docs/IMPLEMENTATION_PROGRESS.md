@@ -252,3 +252,7 @@ PR #20 Review 修正（4 P2，零 Room Schema 变更）：① `DocumentRepositor
 - 设计：正式单页快照、S13 三模式与阈值/高级调整、KBR1 参考切换、L2 重合成与 L3 无损协同。
 - Android：候选实现与 JVM／API 36 回归测试已提交；引擎 rc3、Room v5、批量一次性处理与 CI/签名保持不变。
 - 验证：以本 PR 精确 head 的 Required verification 与 Formal engine for main 实际结果为准。S25 QNN 真机、画质、200% 字体/窄屏视觉及内存峰值需单独实测确认；未宣称验收完成。
+
+## ML Kit 扫描模式可配置化
+
+S17 增加模式单选及功能说明，默认 FULL（含既有用户），独立 SharedPreferences 保存，下次启动 S02 生效；统一首页/追加/重试构建 JPEG 扫描配置。补 JVM 与 instrumentation 测试；CI、固定签名 APK 及真机验收以实际结果为准，尚未验收。引擎及 Room 不变。

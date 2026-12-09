@@ -34,7 +34,7 @@ enum class SettingsStart { HOME, LOCAL_AI, MODELS }
 
 private enum class SettingsPage(@StringRes val title: Int) {
     HOME(R.string.settings), APPEARANCE(R.string.settings_appearance), LANGUAGE(R.string.settings_language),
-    SCANNER(R.string.settings_scanner), EDITOR(R.string.settings_editor),
+    SCANNER(R.string.settings_scanner), MLKIT_MODE(R.string.settings_mlkit_mode), EDITOR(R.string.settings_editor),
     LOCAL_AI(R.string.settings_local_ai), QUALITY_PRESETS(R.string.quality_settings_title), MODELS(R.string.settings_models), MODEL_DETAIL(R.string.model_detail_title),
     ABOUT(R.string.settings_about), LICENSES(R.string.settings_licenses)
 }
@@ -65,6 +65,7 @@ fun SettingsScreen(activity: Activity, start: SettingsStart = SettingsStart.HOME
         when (page) {
             SettingsPage.HOME -> close()
             SettingsPage.LICENSES -> navigate(SettingsPage.ABOUT)
+            SettingsPage.MLKIT_MODE -> navigate(SettingsPage.SCANNER)
             SettingsPage.MODEL_DETAIL -> navigate(SettingsPage.MODELS)
             SettingsPage.MODELS -> {
                 if (start == SettingsStart.MODELS) close()
@@ -134,6 +135,9 @@ fun SettingsScreen(activity: Activity, start: SettingsStart = SettingsStart.HOME
                             ScannerChoice.CAMERA to R.string.system_camera), settings.scanner) { value ->
                             prefs.update { it.copy(scanner = value) }
                         }
+                        SettingsEntry(ScanIcon.SCAN, stringResource(R.string.settings_mlkit_mode),
+                            { navigate(SettingsPage.MLKIT_MODE) }, Modifier.testTag("settings-mlkit-mode"),
+                            stringResource(settings.mlKitScannerMode.labelRes()))
                         SettingsGroup(stringResource(R.string.settings_default_filter))
                         ChoiceGroup(listOf(PageFilter.ORIGINAL to R.string.editor_original,
                             PageFilter.ENHANCE to R.string.editor_enhance, PageFilter.GRAYSCALE to R.string.editor_gray,
@@ -147,6 +151,20 @@ fun SettingsScreen(activity: Activity, start: SettingsStart = SettingsStart.HOME
                                     Modifier.testTag("choice-dpi-$dpi"))
                             }
                         }
+                    }
+                    SettingsPage.MLKIT_MODE -> {
+                        Column(Modifier.selectableGroup()) {
+                            MlKitScannerMode.entries.forEach { mode ->
+                                ChoiceRow(stringResource(mode.labelRes()), settings.mlKitScannerMode == mode,
+                                    { prefs.update { it.copy(mlKitScannerMode = mode) } },
+                                    Modifier.testTag("mlkit-mode-${mode.name}"),
+                                    stringResource(mode.descriptionRes()))
+                            }
+                        }
+                        Text(stringResource(R.string.settings_mlkit_mode_hint),
+                            modifier = Modifier.padding(ScanSpacing.page),
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                     SettingsPage.EDITOR -> {
                         SettingsGroup(stringResource(R.string.settings_canvas))
@@ -301,11 +319,34 @@ private fun <T> ChoiceGroup(options: List<Pair<T, Int>>, selected: T, onSelect: 
 }
 
 @Composable
-private fun ChoiceRow(label: String, selected: Boolean, onSelect: () -> Unit, modifier: Modifier = Modifier) {
+private fun ChoiceRow(label: String, selected: Boolean, onSelect: () -> Unit, modifier: Modifier = Modifier,
+    summary: String? = null) {
     Row(modifier.fillMaxWidth().heightIn(min = 56.dp)
         .selectable(selected = selected, onClick = onSelect, role = Role.RadioButton).padding(horizontal = 16.dp),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(16.dp)) {
         RadioButton(selected = selected, onClick = null)
-        Text(label, style = MaterialTheme.typography.bodyLarge)
+        if (summary == null) {
+            Text(label, style = MaterialTheme.typography.bodyLarge)
+        } else {
+            Column(Modifier.weight(1f).padding(vertical = ScanSpacing.small)) {
+                Text(label, style = MaterialTheme.typography.bodyLarge)
+                Text(summary, style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+        }
     }
+}
+
+@StringRes
+private fun MlKitScannerMode.labelRes(): Int = when (this) {
+    MlKitScannerMode.BASE -> R.string.settings_mlkit_base
+    MlKitScannerMode.BASE_WITH_FILTER -> R.string.settings_mlkit_filter
+    MlKitScannerMode.FULL -> R.string.settings_mlkit_full
+}
+
+@StringRes
+private fun MlKitScannerMode.descriptionRes(): Int = when (this) {
+    MlKitScannerMode.BASE -> R.string.settings_mlkit_base_summary
+    MlKitScannerMode.BASE_WITH_FILTER -> R.string.settings_mlkit_filter_summary
+    MlKitScannerMode.FULL -> R.string.settings_mlkit_full_summary
 }
