@@ -29,7 +29,7 @@ internal fun ComparisonQualityControls(
     var advanced by rememberSaveable { mutableStateOf(false) }
     val c = edit.composition
     QualityChoices(stringResource(R.string.quality_mode_title), QualityPreset.entries, edit.preset,
-        { stringResource(it.titleId()) }, onPreset, enabled = { enabled }, tag = "compare-preset")
+        { stringResource(it.titleId()) }, onPreset, enabled = { enabled && !edit.dragging }, tag = "compare-preset")
     Text(stringResource(R.string.quality_score_desc), style = MaterialTheme.typography.bodySmall,
         color = MaterialTheme.colorScheme.onSurfaceVariant)
     ComparisonScoreSlider(
@@ -38,6 +38,10 @@ internal fun ComparisonQualityControls(
     ) { value, dragging -> onAdjust(QualityPresetResolver.withHandwritingThreshold(c, value), dragging) }
     if (c.mode == AiOutputMode.FULL) {
         Text(stringResource(R.string.compare_full_threshold_disabled), style = MaterialTheme.typography.bodySmall)
+    }
+    if (edit.dragging && !c.hasSpatialPostprocessing) {
+        Text(stringResource(if (edit.preview == null) R.string.compare_drag_preview_loading else R.string.compare_drag_pending),
+            style = MaterialTheme.typography.bodySmall, modifier = Modifier.testTag("compare-drag-pending"))
     }
     if (edit.dragging && c.hasSpatialPostprocessing) {
         Text(stringResource(R.string.compare_spatial_on_release), style = MaterialTheme.typography.bodySmall,
@@ -101,6 +105,7 @@ private fun ComparisonScoreSlider(
     var activeDrag by remember { mutableStateOf(false) }
     val callback by rememberUpdatedState(onChange)
     LaunchedEffect(value) { if (!activeDrag) latestValue = value }
+    DisposableEffect(Unit) { onDispose { if (activeDrag) callback(latestValue, false) } }
     Text(label + " · " + String.format(java.util.Locale.ROOT, "%.2f", latestValue),
         style = MaterialTheme.typography.labelLarge)
     Slider(value = latestValue, onValueChange = {
@@ -118,6 +123,7 @@ private fun ComparisonDistanceSlider(label: String, value: Int, enabled: Boolean
     var activeDrag by remember { mutableStateOf(false) }
     val callback by rememberUpdatedState(onChange)
     LaunchedEffect(value) { if (!activeDrag) latest = value }
+    DisposableEffect(Unit) { onDispose { if (activeDrag) callback(latest, false) } }
     Text(label + " · " + latest, style = MaterialTheme.typography.labelLarge)
     Slider(value = latest.toFloat(), onValueChange = {
         activeDrag = true
