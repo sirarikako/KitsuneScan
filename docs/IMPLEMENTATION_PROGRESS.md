@@ -240,3 +240,9 @@ PR #20 Review 修正（4 P2，零 Room Schema 变更）：① `DocumentRepositor
 - Android：新增页 ID 由导入事务返回，等待 Room 文档/页流后一次性路由，单页面板绑定编辑会话；批量面板恢复时不得将尚未加载的选择扩大为全页。
 - 自动验证：新增合成图片/PDF、部分失败、单页/多页、重建及选择范围测试；本环境无本地 Android SDK，待 CI 验证及截图。
 - 真机验收：待用户确认（2 档），不得提前合并。
+
+## 画质预设 PR 1（正式冻结 `engine-v1.0.0-rc3`）
+
+- 基线 main `bcdbf9e2bb0e1f908984059fb21b8d86f8863630`，经 Lab PR #26 候选 `4179c825e749194cbbf005cceaf83b6818d9accd`（Lab Run 48274219923 全绿）与主 App PR #45 CI Run 48289261591（8/8 通过，`0.1.0-dev-qnn+b203.1b9fd7e` / `vc2031`）完成 S25 ARM64 真机联合验收；Lab PR #26 已通过 Merge commit `d544efefd764a6b375562f7361f12300abcc3c4a` 合入 Lab `main` 并冻结不可变注释 tag `engine-v1.0.0-rc3`（验收档案 `docs/releases/engine-v1.0.0-rc3.md`）。
+- Android：三预设、S18 独立全参数配置、S11 共享模式及本次覆盖、自动倍率/网格换算、一次性推理和任务参数持久化；Room v5、签名、发布及 CI 流程不变。S13 免重推理快照与彩笔留待后续阶段。
+- 本提交将 `external/engine` 正式切换至不可变冻结 tag `engine-v1.0.0-rc3`（`d544efefd764a6b375562f7361f12300abcc3c4a`，引擎代码与实测候选等价），待最终 CI 与 `Formal engine for main` 全绿后合入 `main`。

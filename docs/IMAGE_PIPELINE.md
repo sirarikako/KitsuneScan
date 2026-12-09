@@ -45,3 +45,10 @@ L1 原尺寸几何图 -> 解析有效配置 -> 前处理（按需放大、二值
 恢复笔刷要求可读且对齐的参照图，擦除笔刷要求该次流程明确记录的白底值。缺少来源时禁用相应笔刷并提示可重新整页去手写。已保存结果仍可查看和输出。
 
 局部 AI 暂缓。后续按 [P1 需求](REQUIREMENTS.md#2026-12-06-开发路线调整) 单独定义输入、可调参数或模型重跑及结果拼接契约。
+
+## 画质预设与正式候选接口（功能协作型 PR 1）
+
+- 引擎 gitlink 固定 Lab PR #26 `4179c825e749194cbbf005cceaf83b6818d9accd`（Lab Actions 48274219923 已通过）。主 App 不 opt-in 实验 API；使用正式 `ProcessingProfile` 与 `RestorationOptions` 一次性 `restore`，彩笔与诊断不接入。默认新任务 BALANCED；历史无预设字段的配置仍为 FULL、1×、无镜像，不改变历史结果。Room v5 不变；批量任务冻结 `ProcessingJobRow.serializedParameters`，各页 `RestorationRow.configJson` 记录请求及实际网格参数。
+- AUTO：长边 <2200 时从支持倍率 1/1.5/2/2.5× 中选择最接近 2400px 且不超过 12MP 的档位；长边 ≥2200 或 1.5× 超限时保持 1×，同距离优先较小倍率。尺寸采用与引擎一致的 roundToInt，手动倍率超限明确拒绝，不静默缩小；自动高斯窗口随放大开启，显式 ON/OFF 优先。
+- 三套预设以 1× 存储距离/面积。距离 round(base×scale) 钳制扩张 0..8、连通/残留/噪点邻域 1..12；面积 round(base×实际 scaleX×scaleY)，残留 1..5000、噪点 1..200。高低阈值自动联动，实际策略随每页有效倍率记录。去手写 4px 在 2.5× 为 10px；不修改算法及 KBR1、白底值或 OutputGrid 输出输入尺寸契约。
+- 批量和单页 PR 1 均为一次性推理；批量逐页复用 Session，不持有 Float32 快照；S13 免重推理比较与彩笔留后续独立验收。

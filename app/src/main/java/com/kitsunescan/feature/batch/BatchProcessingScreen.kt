@@ -24,6 +24,10 @@ import com.kitsunescan.core.designsystem.*
 import com.kitsunescan.engine.ai.BatchLiveProgress
 import com.kitsunescan.engine.ai.BatchStage
 import com.kitsunescan.engine.ai.LocalBackendChoice
+import com.kitsunescan.engine.ai.LocalRestorationParameters
+import com.kitsunescan.engine.ai.QualityPreset
+import com.kitsunescan.engine.ai.RestorationScalePlanner
+import com.kitsunescan.feature.quality.QualitySheetControls
 import com.kitsunescan.feature.settings.SettingsStart
 import kotlinx.coroutines.launch
 import java.text.DateFormat
@@ -41,7 +45,7 @@ internal fun BatchAiSheet(
     hasActiveBatchJob: Boolean,
     onDismiss: () -> Unit,
     onOpenSettings: (SettingsStart) -> Unit,
-    onStartBatch: () -> Unit
+    onStartBatch: (LocalRestorationParameters) -> Unit
 ) {
     val models by remember(source) { source.models.observeModels() }.collectAsStateWithLifecycle(emptyList())
     val aiParams by remember(source) { source.aiPreferences.state }.collectAsStateWithLifecycle(source.aiPreferences.current)
@@ -122,6 +126,7 @@ internal fun BatchAiSheet(
                 }
             }
 
+            val taskParams = QualitySheetControls(aiParams, source.aiPreferences::selectPreset)
             SettingsEntry(
                 icon = ScanIcon.SETTINGS,
                 title = stringResource(R.string.ai_processing_settings),
@@ -179,7 +184,7 @@ internal fun BatchAiSheet(
 
             Button(
                 enabled = defaultModel != null && totalTargetPages > 0 && autoApplyConfirmed && !hasActiveBatchJob,
-                onClick = onStartBatch,
+                onClick = { onStartBatch(taskParams) },
                 modifier = Modifier.fillMaxWidth().testTag("batch-ai-start")
             ) {
                 Text(stringResource(R.string.batch_start_button, totalTargetPages))

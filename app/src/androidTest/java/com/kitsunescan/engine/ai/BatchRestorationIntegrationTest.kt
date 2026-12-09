@@ -129,6 +129,42 @@ class BatchRestorationIntegrationTest {
     }
 
     @Test
+    fun batchFreezesPresetAndRunsOneShotAcrossPages() = runBlocking {
+        importSyntheticModel()
+        val (docId, pages) = seedDocument(2)
+        val data = data()
+        val preset = QualityPreset.REMOVE_HANDWRITING
+        val config = QualityPresetConfig.factory(preset).copy(
+            scaleMode = QualityScaleMode.AUTO, mirror = com.kitsunescan.restoration.MirrorEnhancement.HORIZONTAL_FLIP)
+        val params = LocalRestorationParameters(backend = LocalBackendChoice.CPU, threads = 2).withPreset(preset, config)
+        val job = data.batch.createJob(docId, parameters = params)
+        jobIds.add(job.id)
+        assertEquals(params, LocalRestorationParameters.parse(RestorationConfig(job.backend, job.serializedParameters)))
+        data.aiPreferences.selectPreset(QualityPreset.PRESERVE_CONTENT)
+        data.batch.runJob(job.id)
+        assertEquals(BatchJobStatus.COMPLETED, checkNotNull(data.batch.getJob(job.id)).status)
+        for ((index, page) in pages.withIndex()) {
+            val snapshot = data.documents.renderSnapshot(page)
+            val row = checkNotNull(snapshot.restoration)
+            val json = org.json.JSONObject(row.configJson)
+            val effective = json.getJSONObject("effectiveConfig")
+            assertEquals(preset.name, effective.getString("preset"))
+            assertEquals(2.5, effective.getDouble("scale"), 0.0)
+            assertEquals(10, effective.getJSONObject("composition").getInt("residualMaxNeighborDistance"))
+            assertEquals(snapshot.geometry.width, row.width)
+            assertEquals(snapshot.geometry.height, row.height)
+            assertEquals(255, row.whiteBackground)
+            val execution = json.getJSONObject("execution")
+            assertEquals(execution.getInt("tileCount") * 2, execution.getInt("modelRunCount"))
+            if (index > 0) assertTrue(execution.getBoolean("sessionHit"))
+            data.assets.openVerified(checkNotNull(row.binaryReferenceAssetId)).use {
+                com.kitsunescan.restoration.BinaryReference.read(it, row.width, row.height)
+            }
+        }
+        data.aiPreferences.resetDefaults()
+    }
+
+    @Test
     fun startupRecoveryResumesUnfinishedPagesWithoutReInferringCompletedPage() = runBlocking {
         importSyntheticModel()
         val (docId, pages) = seedDocument(2)

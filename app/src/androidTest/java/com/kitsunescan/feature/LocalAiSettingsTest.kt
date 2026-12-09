@@ -70,6 +70,30 @@ class LocalAiSettingsTest {
     }
 
     @Test
+    fun presetSettingsEditIndependentlySurviveRecreationAndReset() {
+        click("settings-open")
+        scrollClick("settings-local-ai")
+        scrollClick("local-ai-quality-presets")
+        scrollClick("quality-settings-preset-REMOVE_HANDWRITING")
+        scrollClick("quality-mirror")
+        scrollClick("quality-scale-X2_5")
+        val changed = LocalAiPreferences(context).presets.value
+        assertEquals(com.kitsunescan.engine.ai.QualityScaleMode.X2_5,
+            changed.getValue(com.kitsunescan.engine.ai.QualityPreset.REMOVE_HANDWRITING).scaleMode)
+        assertEquals(com.kitsunescan.restoration.MirrorEnhancement.HORIZONTAL_FLIP,
+            changed.getValue(com.kitsunescan.engine.ai.QualityPreset.REMOVE_HANDWRITING).mirror)
+        assertEquals(com.kitsunescan.engine.ai.QualityPresetConfig.factory(com.kitsunescan.engine.ai.QualityPreset.BALANCED),
+            changed.getValue(com.kitsunescan.engine.ai.QualityPreset.BALANCED))
+        ui.activityRule.scenario.recreate()
+        ui.waitUntil(15_000) { ui.onAllNodesWithTag("quality-settings-preset-REMOVE_HANDWRITING").fetchSemanticsNodes().isNotEmpty() }
+        ui.onNodeWithTag("quality-settings-preset-REMOVE_HANDWRITING").assertIsSelected()
+        scrollClick("quality-reset-preset")
+        click("quality-reset-confirm")
+        assertEquals(com.kitsunescan.engine.ai.QualityPresetConfig.factory(com.kitsunescan.engine.ai.QualityPreset.REMOVE_HANDWRITING),
+            LocalAiPreferences(context).presets.value.getValue(com.kitsunescan.engine.ai.QualityPreset.REMOVE_HANDWRITING))
+    }
+
+    @Test
     fun modelManagementShowsEmptyStateInstalledModelsDetailsSwitchDefaultAndDelete() {
         click("settings-open")
         scrollClick("settings-models")

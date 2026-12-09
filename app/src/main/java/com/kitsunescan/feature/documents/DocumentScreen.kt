@@ -667,6 +667,7 @@ fun DocumentScreen(
         val draftIdsInScope = recoverable.filter { it.documentId == document.id }.map { it.pageId }.toSet()
         val draftCountInScope = targetPages.count { it.id in draftIdsInScope }
         val batchStartFailedText = stringResource(R.string.batch_start_failed)
+        val batchScaleLimitText = stringResource(R.string.quality_pixel_limit)
         BatchAiSheet(
             source = source,
             totalTargetPages = targetPages.size,
@@ -675,20 +676,23 @@ fun DocumentScreen(
             hasActiveBatchJob = runningBatchJob != null,
             onDismiss = { batchSheetOpen = false },
             onOpenSettings = { start -> settingsStart = start.name },
-            onStartBatch = {
+            onStartBatch = { params ->
                 batchSheetOpen = false
                 chosen = arrayListOf()
                 scope.launch {
                     try {
                         val job = source.batch.createJob(
                             documentId = document.id,
-                            selectedPageIds = selectedIds.takeIf { it.isNotEmpty() }
+                            selectedPageIds = selectedIds.takeIf { it.isNotEmpty() },
+                            parameters = params
                         )
                         val launched = source.batch.launchJobInForeground(activity, job.id)
                         activeBatchJobId = job.id
                         if (launched.isFailure) {
                             snack.showSnackbar(fgsStartFailedText)
                         }
+                    } catch (error: com.kitsunescan.engine.ai.InferencePixelLimitException) {
+                        snack.showSnackbar(batchScaleLimitText)
                     } catch (_: Exception) {
                         snack.showSnackbar(batchStartFailedText)
                     }

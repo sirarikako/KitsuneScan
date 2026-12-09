@@ -220,6 +220,56 @@ class LocalRestorationIntegrationTest {
     }
 
     @Test
+    fun allQualityModesRunOneShotOnOriginalGridWithActualMetadata() = runBlocking {
+        val descriptor = copySyntheticModel()
+        val page = importSyntheticPage()
+        val draft = repo.beginDraft(page.id)
+        val snapshot = repo.renderSnapshot(page.id, draft.workingRevisionId)
+        val adapter = LocalRestorationAdapter(targetContext, store, renderer,
+            snapshotResolver = { _, _ -> snapshot }, modelResolver = { descriptor })
+        try {
+            for (preset in QualityPreset.entries) {
+                val config = QualityPresetConfig.factory(preset).copy(
+                    mirror = if (preset == QualityPreset.REMOVE_HANDWRITING)
+                        com.kitsunescan.restoration.MirrorEnhancement.HORIZONTAL_FLIP
+                    else com.kitsunescan.restoration.MirrorEnhancement.NONE)
+                val params = LocalRestorationParameters(backend = LocalBackendChoice.CPU, threads = 2)
+                    .withPreset(preset, config)
+                val expected = params.resolveQuality(snapshot.geometry.width, snapshot.geometry.height)
+                val request = RestorationRequest(
+                    jobId = UUID.randomUUID().toString(), pageId = page.id,
+                    geometryRevisionId = snapshot.geometry.id, inputAssetId = page.sourceAssetId,
+                    model = ModelReference(descriptor.id, descriptor.version, descriptor.sha256),
+                    config = params.toRestorationConfig(), outputTargetId = UUID.randomUUID().toString()
+                )
+                val events = adapter.process(request).toList()
+                assertFalse(events.any { it is RestorationEvent.Failed })
+                val completed = events.filterIsInstance<RestorationEvent.Completed>().single().result
+                val metadata = JSONObject(checkNotNull(completed.execution).configJson).getJSONObject("effectiveConfig")
+                assertEquals(preset.name, metadata.getString("preset"))
+                assertEquals(expected.profile.scale, metadata.getDouble("scale"), 0.0)
+                assertEquals(expected.options.mirror.name, metadata.getString("mirror"))
+                assertEquals(expected.options.composition.mode.name, metadata.getJSONObject("composition").getString("mode"))
+                assertEquals(expected.options.composition.residualCleanup.maxNeighborDistance,
+                    metadata.getJSONObject("composition").getInt("residualMaxNeighborDistance"))
+                assertEquals(snapshot.geometry.width, metadata.getInt("outputWidth"))
+                assertEquals(snapshot.geometry.height, metadata.getInt("outputHeight"))
+                assertEquals(255, completed.whiteBackground)
+                val reference = store.openVerified(checkNotNull(completed.binaryReferenceAssetId)).use {
+                    com.kitsunescan.restoration.BinaryReference.read(it, snapshot.geometry.width, snapshot.geometry.height)
+                }
+                assertEquals(snapshot.geometry.width, reference.width)
+                val bitmap = store.openVerified(checkNotNull(completed.outputAssetId)).use { checkNotNull(android.graphics.BitmapFactory.decodeStream(it)) }
+                try {
+                    assertEquals(snapshot.geometry.width, bitmap.width)
+                    assertEquals(snapshot.geometry.height, bitmap.height)
+                } finally { bitmap.recycle() }
+                assertTrue(adapter.hasCachedSession())
+            }
+        } finally { adapter.close() }
+    }
+
+    @Test
     fun explicitUnavailableNpuDoesNotSilentlyFallback() = runBlocking {
         val descriptor = copySyntheticModel()
         val page = importSyntheticPage()
