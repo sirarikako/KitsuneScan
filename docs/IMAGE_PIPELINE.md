@@ -48,7 +48,15 @@ L1 原尺寸几何图 -> 解析有效配置 -> 前处理（按需放大、二值
 
 ## 画质预设与正式候选接口（功能协作型 PR 1）
 
-- 引擎 gitlink 固定 Lab PR #26 `4179c825e749194cbbf005cceaf83b6818d9accd`（Lab Actions 48274219923 已通过）。主 App 不 opt-in 实验 API；使用正式 `ProcessingProfile` 与 `RestorationOptions` 一次性 `restore`，彩笔与诊断不接入。默认新任务 BALANCED；历史无预设字段的配置仍为 FULL、1×、无镜像，不改变历史结果。Room v5 不变；批量任务冻结 `ProcessingJobRow.serializedParameters`，各页 `RestorationRow.configJson` 记录请求及实际网格参数。
+- PR 1 联调阶段使用 Lab PR #26 `4179c825e749194cbbf005cceaf83b6818d9accd`（Lab Actions 48274219923 已通过），合并前冻结为 engine-v1.0.0-rc3。主 App 不 opt-in 实验 API；使用正式 `ProcessingProfile` 与 `RestorationOptions` 一次性 `restore`，彩笔与诊断不接入。默认新任务 BALANCED；历史无预设字段的配置仍为 FULL、1×、无镜像，不改变历史结果。Room v5 不变；批量任务冻结 `ProcessingJobRow.serializedParameters`，各页 `RestorationRow.configJson` 记录请求及实际网格参数。
 - AUTO：长边 <2200 时从支持倍率 1/1.5/2/2.5× 中选择最接近 2400px 且不超过 12MP 的档位；长边 ≥2200 或 1.5× 超限时保持 1×，同距离优先较小倍率。尺寸采用与引擎一致的 roundToInt，手动倍率超限明确拒绝，不静默缩小；自动高斯窗口随放大开启，显式 ON/OFF 优先。
 - 三套预设以 1× 存储距离/面积。距离 round(base×scale) 钳制扩张 0..8、连通/残留/噪点邻域 1..12；面积 round(base×实际 scaleX×scaleY)，残留 1..5000、噪点 1..200。高低阈值自动联动，实际策略随每页有效倍率记录。去手写 4px 在 2.5× 为 10px；不修改算法及 KBR1、白底值或 OutputGrid 输出输入尺寸契约。
 - 批量和单页 PR 1 均为一次性推理；批量逐页复用 Session，不持有 Float32 快照；S13 免重推理比较与彩笔留后续独立验收。
+
+## S13 单页保留快照与免重新推理（PR 2）
+
+- 基线使用冻结 engine-v1.0.0-rc3（gitlink d544efefd764a6b375562f7361f12300abcc3c4a）；仅交互式单页通过正式 restoreRecomposable 获得会话独占快照。批量继续一次性 restore，不保留快照。Room v5 与引擎不变。
+- 快照绑定候选、草稿、页面和几何版本；Session 释放不影响快照。推理设置固定，S18 预设仅提供 1× 合成参数，按本次有效整数推理网格换算。generation 与协程取消保护最新结果；同一快照后台操作串行化。无空间后处理时以 75ms 防抖调用 copyComposedPreview(maxEdge=1200)，仅用于界面；空间后处理拖动不计算，松手后 recompose 生成原尺寸 L2。
+- 精确重合成先暂存未关联的 L2 PNG，以原候选 ID 与新 outputAssetId 更新候选；实际 composition、1× 参数、模式与 recompositionMs 更新 configJson，原始 requestedConfig 和推理 execution/modelRunCount 保持可追溯。KBR1、白底、L1 坐标恒定不变；通过 PageRenderer 对新底图重叠既有 L3 矩形和按顺序的笔刷、L4。拖动预览不可持久化。应用通过既有原子事务关联最终 L2/L3。
+- KBR1 直接按预览尺寸进行像素中心覆盖采样（任一墨点保留黑色），避免全尺寸 ARGB 二值图。比较基准切换不修改原图长按查看或保存结果。
+- 放弃、会话更换、销毁、应用完成后关闭快照；取消中的计算停止后释放数组；候选预览 Bitmap 采用所有权及 UI 租约。明确属于该候选的未关联资产可回收，不清扫未知或历史资产。已提交资产由数据库引用保护。实际 S25 内存与速度仍需真机验收。

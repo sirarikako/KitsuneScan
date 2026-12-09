@@ -333,7 +333,19 @@ class LocalRestorationAdapter(
 
     override val managesSessionLifecycle: Boolean = true
 
-    override fun process(request: RestorationRequest): Flow<RestorationEvent> = channelFlow {
+    override fun process(request: RestorationRequest): Flow<RestorationEvent> =
+        processInternal(request, null)
+
+    /** Only the interactive editor coordinator may request retained inference. */
+    internal fun processRetained(
+        request: RestorationRequest,
+        onSnapshot: (RetainedQualitySession) -> Unit
+    ): Flow<RestorationEvent> = processInternal(request, onSnapshot)
+
+    private fun processInternal(
+        request: RestorationRequest,
+        onSnapshot: ((RetainedQualitySession) -> Unit)?
+    ): Flow<RestorationEvent> = channelFlow {
         val flowJob = coroutineContext.job
         fun isCancelled(): Boolean = !flowJob.isActive
         synchronized(lifecycleLock) { activeSingleCount++ }
@@ -373,21 +385,41 @@ class LocalRestorationAdapter(
                 val profile = resolved.profile
                 val runtime = params.toRuntimeConfig(nativeLibraryDir, engineCacheDir)
                 val outputRef = AtomicReference<RestorationOutput?>(null)
+                val retainedRef = AtomicReference<RetainedQualitySession?>(null)
                 var unpublishedReference: String? = null
+                var unpublishedOutput: String? = null
                 try {
                     withContext(workerDispatcher) {
                         val workerJob = coroutineContext.job
-                        val produced = engine.restore(
+                        val cancelled = { isCancelled() || !workerJob.isActive }
+                        val progress: (Int, Int) -> Unit = { done, total ->
+                            if (!isCancelled() && workerJob.isActive) {
+                                trySend(RestorationEvent.Progress(done, total))
+                            }
+                        }
+                        val produced = if (onSnapshot == null) engine.restore(
                             model = modelPackage,
                             source = sourceBitmap,
                             profile = profile,
                             runtime = runtime,
                             options = resolved.options,
-                            cancelled = { isCancelled() || !workerJob.isActive }
-                        ) { done, total ->
-                            if (!isCancelled() && workerJob.isActive) {
-                                trySend(RestorationEvent.Progress(done, total))
+                            cancelled = cancelled, progress = progress
+                        ) else {
+                            val snapshot = engine.restoreRecomposable(
+                                model = modelPackage, source = sourceBitmap, profile = profile,
+                                runtime = runtime, options = resolved.options,
+                                cancelled = cancelled, progress = progress
+                            )
+                            val retained = RetainedQualitySession(snapshot, params, width, height, assets)
+                            try {
+                                retainedRef.set(retained)
+                                onSnapshot(retained)
+                            } catch (failure: Throwable) {
+                                retained.close()
+                                snapshot.initialOutput.bitmap.recycle()
+                                throw failure
                             }
+                            snapshot.initialOutput
                         }
                         if (isCancelled() || !workerJob.isActive) {
                             if (!produced.bitmap.isRecycled) {
@@ -410,6 +442,7 @@ class LocalRestorationAdapter(
                     check(reference.width == width && reference.height == height)
                     val referenceAsset = assets.ingest("BINARY_REFERENCE") { reference.openStream() }
                     unpublishedReference = referenceAsset.id
+                    retainedRef.get()?.trackReference(referenceAsset.id)
                     assets.verifiedFile(referenceAsset.id).inputStream().buffered().use {
                         BinaryReference.read(it, width, height)
                     }
@@ -430,6 +463,8 @@ class LocalRestorationAdapter(
                     } finally {
                         temp.delete()
                     }
+                    unpublishedOutput = asset.id
+                    retainedRef.get()?.trackOutput(asset.id)
                     if (isCancelled() || !currentCoroutineContext().isActive) {
                         throw CancellationException("Restoration cancelled before emitting completion")
                     }
@@ -449,7 +484,9 @@ class LocalRestorationAdapter(
                         )
                     )
                     unpublishedReference = null
+                    unpublishedOutput = null
                 } finally {
+                    unpublishedOutput?.let { id -> runCatching { assets.discardRestoration(id) } }
                     unpublishedReference?.let { id -> runCatching { assets.discardBinaryReference(id) } }
                     outputRef.getAndSet(null)?.bitmap?.let { bitmap ->
                         if (!bitmap.isRecycled) {
@@ -481,6 +518,58 @@ class LocalRestorationAdapter(
                 }
             }
         }
+    }
+
+    /** Stage an exact L1 result for S31/S36 and eventual atomic draft apply. No ORT or KBR1 rewrite. */
+    internal suspend fun stageRecomposition(
+        candidate: com.kitsunescan.core.data.RestorationRow,
+        result: com.kitsunescan.restoration.RecompositionOutput,
+        preset: QualityPreset,
+        base: com.kitsunescan.restoration.QualityComposition
+    ): com.kitsunescan.core.data.RestorationRow {
+        val output = result.output
+        check(output.bitmap.width == candidate.width && output.bitmap.height == candidate.height)
+        check(output.whiteBackground == candidate.whiteBackground)
+        check(output.binaryReference?.width == candidate.width && output.binaryReference?.height == candidate.height)
+        val json = org.json.JSONObject(candidate.configJson)
+        val effective = json.getJSONObject("effectiveConfig")
+        effective.put("preset", preset.name)
+        effective.put("composition", org.json.JSONObject(QualityConfigCodec.encode(QualityConfigCodec.compositionFields(result.composition))))
+        effective.put("compositionBase1x", org.json.JSONObject(QualityConfigCodec.encode(QualityConfigCodec.compositionFields(base))))
+        json.put("recompositionMs", result.recompositionMs)
+        json.put("recomposed", true)
+        // Preserve the original requestedConfig and execution (including modelRunCount).
+        val job = currentCoroutineContext().job
+        val staged = AtomicReference<String?>(null)
+        try {
+            // Keep the asset ID even if the caller is cancelled at the dispatcher boundary.
+            withContext(kotlinx.coroutines.Dispatchers.IO + NonCancellable) {
+                job.ensureActive()
+                engineCacheDir.mkdirs()
+                val temp = File.createTempFile("local-recomposition-", ".png", engineCacheDir)
+                try {
+                    FileOutputStream(temp).use { stream ->
+                        check(output.bitmap.compress(Bitmap.CompressFormat.PNG, 100, stream))
+                        stream.fd.sync()
+                    }
+                    job.ensureActive()
+                    staged.set(assets.ingest("RESTORATION") { temp.inputStream() }.id)
+                } finally { temp.delete() }
+            }
+            job.ensureActive()
+            val row = candidate.copy(outputAssetId = checkNotNull(staged.get()), configJson = json.toString())
+            staged.set(null)
+            return row
+        } finally {
+            staged.getAndSet(null)?.let { id ->
+                withContext(NonCancellable) { runCatching { assets.discardRestoration(id) } }
+            }
+        }
+    }
+
+    internal suspend fun discardCandidateAssets(outputId: String?, referenceId: String?) {
+        outputId?.let { runCatching { assets.discardRestoration(it) } }
+        referenceId?.let { runCatching { assets.discardBinaryReference(it) } }
     }
 
     suspend fun validateModel(descriptor: LocalModelDescriptor): ModelValidationResult =

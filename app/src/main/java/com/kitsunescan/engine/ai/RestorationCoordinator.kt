@@ -16,14 +16,26 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.util.UUID
+import java.util.concurrent.atomic.AtomicReference
 
 data class RestorationCandidate(
     val draft: EditDraftRow,
     val inputRevisionId: String,
     val row: RestorationRow,
     val before: Bitmap,
-    val after: Bitmap
-)
+    val after: Bitmap,
+    val retained: RetainedQualitySession? = null,
+    val beforeLease: ComparisonBitmapLease? = null,
+    val afterLease: ComparisonBitmapLease? = null
+) {
+    internal fun withAfter(bitmap: Bitmap, row: RestorationRow = this.row): RestorationCandidate =
+        copy(row = row, after = bitmap, afterLease = retained?.let { ComparisonBitmapLease(bitmap) })
+
+    internal fun retireBitmaps() {
+        beforeLease?.retire()
+        afterLease?.retire()
+    }
+}
 
 /** Serializes engine collection; candidate confirmation is separate from processing. */
 class RestorationCoordinator internal constructor(
@@ -38,6 +50,7 @@ class RestorationCoordinator internal constructor(
         model: ModelReference,
         config: RestorationConfig,
         engine: RestorationEngine,
+        retainForEditor: Boolean = false,
         onEvent: (RestorationEvent) -> Unit
     ): RestorationCandidate = gate.withLock {
         require(snapshot.page.id == draft.pageId && snapshot.revision.id == draft.workingRevisionId)
@@ -45,8 +58,14 @@ class RestorationCoordinator internal constructor(
             snapshot.geometry.id, snapshot.page.sourceAssetId, model, config, UUID.randomUUID().toString())
         var result: RestorationResult? = null
         var terminal = false
+        val retained = AtomicReference<RetainedQualitySession?>(null)
+        var transferred = false
         try {
-            engine.process(request).collect { event ->
+        try {
+            val events = if (retainForEditor && engine is LocalRestorationAdapter)
+                engine.processRetained(request) { session -> check(retained.compareAndSet(null, session)) }
+            else engine.process(request)
+            events.collect { event ->
                 check(!terminal) { "Engine emitted after terminal event" }
                 when (event) {
                     is RestorationEvent.Completed -> {
@@ -75,12 +94,31 @@ class RestorationCoordinator internal constructor(
         // Compare the unadjusted L1 against the edited result.
         val baseline = snapshot.copy(restoration = null, mask = null)
         val before = renderer.render(baseline.copy(adjustment = null), RenderSpec(maxEdge = 1024))
+        var after: Bitmap? = null
         try {
-            val after = renderer.render(baseline.copy(restoration = row), RenderSpec(maxEdge = 1024))
-            RestorationCandidate(draft, snapshot.revision.id, row, before, after)
+            currentCoroutineContext().ensureActive()
+            val rendered = renderer.render(baseline.copy(restoration = row), RenderSpec(maxEdge = 1024))
+            after = rendered
+            currentCoroutineContext().ensureActive()
+            val session = retained.get()
+            RestorationCandidate(draft, snapshot.revision.id, row, before, rendered, session,
+                session?.let { ComparisonBitmapLease(before) }, session?.let { ComparisonBitmapLease(rendered) }).also { transferred = true }
         } catch (e: Throwable) {
             before.recycle()
+            after?.recycle()
             throw e
+        }
+        } finally {
+            if (!transferred) {
+                retained.getAndSet(null)?.close()
+                if (retainForEditor && engine is LocalRestorationAdapter) {
+                    result?.let { output ->
+                        withContext(NonCancellable) {
+                            engine.discardCandidateAssets(output.outputAssetId, output.binaryReferenceAssetId)
+                        }
+                    }
+                }
+            }
         }
     }
 

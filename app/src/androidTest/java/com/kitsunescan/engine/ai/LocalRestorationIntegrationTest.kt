@@ -220,6 +220,91 @@ class LocalRestorationIntegrationTest {
     }
 
     @Test
+    fun retainedQualitySurvivesSessionReleaseAndStagesExactL2WithL3() = runBlocking {
+        val descriptor = copySyntheticModel()
+        val page = importSyntheticPage()
+        val draft = repo.beginDraft(page.id)
+        val snapshot = repo.renderSnapshot(page.id, draft.workingRevisionId)
+        val params = LocalRestorationParameters(backend = LocalBackendChoice.CPU, threads = 2)
+            .withPreset(QualityPreset.BALANCED, QualityPresetConfig.factory(QualityPreset.BALANCED)
+                .copy(scaleMode = QualityScaleMode.X2_5))
+        val adapter = LocalRestorationAdapter(targetContext, store, renderer,
+            snapshotResolver = { _, _ -> snapshot }, modelResolver = { descriptor })
+        try {
+            val candidate = coordinator.process(draft, snapshot,
+                ModelReference(descriptor.id, descriptor.version, descriptor.sha256),
+                params.toRestorationConfig(), adapter, retainForEditor = true) {}
+            val retained = checkNotNull(candidate.retained)
+            try {
+                val initial = JSONObject(candidate.row.configJson)
+                val referenceId = checkNotNull(candidate.row.binaryReferenceAssetId)
+                val modelRuns = initial.getJSONObject("execution").getInt("modelRunCount")
+                adapter.release()
+                assertFalse(adapter.hasCachedSession())
+                val binary = renderer.renderBinaryPreview(snapshot.copy(restoration = candidate.row), 83)
+                try {
+                    assertEquals(RenderSpec(83).size(snapshot.geometry.width, snapshot.geometry.height),
+                        binary.width to binary.height)
+                    for (y in 0 until binary.height) for (x in 0 until binary.width) {
+                        assertTrue(binary.getPixel(x, y) == Color.BLACK || binary.getPixel(x, y) == Color.WHITE)
+                    }
+                } finally { binary.recycle() }
+                var row = candidate.row
+                val rect = com.kitsunescan.engine.renderer.MaskRect(0.1f, 0.1f, 0.3f, 0.3f)
+                val stroke = com.kitsunescan.engine.renderer.BrushStroke(
+                    com.kitsunescan.engine.renderer.BrushTool.ERASE, 0.15f,
+                    com.kitsunescan.engine.renderer.MaskRect(0f, 0f, 1f, 1f),
+                    listOf(listOf(com.kitsunescan.engine.renderer.BrushPoint(0.75f, 0.75f))))
+                val mask = checkNotNull(com.kitsunescan.engine.renderer.BrushStrokes.mask(row.geometryId, listOf(rect), listOf(stroke)))
+                for (preset in QualityPreset.entries) {
+                    val base = QualityPresetConfig.factory(preset).composition.copy(handwritingThreshold = 0.6f)
+                    val result = retained.recompose(base)
+                    try {
+                        assertEquals(modelRuns, result.output.execution.modelRunCount)
+                        assertEquals(row.width, result.output.bitmap.width)
+                        assertEquals(row.height, result.output.bitmap.height)
+                        assertEquals(row.whiteBackground, result.output.whiteBackground)
+                        val previous = row.outputAssetId
+                        row = adapter.stageRecomposition(row, result, preset, base)
+                        retained.trackOutput(row.outputAssetId)
+                        retained.retireOutput(previous)
+                        assertEquals(referenceId, row.binaryReferenceAssetId)
+                        val metadata = JSONObject(row.configJson)
+                        assertEquals(modelRuns, metadata.getJSONObject("execution").getInt("modelRunCount"))
+                        assertEquals(preset.name, metadata.getJSONObject("effectiveConfig").getString("preset"))
+                        assertEquals(0.6, metadata.getJSONObject("effectiveConfig").getJSONObject("compositionBase1x")
+                            .getDouble("handwritingThreshold"), 0.0001)
+                        val preview = renderer.render(snapshot.copy(restoration = row, mask = mask), RenderSpec())
+                        try {
+                            assertEquals(Color.WHITE, preview.getPixel((preview.width * .75f).toInt(), (preview.height * .75f).toInt()))
+                            assertEquals(row.width, preview.width)
+                        } finally { preview.recycle() }
+                    } finally { result.output.bitmap.recycle() }
+                }
+                val applied = coordinator.apply(candidate.copy(row = row), mask)
+                retained.close()
+                retained.awaitClosed()
+                assertTrue(retained.isClosed)
+                try {
+                    retained.recompose(QualityPresetConfig.factory(QualityPreset.BALANCED).composition)
+                        .output.bitmap.recycle()
+                    fail("Closed snapshot must reject recomposition")
+                } catch (_: IllegalStateException) {}
+                val committed = repo.renderSnapshot(page.id, applied.workingRevisionId)
+                assertEquals(row.outputAssetId, committed.restoration?.outputAssetId)
+                assertEquals(mask.regionsJson, committed.mask?.regionsJson)
+                assertEquals(mask.strokesJson, committed.mask?.strokesJson)
+                store.openVerified(row.outputAssetId).use { assertTrue(it.read() >= 0) }
+                store.openVerified(referenceId).use { assertTrue(it.read() >= 0) }
+            } finally {
+                retained.close()
+                retained.awaitClosed()
+                candidate.retireBitmaps()
+            }
+        } finally { adapter.close() }
+    }
+
+    @Test
     fun allQualityModesRunOneShotOnOriginalGridWithActualMetadata() = runBlocking {
         val descriptor = copySyntheticModel()
         val page = importSyntheticPage()

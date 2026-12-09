@@ -139,6 +139,12 @@ class EditorLocalAiAndRegionRestoreTest {
         }
     }
 
+    private fun SemanticsNodeInteraction.scrollToIfScrollable(): SemanticsNodeInteraction {
+        val hasScrollableParent = generateSequence(fetchSemanticsNode().parent) { it.parent }
+            .any { SemanticsActions.ScrollBy in it.config }
+        return if (hasScrollableParent) performScrollTo() else this
+    }
+
     private fun click(tag: String, timeoutMs: Long = 30_000) {
         awaitEnabled(tag, timeoutMs)
         val node = ui.onNodeWithTag(tag)
@@ -308,12 +314,54 @@ class EditorLocalAiAndRegionRestoreTest {
         click("brush-apply")
         awaitEnabled("mock-apply")
         ui.onNodeWithTag("compare-regions-badge").assertExists()
+        // Real S13 retained snapshot: compare KBR1, switch presets and issue rapidly superseded requests.
+        lateinit var editor: com.kitsunescan.feature.editor.EditorViewModel
+        ui.activityRule.scenario.onActivity { activity ->
+            editor = androidx.lifecycle.ViewModelProvider(activity)["page-editor", com.kitsunescan.feature.editor.EditorViewModel::class.java]
+        }
+        val beforeQuality = checkNotNull(editor.state.value.candidate)
+        val retained = checkNotNull(beforeQuality.retained)
+        val originalExecution = org.json.JSONObject(beforeQuality.row.configJson).getJSONObject("execution").toString()
+        val originalReference = beforeQuality.row.binaryReferenceAssetId
+        ui.onNodeWithTag("compare-reference-true").performScrollTo().performClick()
+        awaitEnabled("mock-apply")
+        ui.waitUntil(15_000) {
+            ui.onAllNodesWithText(context.getString(R.string.compare_binary_loading)).fetchSemanticsNodes().isEmpty()
+        }
+        ui.onNodeWithTag("compare-reference-true").assertIsSelected()
+        ui.onNodeWithTag("compare-preset-PRESERVE_CONTENT").performScrollTo().performClick()
+        awaitEnabled("mock-apply", 45_000)
+        ui.onNodeWithTag("compare-preset-BALANCED").performScrollTo().performClick()
+        awaitEnabled("mock-apply", 45_000)
+        ui.onNodeWithTag("compare-preset-REMOVE_HANDWRITING").performScrollTo().performClick()
+        awaitEnabled("mock-apply", 45_000)
+        ui.runOnIdle {
+            val c = checkNotNull(editor.state.value.candidateQuality).composition
+            editor.adjustComparisonQuality(c.copy(handwritingThreshold = 0.15f), true)
+            assertTrue(checkNotNull(editor.state.value.candidateQuality).pending)
+        }
+        ui.onNodeWithTag("mock-apply").assertIsNotEnabled()
+        ui.runOnIdle {
+            val c = checkNotNull(editor.state.value.candidateQuality).composition
+            editor.adjustComparisonQuality(c.copy(handwritingThreshold = 0.25f), false)
+            editor.adjustComparisonQuality(c.copy(handwritingThreshold = 0.65f), false)
+        }
+        awaitEnabled("mock-apply", 45_000)
+        val finalQuality = checkNotNull(editor.state.value.candidate)
+        assertEquals(0.65f, checkNotNull(editor.state.value.candidateQuality).committedComposition.handwritingThreshold, 0f)
+        assertTrue(beforeQuality.row.outputAssetId != finalQuality.row.outputAssetId)
+        assertEquals(originalReference, finalQuality.row.binaryReferenceAssetId)
+        assertEquals(originalExecution, org.json.JSONObject(finalQuality.row.configJson).getJSONObject("execution").toString())
+        assertTrue(!retained.isClosed)
+        ui.onNodeWithTag("compare-regions-badge").assertExists()
         click("compare-more")
         click("compare-reprocess")
         ui.onNodeWithText(context.getString(R.string.compare_reprocess_title)).assertIsDisplayed()
         click("compare-continue")
         click("mock-apply")
         awaitEnabled("editor-undo")
+        assertTrue(retained.isClosed)
+        assertEquals(finalQuality.row.outputAssetId, editor.state.value.snapshot?.restoration?.outputAssetId)
         // Still uncommitted until Done is clicked.
         assertNull(runBlocking { data().documents.renderSnapshot(pageId).restoration })
 
@@ -491,7 +539,7 @@ class EditorLocalAiAndRegionRestoreTest {
         original.assert(originalOff)
         slide.assertIsOff().assertIsEnabled()
 
-        val brush = ui.onNodeWithTag("compare-local-brush").performScrollTo().assertIsDisplayed()
+        val brush = ui.onNodeWithTag("compare-local-brush").scrollToIfScrollable().assertIsDisplayed()
         val apply = ui.onNodeWithTag("mock-apply").assertIsDisplayed()
         val brushBounds = brush.fetchSemanticsNode().boundsInRoot
         val applyBounds = apply.fetchSemanticsNode().boundsInRoot
