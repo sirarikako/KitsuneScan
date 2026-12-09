@@ -516,6 +516,53 @@ class LocalRestorationAdapter(
         }
     }
 
+    /** Stage an exact L1 result for S31/S36 and eventual atomic draft apply. No ORT or KBR1 rewrite. */
+    internal suspend fun stageRecomposition(
+        candidate: com.kitsunescan.core.data.RestorationRow,
+        result: com.kitsunescan.restoration.RecompositionOutput,
+        preset: QualityPreset,
+        base: com.kitsunescan.restoration.QualityComposition
+    ): com.kitsunescan.core.data.RestorationRow {
+        val output = result.output
+        check(output.bitmap.width == candidate.width && output.bitmap.height == candidate.height)
+        check(output.whiteBackground == candidate.whiteBackground)
+        check(output.binaryReference?.width == candidate.width && output.binaryReference?.height == candidate.height)
+        val json = org.json.JSONObject(candidate.configJson)
+        val effective = json.getJSONObject("effectiveConfig")
+        effective.put("preset", preset.name)
+        effective.put("composition", org.json.JSONObject(QualityConfigCodec.encode(QualityConfigCodec.compositionFields(result.composition))))
+        effective.put("compositionBase1x", org.json.JSONObject(QualityConfigCodec.encode(QualityConfigCodec.compositionFields(base))))
+        json.put("recompositionMs", result.recompositionMs)
+        json.put("recomposed", true)
+        // Preserve the original requestedConfig and execution (including modelRunCount).
+        val job = currentCoroutineContext().job
+        val staged = AtomicReference<String?>(null)
+        try {
+            // Keep the asset ID even if the caller is cancelled at the dispatcher boundary.
+            withContext(kotlinx.coroutines.Dispatchers.IO + NonCancellable) {
+                job.ensureActive()
+                engineCacheDir.mkdirs()
+                val temp = File.createTempFile("local-recomposition-", ".png", engineCacheDir)
+                try {
+                    FileOutputStream(temp).use { stream ->
+                        check(output.bitmap.compress(Bitmap.CompressFormat.PNG, 100, stream))
+                        stream.fd.sync()
+                    }
+                    job.ensureActive()
+                    staged.set(assets.ingest("RESTORATION") { temp.inputStream() }.id)
+                } finally { temp.delete() }
+            }
+            job.ensureActive()
+            val row = candidate.copy(outputAssetId = checkNotNull(staged.get()), configJson = json.toString())
+            staged.set(null)
+            return row
+        } finally {
+            staged.getAndSet(null)?.let { id ->
+                withContext(NonCancellable) { runCatching { assets.discardRestoration(id) } }
+            }
+        }
+    }
+
     internal suspend fun discardCandidateAssets(outputId: String?, referenceId: String?) {
         outputId?.let { runCatching { assets.discardRestoration(it) } }
         referenceId?.let { runCatching { assets.discardBinaryReference(it) } }
