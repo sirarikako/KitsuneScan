@@ -1235,8 +1235,9 @@ private fun CompareScreen(
                         }
                     }
                 }
+                val pinFooter = quality != null && panelHeight >= 200.dp
                 ComparisonPanel(panelHeight, fixedHeight = quality != null,
-                    footer = if (quality != null) footer else null) {
+                    footer = if (pinFooter) footer else null) {
                     Row(
                         Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(ScanSpacing.small),
@@ -1276,6 +1277,7 @@ private fun CompareScreen(
                             tagPrefix = "compare"
                         )
                     }
+                    if (!pinFooter) footer()
                     if (binaryAvailable) {
                         com.kitsunescan.feature.quality.QualityChoices(
                             stringResource(R.string.compare_reference_title), listOf(false, true), useBinary,
@@ -1293,7 +1295,6 @@ private fun CompareScreen(
                         ComparisonQualityControls(quality, !busy && pendingExit == null,
                             vm::selectComparisonPreset, vm::adjustComparisonQuality, vm::resetComparisonPreset)
                     }
-                    if (quality == null) footer()
 
                 }
             }

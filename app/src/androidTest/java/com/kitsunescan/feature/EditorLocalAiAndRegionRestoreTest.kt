@@ -139,6 +139,12 @@ class EditorLocalAiAndRegionRestoreTest {
         }
     }
 
+    private fun SemanticsNodeInteraction.scrollToIfScrollable(): SemanticsNodeInteraction {
+        val hasScrollableParent = generateSequence(fetchSemanticsNode().parent) { it.parent }
+            .any { SemanticsActions.ScrollBy in it.config }
+        return if (hasScrollableParent) performScrollTo() else this
+    }
+
     private fun click(tag: String, timeoutMs: Long = 30_000) {
         awaitEnabled(tag, timeoutMs)
         val node = ui.onNodeWithTag(tag)
@@ -533,7 +539,7 @@ class EditorLocalAiAndRegionRestoreTest {
         original.assert(originalOff)
         slide.assertIsOff().assertIsEnabled()
 
-        val brush = ui.onNodeWithTag("compare-local-brush").assertIsDisplayed()
+        val brush = ui.onNodeWithTag("compare-local-brush").scrollToIfScrollable().assertIsDisplayed()
         val apply = ui.onNodeWithTag("mock-apply").assertIsDisplayed()
         val brushBounds = brush.fetchSemanticsNode().boundsInRoot
         val applyBounds = apply.fetchSemanticsNode().boundsInRoot
