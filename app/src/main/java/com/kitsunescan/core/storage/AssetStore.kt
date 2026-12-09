@@ -160,6 +160,18 @@ class AssetStore internal constructor(private val db: ScanDatabase, private val 
         }
     }
 
+    /** Only call for explicitly owned, unpublished candidate assets; never sweep unknown files. */
+    internal suspend fun discardRestoration(id: String) = withContext(Dispatchers.IO + NonCancellable) {
+        lock.withLock {
+            db.withTransaction {
+                if (dao.removeUnreferencedRestoration(id) == 1) {
+                    Files.deleteIfExists(stage(id).toPath())
+                    Files.deleteIfExists(finalFile(id).toPath())
+                }
+            }
+        }
+    }
+
     internal suspend fun discardBinaryReference(id: String) = withContext(Dispatchers.IO + NonCancellable) {
         lock.withLock { deleteUnreferencedBinaryReference(id) }
     }
