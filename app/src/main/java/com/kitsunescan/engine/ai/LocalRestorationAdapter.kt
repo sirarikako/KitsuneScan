@@ -386,6 +386,7 @@ class LocalRestorationAdapter(
                 val runtime = params.toRuntimeConfig(nativeLibraryDir, engineCacheDir)
                 val outputRef = AtomicReference<RestorationOutput?>(null)
                 var unpublishedReference: String? = null
+                var unpublishedOutput: String? = null
                 try {
                     withContext(workerDispatcher) {
                         val workerJob = coroutineContext.job
@@ -459,6 +460,7 @@ class LocalRestorationAdapter(
                     } finally {
                         temp.delete()
                     }
+                    unpublishedOutput = asset.id
                     if (isCancelled() || !currentCoroutineContext().isActive) {
                         throw CancellationException("Restoration cancelled before emitting completion")
                     }
@@ -478,7 +480,9 @@ class LocalRestorationAdapter(
                         )
                     )
                     unpublishedReference = null
+                    unpublishedOutput = null
                 } finally {
+                    unpublishedOutput?.let { id -> runCatching { assets.discardRestoration(id) } }
                     unpublishedReference?.let { id -> runCatching { assets.discardBinaryReference(id) } }
                     outputRef.getAndSet(null)?.bitmap?.let { bitmap ->
                         if (!bitmap.isRecycled) {
@@ -510,6 +514,11 @@ class LocalRestorationAdapter(
                 }
             }
         }
+    }
+
+    internal suspend fun discardCandidateAssets(outputId: String?, referenceId: String?) {
+        outputId?.let { runCatching { assets.discardRestoration(it) } }
+        referenceId?.let { runCatching { assets.discardBinaryReference(it) } }
     }
 
     suspend fun validateModel(descriptor: LocalModelDescriptor): ModelValidationResult =
