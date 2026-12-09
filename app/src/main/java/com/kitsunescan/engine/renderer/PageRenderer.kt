@@ -8,6 +8,8 @@ import com.kitsunescan.core.storage.AssetStore
 import com.kitsunescan.restoration.BinaryReference
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
+import java.util.concurrent.atomic.AtomicReference
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -31,6 +33,16 @@ data class RenderSpec(val maxEdge: Int? = null, val maxPixels: Long = 16_000_000
 /** Identical layer ordering and coordinates for all output sizes. Caller owns returned bitmap. */
 class PageRenderer internal constructor(private val store: AssetStore) {
     private val gate = Mutex()
+
+    /** Preserve cancellation while reclaiming a result dropped at the dispatcher boundary. */
+    private suspend fun renderOwned(block: suspend () -> Bitmap): Bitmap {
+        val pending = AtomicReference<Bitmap?>(null)
+        try {
+            withContext(Dispatchers.IO) { pending.set(block()) }
+            currentCoroutineContext().ensureActive()
+            return checkNotNull(pending.getAndSet(null))
+        } finally { pending.getAndSet(null)?.recycle() }
+    }
     suspend fun render(snapshot: RenderSnapshot, spec: RenderSpec): Bitmap = renderLayers(snapshot, spec, true)
 
     /** S06 only: a bounded full L0 cache, never a substitute for the formal L1 renderer. */
@@ -44,7 +56,7 @@ class PageRenderer internal constructor(private val store: AssetStore) {
         renderLayers(snapshot, RenderSpec(maxEdge = maxEdge), true, preview)
 
     /** KBR1 is read on the L1 grid and sampled directly into a bounded preview. */
-    internal suspend fun renderBinaryPreview(snapshot: RenderSnapshot, maxEdge: Int = 1024): Bitmap = withContext(Dispatchers.IO) {
+    internal suspend fun renderBinaryPreview(snapshot: RenderSnapshot, maxEdge: Int = 1024): Bitmap = renderOwned {
         val reference = checkNotNull(loadReference(snapshot)) { "Binary reference is missing or unreadable" }
         val (w, h) = RenderSpec(maxEdge = maxEdge).size(reference.width, reference.height)
         val result = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
@@ -64,7 +76,7 @@ class PageRenderer internal constructor(private val store: AssetStore) {
         }
     }
 
-    private suspend fun renderLayers(snapshot: RenderSnapshot, spec: RenderSpec, applyAdjustment: Boolean, restorationOverride: Bitmap? = null): Bitmap = withContext(Dispatchers.IO) {
+    private suspend fun renderLayers(snapshot: RenderSnapshot, spec: RenderSpec, applyAdjustment: Boolean, restorationOverride: Bitmap? = null): Bitmap = renderOwned {
         gate.withLock {
             val g = snapshot.geometry
             val (w,h) = spec.size(g.width,g.height)
