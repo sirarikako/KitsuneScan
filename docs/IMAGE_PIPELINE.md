@@ -55,10 +55,10 @@ L1 原尺寸几何图 -> 解析有效配置 -> 前处理（按需放大、二值
 - 三套预设以 1× 存储距离/面积。距离 round(base×scale) 钳制扩张 0..8、连通/残留/噪点邻域 1..12；面积 round(base×实际 scaleX×scaleY)，残留 1..5000、噪点 1..200。高低阈值自动联动，实际策略随每页有效倍率记录。去手写 4px 在 2.5× 为 10px；不修改算法及 KBR1、白底值或 OutputGrid 输出输入尺寸契约。
 - 当前批量和单页均为一次性 `restore`，批量逐页复用 Session；不为 S13 保留 Float32 快照，彩笔和诊断仍不接入。
 
-## 去手写流程简化与正式可选二值化（当前候选）
+## 去手写流程简化与正式可选二值化（正式冻结 `engine-v1.0.0-rc4`）
 
-- Lab PR #29 候选 `355783a3e19ae76745fd435f067d8cc24059da19`（Actions 48509616081 成功）；主 App gitlink 固定引用该 SHA，使用正式 RestorationOptions.binarizationEnabled 和 EffectiveConfig.binarizationEnabled，不 opt-in 实验 API。冻结前 Formal engine for main 为预期红灯。
+- Lab PR #29 候选 `355783a3e19ae76745fd435f067d8cc24059da19`（Actions 48509616081 成功）经主 App PR #48 真机联合验收通过后已通过 Merge commit `951f13423c62e58fe30bc2a6647995f6de6ab80d` 合入 Lab `main` 并冻结为不可变注释 tag `engine-v1.0.0-rc4`（验收档案 `docs/releases/engine-v1.0.0-rc4.md`）；主 App gitlink 正式固定引用该 tag 对应提交，使用正式 `RestorationOptions.binarizationEnabled` 和 `EffectiveConfig.binarizationEnabled`，不 opt-in 实验 API。
 - 平衡出厂参数：高斯窗口 101、偏移 10、倍率 AUTO、BICUBIC、窗口随倍率 AUTO、HORIZONTAL_FLIP、FULL、残留笔画清理关、小噪点清理关。S18 其余两预设独立保存但不参与新任务。覆盖升级首次读取重置平衡一次并写迁移标记，保留其他设置；旧任务已冻结的参数不被迁移修改。
 - 本次开关单独记录于 LocalRestorationParameters 和任务 serializedParameters；历史缺字段按 true 解析。effectiveConfig 使用引擎实际 binarizationEnabled 值；启用时严格检查并持久化可读、同尺寸 KBR1 与白底；关闭时拒绝意外非空的参照或白底，不创建参照资产，RestorationRow 对应两列均为 null。
 - 单页一次性处理不持有重合成快照；比较图仍采用所有权与 UI 租约，L3 矩形与可用笔刷、L4 调整通过 PageRenderer 预览与输出。RGB 结果正常保存、历史、滤镜、打印/PDF、S31；S36 两笔刷不可用并显示原因。已提交历史资产受数据库引用保护。
-- 底层重合成辅助契约暂保留供独立测试与后续开发，S13 不调用。实机画质、内存及 QNN 性能待联合验收。
+- 底层重合成辅助契约暂保留供独立测试与后续开发，S13 不调用。

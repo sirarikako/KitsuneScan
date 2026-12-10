@@ -257,8 +257,8 @@ PR #20 Review 修正（4 P2，零 Room Schema 变更）：① `DocumentRepositor
 
 S17 增加模式单选及功能说明，默认 FULL（含既有用户），独立 SharedPreferences 保存，下次启动 S02 生效；统一首页/追加/重试构建 JPEG 扫描配置。补 JVM 与 instrumentation 测试；CI、固定签名 APK 及真机验收以实际结果为准，尚未验收。引擎及 Room 不变。
 
-## 去手写流程简化与可选二值化（候选联合验收）
+## 去手写流程简化与可选二值化（正式冻结 `engine-v1.0.0-rc4`）
 
 - 设计：S11 固定平衡、二值化开关；自动扫描/拍照独立临时选择，手动共享记忆；S13 移除调参与二值基准，只保留比较和修整/应用；S18 三预设保留，仅平衡生效并一次性迁移新默认。
-- Android：固定 Lab PR #29 候选 `355783a3e19ae76745fd435f067d8cc24059da19`（Lab CI 48509616081 成功），正式 API，不引入实验 opt-in；RGB 结果二值参照和白底均为空，Room v5 不变，单页不保留 Float32 快照。JVM 与 API 36 回归测试已随代码更新。
-- 验证：主 App CI、固定签名 APK 与 UI 截图以本 PR 实际结果为准；候选 Formal engine for main 预期未通过。待 S25 真机联合验收（含覆盖安装迁移、画质、QNN 性能及内存、输出），未冻结或验收，不启用 Auto-merge。
+- Android：经 Lab PR #29 候选 `355783a3e19ae76745fd435f067d8cc24059da19`（Lab Run 48509616081 全绿）与主 App PR #48 CI Run 48515884904（8/8 通过，`0.1.0-dev-qnn+b213.45a2134` / `vc2131`）完成所有者 ARM64 真机联合验收；Lab PR #29 已通过 Merge commit `951f13423c62e58fe30bc2a6647995f6de6ab80d` 合入 Lab `main` 并冻结不可变注释 tag `engine-v1.0.0-rc4`（验收档案 `docs/releases/engine-v1.0.0-rc4.md`）。正式 API，不引入实验 opt-in；RGB 结果二值参照和白底均为空，Room v5 不变，单页不保留 Float32 快照。
+- 验证：本提交将 `external/engine` 正式切换至不可变冻结 tag `engine-v1.0.0-rc4`（`951f13423c62e58fe30bc2a6647995f6de6ab80d`，引擎代码与实测候选等价），待最终 `Required verification` 与 `Formal engine for main` 全绿后合入 `main`。
