@@ -47,6 +47,19 @@ class LocalRestorationAdapterUnitTest {
     }
 
     @Test
+    fun binarizationFlagRoundTripsAndLegacyRequestsRemainEnabled() {
+        for (enabled in listOf(true, false)) {
+            val parameters = LocalRestorationParameters(binarizationEnabled = enabled)
+            val config = parameters.toRestorationConfig()
+            assertTrue(config.serializedParameters.contains("\"binarizationEnabled\":" + enabled))
+            assertEquals(parameters, LocalRestorationParameters.parse(config))
+            assertEquals(enabled, parameters.resolveQuality(800, 1000).options.binarizationEnabled)
+        }
+        val legacy = LocalRestorationParameters.parse(RestorationConfig("CPU", "{\"window\":51}"))
+        assertTrue(legacy.binarizationEnabled)
+    }
+
+    @Test
     fun parseDefaultsEmptyParametersAndRejectsInvalidInput() {
         val defaults = LocalRestorationParameters.parse(RestorationConfig("cpu", "{}"))
         assertEquals(LocalBackendChoice.CPU, defaults.backend)

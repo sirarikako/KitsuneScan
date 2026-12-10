@@ -29,6 +29,14 @@ class QualityPresetResolverTest {
             residualCleanup = ResidualCleanupOptions(true, 0.15f, 4, 400, 0.35f)), remove.composition)
     }
 
+    @Test fun binarizationSelectionIsForwardedToProductionOptions() {
+        val config = QualityPresetConfig.factory(QualityPreset.BALANCED)
+        assertTrue(QualityPresetResolver.resolve(config, 800, 1000).options.binarizationEnabled)
+        assertFalse(QualityPresetResolver.resolve(config, 800, 1000, binarizationEnabled = false).options.binarizationEnabled)
+        assertFalse(LocalRestorationParameters(binarizationEnabled = false)
+            .withPreset(QualityPreset.BALANCED, config).resolveQuality(800, 1000).options.binarizationEnabled)
+    }
+
     @Test fun automaticScaleAndExplicitLimitsUseEngineGridRounding() {
         assertEquals(2.5, RestorationScalePlanner.plan(800, 960, QualityScaleMode.AUTO).scale, 0.0)
         assertEquals(2.0, RestorationScalePlanner.plan(1200, 1000, QualityScaleMode.AUTO).scale, 0.0)

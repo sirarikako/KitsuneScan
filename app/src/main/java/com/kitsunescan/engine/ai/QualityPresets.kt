@@ -86,7 +86,7 @@ object RestorationScalePlanner {
 data class ResolvedQuality(val scale: RestorationScalePlan, val profile: ProcessingProfile, val options: RestorationOptions)
 
 object QualityPresetResolver {
-    fun resolve(config: QualityPresetConfig, width: Int, height: Int): ResolvedQuality {
+    fun resolve(config: QualityPresetConfig, width: Int, height: Int, binarizationEnabled: Boolean = true): ResolvedQuality {
         val plan = RestorationScalePlanner.plan(width, height, config.scaleMode)
         val areaFactor = plan.width.toDouble() / width * (plan.height.toDouble() / height)
         fun distance(base: Int, min: Int, max: Int) = (base * plan.scale).roundToInt().coerceIn(min, max)
@@ -111,7 +111,7 @@ object QualityPresetResolver {
                 ScaleWindowOverride.ON -> true
                 ScaleWindowOverride.OFF -> false
             }
-        ), RestorationOptions(config.mirror, composition))
+        ), RestorationOptions(config.mirror, composition, binarizationEnabled = binarizationEnabled))
     }
 
     fun withMode(c: QualityComposition, mode: AiOutputMode) =
