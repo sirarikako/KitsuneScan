@@ -160,6 +160,7 @@ class LocalRestorationIntegrationTest {
                 assertEquals("AUTO", json.getJSONObject("requestedConfig").getString("backend"))
                 assertEquals("kitsunescan-android", json.getJSONObject("engine").getString("engineId"))
                 val eff = json.getJSONObject("effectiveConfig")
+                assertTrue(eff.getBoolean("binarizationEnabled"))
                 assertEquals(snapshot.geometry.width, eff.getInt("outputWidth"))
                 assertEquals(snapshot.geometry.height, eff.getInt("outputHeight"))
                 assertEquals(
@@ -351,6 +352,71 @@ class LocalRestorationIntegrationTest {
                 } finally { bitmap.recycle() }
                 assertTrue(adapter.hasCachedSession())
             }
+        } finally { adapter.close() }
+    }
+
+    @Test
+    fun rgbOneShotCommitsWithoutBinaryReferenceAndRendersRegionMask() = runBlocking {
+        val descriptor = copySyntheticModel()
+        val page = importSyntheticPage()
+        val draft = repo.beginDraft(page.id)
+        val snapshot = repo.renderSnapshot(page.id, draft.workingRevisionId)
+        val adapter = LocalRestorationAdapter(targetContext, store, renderer,
+            snapshotResolver = { _, _ -> snapshot }, modelResolver = { descriptor })
+        try {
+            val params = LocalRestorationParameters(backend = LocalBackendChoice.CPU, threads = 2,
+                binarizationEnabled = false).withPreset(QualityPreset.BALANCED,
+                QualityPresetConfig.factory(QualityPreset.BALANCED))
+            val candidate = coordinator.process(draft, snapshot,
+                ModelReference(descriptor.id, descriptor.version, descriptor.sha256),
+                params.toRestorationConfig(), adapter, retainForEditor = false) {}
+            try {
+                assertNull(candidate.retained)
+                assertNull(candidate.row.binaryReferenceAssetId)
+                assertNull(candidate.row.whiteBackground)
+                val json = JSONObject(candidate.row.configJson)
+                assertFalse(json.getJSONObject("effectiveConfig").getBoolean("binarizationEnabled"))
+                assertFalse(json.has("binaryReference"))
+                val rect = com.kitsunescan.engine.renderer.MaskRect(0.1f, 0.1f, 0.3f, 0.3f)
+                val mask = checkNotNull(com.kitsunescan.engine.renderer.BrushStrokes.mask(
+                    candidate.row.geometryId, listOf(rect), emptyList()))
+                val applied = coordinator.apply(candidate, mask)
+                val restored = repo.renderSnapshot(page.id, applied.workingRevisionId)
+                assertEquals(candidate.row.id, restored.restoration?.id)
+                assertEquals(mask.regionsJson, restored.mask?.regionsJson)
+                val rendered = renderer.render(restored, RenderSpec(maxEdge = null))
+                try {
+                    assertEquals(snapshot.geometry.width, rendered.width)
+                    assertEquals(snapshot.geometry.height, rendered.height)
+                } finally { rendered.recycle() }
+
+                // Commit an RGB restoration, edit L4, then return to the retained earlier version.
+                val first = repo.commitDraft(page.id, applied.token, applied.generation)
+                val nextDraft = repo.beginDraft(page.id)
+                val adjusted = repo.saveEditorChange(nextDraft, null, com.kitsunescan.core.data.AdjustmentRow(
+                    UUID.randomUUID().toString(), page.id,
+                    com.kitsunescan.engine.renderer.Adjustment(filter = com.kitsunescan.engine.renderer.PageFilter.GRAYSCALE,
+                        brightness = 10).json()))
+                repo.commitDraft(page.id, adjusted.token, adjusted.generation)
+                val filtered = repo.renderSnapshot(page.id)
+                assertEquals(candidate.row.id, filtered.restoration?.id)
+                assertNotNull(filtered.adjustment)
+                val pdf = File(root, "rgb-result.pdf")
+                val output = com.kitsunescan.engine.output.OutputPage(filtered,
+                    com.kitsunescan.engine.output.LayoutRules())
+                com.kitsunescan.engine.output.NativePdfExporter(renderer).write(listOf(output), pdf)
+                android.os.ParcelFileDescriptor.open(pdf, android.os.ParcelFileDescriptor.MODE_READ_ONLY).use { fd ->
+                    android.graphics.pdf.PdfRenderer(fd).use { reader ->
+                        assertEquals(1, reader.pageCount)
+                    }
+                }
+                repo.selectRevision(page.id, first.id, repo.head(page.id).generation)
+                val historical = repo.renderSnapshot(page.id)
+                assertEquals(first.id, historical.revision.id)
+                assertEquals(candidate.row.id, historical.restoration?.id)
+                assertNull(historical.restoration?.binaryReferenceAssetId)
+                assertNull(historical.restoration?.whiteBackground)
+            } finally { candidate.retireBitmaps() }
         } finally { adapter.close() }
     }
 

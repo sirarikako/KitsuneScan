@@ -99,8 +99,60 @@ class PostScanHandoffTest {
     }
 
     @After fun clean() {
-        runBlocking { if (docs.isNotEmpty()) data().documents.deleteDocuments(docs) }
+        runBlocking {
+            if (docs.isNotEmpty()) data().documents.deleteDocuments(docs)
+            data().aiPreferences.setBinarizationEnabled(true)
+        }
         files.forEach { it.delete() }
+    }
+
+    @Test fun automaticSingleAndBatchChoicesDoNotOverwriteManualMemory() {
+        noModels()
+        data().aiPreferences.setBinarizationEnabled(false)
+        val doc = import(null, listOf(image()), true)
+        awaitTag("quality-binarization")
+        ui.onNodeWithTag("quality-binarization").performScrollTo().assertIsOn()
+        assertFalse(data().aiPreferences.current.binarizationEnabled)
+        ui.onNodeWithTag("quality-binarization").performClick()
+        ui.onNodeWithTag("quality-binarization").assertIsOff()
+        ui.activityRule.scenario.recreate()
+        awaitTag("quality-binarization")
+        ui.onNodeWithTag("quality-binarization").assertIsOff()
+        assertFalse(data().aiPreferences.current.binarizationEnabled)
+        back()
+        awaitEnabled("editor-tab-3")
+        ui.onNodeWithTag("editor-tab-3").performClick()
+        awaitTag("quality-binarization")
+        ui.onNodeWithTag("quality-binarization").performScrollTo().assertIsOff().performClick()
+        assertTrue(data().aiPreferences.current.binarizationEnabled)
+        ui.onNodeWithTag("quality-binarization").performClick()
+        assertFalse(data().aiPreferences.current.binarizationEnabled)
+        back()
+        awaitEnabled("editor-done")
+        back()
+        awaitEnabled("document-ai")
+
+        import(doc, listOf(image(), image()), true)
+        awaitTag("quality-binarization")
+        ui.onNodeWithTag("quality-binarization").performScrollTo().assertIsOn()
+        assertFalse(data().aiPreferences.current.binarizationEnabled)
+        ui.onNodeWithTag("quality-binarization").performClick()
+        ui.activityRule.scenario.recreate()
+        awaitTag("quality-binarization")
+        ui.onNodeWithTag("quality-binarization").assertIsOff()
+        assertFalse(data().aiPreferences.current.binarizationEnabled)
+        back()
+        awaitEnabled("selection-ai")
+        ui.onNodeWithTag("selection-ai").performClick()
+        awaitTag("quality-binarization")
+        ui.onNodeWithTag("quality-binarization").performScrollTo().assertIsOff().performClick()
+        assertTrue(data().aiPreferences.current.binarizationEnabled)
+        back()
+        awaitEnabled("selection-close")
+        ui.onNodeWithTag("selection-close").performClick()
+        ui.onNodeWithTag("document-ai").performClick()
+        awaitTag("quality-binarization")
+        ui.onNodeWithTag("quality-binarization").performScrollTo().assertIsOn()
     }
 
     @Test fun singleNewAndAppendOpenAiOnlyOncePerEditorSession() {

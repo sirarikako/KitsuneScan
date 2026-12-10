@@ -28,14 +28,4 @@ class BinaryPreviewGridTest {
         assertEquals(setOf(0 to 0, 2 to 1, 3 to 2), reduced.toSet())
     }
 
-    @Test fun pendingPreviewCannotBeAppliedEvenWhenValuesMatch() {
-        val edit = com.kitsunescan.feature.editor.CandidateQualityEdit(
-            com.kitsunescan.engine.ai.QualityPreset.BALANCED,
-            com.kitsunescan.restoration.QualityComposition()
-        )
-        assertFalse(edit.pending)
-        assertTrue(edit.copy(dragging = true).pending)
-        assertTrue(edit.copy(composition = edit.composition.copy(handwritingThreshold = 0.65f)).pending)
-        assertTrue(edit.copy(preset = com.kitsunescan.engine.ai.QualityPreset.PRESERVE_CONTENT).pending)
-    }
 }

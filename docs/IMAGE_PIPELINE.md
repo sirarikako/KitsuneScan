@@ -39,7 +39,7 @@ L1 原尺寸几何图 -> 解析有效配置 -> 前处理（按需放大、二值
 
 ### 二值化参照与笔刷
 
-- `:engine-android` 正式输出该次整页推理实际使用的二值化参照和白底值。参照取自二值化算子完成后、AI 推理之前的输出，采用单通道无损表示，可按 1-bit 打包，保持黑白像素值可精确恢复。引擎到 App 的交接和持久化均使用该紧凑表示，避免额外常驻整页 `ARGB_8888` 副本。参照图、初次 AI 结果和 L1 原图共享宽高及像素网格。
+- 启用二值化时，`:engine-android` 正式输出该次整页推理实际使用的二值化参照和白底值；关闭时直接使用 RGB 推理，二者均为空且不得生成 BINARY_REFERENCE 资产。参照取自二值化算子完成后、AI 推理之前的输出，采用单通道无损表示，可按 1-bit 打包，保持黑白像素值可精确恢复。引擎到 App 的交接和持久化均使用该紧凑表示，避免额外常驻整页 `ARGB_8888` 副本。参照图、初次 AI 结果和 L1 原图共享宽高及像素网格。
 - 若推理前放大，引擎按同一像素中心坐标映射回 L1 并保留黑白离散值。使用 Lab 或同一引擎的主 App，以原尺寸的 1px 细线、公式分数线和小数点验证回映射，按验证结果冻结采样规则。出现断线或小点丢失时，比较可保持二值的采样规则，避免把最近邻固定为未经验证的默认值。
 - 合成从初次 L2 AI 结果开始，先处理 S31 矩形，再按笔迹顺序应用两支笔刷。恢复笔刷从参照图复制同位置像素，擦除笔刷写入该次流程明确记录的不透明白底值。L3 覆盖范围外保留操作前的像素，重叠处以最后一笔为准。L4 统一执行整页滤镜和调整。使用 Lab 或同一引擎的主 App，对照记录的白底值（如 `255`）与实际 AI 纸面底色，分别验证 L4 前后擦除区域的视觉衔接。
 - 笔刷采用圆头连续笔迹，以 L1 为基准记录归一化中心路径，以页面短边为笔刷宽度的归一化基准。屏幕缩放、平移及对照模式只改变触点映射。拖动时可在当前可见区域的缓存增量预览，松手记录文档坐标的硬边遮罩参数，避免放大态每帧重渲染整页。增量预览、原尺寸渲染及输出共用同一遮罩定义。
@@ -50,15 +50,15 @@ L1 原尺寸几何图 -> 解析有效配置 -> 前处理（按需放大、二值
 
 ## 画质预设与正式候选接口（功能协作型 PR 1）
 
-- PR 1 联调阶段使用 Lab PR #26 `4179c825e749194cbbf005cceaf83b6818d9accd`（Lab Actions 48274219923 已通过），合并前冻结为 engine-v1.0.0-rc3。主 App 不 opt-in 实验 API；使用正式 `ProcessingProfile` 与 `RestorationOptions` 一次性 `restore`，彩笔与诊断不接入。默认新任务 BALANCED；历史无预设字段的配置仍为 FULL、1×、无镜像，不改变历史结果。Room v5 不变；批量任务冻结 `ProcessingJobRow.serializedParameters`，各页 `RestorationRow.configJson` 记录请求及实际网格参数。
+- PR 1 联调阶段使用 Lab PR #26 `4179c825e749194cbbf005cceaf83b6818d9accd`（Lab Actions 48274219923 已通过），合并前冻结为 engine-v1.0.0-rc3。主 App 不 opt-in 实验 API；使用正式 `ProcessingProfile` 与 `RestorationOptions` 一次性 `restore`，彩笔与诊断不接入。新任务固定 BALANCED；历史无预设字段的配置仍为 FULL、1×、无镜像，不改变历史结果。Room v5 不变；批量任务冻结 `ProcessingJobRow.serializedParameters`，各页 `RestorationRow.configJson` 记录请求及实际网格参数。
 - AUTO：长边 <2200 时从支持倍率 1/1.5/2/2.5× 中选择最接近 2400px 且不超过 12MP 的档位；长边 ≥2200 或 1.5× 超限时保持 1×，同距离优先较小倍率。尺寸采用与引擎一致的 roundToInt，手动倍率超限明确拒绝，不静默缩小；自动高斯窗口随放大开启，显式 ON/OFF 优先。
 - 三套预设以 1× 存储距离/面积。距离 round(base×scale) 钳制扩张 0..8、连通/残留/噪点邻域 1..12；面积 round(base×实际 scaleX×scaleY)，残留 1..5000、噪点 1..200。高低阈值自动联动，实际策略随每页有效倍率记录。去手写 4px 在 2.5× 为 10px；不修改算法及 KBR1、白底值或 OutputGrid 输出输入尺寸契约。
-- 批量和单页 PR 1 均为一次性推理；批量逐页复用 Session，不持有 Float32 快照；S13 免重推理比较与彩笔留后续独立验收。
+- 当前批量和单页均为一次性 `restore`，批量逐页复用 Session；不为 S13 保留 Float32 快照，彩笔和诊断仍不接入。
 
-## S13 单页保留快照与免重新推理（PR 2）
+## 去手写流程简化与正式可选二值化（正式冻结 `engine-v1.0.0-rc4`）
 
-- 基线使用冻结 engine-v1.0.0-rc3（gitlink d544efefd764a6b375562f7361f12300abcc3c4a）；仅交互式单页通过正式 restoreRecomposable 获得会话独占快照。批量继续一次性 restore，不保留快照。Room v5 与引擎不变。
-- 快照绑定候选、草稿、页面和几何版本；Session 释放不影响快照。推理设置固定，S18 预设仅提供 1× 合成参数，按本次有效整数推理网格换算。generation 与协程取消保护最新结果；同一快照后台操作串行化。无空间后处理时以 75ms 防抖调用 copyComposedPreview(maxEdge=1200)，仅用于界面；空间后处理拖动不计算，松手后 recompose 生成原尺寸 L2。
-- 精确重合成先暂存未关联的 L2 PNG，以原候选 ID 与新 outputAssetId 更新候选；实际 composition、1× 参数、模式与 recompositionMs 更新 configJson，原始 requestedConfig 和推理 execution/modelRunCount 保持可追溯。KBR1、白底、L1 坐标恒定不变；通过 PageRenderer 对新底图重叠既有 L3 矩形和按顺序的笔刷、L4。拖动预览不可持久化。应用通过既有原子事务关联最终 L2/L3。
-- KBR1 直接按预览尺寸进行像素中心覆盖采样（任一墨点保留黑色），避免全尺寸 ARGB 二值图。比较基准切换不修改原图长按查看或保存结果。
-- 放弃、会话更换、销毁、应用完成后关闭快照；取消中的计算停止后释放数组；候选预览 Bitmap 采用所有权及 UI 租约。明确属于该候选的未关联资产可回收，不清扫未知或历史资产。已提交资产由数据库引用保护。实际 S25 内存与速度仍需真机验收。
+- Lab PR #29 候选 `355783a3e19ae76745fd435f067d8cc24059da19`（Actions 48509616081 成功）经主 App PR #48 真机联合验收通过后已通过 Merge commit `951f13423c62e58fe30bc2a6647995f6de6ab80d` 合入 Lab `main` 并冻结为不可变注释 tag `engine-v1.0.0-rc4`（验收档案 `docs/releases/engine-v1.0.0-rc4.md`）；主 App gitlink 正式固定引用该 tag 对应提交，使用正式 `RestorationOptions.binarizationEnabled` 和 `EffectiveConfig.binarizationEnabled`，不 opt-in 实验 API。
+- 平衡出厂参数：高斯窗口 101、偏移 10、倍率 AUTO、BICUBIC、窗口随倍率 AUTO、HORIZONTAL_FLIP、FULL、残留笔画清理关、小噪点清理关。S18 其余两预设独立保存但不参与新任务。覆盖升级首次读取重置平衡一次并写迁移标记，保留其他设置；旧任务已冻结的参数不被迁移修改。
+- 本次开关单独记录于 LocalRestorationParameters 和任务 serializedParameters；历史缺字段按 true 解析。effectiveConfig 使用引擎实际 binarizationEnabled 值；启用时严格检查并持久化可读、同尺寸 KBR1 与白底；关闭时拒绝意外非空的参照或白底，不创建参照资产，RestorationRow 对应两列均为 null。
+- 单页一次性处理不持有重合成快照；比较图仍采用所有权与 UI 租约，L3 矩形与可用笔刷、L4 调整通过 PageRenderer 预览与输出。RGB 结果正常保存、历史、滤镜、打印/PDF、S31；S36 两笔刷不可用并显示原因。已提交历史资产受数据库引用保护。
+- 底层重合成辅助契约暂保留供独立测试与后续开发，S13 不调用。

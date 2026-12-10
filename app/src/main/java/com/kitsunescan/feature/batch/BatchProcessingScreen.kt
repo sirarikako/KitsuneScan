@@ -25,7 +25,6 @@ import com.kitsunescan.engine.ai.BatchLiveProgress
 import com.kitsunescan.engine.ai.BatchStage
 import com.kitsunescan.engine.ai.LocalBackendChoice
 import com.kitsunescan.engine.ai.LocalRestorationParameters
-import com.kitsunescan.engine.ai.QualityPreset
 import com.kitsunescan.engine.ai.RestorationScalePlanner
 import com.kitsunescan.feature.quality.QualitySheetControls
 import com.kitsunescan.feature.settings.SettingsStart
@@ -43,6 +42,8 @@ internal fun BatchAiSheet(
     isSelectionScope: Boolean,
     draftCountInScope: Int,
     hasActiveBatchJob: Boolean,
+    autoBinarizationChoice: Boolean?,
+    onBinarizationChanged: (Boolean) -> Unit,
     onDismiss: () -> Unit,
     onOpenSettings: (SettingsStart) -> Unit,
     onStartBatch: (LocalRestorationParameters) -> Unit
@@ -126,7 +127,8 @@ internal fun BatchAiSheet(
                 }
             }
 
-            val taskParams = QualitySheetControls(aiParams, source.aiPreferences::selectPreset)
+            val taskParams = QualitySheetControls(aiParams,
+                autoBinarizationChoice ?: aiParams.binarizationEnabled, onBinarizationChanged)
             SettingsEntry(
                 icon = ScanIcon.SETTINGS,
                 title = stringResource(R.string.ai_processing_settings),

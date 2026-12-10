@@ -247,6 +247,7 @@ fun DocumentScreen(
     var editorInitialAi by rememberSaveable { mutableStateOf(false) }
     var showRecovery by rememberSaveable { mutableStateOf(false) }
     var batchSheetOpen by rememberSaveable { mutableStateOf(false) }
+    var batchAutoBinarizationChoice by rememberSaveable { mutableStateOf<Boolean?>(null) }
     var batchSheetSelection by rememberSaveable { mutableStateOf(arrayListOf<String>()) }
     var activeBatchJobId by rememberSaveable { mutableStateOf<String?>(null) }
     val recoverable by remember(source) { source.documents.observeRecoverableDrafts() }.collectAsStateWithLifecycle(emptyList())
@@ -394,6 +395,7 @@ fun DocumentScreen(
         } else {
             chosen = ArrayList(handoff.pageIds)
             batchSheetSelection = ArrayList(handoff.pageIds)
+            batchAutoBinarizationChoice = true
             batchSheetOpen = true
         }
     }
@@ -480,7 +482,7 @@ fun DocumentScreen(
                             ScanIconButton(
                                 ScanIcon.AI,
                                 stringResource(R.string.editor_tool_ai),
-                                { batchSheetSelection = ArrayList(active); batchSheetOpen = true },
+                                { batchSheetSelection = ArrayList(active); batchAutoBinarizationChoice = null; batchSheetOpen = true },
                                 Modifier.testTag("selection-ai"),
                                 !blocked && runningBatchJob == null
                             )
@@ -538,7 +540,7 @@ fun DocumentScreen(
                     ScanTool(
                         ScanIcon.AI,
                         stringResource(R.string.editor_tool_ai),
-                        { batchSheetSelection = arrayListOf(); batchSheetOpen = true },
+                        { batchSheetSelection = arrayListOf(); batchAutoBinarizationChoice = null; batchSheetOpen = true },
                         Modifier.weight(1f).testTag("document-ai"),
                         !blocked && pages.isNotEmpty() && runningBatchJob == null
                     )
@@ -669,10 +671,16 @@ fun DocumentScreen(
             isSelectionScope = selectedIds.isNotEmpty(),
             draftCountInScope = draftCountInScope,
             hasActiveBatchJob = runningBatchJob != null,
-            onDismiss = { batchSheetOpen = false },
+            autoBinarizationChoice = batchAutoBinarizationChoice,
+            onBinarizationChanged = { enabled ->
+                if (batchAutoBinarizationChoice != null) batchAutoBinarizationChoice = enabled
+                else source.aiPreferences.setBinarizationEnabled(enabled)
+            },
+            onDismiss = { batchSheetOpen = false; batchAutoBinarizationChoice = null },
             onOpenSettings = { start -> settingsStart = start.name },
             onStartBatch = { params ->
                 batchSheetOpen = false
+                batchAutoBinarizationChoice = null
                 chosen = arrayListOf()
                 scope.launch {
                     try {

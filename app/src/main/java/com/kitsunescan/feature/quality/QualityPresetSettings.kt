@@ -21,7 +21,7 @@ import com.kitsunescan.restoration.*
 @Composable
 internal fun QualityPresetSettingsContent(preferences: LocalAiPreferences) {
     val presets by preferences.presets.collectAsStateWithLifecycle()
-    var selectedName by rememberSaveable { mutableStateOf((preferences.current.preset ?: QualityPreset.BALANCED).name) }
+    var selectedName by rememberSaveable { mutableStateOf(QualityPreset.BALANCED.name) }
     val selected = QualityPreset.valueOf(selectedName)
     val config = presets.getValue(selected)
     val composition = config.composition
@@ -35,6 +35,8 @@ internal fun QualityPresetSettingsContent(preferences: LocalAiPreferences) {
         verticalArrangement = Arrangement.spacedBy(ScanSpacing.small)) {
         QualityChoices(stringResource(R.string.quality_mode_title), QualityPreset.entries, selected,
             { stringResource(it.titleId()) }, { selectedName = it.name }, tag = "quality-settings-preset")
+        Text(stringResource(R.string.quality_balanced_only), modifier = Modifier.testTag("quality-balanced-only"),
+            style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
         Text(stringResource(R.string.quality_future_only), style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant)
         QualitySection(stringResource(R.string.quality_preprocess_section))

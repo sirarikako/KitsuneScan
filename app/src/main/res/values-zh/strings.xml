@@ -526,4 +526,7 @@
     <string name="settings_mlkit_filter_summary">基础扫描功能及图像增强滤镜。</string>
     <string name="settings_mlkit_full_summary">增强模式功能及 AI 图像清理（如污渍、手指）。</string>
     <string name="settings_mlkit_mode_hint">仅影响下次启动的 ML Kit 扫描器。返回的 JPEG 已经过 ML Kit 处理，无法获取处理前原始图。</string>
+    <string name="quality_balanced_only">目前去手写仅使用「平衡」模式的参数，另外两种模式仅作保留。</string>
+    <string name="quality_binarization">启用二值化</string>
+    <string name="quality_binarization_desc">关闭后直接使用 RGB 图像推理，不生成二值参照图及白底值。局部修整笔刷不可用，区域恢复仍可用。</string>
 </resources>

@@ -34,14 +34,14 @@ data class QualityPresetConfig(
     }
 
     companion object {
-        fun factory(preset: QualityPreset): QualityPresetConfig = QualityPresetConfig(composition = when (preset) {
+        fun factory(preset: QualityPreset): QualityPresetConfig = QualityPresetConfig(
+            mirror = if (preset == QualityPreset.BALANCED) MirrorEnhancement.HORIZONTAL_FLIP else MirrorEnhancement.NONE,
+            composition = when (preset) {
             QualityPreset.PRESERVE_CONTENT -> QualityComposition(mode = AiOutputMode.MASKED)
             QualityPreset.BALANCED -> QualityComposition(
-                mode = AiOutputMode.HYBRID, hardEraseThreshold = 0.90f,
-                expansionMode = AiMaskExpansionMode.HYSTERESIS_CONNECTED,
-                connectedSeedThreshold = 0.85f, connectedCandidateThreshold = 0.25f,
-                connectedMaxDistance = 2,
-                residualCleanup = ResidualCleanupOptions(true, 0.25f, 2, 100, 0.50f)
+                mode = AiOutputMode.FULL,
+                residualCleanup = ResidualCleanupOptions(enabled = false),
+                noiseCleanup = NoiseCleanupOptions(enabled = false)
             )
             QualityPreset.REMOVE_HANDWRITING -> QualityComposition(
                 mode = AiOutputMode.HYBRID, hardEraseThreshold = 0.75f,
@@ -86,7 +86,7 @@ object RestorationScalePlanner {
 data class ResolvedQuality(val scale: RestorationScalePlan, val profile: ProcessingProfile, val options: RestorationOptions)
 
 object QualityPresetResolver {
-    fun resolve(config: QualityPresetConfig, width: Int, height: Int): ResolvedQuality {
+    fun resolve(config: QualityPresetConfig, width: Int, height: Int, binarizationEnabled: Boolean = true): ResolvedQuality {
         val plan = RestorationScalePlanner.plan(width, height, config.scaleMode)
         val areaFactor = plan.width.toDouble() / width * (plan.height.toDouble() / height)
         fun distance(base: Int, min: Int, max: Int) = (base * plan.scale).roundToInt().coerceIn(min, max)
@@ -111,7 +111,7 @@ object QualityPresetResolver {
                 ScaleWindowOverride.ON -> true
                 ScaleWindowOverride.OFF -> false
             }
-        ), RestorationOptions(config.mirror, composition))
+        ), RestorationOptions(config.mirror, composition, binarizationEnabled = binarizationEnabled))
     }
 
     fun withMode(c: QualityComposition, mode: AiOutputMode) =

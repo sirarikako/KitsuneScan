@@ -179,7 +179,7 @@ class EditorLocalAiAndRegionRestoreTest {
 
     @After
     fun cleanup() = runBlocking {
-        LocalAiPreferences(context).resetDefaults()
+        data().aiPreferences.resetDefaults()
         documentId?.let { id -> data().documents.deleteDocuments(setOf(id)) }
         clearAllModels()
     }
@@ -206,46 +206,72 @@ class EditorLocalAiAndRegionRestoreTest {
     }
 
     @Test
-    fun s11DisablesScaleOptionsBeyondInferencePixelLimit() {
+    fun s11DisablesStartBeyondInferencePixelLimit() {
         clearAllModels()
+        importSyntheticModel()
+        data().aiPreferences.updatePreset(com.kitsunescan.engine.ai.QualityPreset.BALANCED) {
+            it.copy(scaleMode = com.kitsunescan.engine.ai.QualityScaleMode.X2)
+        }
         val pageId = seedPage(width = 2400, height = 2000)
         openEditor(pageId)
         click("editor-tab-3")
-        click("quality-advanced")
-        awaitTag("quality-scale-X2")
-        ui.onNodeWithTag("quality-scale-X2").performScrollTo().assertIsNotEnabled()
-        ui.onNodeWithTag("quality-scale-X2_5").performScrollTo().assertIsNotEnabled()
-        ui.onNodeWithTag("quality-scale-X1_5").performScrollTo().assertIsEnabled()
+        awaitTag("quality-scale-estimate")
         ui.onNodeWithTag("quality-scale-estimate").performScrollTo().assertIsDisplayed()
+        ui.onNodeWithTag("ai-run").performScrollTo().assertIsNotEnabled()
     }
 
     @Test
-    fun s11ModeSelectionAndAdvancedOverrideAreScopedToCurrentTask() {
+    fun s11BalancedOnlyAndRgbResultSupportsRegionButNotBrushes() {
         clearAllModels()
         importSyntheticModel()
+        data().aiPreferences.updatePreset(com.kitsunescan.engine.ai.QualityPreset.BALANCED) {
+            it.copy(scaleMode = com.kitsunescan.engine.ai.QualityScaleMode.X1)
+        }
         val pageId = seedPage()
         openEditor(pageId)
         click("editor-tab-3")
-        awaitTag("quality-preset-BALANCED")
-        click("quality-preset-PRESERVE_CONTENT")
-        click("quality-advanced")
-        awaitTag("quality-scale-estimate")
-        click("quality-scale-X1")
-        click("quality-mirror")
-        val stored = LocalAiPreferences(context).current
-        assertEquals(com.kitsunescan.engine.ai.QualityPreset.PRESERVE_CONTENT, stored.preset)
-        assertEquals(com.kitsunescan.engine.ai.QualityScaleMode.AUTO, stored.effectiveQuality.scaleMode)
-        assertEquals(com.kitsunescan.restoration.MirrorEnhancement.NONE, stored.effectiveQuality.mirror)
+        awaitTag("quality-binarization")
+        ui.onNodeWithTag("quality-preset-BALANCED").assertDoesNotExist()
+        ui.onNodeWithTag("quality-advanced").assertDoesNotExist()
+        ui.onNodeWithTag("quality-binarization").performScrollTo().assertIsOn()
+        click("quality-binarization")
+        ui.onNodeWithTag("quality-binarization").assertIsOff()
+        assertEquals(false, LocalAiPreferences(context).current.binarizationEnabled)
         click("ai-run")
         awaitEnabled("mock-apply", timeoutMs = 45_000)
+        for (tag in listOf("compare-reference-true", "compare-preset-BALANCED",
+            "compare-handwriting-threshold", "compare-quality-advanced")) {
+            ui.onNodeWithTag(tag).assertDoesNotExist()
+        }
+        click("compare-local-brush")
+        awaitTag("brush-canvas")
+        ui.waitUntil(30_000) {
+            ui.onAllNodesWithText(context.getString(R.string.brush_missing_reference)).fetchSemanticsNodes().isNotEmpty()
+        }
+        ui.onNodeWithTag("brush-tool-restore").assertIsNotEnabled()
+        ui.onNodeWithTag("brush-tool-erase").assertIsNotEnabled()
+        ui.onNodeWithText(context.getString(R.string.brush_missing_white)).assertExists()
+        ui.onNodeWithTag("brush-apply").assertIsNotEnabled()
+        click("brush-back")
+        click("compare-more")
+        click("compare-region-restore")
+        click("region-add")
+        click("region-apply")
+        awaitTag("compare-regions-badge")
         click("mock-apply")
         awaitEnabled("editor-done")
         click("editor-done")
-        val row = runBlocking { data().documents.renderSnapshot(pageId).restoration }
-        val effective = org.json.JSONObject(checkNotNull(row).configJson).getJSONObject("effectiveConfig")
-        assertEquals("PRESERVE_CONTENT", effective.getString("preset"))
+        awaitEnabled("page-$pageId")
+        val snapshot = runBlocking { data().documents.renderSnapshot(pageId) }
+        val row = checkNotNull(snapshot.restoration)
+        val effective = org.json.JSONObject(row.configJson).getJSONObject("effectiveConfig")
+        assertEquals("BALANCED", effective.getString("preset"))
         assertEquals(1.0, effective.getDouble("scale"), 0.0)
         assertEquals("HORIZONTAL_FLIP", effective.getString("mirror"))
+        assertEquals(false, effective.getBoolean("binarizationEnabled"))
+        assertNull(row.binaryReferenceAssetId)
+        assertNull(row.whiteBackground)
+        assertEquals(1, MaskRegions.parse(snapshot.mask?.regionsJson).size)
     }
 
     @Test
@@ -314,45 +340,18 @@ class EditorLocalAiAndRegionRestoreTest {
         click("brush-apply")
         awaitEnabled("mock-apply")
         ui.onNodeWithTag("compare-regions-badge").assertExists()
-        // Real S13 retained snapshot: compare KBR1, switch presets and issue rapidly superseded requests.
+        // Real S13 now keeps only comparison images, never a Float32 snapshot.
         lateinit var editor: com.kitsunescan.feature.editor.EditorViewModel
         ui.activityRule.scenario.onActivity { activity ->
             editor = androidx.lifecycle.ViewModelProvider(activity)["page-editor", com.kitsunescan.feature.editor.EditorViewModel::class.java]
         }
-        val beforeQuality = checkNotNull(editor.state.value.candidate)
-        val retained = checkNotNull(beforeQuality.retained)
-        val originalExecution = org.json.JSONObject(beforeQuality.row.configJson).getJSONObject("execution").toString()
-        val originalReference = beforeQuality.row.binaryReferenceAssetId
-        ui.onNodeWithTag("compare-reference-true").performScrollTo().performClick()
-        awaitEnabled("mock-apply")
-        ui.waitUntil(15_000) {
-            ui.onAllNodesWithText(context.getString(R.string.compare_binary_loading)).fetchSemanticsNodes().isEmpty()
-        }
-        ui.onNodeWithTag("compare-reference-true").assertIsSelected()
-        ui.onNodeWithTag("compare-preset-PRESERVE_CONTENT").performScrollTo().performClick()
-        awaitEnabled("mock-apply", 45_000)
-        ui.onNodeWithTag("compare-preset-BALANCED").performScrollTo().performClick()
-        awaitEnabled("mock-apply", 45_000)
-        ui.onNodeWithTag("compare-preset-REMOVE_HANDWRITING").performScrollTo().performClick()
-        awaitEnabled("mock-apply", 45_000)
-        ui.runOnIdle {
-            val c = checkNotNull(editor.state.value.candidateQuality).composition
-            editor.adjustComparisonQuality(c.copy(handwritingThreshold = 0.15f), true)
-            assertTrue(checkNotNull(editor.state.value.candidateQuality).pending)
-        }
-        ui.onNodeWithTag("mock-apply").assertIsNotEnabled()
-        ui.runOnIdle {
-            val c = checkNotNull(editor.state.value.candidateQuality).composition
-            editor.adjustComparisonQuality(c.copy(handwritingThreshold = 0.25f), false)
-            editor.adjustComparisonQuality(c.copy(handwritingThreshold = 0.65f), false)
-        }
-        awaitEnabled("mock-apply", 45_000)
         val finalQuality = checkNotNull(editor.state.value.candidate)
-        assertEquals(0.65f, checkNotNull(editor.state.value.candidateQuality).committedComposition.handwritingThreshold, 0f)
-        assertTrue(beforeQuality.row.outputAssetId != finalQuality.row.outputAssetId)
-        assertEquals(originalReference, finalQuality.row.binaryReferenceAssetId)
-        assertEquals(originalExecution, org.json.JSONObject(finalQuality.row.configJson).getJSONObject("execution").toString())
-        assertTrue(!retained.isClosed)
+        assertNull(finalQuality.retained)
+        assertNotNull(finalQuality.row.binaryReferenceAssetId)
+        for (tag in listOf("compare-reference-true", "compare-preset-BALANCED",
+            "compare-handwriting-threshold", "compare-quality-advanced")) {
+            ui.onNodeWithTag(tag).assertDoesNotExist()
+        }
         ui.onNodeWithTag("compare-regions-badge").assertExists()
         click("compare-more")
         click("compare-reprocess")
@@ -360,7 +359,6 @@ class EditorLocalAiAndRegionRestoreTest {
         click("compare-continue")
         click("mock-apply")
         awaitEnabled("editor-undo")
-        assertTrue(retained.isClosed)
         assertEquals(finalQuality.row.outputAssetId, editor.state.value.snapshot?.restoration?.outputAssetId)
         // Still uncommitted until Done is clicked.
         assertNull(runBlocking { data().documents.renderSnapshot(pageId).restoration })

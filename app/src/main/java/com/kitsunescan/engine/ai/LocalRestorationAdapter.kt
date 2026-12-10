@@ -18,6 +18,8 @@ import com.kitsunescan.restoration.ModelValidationResult
 import com.kitsunescan.restoration.OutputGrid
 import com.kitsunescan.restoration.ProcessingProfile
 import com.kitsunescan.restoration.RestorationOutput
+import com.kitsunescan.restoration.EffectiveConfig
+import com.kitsunescan.restoration.ExecutionMetadata
 import com.kitsunescan.restoration.RuntimeConfig
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.NonCancellable
@@ -68,7 +70,8 @@ data class LocalRestorationParameters(
     val offset: Int = 10,
     val reuseSession: Boolean = true,
     val preset: QualityPreset? = null,
-    val quality: QualityPresetConfig? = null
+    val quality: QualityPresetConfig? = null,
+    val binarizationEnabled: Boolean = true
 ) {
     init {
         require(threads > 0) { "threads must be positive: $threads" }
@@ -85,7 +88,8 @@ data class LocalRestorationParameters(
     fun toRestorationConfig(): RestorationConfig {
         val fields = linkedMapOf<String, Any>(
             "threads" to threads, "strict" to strict, "window" to window,
-            "offset" to offset, "reuseSession" to reuseSession
+            "offset" to offset, "reuseSession" to reuseSession,
+            "binarizationEnabled" to binarizationEnabled
         )
         preset?.let { fields["preset"] = it }
         if (quality != null) fields.putAll(QualityConfigCodec.fields(effectiveQuality))
@@ -96,7 +100,7 @@ data class LocalRestorationParameters(
     fun toProcessingProfile(): ProcessingProfile = ProcessingProfile(window = window, offset = offset)
 
     fun resolveQuality(width: Int, height: Int): ResolvedQuality =
-        QualityPresetResolver.resolve(effectiveQuality, width, height)
+        QualityPresetResolver.resolve(effectiveQuality, width, height, binarizationEnabled)
 
     fun toRuntimeConfig(nativeLibraryDir: String, cacheDir: File?): RuntimeConfig = when (backend) {
         LocalBackendChoice.AUTO -> RuntimeConfig(
@@ -149,7 +153,8 @@ data class LocalRestorationParameters(
                 strict = fields["strict"]?.toBooleanStrict() ?: false,
                 window = window, offset = offset,
                 reuseSession = fields["reuseSession"]?.toBooleanStrict() ?: true,
-                preset = preset, quality = quality
+                preset = preset, quality = quality,
+                binarizationEnabled = fields["binarizationEnabled"]?.toBooleanStrict() ?: true
             )
         }
     }
@@ -182,9 +187,18 @@ internal object LocalRestorationMetadata {
         )
     }
 
-    internal fun formatConfigJson(requested: RestorationConfig, output: RestorationOutput): String {
-        val cfg = output.effectiveConfig
-        val exec = output.execution
+    internal fun formatConfigJson(requested: RestorationConfig, output: RestorationOutput): String =
+        formatConfigJson(requested, output.effectiveConfig, output.execution, output.engineId,
+            output.engineVersion, output.pipelineVersion, output.pipelineVariant, output.experimental,
+            output.modelId, output.modelVersion, output.modelSha256, output.binaryReference)
+
+    // Pure metadata serialization, independent of the Android Bitmap carried by RestorationOutput.
+    internal fun formatConfigJson(
+        requested: RestorationConfig, cfg: EffectiveConfig, exec: ExecutionMetadata,
+        engineId: String, engineVersion: String, pipelineVersion: Int?, pipelineVariant: String,
+        experimental: Boolean, modelId: String, modelVersion: String, modelSha256: String,
+        binaryReference: BinaryReference?
+    ): String {
         val parameters = LocalRestorationParameters.parse(requested)
         val quality = parameters.resolveQuality(cfg.inputWidth, cfg.inputHeight)
         val providersJson = exec.actualProviders.entries
@@ -200,13 +214,13 @@ internal object LocalRestorationMetadata {
             append(",\"serializedParameters\":").append(quote(requested.serializedParameters))
             append('}')
             append(",\"engine\":{")
-            append("\"engineId\":").append(quote(output.engineId))
-            append(",\"engineVersion\":").append(quote(output.engineVersion))
-            append(",\"pipelineVersion\":").append(output.pipelineVersion?.toString() ?: "null")
-            append(",\"pipelineVariant\":").append(quote(output.pipelineVariant))
-            append(",\"experimental\":").append(output.experimental)
+            append("\"engineId\":").append(quote(engineId))
+            append(",\"engineVersion\":").append(quote(engineVersion))
+            append(",\"pipelineVersion\":").append(pipelineVersion?.toString() ?: "null")
+            append(",\"pipelineVariant\":").append(quote(pipelineVariant))
+            append(",\"experimental\":").append(experimental)
             append('}')
-            output.binaryReference?.let { reference ->
+            binaryReference?.let { reference ->
                 append(",\"binaryReference\":{")
                 append("\"formatVersion\":").append(BinaryReference.FORMAT_VERSION)
                 append(",\"gridMapping\":").append(quote(BinaryReference.GRID_MAPPING))
@@ -215,9 +229,9 @@ internal object LocalRestorationMetadata {
                 append('}')
             }
             append(",\"model\":{")
-            append("\"id\":").append(quote(output.modelId))
-            append(",\"version\":").append(quote(output.modelVersion))
-            append(",\"sha256\":").append(quote(output.modelSha256))
+            append("\"id\":").append(quote(modelId))
+            append(",\"version\":").append(quote(modelVersion))
+            append(",\"sha256\":").append(quote(modelSha256))
             append(",\"tile\":").append(cfg.tile)
             append('}')
             append(",\"effectiveConfig\":{")
@@ -232,6 +246,7 @@ internal object LocalRestorationMetadata {
             append(",\"scale\":").append(cfg.profile.scale)
             append(",\"interpolation\":").append(quote(cfg.profile.interpolation.name))
             append(",\"scaleWindow\":").append(cfg.profile.scaleWindow)
+            append(",\"binarizationEnabled\":").append(cfg.binarizationEnabled)
             append(",\"preset\":").append(parameters.preset?.name?.let(::quote) ?: "null")
             append(",\"mirror\":").append(quote(quality.options.mirror.name))
             append(",\"composition\":").append(QualityConfigCodec.encode(QualityConfigCodec.compositionFields(quality.options.composition)))
@@ -437,14 +452,26 @@ class LocalRestorationAdapter(
                         "Engine output dimensions ${output.bitmap.width}×${output.bitmap.height} do not match geometry ${width}×${height}"
                     }
                     send(RestorationEvent.Saving)
-                    val reference = checkNotNull(output.binaryReference) { "Engine did not produce a binary reference" }
-                    val white = checkNotNull(output.whiteBackground) { "Engine did not report a white background" }
-                    check(reference.width == width && reference.height == height)
-                    val referenceAsset = assets.ingest("BINARY_REFERENCE") { reference.openStream() }
-                    unpublishedReference = referenceAsset.id
-                    retainedRef.get()?.trackReference(referenceAsset.id)
-                    assets.verifiedFile(referenceAsset.id).inputStream().buffered().use {
-                        BinaryReference.read(it, width, height)
+                    check(output.effectiveConfig.binarizationEnabled == resolved.options.binarizationEnabled) {
+                        "Engine effective binarization does not match request"
+                    }
+                    val white = output.whiteBackground
+                    val referenceAssetId = if (resolved.options.binarizationEnabled) {
+                        val reference = checkNotNull(output.binaryReference) { "Engine did not produce a binary reference" }
+                        checkNotNull(white) { "Engine did not report a white background" }
+                        check(reference.width == width && reference.height == height)
+                        val referenceAsset = assets.ingest("BINARY_REFERENCE") { reference.openStream() }
+                        unpublishedReference = referenceAsset.id
+                        retainedRef.get()?.trackReference(referenceAsset.id)
+                        assets.verifiedFile(referenceAsset.id).inputStream().buffered().use {
+                            BinaryReference.read(it, width, height)
+                        }
+                        referenceAsset.id
+                    } else {
+                        check(output.binaryReference == null && white == null) {
+                            "RGB restoration unexpectedly produced binary reference or white background"
+                        }
+                        null
                     }
 
                     engineCacheDir.mkdirs()
@@ -478,7 +505,7 @@ class LocalRestorationAdapter(
                                 aligned = true,
                                 outputAssetId = asset.id,
                                 execution = executionInfo,
-                                binaryReferenceAssetId = referenceAsset.id,
+                                binaryReferenceAssetId = referenceAssetId,
                                 whiteBackground = white
                             )
                         )
@@ -530,7 +557,12 @@ class LocalRestorationAdapter(
         val output = result.output
         check(output.bitmap.width == candidate.width && output.bitmap.height == candidate.height)
         check(output.whiteBackground == candidate.whiteBackground)
-        check(output.binaryReference?.width == candidate.width && output.binaryReference?.height == candidate.height)
+        if (candidate.binaryReferenceAssetId == null) {
+            check(candidate.whiteBackground == null && output.binaryReference == null)
+        } else {
+            checkNotNull(candidate.whiteBackground)
+            check(output.binaryReference?.width == candidate.width && output.binaryReference?.height == candidate.height)
+        }
         val json = org.json.JSONObject(candidate.configJson)
         val effective = json.getJSONObject("effectiveConfig")
         effective.put("preset", preset.name)

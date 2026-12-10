@@ -47,6 +47,41 @@ class LocalRestorationAdapterUnitTest {
     }
 
     @Test
+    fun binarizationFlagRoundTripsAndLegacyRequestsRemainEnabled() {
+        for (enabled in listOf(true, false)) {
+            val parameters = LocalRestorationParameters(binarizationEnabled = enabled)
+            val config = parameters.toRestorationConfig()
+            assertTrue(config.serializedParameters.contains("\"binarizationEnabled\":" + enabled))
+            assertEquals(parameters, LocalRestorationParameters.parse(config))
+            assertEquals(enabled, parameters.resolveQuality(800, 1000).options.binarizationEnabled)
+        }
+        val legacy = LocalRestorationParameters.parse(RestorationConfig("CPU", "{\"window\":51}"))
+        assertTrue(legacy.binarizationEnabled)
+    }
+
+    @Test
+    fun metadataRecordsActualBinarizationNotRequestedFlag() {
+        val request = LocalRestorationParameters(backend = LocalBackendChoice.CPU,
+            binarizationEnabled = true).toRestorationConfig()
+        val execution = com.kitsunescan.restoration.ExecutionMetadata(
+            requestedBackend = com.kitsunescan.restoration.BackendRequest.CPU,
+            actualBackend = Backend.CPU, actualProviders = emptyMap(), sessionHit = false,
+            totalMs = 0, ortRunMs = 0, loadMs = 0, prepMs = 0, inferMs = 0, scaleMs = 0,
+            restoreGridMs = 0, tileCount = 1, peakSampledPssMiB = 0, diagnosticSummary = "")
+        for (enabled in listOf(true, false)) {
+            val cfg = com.kitsunescan.restoration.EffectiveConfig(
+                profile = com.kitsunescan.restoration.ProcessingProfile(),
+                runtime = com.kitsunescan.restoration.RuntimeConfig(), tile = 256,
+                inputWidth = 256, inputHeight = 256, inferenceWidth = 256, inferenceHeight = 256,
+                effectiveWindow = 101, binarizationEnabled = enabled)
+            val json = LocalRestorationMetadata.formatConfigJson(request, cfg, execution,
+                "engine", "candidate", null, "test", false, "model", "1", "a".repeat(64), null)
+            val effective = json.substringAfter("\"effectiveConfig\":{").substringBefore(",\"execution\":")
+            assertTrue(effective.contains("\"binarizationEnabled\":" + enabled))
+        }
+    }
+
+    @Test
     fun parseDefaultsEmptyParametersAndRejectsInvalidInput() {
         val defaults = LocalRestorationParameters.parse(RestorationConfig("cpu", "{}"))
         assertEquals(LocalBackendChoice.CPU, defaults.backend)

@@ -42,7 +42,6 @@ import com.kitsunescan.core.data.RenderSnapshot
 import com.kitsunescan.core.designsystem.*
 import com.kitsunescan.engine.ai.LocalBackendChoice
 import com.kitsunescan.engine.ai.LocalRestorationParameters
-import com.kitsunescan.engine.ai.QualityPreset
 import com.kitsunescan.engine.ai.RestorationScalePlanner
 import com.kitsunescan.feature.quality.QualitySheetControls
 import com.kitsunescan.engine.ai.RestorationCandidate
@@ -212,7 +211,6 @@ fun EditorScreen(
                     busy = state.busy,
                     previewUpdating = state.candidatePreviewUpdating,
                     previewFailed = state.candidatePreviewFailed,
-                    quality = state.candidateQuality,
                     vm = vm,
                     viewportState = comparisonViewport,
                     reject = vm::rejectCandidate,
@@ -429,7 +427,7 @@ fun EditorScreen(
                 canRegionRestore = vm.hasAlignedRestoration(snapshot),
                 onDismiss = { vm.setPanel(EditorPanel.MAIN) },
                 onStartLocalAi = { vm.startLocalAi(it) },
-                onSelectPreset = vm::selectQualityPreset,
+                onBinarizationChanged = vm::setSheetBinarization,
                 onOpenModels = { openSettings(SettingsStart.MODELS) },
                 onOpenLocalAiSettings = { openSettings(SettingsStart.LOCAL_AI) },
                 onOpenBrush = { vm.openBrush() },
@@ -450,7 +448,7 @@ private fun AiMethodSheet(
     canRegionRestore: Boolean,
     onDismiss: () -> Unit,
     onStartLocalAi: (LocalRestorationParameters) -> Unit,
-    onSelectPreset: (QualityPreset) -> Unit,
+    onBinarizationChanged: (Boolean) -> Unit,
     onOpenModels: () -> Unit,
     onOpenLocalAiSettings: () -> Unit,
     onOpenBrush: () -> Unit,
@@ -538,7 +536,8 @@ private fun AiMethodSheet(
                 }
             }
 
-            val taskParams = QualitySheetControls(state.aiParams, onSelectPreset,
+            val taskParams = QualitySheetControls(state.aiParams,
+                state.autoBinarizationChoice ?: state.aiParams.binarizationEnabled, onBinarizationChanged,
                 snapshot.geometry.width, snapshot.geometry.height, enabled)
             val scaleValid = runCatching {
                 RestorationScalePlanner.plan(snapshot.geometry.width, snapshot.geometry.height, taskParams.effectiveQuality.scaleMode)
@@ -900,7 +899,6 @@ private fun CompareScreen(
     busy: Boolean,
     previewUpdating: Boolean,
     previewFailed: Boolean,
-    quality: CandidateQualityEdit?,
     vm: EditorViewModel,
     viewportState: MutableState<BrushViewport>,
     reject: () -> Unit,
@@ -915,7 +913,7 @@ private fun CompareScreen(
     var viewport by viewportState
     var canvasOwnsTouch by remember(candidate.row.id) { mutableStateOf(false) }
     val zoomed = viewport.zoom > 1f
-    val editsEnabled = !previewUpdating && !previewFailed && quality?.pending != true
+    val editsEnabled = !previewUpdating && !previewFailed
     // Reset synchronously when the edited preview changes. The previous coroutine's
     // result may still exist until cancellation has reached the renderer.
     val native by key(candidate.after, regions, editsEnabled, zoomed) {
@@ -939,43 +937,11 @@ private fun CompareScreen(
             }
         }
     }
-    val binaryAvailable = !isMock && candidate.row.binaryReferenceAssetId != null
-    var useBinary by rememberSaveable(candidate.row.id) { mutableStateOf(false) }
-    var binaryFailed by remember(candidate.row.id, useBinary) { mutableStateOf(false) }
-    val binary by key(candidate.row.binaryReferenceAssetId, useBinary) {
-        produceState<Bitmap?>(null) {
-            if (binaryAvailable && useBinary) {
-                var owned: Bitmap? = null
-                try {
-                    owned = vm.renderBinaryComparison(snapshot, candidate)
-                    currentCoroutineContext().ensureActive()
-                    value = owned
-                    awaitDispose { }
-                } catch (failure: CancellationException) {
-                    throw failure
-                } catch (_: Exception) {
-                    binaryFailed = true
-                } catch (_: OutOfMemoryError) {
-                    binaryFailed = true
-                } finally { owned?.recycle() }
-            }
-        }
-    }
-    val fastPreview = quality?.preview
-    DisposableEffect(fastPreview) {
-        val acquired = fastPreview?.acquire() == true
-        onDispose { if (acquired) fastPreview?.release() }
-    }
     val original = (native?.first ?: candidate.before).asImageBitmap()
-    val before = if (useBinary && binary != null) checkNotNull(binary).asImageBitmap() else original
-    val after = when {
-        editsEnabled -> (native?.second ?: candidate.after).asImageBitmap()
-        fastPreview != null && !fastPreview.bitmap.isRecycled -> fastPreview.bitmap.asImageBitmap()
-        quality?.dragging == true && !previewFailed -> candidate.after.asImageBitmap()
-        else -> null
-    }
+    val before = original
+    val after = if (editsEnabled) (native?.second ?: candidate.after).asImageBitmap() else null
     val originalLabel = stringResource(R.string.brush_original)
-    val beforeLabel = if (useBinary && binary != null) stringResource(R.string.compare_binary_reference) else originalLabel
+    val beforeLabel = originalLabel
     val afterLabel = stringResource(R.string.brush_result)
     var moreOpen by remember { mutableStateOf(false) }
     var pendingExit by rememberSaveable(candidate.row.id) { mutableStateOf<CompareExit?>(null) }
@@ -1162,7 +1128,7 @@ private fun CompareScreen(
                                 style = MaterialTheme.typography.bodySmall)
                         }
                     }
-                    if (previewUpdating && quality?.dragging != true) {
+                    if (previewUpdating) {
                         Surface(
                             Modifier.align(Alignment.Center).padding(ScanSpacing.page).testTag("compare-preview-loading"),
                             shape = MaterialTheme.shapes.medium,
@@ -1235,9 +1201,7 @@ private fun CompareScreen(
                         }
                     }
                 }
-                val pinFooter = quality != null && panelHeight >= 200.dp
-                ComparisonPanel(panelHeight, fixedHeight = quality != null,
-                    footer = if (pinFooter) footer else null) {
+                ComparisonPanel(panelHeight) {
                     Row(
                         Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(ScanSpacing.small),
@@ -1277,25 +1241,7 @@ private fun CompareScreen(
                             tagPrefix = "compare"
                         )
                     }
-                    if (!pinFooter) footer()
-                    if (binaryAvailable) {
-                        com.kitsunescan.feature.quality.QualityChoices(
-                            stringResource(R.string.compare_reference_title), listOf(false, true), useBinary,
-                            { binaryChoice -> stringResource(if (binaryChoice) R.string.compare_binary_reference else R.string.compare_l1_reference) },
-                            { useBinary = it }, enabled = { !busy && pendingExit == null },
-                            tag = "compare-reference"
-                        )
-                        if (useBinary && binary == null) {
-                            Text(stringResource(if (binaryFailed) R.string.compare_binary_unavailable else R.string.compare_binary_loading),
-                                style = MaterialTheme.typography.bodySmall,
-                                color = if (binaryFailed) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant)
-                        }
-                    }
-                    if (quality != null) {
-                        ComparisonQualityControls(quality, !busy && pendingExit == null,
-                            vm::selectComparisonPreset, vm::adjustComparisonQuality, vm::resetComparisonPreset)
-                    }
-
+                    footer()
                 }
             }
         }
