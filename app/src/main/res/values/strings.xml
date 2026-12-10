@@ -532,4 +532,7 @@
     <string name="settings_mlkit_filter_summary">Basic scanning features plus image enhancement filters.</string>
     <string name="settings_mlkit_full_summary">Enhanced features plus AI image cleaning (such as stains and fingers).</string>
     <string name="settings_mlkit_mode_hint">Applies the next time the ML Kit scanner opens. Returned JPEGs are processed by ML Kit; the original before processing is unavailable.</string>
+    <string name="quality_balanced_only">Only Balanced is used for handwriting removal at present. The other two presets are retained for future use.</string>
+    <string name="quality_binarization">Enable binarization</string>
+    <string name="quality_binarization_desc">When off, inference uses RGB without a binary reference or white background value. Local repair brushes are unavailable; region restore remains available.</string>
 </resources>

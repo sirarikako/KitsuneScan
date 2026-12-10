@@ -15,15 +15,14 @@ class QualityPresetResolverTest {
             assertEquals(QualityScaleMode.AUTO, config.scaleMode)
             assertEquals(ScaleInterpolation.BICUBIC, config.interpolation)
             assertEquals(ScaleWindowOverride.AUTO, config.scaleWindowOverride)
-            assertEquals(MirrorEnhancement.NONE, config.mirror)
+            assertEquals(if (config === balanced) MirrorEnhancement.HORIZONTAL_FLIP else MirrorEnhancement.NONE, config.mirror)
             assertEquals(0.5f, config.composition.handwritingThreshold, 0f)
             assertEquals(NoiseCleanupOptions(), config.composition.noiseCleanup)
         }
         assertEquals(QualityComposition(mode = AiOutputMode.MASKED), preserve.composition)
-        assertEquals(QualityComposition(mode = AiOutputMode.HYBRID, hardEraseThreshold = 0.90f,
-            expansionMode = AiMaskExpansionMode.HYSTERESIS_CONNECTED,
-            connectedSeedThreshold = 0.85f, connectedCandidateThreshold = 0.25f, connectedMaxDistance = 2,
-            residualCleanup = ResidualCleanupOptions(true, 0.25f, 2, 100, 0.50f)), balanced.composition)
+        assertEquals(QualityComposition(mode = AiOutputMode.FULL,
+            residualCleanup = ResidualCleanupOptions(enabled = false),
+            noiseCleanup = NoiseCleanupOptions(enabled = false)), balanced.composition)
         assertEquals(QualityComposition(mode = AiOutputMode.HYBRID, hardEraseThreshold = 0.75f,
             expansionMode = AiMaskExpansionMode.HYSTERESIS_CONNECTED, expansionTarget = AiMaskExpansionTarget.BOTH,
             residualCleanup = ResidualCleanupOptions(true, 0.15f, 4, 400, 0.35f)), remove.composition)
@@ -77,7 +76,7 @@ class QualityPresetResolverTest {
     }
 
     @Test fun thresholdCouplingAndSerialization() {
-        val c = QualityPresetConfig.factory(QualityPreset.BALANCED).composition
+        val c = QualityPresetConfig.factory(QualityPreset.REMOVE_HANDWRITING).composition
         assertEquals(0.99f, QualityPresetResolver.withHandwritingThreshold(c, 0.99f).hardEraseThreshold, 0f)
         assertEquals(0.1f, QualityPresetResolver.withHardEraseThreshold(c, 0.1f).handwritingThreshold, 0f)
         assertEquals(0.99f, QualityPresetResolver.withCandidate(c, 0.99f).connectedSeedThreshold, 0f)
