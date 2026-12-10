@@ -9,6 +9,9 @@ import com.kitsunescan.engine.ai.*
 import com.kitsunescan.engine.output.MmSize
 import com.kitsunescan.engine.renderer.*
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
@@ -62,6 +65,10 @@ data class EditorState(
 )
 
 class EditorViewModel(app: Application) : AndroidViewModel(app) {
+    private companion object {
+        // A destroyed ViewModel cannot own cleanup of unpublished candidate assets.
+        val candidateCleanupScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    }
     private val _state = MutableStateFlow(EditorState())
     val state = _state.asStateFlow()
     private val _brushSession = MutableStateFlow<BrushSession?>(null)
@@ -578,16 +585,22 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
         candidatePreviewGeneration++
         candidatePreviewJob?.cancel()
         candidatePreviewJob = null
-        state.candidate?.retireBitmaps()
-        state.candidate?.retained?.close()
+        state.candidate?.let { candidate ->
+            candidate.retireBitmaps()
+            val retained = candidate.retained
+            if (retained != null) retained.close()
+            else data?.localEngine?.let { engine ->
+                candidateCleanupScope.launch {
+                    engine.discardCandidateAssets(candidate.row.outputAssetId, candidate.row.binaryReferenceAssetId)
+                }
+            }
+        }
     }
 
     fun rejectCandidate() {
         val current = _state.value
         if (current.busy) return
-        val candidate = current.candidate
         releaseCandidate(current)
-        val engine = data?.localEngine
         candidateStrokes = emptyList()
         _state.value = _state.value.copy(
             candidate = null,
@@ -595,9 +608,6 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
             candidatePreviewUpdating = false,
             candidatePreviewFailed = false
         )
-        if (candidate != null && candidate.retained == null && engine != null) viewModelScope.launch {
-            engine.discardCandidateAssets(candidate.row.outputAssetId, candidate.row.binaryReferenceAssetId)
-        }
     }
 
     fun updateCandidateMaskRegions(regions: List<MaskRect>) = updateCandidateEdits(regions, candidateStrokes)

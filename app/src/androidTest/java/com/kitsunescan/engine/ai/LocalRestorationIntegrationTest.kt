@@ -389,6 +389,33 @@ class LocalRestorationIntegrationTest {
                     assertEquals(snapshot.geometry.width, rendered.width)
                     assertEquals(snapshot.geometry.height, rendered.height)
                 } finally { rendered.recycle() }
+
+                // Commit an RGB restoration, edit L4, then return to the retained earlier version.
+                val first = repo.commitDraft(page.id, applied.token, applied.generation)
+                val nextDraft = repo.beginDraft(page.id)
+                val adjusted = repo.saveEditorChange(nextDraft, null, com.kitsunescan.core.data.AdjustmentRow(
+                    UUID.randomUUID().toString(), page.id,
+                    com.kitsunescan.engine.renderer.Adjustment(filter = com.kitsunescan.engine.renderer.PageFilter.GRAYSCALE,
+                        brightness = 10).json()))
+                repo.commitDraft(page.id, adjusted.token, adjusted.generation)
+                val filtered = repo.renderSnapshot(page.id)
+                assertEquals(candidate.row.id, filtered.restoration?.id)
+                assertNotNull(filtered.adjustment)
+                val pdf = File(root, "rgb-result.pdf")
+                val output = com.kitsunescan.engine.output.OutputPage(filtered,
+                    com.kitsunescan.engine.output.LayoutRules())
+                com.kitsunescan.engine.output.NativePdfExporter(renderer).write(listOf(output), pdf)
+                android.os.ParcelFileDescriptor.open(pdf, android.os.ParcelFileDescriptor.MODE_READ_ONLY).use { fd ->
+                    android.graphics.pdf.PdfRenderer(fd).use { reader ->
+                        assertEquals(1, reader.pageCount)
+                    }
+                }
+                repo.selectRevision(page.id, first.id, repo.head(page.id).generation)
+                val historical = repo.renderSnapshot(page.id)
+                assertEquals(first.id, historical.revision.id)
+                assertEquals(candidate.row.id, historical.restoration?.id)
+                assertNull(historical.restoration?.binaryReferenceAssetId)
+                assertNull(historical.restoration?.whiteBackground)
             } finally { candidate.retireBitmaps() }
         } finally { adapter.close() }
     }
