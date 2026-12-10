@@ -9,12 +9,9 @@ import com.kitsunescan.engine.ai.*
 import com.kitsunescan.engine.output.MmSize
 import com.kitsunescan.engine.renderer.*
 import kotlinx.coroutines.CancellationException
-import com.kitsunescan.restoration.QualityComposition
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
-import kotlinx.coroutines.withContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -32,17 +29,6 @@ internal data class BrushSession(
 )
 
 enum class EditorPanel { MAIN, GEOMETRY, ADJUST, FILTER, AI, REGION_RESTORE, HISTORY }
-
-data class CandidateQualityEdit(
-    val preset: QualityPreset,
-    val composition: QualityComposition,
-    val committedPreset: QualityPreset = preset,
-    val committedComposition: QualityComposition = composition,
-    val dragging: Boolean = false,
-    val preview: ComparisonBitmapLease? = null
-) {
-    val pending: Boolean get() = dragging || preset != committedPreset || composition != committedComposition
-}
 
 data class EditorState(
     val busy: Boolean = true,
@@ -68,11 +54,11 @@ data class EditorState(
     val cancelledNonce: Long = 0L,
     val cancelledIsMock: Boolean = false,
     val candidate: RestorationCandidate? = null,
-    val candidateQuality: CandidateQualityEdit? = null,
     val candidateMaskRegions: List<MaskRect> = emptyList(),
     val candidatePreviewUpdating: Boolean = false,
     val candidatePreviewFailed: Boolean = false,
-    val initialPanelHandledSession: String? = null
+    val initialPanelHandledSession: String? = null,
+    val autoBinarizationChoice: Boolean? = null
 )
 
 class EditorViewModel(app: Application) : AndroidViewModel(app) {
@@ -103,15 +89,15 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
         if (current.closed) return
         if (panel == EditorPanel.REGION_RESTORE) {
             val allowed = if (current.candidate != null) {
-                !current.busy && !current.candidatePreviewUpdating && !current.candidatePreviewFailed &&
-                    current.candidateQuality?.pending != true
+                !current.busy && !current.candidatePreviewUpdating && !current.candidatePreviewFailed
             } else !current.busy && hasAlignedRestoration(current.snapshot)
             if (!allowed) return
-            _state.value = current.copy(panel = panel)
+            _state.value = current.copy(panel = panel, autoBinarizationChoice = null)
             return
         }
         if (panel != EditorPanel.MAIN && (current.busy || current.snapshot == null || current.bitmap == null)) return
-        _state.value = current.copy(panel = panel)
+        _state.value = current.copy(panel = panel,
+            autoBinarizationChoice = current.autoBinarizationChoice.takeIf { panel == EditorPanel.AI })
     }
 
     fun hasAlignedRestoration(snapshot: RenderSnapshot?): Boolean =
@@ -162,7 +148,7 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
         val snap = current.snapshot ?: return
         val active = draft ?: return
         val candidate = current.candidate
-        if (current.busy || current.closed || current.candidatePreviewUpdating || current.candidatePreviewFailed || current.candidateQuality?.pending == true) return
+        if (current.busy || current.closed || current.candidatePreviewUpdating || current.candidatePreviewFailed) return
         val input = if (candidate == null) snap else snap.copy(
             restoration = candidate.row,
             mask = BrushStrokes.mask(candidate.row.geometryId, current.candidateMaskRegions, candidateStrokes)
@@ -316,7 +302,8 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
                     _state.value = current.copy(
                         busy = false,
                         panel = panel,
-                        initialPanelHandledSession = session.takeIf { initialPanel == EditorPanel.AI }
+                        initialPanelHandledSession = session.takeIf { initialPanel == EditorPanel.AI },
+                        autoBinarizationChoice = true.takeIf { initialPanel == EditorPanel.AI && panel == EditorPanel.AI }
                     )
                 }
             }
@@ -440,8 +427,13 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
 
     val mockAvailable: Boolean get() = DevelopmentRestoration.available
 
-    fun selectQualityPreset(preset: com.kitsunescan.engine.ai.QualityPreset) {
-        data?.aiPreferences?.selectPreset(preset)
+    fun setSheetBinarization(enabled: Boolean) {
+        val current = _state.value
+        if (current.autoBinarizationChoice != null) {
+            _state.value = current.copy(autoBinarizationChoice = enabled)
+        } else {
+            data?.aiPreferences?.setBinarizationEnabled(enabled)
+        }
     }
 
     fun startLocalAi(overrideParameters: com.kitsunescan.engine.ai.LocalRestorationParameters? = null) {
@@ -450,7 +442,8 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
         val active = draft ?: return
         val snapshot = _state.value.snapshot ?: return
         val model = _state.value.defaultModel ?: return
-        val params = overrideParameters ?: source.aiPreferences.current
+        val params = overrideParameters ?: source.aiPreferences.current.copy(
+            binarizationEnabled = _state.value.autoBinarizationChoice ?: source.aiPreferences.current.binarizationEnabled)
         cancelPreview()
         _state.value = _state.value.copy(
             busy = true,
@@ -458,6 +451,7 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
             errorMessage = null,
             bitmap = stableBitmap,
             restorationRunning = true,
+            autoBinarizationChoice = null,
             restorationIsMock = false,
             restorationModelName = model.displayName,
             restorationProgress = RestorationEvent.Preparing
@@ -470,15 +464,12 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
                     model = ModelReference(model.id, model.version, model.sha256),
                     config = params.toRestorationConfig(),
                     engine = source.localEngine,
-                    retainForEditor = true
+                    retainForEditor = false
                 ) { event ->
                     _state.value = _state.value.copy(restorationProgress = event)
                 }
                 _state.value = _state.value.copy(
                     candidate = candidate,
-                    candidateQuality = candidate.retained?.let {
-                        CandidateQualityEdit(params.preset ?: QualityPreset.BALANCED, params.effectiveQuality.composition)
-                    },
                     candidateMaskRegions = emptyList(),
                     candidatePreviewUpdating = false,
                     candidatePreviewFailed = false
@@ -518,6 +509,7 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
             errorMessage = null,
             bitmap = stableBitmap,
             restorationRunning = true,
+            autoBinarizationChoice = null,
             restorationIsMock = true,
             restorationModelName = null,
             restorationProgress = RestorationEvent.Preparing
@@ -584,7 +576,6 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
         candidatePreviewGeneration++
         candidatePreviewJob?.cancel()
         candidatePreviewJob = null
-        state.candidateQuality?.preview?.retire()
         state.candidate?.retireBitmaps()
         state.candidate?.retained?.close()
     }
@@ -599,7 +590,6 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
         candidateStrokes = emptyList()
         _state.value = _state.value.copy(
             candidate = null,
-            candidateQuality = null,
             candidateMaskRegions = emptyList(),
             candidatePreviewUpdating = false,
             candidatePreviewFailed = false
@@ -614,7 +604,6 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
     private fun updateCandidateEdits(regions: List<MaskRect>, strokes: List<BrushStroke>) {
         val currentState = _state.value
         val currentCandidate = currentState.candidate ?: return
-        if (currentState.candidateQuality?.pending == true) return
         val snapshot = currentState.snapshot ?: return
         val source = data ?: return
         if (regions == currentState.candidateMaskRegions && strokes == candidateStrokes &&
@@ -665,151 +654,27 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    internal suspend fun renderBinaryComparison(snapshot: RenderSnapshot, candidate: RestorationCandidate): Bitmap =
-        checkNotNull(data).renderer.renderBinaryPreview(snapshot.copy(restoration = candidate.row), maxEdge = 1024)
-
-    fun selectComparisonPreset(preset: QualityPreset) {
-        val composition = data?.aiPreferences?.presets?.value?.get(preset)?.composition ?: return
-        updateComparisonQuality(preset, composition, dragging = false)
-    }
-
-    fun resetComparisonPreset() {
-        _state.value.candidateQuality?.preset?.let(::selectComparisonPreset)
-    }
-
-    fun adjustComparisonQuality(composition: QualityComposition, dragging: Boolean) {
-        val preset = _state.value.candidateQuality?.preset ?: return
-        updateComparisonQuality(preset, composition, dragging)
-    }
-
-    private fun updateComparisonQuality(preset: QualityPreset, composition: QualityComposition, dragging: Boolean) {
-        val current = _state.value
-        val candidate = current.candidate ?: return
-        val retained = candidate.retained ?: return
-        val edit = current.candidateQuality ?: return
-        val source = data ?: return
-        val snapshot = current.snapshot ?: return
-        if (current.busy || current.closed || current.panel == EditorPanel.REGION_RESTORE ||
-            _brushSession.value != null || retained.isClosed || draft != candidate.draft ||
-            snapshot.geometry.id != candidate.row.geometryId || snapshot.revision.id != candidate.inputRevisionId) return
-
-        val generation = ++candidatePreviewGeneration
-        candidatePreviewJob?.cancel()
-        val requested = edit.copy(preset = preset, composition = composition, dragging = dragging,
-            preview = edit.preview.takeIf { dragging })
-        val effective = retained.effective(composition)
-        val spatialDrag = dragging && effective.hasSpatialPostprocessing
-        _state.value = current.copy(
-            candidateQuality = requested,
-            candidatePreviewUpdating = !spatialDrag,
-            candidatePreviewFailed = false
-        )
-        if (!dragging) edit.preview?.retire()
-        if (spatialDrag) return
-
-        val regions = current.candidateMaskRegions
-        val strokes = candidateStrokes
-        fun isLatest(): Boolean = generation == candidatePreviewGeneration &&
-            _state.value.candidate?.row?.id == candidate.row.id && !retained.isClosed
-        candidatePreviewJob = viewModelScope.launch {
-            var rendered: Bitmap? = null
-            var stagedRow: RestorationRow? = null
-            try {
-                if (dragging) delay(75)
-                val mask = BrushStrokes.mask(candidate.row.geometryId, regions, strokes, id = "candidate-quality-preview")
-                val baseline = snapshot.copy(restoration = candidate.row, mask = mask)
-                if (dragging) {
-                    val raw = retained.preview(composition)
-                    try {
-                        // Bounded UI rendering: use the same L3/L4 path even during fast preview.
-                        rendered = source.renderer.renderComposedPreview(baseline, raw, maxEdge = 1024)
-                    } finally { raw.recycle() }
-                    currentCoroutineContext().ensureActive()
-                    if (isLatest()) {
-                        val lease = ComparisonBitmapLease(checkNotNull(rendered))
-                        _state.value = _state.value.copy(
-                            candidateQuality = requested.copy(preview = lease),
-                            candidatePreviewUpdating = false
-                        )
-                        edit.preview?.retire()
-                        rendered = null
-                    }
-                } else {
-                    val result = retained.recompose(composition)
-                    try {
-                        stagedRow = source.localEngine.stageRecomposition(candidate.row, result, preset, composition)
-                        retained.trackOutput(checkNotNull(stagedRow).outputAssetId)
-                    } finally { result.output.bitmap.recycle() }
-                    currentCoroutineContext().ensureActive()
-                    val row = checkNotNull(stagedRow)
-                    rendered = source.renderer.render(baseline.copy(restoration = row), RenderSpec(maxEdge = 1024))
-                    currentCoroutineContext().ensureActive()
-                    if (isLatest()) {
-                        val latest = checkNotNull(_state.value.candidate)
-                        _state.value = _state.value.copy(
-                            candidate = latest.withAfter(checkNotNull(rendered), row),
-                            candidateQuality = requested.copy(
-                                committedPreset = preset, committedComposition = composition, dragging = false
-                            ),
-                            candidatePreviewUpdating = false,
-                            candidatePreviewFailed = false
-                        )
-                        latest.afterLease?.retire()
-                        rendered = null
-                        stagedRow = null
-                        // A cancelled cleanup remains registered for the final session close.
-                        runCatching { retained.retireOutput(latest.row.outputAssetId) }
-                    }
-                }
-            } catch (failure: CancellationException) {
-                throw failure
-            } catch (_: Exception) {
-                if (isLatest()) edit.preview?.retire()
-                if (isLatest()) _state.value = _state.value.copy(
-                    candidateQuality = requested.copy(dragging = false, preview = null),
-                    candidatePreviewUpdating = false, candidatePreviewFailed = true
-                )
-            } catch (_: OutOfMemoryError) {
-                if (isLatest()) edit.preview?.retire()
-                if (isLatest()) _state.value = _state.value.copy(
-                    candidateQuality = requested.copy(dragging = false, preview = null),
-                    candidatePreviewUpdating = false, candidatePreviewFailed = true
-                )
-            } finally {
-                rendered?.recycle()
-                stagedRow?.let { row ->
-                    withContext(NonCancellable) { runCatching { retained.retireOutput(row.outputAssetId) } }
-                }
-            }
-        }
-    }
-
     fun retryCandidatePreview() {
         val current = _state.value
         if (current.candidate == null || !current.candidatePreviewFailed) return
-        val edit = current.candidateQuality
-        if (edit != null && (edit.pending || current.candidatePreviewFailed && edit.composition != edit.committedComposition)) {
-            updateComparisonQuality(edit.preset, edit.composition, dragging = false)
-        } else updateCandidateMaskRegions(current.candidateMaskRegions)
+        updateCandidateMaskRegions(current.candidateMaskRegions)
     }
 
     fun applyCandidate() {
         val current = _state.value
         val candidate = current.candidate ?: return
         val regions = current.candidateMaskRegions
-        if (current.busy || current.closed || current.candidatePreviewUpdating || current.candidatePreviewFailed || current.candidateQuality?.pending == true) return
+        if (current.busy || current.closed || current.candidatePreviewUpdating || current.candidatePreviewFailed) return
         candidatePreviewGeneration++
         candidatePreviewJob?.cancel()
         candidatePreviewJob = null
         _state.value = current.copy(
             candidate = null,
-            candidateQuality = null,
             candidateMaskRegions = emptyList(),
             candidatePreviewUpdating = false,
             candidatePreviewFailed = false,
             panel = EditorPanel.MAIN
         )
-        current.candidateQuality?.preview?.retire()
         candidate.retireBitmaps()
         operation { source, active ->
             try {

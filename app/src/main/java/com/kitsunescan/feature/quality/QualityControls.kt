@@ -4,11 +4,8 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.selection.selectable
-import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
@@ -25,34 +22,6 @@ internal fun QualityPreset.titleId(): Int = when (this) {
     QualityPreset.PRESERVE_CONTENT -> R.string.quality_preserve
     QualityPreset.BALANCED -> R.string.quality_balanced
     QualityPreset.REMOVE_HANDWRITING -> R.string.quality_remove
-}
-
-private fun QualityPreset.descriptionId(): Int = when (this) {
-    QualityPreset.PRESERVE_CONTENT -> R.string.quality_preserve_desc
-    QualityPreset.BALANCED -> R.string.quality_balanced_desc
-    QualityPreset.REMOVE_HANDWRITING -> R.string.quality_remove_desc
-}
-
-@Composable
-internal fun QualityPresetChoices(selected: QualityPreset, onSelect: (QualityPreset) -> Unit, enabled: Boolean = true) {
-    Column(Modifier.selectableGroup()) {
-        QualityPreset.entries.forEach { preset ->
-            Row(
-                Modifier.fillMaxWidth()
-                    .selectable(selected == preset, enabled = enabled, role = Role.RadioButton, onClick = { onSelect(preset) })
-                    .padding(vertical = 4.dp).testTag("quality-preset-" + preset.name),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                RadioButton(selected == preset, onClick = null, enabled = enabled)
-                Spacer(Modifier.width(ScanSpacing.small))
-                Column(Modifier.weight(1f)) {
-                    Text(stringResource(preset.titleId()), style = MaterialTheme.typography.bodyLarge)
-                    Text(stringResource(preset.descriptionId()), style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant)
-                }
-            }
-        }
-    }
 }
 
 @Composable
@@ -178,40 +147,23 @@ internal fun QualityPreprocessing(config: QualityPresetConfig, onChange: (Qualit
         "quality-mirror", stringResource(R.string.quality_mirror_desc), enabled)
 }
 
-/** The two S11 entry points share this transient configuration; only preset selection is remembered. */
+/** S11 uses the current balanced configuration; only binarization is task-selectable. */
 @Composable
 internal fun QualitySheetControls(
     parameters: LocalRestorationParameters,
-    select: (QualityPreset) -> Unit,
+    binarizationEnabled: Boolean,
+    onBinarizationChanged: (Boolean) -> Unit,
     width: Int? = null,
     height: Int? = null,
     enabled: Boolean = true
 ): LocalRestorationParameters {
-    val preset = parameters.preset ?: QualityPreset.BALANCED
-    val base = if (parameters.preset != null) parameters.effectiveQuality else QualityPresetConfig.factory(preset)
-    var window by rememberSaveable(preset, base) { mutableIntStateOf(base.window) }
-    var offset by rememberSaveable(preset, base) { mutableIntStateOf(base.offset) }
-    var scaleName by rememberSaveable(preset, base) { mutableStateOf(base.scaleMode.name) }
-    var mirrored by rememberSaveable(preset, base) { mutableStateOf(base.mirror == MirrorEnhancement.HORIZONTAL_FLIP) }
-    var advanced by rememberSaveable { mutableStateOf(false) }
-    val config = base.copy(window = window, offset = offset, scaleMode = QualityScaleMode.valueOf(scaleName),
-        mirror = if (mirrored) MirrorEnhancement.HORIZONTAL_FLIP else MirrorEnhancement.NONE)
-    QualitySection(stringResource(R.string.quality_mode_title))
-    QualityPresetChoices(preset, select, enabled)
-    QualitySwitch(stringResource(R.string.quality_this_task), advanced, { advanced = it }, "quality-advanced",
-        stringResource(R.string.quality_this_task_desc), enabled)
-    if (advanced) {
-        QualityPreprocessing(config, { changed ->
-            window = changed.window
-            offset = changed.offset
-            scaleName = changed.scaleMode.name
-            mirrored = changed.mirror == MirrorEnhancement.HORIZONTAL_FLIP
-        }, full = false, width = width, height = height, enabled = enabled)
-    } else if (width != null && height != null && runCatching {
-            RestorationScalePlanner.plan(width, height, config.scaleMode)
+    QualitySwitch(stringResource(R.string.quality_binarization), binarizationEnabled,
+        onBinarizationChanged, "quality-binarization", stringResource(R.string.quality_binarization_desc), enabled)
+    if (width != null && height != null && runCatching {
+            RestorationScalePlanner.plan(width, height, parameters.effectiveQuality.scaleMode)
         }.isFailure) {
         Text(stringResource(R.string.quality_pixel_limit), color = MaterialTheme.colorScheme.error,
             modifier = Modifier.testTag("quality-scale-estimate"))
     }
-    return parameters.withPreset(preset, config)
+    return parameters.copy(binarizationEnabled = binarizationEnabled)
 }
