@@ -106,7 +106,7 @@ class BatchProcessingUiTest {
         for (model in data.models.listModels()) {
             data.models.deleteModel(model.id)
         }
-        LocalAiPreferences(context).resetDefaults()
+        data.aiPreferences.resetDefaults()
     }
 
     @Test
@@ -117,11 +117,13 @@ class BatchProcessingUiTest {
         click("document-$docId")
         click("document-ai")
         awaitTag("batch-ai-local-card")
-        click("quality-preset-REMOVE_HANDWRITING")
-        click("quality-advanced")
-        click("quality-scale-X1")
-        assertEquals(com.kitsunescan.engine.ai.QualityPreset.REMOVE_HANDWRITING, LocalAiPreferences(context).current.preset)
-        assertEquals(com.kitsunescan.engine.ai.QualityScaleMode.AUTO, LocalAiPreferences(context).current.effectiveQuality.scaleMode)
+        ui.onNodeWithTag("quality-preset-REMOVE_HANDWRITING").assertDoesNotExist()
+        ui.onNodeWithTag("quality-advanced").assertDoesNotExist()
+        ui.onNodeWithTag("quality-binarization").performScrollTo().assertIsOn()
+        click("quality-binarization")
+        ui.onNodeWithTag("quality-binarization").assertIsOff()
+        assertEquals(com.kitsunescan.engine.ai.QualityPreset.BALANCED, LocalAiPreferences(context).current.preset)
+        assertEquals(false, LocalAiPreferences(context).current.binarizationEnabled)
         click("batch-ai-start")
 
         // Real BatchRestorationService (mediaProcessing FGS) executes both pages and completes S12.
@@ -138,8 +140,10 @@ class BatchProcessingUiTest {
                 assertNotNull(snap.restoration)
                 assertEquals("CPU", snap.restoration!!.actualBackend)
                 val effective = org.json.JSONObject(snap.restoration!!.configJson).getJSONObject("effectiveConfig")
-                assertEquals("REMOVE_HANDWRITING", effective.getString("preset"))
-                assertEquals(1.0, effective.getDouble("scale"), 0.0)
+                assertEquals("BALANCED", effective.getString("preset"))
+                assertEquals(false, effective.getBoolean("binarizationEnabled"))
+                assertEquals(null, snap.restoration!!.binaryReferenceAssetId)
+                assertEquals(null, snap.restoration!!.whiteBackground)
             }
         }
     }

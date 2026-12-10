@@ -154,6 +154,7 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
             mask = BrushStrokes.mask(candidate.row.geometryId, current.candidateMaskRegions, candidateStrokes)
         )
         if (!hasAlignedRestoration(input)) return
+        _state.value = current.copy(autoBinarizationChoice = null)
         _brushSession.value = BrushSession(input, active, candidate?.row?.id, sliding)
     }
 
@@ -583,10 +584,9 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
     fun rejectCandidate() {
         val current = _state.value
         if (current.busy) return
-        val reference = current.candidate?.row?.binaryReferenceAssetId
-        val retained = current.candidate?.retained
+        val candidate = current.candidate
         releaseCandidate(current)
-        val assets = data?.assets
+        val engine = data?.localEngine
         candidateStrokes = emptyList()
         _state.value = _state.value.copy(
             candidate = null,
@@ -594,8 +594,8 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
             candidatePreviewUpdating = false,
             candidatePreviewFailed = false
         )
-        if (retained == null && reference != null && assets != null) viewModelScope.launch {
-            runCatching { assets.discardBinaryReference(reference) }
+        if (candidate != null && candidate.retained == null && engine != null) viewModelScope.launch {
+            engine.discardCandidateAssets(candidate.row.outputAssetId, candidate.row.binaryReferenceAssetId)
         }
     }
 
@@ -689,6 +689,9 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
             } finally {
                 // The transaction has completed or unwound; cleanup only removes unreferenced assets.
                 candidate.retained?.close()
+                if (candidate.retained == null) {
+                    source.localEngine.discardCandidateAssets(candidate.row.outputAssetId, candidate.row.binaryReferenceAssetId)
+                }
             }
         }
     }

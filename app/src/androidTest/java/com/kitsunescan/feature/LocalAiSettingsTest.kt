@@ -25,8 +25,8 @@ class LocalAiSettingsTest {
 
     @After
     fun cleanup() = runBlocking {
-        LocalAiPreferences(context).resetDefaults()
         val data = ScanData.get(context)
+        data.aiPreferences.resetDefaults()
         for (model in data.models.listModels()) {
             data.models.deleteModel(model.id)
         }
@@ -74,9 +74,13 @@ class LocalAiSettingsTest {
         click("settings-open")
         scrollClick("settings-local-ai")
         scrollClick("local-ai-quality-presets")
+        ui.onNodeWithTag("quality-balanced-only").assertExists()
+        ui.onNodeWithTag("quality-settings-preset-BALANCED").assertIsSelected()
+        ui.onNodeWithTag("quality-settings-preset-PRESERVE_CONTENT").assertExists()
         scrollClick("quality-settings-preset-REMOVE_HANDWRITING")
         scrollClick("quality-mirror")
         scrollClick("quality-scale-X2_5")
+        assertEquals(com.kitsunescan.engine.ai.QualityPreset.BALANCED, LocalAiPreferences(context).current.preset)
         val changed = LocalAiPreferences(context).presets.value
         assertEquals(com.kitsunescan.engine.ai.QualityScaleMode.X2_5,
             changed.getValue(com.kitsunescan.engine.ai.QualityPreset.REMOVE_HANDWRITING).scaleMode)

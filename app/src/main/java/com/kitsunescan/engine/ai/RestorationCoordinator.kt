@@ -29,7 +29,7 @@ data class RestorationCandidate(
     val afterLease: ComparisonBitmapLease? = null
 ) {
     internal fun withAfter(bitmap: Bitmap, row: RestorationRow = this.row): RestorationCandidate =
-        copy(row = row, after = bitmap, afterLease = retained?.let { ComparisonBitmapLease(bitmap) })
+        copy(row = row, after = bitmap, afterLease = afterLease?.let { ComparisonBitmapLease(bitmap) })
 
     internal fun retireBitmaps() {
         beforeLease?.retire()
@@ -102,7 +102,7 @@ class RestorationCoordinator internal constructor(
             currentCoroutineContext().ensureActive()
             val session = retained.get()
             RestorationCandidate(draft, snapshot.revision.id, row, before, rendered, session,
-                session?.let { ComparisonBitmapLease(before) }, session?.let { ComparisonBitmapLease(rendered) }).also { transferred = true }
+                ComparisonBitmapLease(before), ComparisonBitmapLease(rendered)).also { transferred = true }
         } catch (e: Throwable) {
             before.recycle()
             after?.recycle()
@@ -111,7 +111,7 @@ class RestorationCoordinator internal constructor(
         } finally {
             if (!transferred) {
                 retained.getAndSet(null)?.close()
-                if (retainForEditor && engine is LocalRestorationAdapter) {
+                if (engine is LocalRestorationAdapter) {
                     result?.let { output ->
                         withContext(NonCancellable) {
                             engine.discardCandidateAssets(output.outputAssetId, output.binaryReferenceAssetId)

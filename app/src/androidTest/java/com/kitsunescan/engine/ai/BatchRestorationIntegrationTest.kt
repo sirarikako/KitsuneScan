@@ -129,6 +129,33 @@ class BatchRestorationIntegrationTest {
     }
 
     @Test
+    fun rgbBatchPersistsNullReferencesAndRendersEachPage() = runBlocking {
+        importSyntheticModel()
+        val (docId, pages) = seedDocument(2)
+        val data = data()
+        val params = LocalRestorationParameters(backend = LocalBackendChoice.CPU, threads = 2,
+            binarizationEnabled = false).withPreset(QualityPreset.BALANCED,
+            QualityPresetConfig.factory(QualityPreset.BALANCED))
+        val job = data.batch.createJob(docId, parameters = params)
+        jobIds.add(job.id)
+        assertEquals(params, LocalRestorationParameters.parse(RestorationConfig(job.backend, job.serializedParameters)))
+        data.batch.runJob(job.id)
+        assertEquals(BatchJobStatus.COMPLETED, checkNotNull(data.batch.getJob(job.id)).status)
+        for (page in pages) {
+            val snapshot = data.documents.renderSnapshot(page)
+            val row = checkNotNull(snapshot.restoration)
+            assertNull(row.binaryReferenceAssetId)
+            assertNull(row.whiteBackground)
+            assertFalse(org.json.JSONObject(row.configJson).getJSONObject("effectiveConfig").getBoolean("binarizationEnabled"))
+            val rendered = data.renderer.render(snapshot, com.kitsunescan.engine.renderer.RenderSpec(maxEdge = null))
+            try {
+                assertEquals(snapshot.geometry.width, rendered.width)
+                assertEquals(snapshot.geometry.height, rendered.height)
+            } finally { rendered.recycle() }
+        }
+    }
+
+    @Test
     fun batchFreezesPresetAndRunsOneShotAcrossPages() = runBlocking {
         importSyntheticModel()
         val (docId, pages) = seedDocument(2)
@@ -140,7 +167,7 @@ class BatchRestorationIntegrationTest {
         val job = data.batch.createJob(docId, parameters = params)
         jobIds.add(job.id)
         assertEquals(params, LocalRestorationParameters.parse(RestorationConfig(job.backend, job.serializedParameters)))
-        data.aiPreferences.selectPreset(QualityPreset.PRESERVE_CONTENT)
+        data.aiPreferences.updatePreset(QualityPreset.BALANCED) { it.copy(offset = 19) }
         data.batch.runJob(job.id)
         assertEquals(BatchJobStatus.COMPLETED, checkNotNull(data.batch.getJob(job.id)).status)
         for ((index, page) in pages.withIndex()) {
