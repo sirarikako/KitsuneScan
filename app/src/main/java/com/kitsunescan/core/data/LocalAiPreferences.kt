@@ -43,7 +43,8 @@ class LocalAiPreferences(context: Context) {
     fun update(transform: (LocalRestorationParameters) -> LocalRestorationParameters) {
         val requested = transform(current)
         val selected = QualityPreset.BALANCED
-        val updated = _presets.value + (selected to requested.effectiveQuality)
+        val updated = _presets.value + (selected to if (requested.preset == selected)
+            requested.effectiveQuality else current.effectiveQuality)
         val next = requested.withPreset(selected, updated.getValue(selected))
         persist(next, updated)
         _presets.value = updated

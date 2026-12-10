@@ -1201,7 +1201,7 @@ private fun CompareScreen(
                         }
                     }
                 }
-                ComparisonPanel(panelHeight, fixedHeight = false) {
+                ComparisonPanel(panelHeight) {
                     Row(
                         Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(ScanSpacing.small),

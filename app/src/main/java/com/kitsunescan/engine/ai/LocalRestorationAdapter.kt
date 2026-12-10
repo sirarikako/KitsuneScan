@@ -18,6 +18,8 @@ import com.kitsunescan.restoration.ModelValidationResult
 import com.kitsunescan.restoration.OutputGrid
 import com.kitsunescan.restoration.ProcessingProfile
 import com.kitsunescan.restoration.RestorationOutput
+import com.kitsunescan.restoration.EffectiveConfig
+import com.kitsunescan.restoration.ExecutionMetadata
 import com.kitsunescan.restoration.RuntimeConfig
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.NonCancellable
@@ -185,9 +187,18 @@ internal object LocalRestorationMetadata {
         )
     }
 
-    internal fun formatConfigJson(requested: RestorationConfig, output: RestorationOutput): String {
-        val cfg = output.effectiveConfig
-        val exec = output.execution
+    internal fun formatConfigJson(requested: RestorationConfig, output: RestorationOutput): String =
+        formatConfigJson(requested, output.effectiveConfig, output.execution, output.engineId,
+            output.engineVersion, output.pipelineVersion, output.pipelineVariant, output.experimental,
+            output.modelId, output.modelVersion, output.modelSha256, output.binaryReference)
+
+    // Pure metadata serialization, independent of the Android Bitmap carried by RestorationOutput.
+    internal fun formatConfigJson(
+        requested: RestorationConfig, cfg: EffectiveConfig, exec: ExecutionMetadata,
+        engineId: String, engineVersion: String, pipelineVersion: Int?, pipelineVariant: String,
+        experimental: Boolean, modelId: String, modelVersion: String, modelSha256: String,
+        binaryReference: BinaryReference?
+    ): String {
         val parameters = LocalRestorationParameters.parse(requested)
         val quality = parameters.resolveQuality(cfg.inputWidth, cfg.inputHeight)
         val providersJson = exec.actualProviders.entries
@@ -203,13 +214,13 @@ internal object LocalRestorationMetadata {
             append(",\"serializedParameters\":").append(quote(requested.serializedParameters))
             append('}')
             append(",\"engine\":{")
-            append("\"engineId\":").append(quote(output.engineId))
-            append(",\"engineVersion\":").append(quote(output.engineVersion))
-            append(",\"pipelineVersion\":").append(output.pipelineVersion?.toString() ?: "null")
-            append(",\"pipelineVariant\":").append(quote(output.pipelineVariant))
-            append(",\"experimental\":").append(output.experimental)
+            append("\"engineId\":").append(quote(engineId))
+            append(",\"engineVersion\":").append(quote(engineVersion))
+            append(",\"pipelineVersion\":").append(pipelineVersion?.toString() ?: "null")
+            append(",\"pipelineVariant\":").append(quote(pipelineVariant))
+            append(",\"experimental\":").append(experimental)
             append('}')
-            output.binaryReference?.let { reference ->
+            binaryReference?.let { reference ->
                 append(",\"binaryReference\":{")
                 append("\"formatVersion\":").append(BinaryReference.FORMAT_VERSION)
                 append(",\"gridMapping\":").append(quote(BinaryReference.GRID_MAPPING))
@@ -218,9 +229,9 @@ internal object LocalRestorationMetadata {
                 append('}')
             }
             append(",\"model\":{")
-            append("\"id\":").append(quote(output.modelId))
-            append(",\"version\":").append(quote(output.modelVersion))
-            append(",\"sha256\":").append(quote(output.modelSha256))
+            append("\"id\":").append(quote(modelId))
+            append(",\"version\":").append(quote(modelVersion))
+            append(",\"sha256\":").append(quote(modelSha256))
             append(",\"tile\":").append(cfg.tile)
             append('}')
             append(",\"effectiveConfig\":{")

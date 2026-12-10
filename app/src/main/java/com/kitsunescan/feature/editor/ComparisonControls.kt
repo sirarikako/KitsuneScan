@@ -128,34 +128,20 @@ internal fun ComparisonActions(
 @Composable
 internal fun ComparisonPanel(
     maxHeight: Dp,
-    fixedHeight: Boolean = false,
-    footer: (@Composable ColumnScope.() -> Unit)? = null,
     content: @Composable ColumnScope.() -> Unit
 ) {
     Surface(
-        Modifier.fillMaxWidth().then(if (fixedHeight) Modifier.height(maxHeight) else Modifier.heightIn(max = maxHeight)),
+        Modifier.fillMaxWidth().heightIn(max = maxHeight),
         shape = RoundedCornerShape(topStart = 12.dp, topEnd = 12.dp),
         color = MaterialTheme.colorScheme.surfaceContainer
     ) {
-        if (footer == null) {
-            Column(
-                Modifier.windowInsetsPadding(WindowInsets.navigationBars.only(WindowInsetsSides.Bottom))
-                    .verticalScroll(rememberScrollState())
-                    .padding(horizontal = ScanSpacing.grid, vertical = ScanSpacing.small),
-                verticalArrangement = Arrangement.spacedBy(ScanSpacing.small),
-                content = content
-            )
-        } else {
-            Column(
-                Modifier.windowInsetsPadding(WindowInsets.navigationBars.only(WindowInsetsSides.Bottom))
-                    .padding(horizontal = ScanSpacing.grid, vertical = ScanSpacing.small),
-                verticalArrangement = Arrangement.spacedBy(ScanSpacing.small)
-            ) {
-                Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()),
-                    verticalArrangement = Arrangement.spacedBy(ScanSpacing.small), content = content)
-                footer()
-            }
-        }
+        Column(
+            Modifier.windowInsetsPadding(WindowInsets.navigationBars.only(WindowInsetsSides.Bottom))
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = ScanSpacing.grid, vertical = ScanSpacing.small),
+            verticalArrangement = Arrangement.spacedBy(ScanSpacing.small),
+            content = content
+        )
     }
 }
 

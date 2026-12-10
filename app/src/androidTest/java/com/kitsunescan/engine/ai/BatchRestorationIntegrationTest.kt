@@ -72,7 +72,7 @@ class BatchRestorationIntegrationTest {
         for (model in data.models.listModels()) {
             data.models.deleteModel(model.id)
         }
-        LocalAiPreferences(context).resetDefaults()
+        data.aiPreferences.resetDefaults()
     }
 
     @Test

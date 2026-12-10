@@ -285,6 +285,7 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
             try {
                 val source = ScanData.get(getApplication())
                 data = source
+                _state.value = _state.value.copy(aiParams = source.aiPreferences.current)
                 startAiObservers(source)
                 val working = source.documents.beginDraft(id)
                 draft = working
