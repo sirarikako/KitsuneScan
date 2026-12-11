@@ -22,6 +22,9 @@ import com.kitsunescan.R
 import com.kitsunescan.core.data.ScanData
 import com.kitsunescan.feature.documents.DocumentsViewModel
 import com.kitsunescan.engine.ai.BatchRestorationService
+import com.kitsunescan.feature.editor.EditorViewModel
+import com.kitsunescan.engine.renderer.Adjustment
+import com.kitsunescan.engine.renderer.PageFilter
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import org.junit.After
@@ -200,14 +203,14 @@ class ExternalShareTest {
         awaitTag("quality-binarization")
         val original = checkNotNull(vm.selected.value)
         back()
-        press("editor-tab-2")
-        awaitTag("filter-GRAYSCALE")
-        ui.onNodeWithTag("filter-GRAYSCALE").performScrollTo().performClick()
-        ui.waitUntil(30_000) {
-            ui.onAllNodes(hasTestTag("filter-GRAYSCALE") and isSelected() and isEnabled())
-                .fetchSemanticsNodes().isNotEmpty()
+        lateinit var editor: EditorViewModel
+        opened.onActivity { activity ->
+            editor = ViewModelProvider(activity)["page-editor", EditorViewModel::class.java]
+            editor.adjustment(Adjustment(
+                filter = PageFilter.GRAYSCALE
+            ))
         }
-        back()
+        ui.waitUntil(30_000) { editor.state.value.dirty && !editor.state.value.busy }
         deliver(share(uri))
         deliver(share(uri))
         ui.waitUntil(30_000) { vm.externalImports.ready.value.size == 2 }
