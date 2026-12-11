@@ -295,6 +295,16 @@ def main(argv: Sequence[str] | None = None) -> int:
         summary += "\nIntegrity errors:\n" + "\n".join(res.integrity_errors) + "\n"
     summary_file.write_text(summary, encoding="utf-8")
     print(summary, flush=True)
+    if not ok:
+        crash_log = args.report_dir / f"shard-{args.shard}-crash.log"
+        try:
+            logs = subprocess.run(["adb", "logcat", "-b", "crash", "-d"], capture_output=True,
+                                  text=True, encoding="utf-8", errors="replace", timeout=15)
+            crash_log.write_text(logs.stdout + logs.stderr, encoding="utf-8")
+            if logs.stdout.strip():
+                print(logs.stdout, flush=True)
+        except (OSError, subprocess.TimeoutExpired) as error:
+            print(f"Could not capture emulator crash log: {error}", file=sys.stderr, flush=True)
     return 0 if ok else 1
 
 

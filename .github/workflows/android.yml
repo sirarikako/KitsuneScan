@@ -179,7 +179,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [0, 1]
+        shard: [0, 1, 2, 3]
     runs-on: ubuntu-latest
     timeout-minutes: 25
     steps:
@@ -247,7 +247,7 @@ jobs:
           emulator-options: -no-snapshot-save -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
           disable-animations: true
           script: |
-            python3 scripts/run_instrument_shard.py --app-apk app/build/outputs/apk/standard/debug/app-standard-debug.apk --test-apk app/build/outputs/apk/androidTest/standard/debug/app-standard-debug-androidTest.apk --shard "${{ matrix.shard }}" --total-shards 2 --report-dir app/build/outputs/androidTest-results
+            python3 scripts/run_instrument_shard.py --app-apk app/build/outputs/apk/standard/debug/app-standard-debug.apk --test-apk app/build/outputs/apk/androidTest/standard/debug/app-standard-debug-androidTest.apk --shard "${{ matrix.shard }}" --total-shards 4 --report-dir app/build/outputs/androidTest-results
             if [ "${{ matrix.shard }}" = "0" ] && [ "${{ needs.detect-changes.outputs.capture_screenshots }}" = "true" ]; then bash scripts/capture_comparison_screenshots.sh app/build/comparison-screenshots; fi
       - uses: actions/upload-artifact@v4
         if: always() && matrix.shard == 0 && needs.detect-changes.outputs.capture_screenshots == 'true'
@@ -485,7 +485,10 @@ jobs:
         timeout-minutes: 35
         env:
           GH_TOKEN: ${{ github.token }}
-        run: python3 scripts/wait_standard_verification.py
+        run: |
+          python3 scripts/wait_standard_verification.py \
+            --job "instrument-standard (0)" --job "instrument-standard (1)" \
+            --job "instrument-standard (2)" --job "instrument-standard (3)"
       - uses: actions/upload-artifact@v4
         with:
           name: kitsunescan-release-fixed-signature
