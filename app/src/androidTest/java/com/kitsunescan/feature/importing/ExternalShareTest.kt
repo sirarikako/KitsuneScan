@@ -68,7 +68,14 @@ class ExternalShareTest {
             putBoolean("grant", grant)
         }
         val reply = checkNotNull(context.contentResolver.call(ShareFixtureProvider.ROOT, "publish", null, payload))
-        return checkNotNull(reply.getParcelable("uri", Uri::class.java)).also { uris.add(it) }
+        val uri = checkNotNull(reply.getParcelable("uri", Uri::class.java))
+        uris.add(uri)
+        if (grant) {
+            assertEquals(android.content.pm.PackageManager.PERMISSION_GRANTED, context.checkUriPermission(
+                uri, android.os.Process.myPid(), android.os.Process.myUid(), Intent.FLAG_GRANT_READ_URI_PERMISSION
+            ))
+        }
+        return uri
     }
 
     private fun revoke(uri: Uri) {
@@ -120,7 +127,12 @@ class ExternalShareTest {
     }
 
     private fun awaitTag(tag: String) {
-        ui.waitUntil(30_000) { ui.onAllNodesWithTag(tag).fetchSemanticsNodes().isNotEmpty() }
+        try {
+            ui.waitUntil(30_000) { ui.onAllNodesWithTag(tag).fetchSemanticsNodes().isNotEmpty() }
+        } catch (e: ComposeTimeoutException) {
+            throw AssertionError("Timed out waiting for $tag. Waiting requests: ${vm.externalImports.waiting.value}, " +
+                "receipt error: ${vm.externalImports.notice.value}, selected: ${vm.selected.value}", e)
+        }
     }
 
     private fun press(tag: String) {

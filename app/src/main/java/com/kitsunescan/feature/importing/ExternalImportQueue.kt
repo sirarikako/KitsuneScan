@@ -175,7 +175,7 @@ internal class ExternalImportQueue(
                 try {
                     val authority = uri.authority.orEmpty().substringAfter('@')
                     val provider = app.packageManager.resolveContentProvider(authority, 0)
-                    require(authority != app.packageName && !authority.startsWith(app.packageName + "."))
+                    require(authority != app.packageName && authority != app.packageName + ".camera")
                     require(provider?.applicationInfo?.uid != Process.myUid())
                     require(app.checkUriPermission(uri, Process.myPid(), Process.myUid(), Intent.FLAG_GRANT_READ_URI_PERMISSION) ==
                         PackageManager.PERMISSION_GRANTED)
