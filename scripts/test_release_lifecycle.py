@@ -1,14 +1,12 @@
-import io
-import json
-import os
 from pathlib import Path
 import subprocess
-import sys
 import tempfile
 import unittest
-from contextlib import redirect_stderr, redirect_stdout
-from unittest.mock import patch
+from unittest.mock import Mock, patch
+
+import private_release as publisher
 import release_lifecycle as life
+from test_private_release import FakeGitHub, delivery
 
 
 class LifecycleTest(unittest.TestCase):
@@ -42,104 +40,123 @@ class LifecycleTest(unittest.TestCase):
         self.assertFalse(life.current(ref, self.repo, self.sha, lambda _: self.pr(7, state="closed")))
         self.assertFalse(life.current(ref, self.repo, self.sha, lambda _: self.pr(7, sha="b" * 40)))
 
-    def test_cleanup_owns_only_exact_temporary_channels(self):
-        self.assertEqual(life.managed_channels("app-qnn", [
-            "app-qnn-main", "app-qnn-dev", "app-qnn-pr-7", "lab-qnn-pr-7",
-            "app-qnn-pr-7-extra", "app-qnn-pr-7"]), ["dev", "pr-7"])
 
-    @patch.object(life, "checked_private", return_value=("owner/private", "secret"))
-    @patch.object(life, "api")
-    def test_delete_and_reopen(self, api, private):
-        api.return_value = {"state": "open"}
-        life.delete_channel("app-qnn", "pr-7", self.repo, "source")
-        private.assert_not_called()
-        api.reset_mock()
-        api.side_effect = [{"state": "closed"}, {"id": 8}, None, {"ref": "refs/tags/app-qnn-pr-7"}, None]
-        life.delete_channel("app-qnn", "pr-7", self.repo, "source")
-        self.assertEqual(api.call_args_list[-1].args[0], "repos/owner/private/git/refs/tags/app-qnn-pr-7")
-        self.assertEqual(api.call_args_list[-1].kwargs["method"], "DELETE")
-        api.reset_mock()
-        api.side_effect = [{"state": "closed"}, None, None]
-        life.delete_channel("app-qnn", "pr-7", self.repo, "source")
-        self.assertEqual(api.call_count, 3)
+class RetentionTest(unittest.TestCase):
+    prefix = "app-qnn"
+    source = life.PRODUCTS[prefix][0]
+    now = life.timestamp("2026-12-12T00:00:00Z")
+    merge = "b" * 40
+
+    def setUp(self):
+        self.github = FakeGitHub()
+        stage = tempfile.TemporaryDirectory()
+        self.addCleanup(stage.cleanup)
+        self.apk = Path(stage.name) / "apk"
+        self.apk.write_bytes(b"apk")
+        self.pr = {
+            "state": "closed", "merged": True, "merged_at": "2026-12-11T01:00:00Z",
+            "merge_commit_sha": self.merge, "closed_at": "2026-12-11T01:00:00Z",
+            "head": {"sha": "f" * 40, "repo": {"full_name": self.source}},
+        }
+
+    def publish(self, **kwargs):
+        info = delivery(**kwargs)
+        self.github.tip = info["sha"]
+        publisher.publish_private_release(
+            **info, release_apk=self.apk, debug_apk=self.apk, runner=self.github,
+            env=dict(PRIVATE_RELEASE_REPO=life.TARGET, PRIVATE_RELEASE_TOKEN="private", SOURCE_TOKEN="source"),
+        )
+        return self.github.releases[-1]
+
+    def decisions(self, contains=lambda base, head: False):
+        return {r["tag_name"]: decision for r, decision, _ in life.plan(
+            self.github.releases, self.prefix, lambda _: self.pr, contains, self.now,
+        )}
+
+    def test_merged_pr_before_during_or_after_failed_or_skipped_main(self):
+        self.publish(channel="pr-1")
+        for outcome in ("not started", "building", "failed", "cancelled", "success without APK"):
+            with self.subTest(outcome=outcome):
+                self.assertEqual(self.decisions()["app-qnn-pr-1-vc10"], "hold")
+        self.github.fail_asset = "sha256.txt"
         with self.assertRaises(life.LifecycleError):
-            life.delete_channel("app-qnn", "main", self.repo, "source")
+            self.publish(code=12, sha=self.merge)
+        self.assertEqual(self.decisions()["app-qnn-pr-1-vc10"], "hold")
 
+    def test_pr_uses_github_merge_result_for_merge_squash_and_rebase(self):
+        self.publish(channel="pr-1")
+        main = self.publish(code=15, sha="c" * 40)
+        for method in ("merge", "squash", "rebase"):
+            with self.subTest(method=method):
+                probe = Mock(return_value=True)
+                self.assertEqual(self.decisions(probe)["app-qnn-pr-1-vc10"], "delete")
+                probe.assert_called_once_with(self.merge, "c" * 40)
+        self.assertEqual(self.decisions()["app-qnn-pr-1-vc10"], "hold")
+        main["assets"][0]["digest"] = None
+        self.assertEqual(self.decisions(lambda *_: True)["app-qnn-pr-1-vc10"], "hold")
 
-    @patch.object(life.subprocess, "run")
-    def test_api_missing_and_other_errors(self, run):
-        run.return_value = subprocess.CompletedProcess([], 1, "", "gh: Not Found (HTTP 404)")
-        self.assertIsNone(life.api("private/path", "secret", missing_ok=True))
-        with self.assertRaisesRegex(life.LifecycleError, "HTTP 404"):
-            life.api("private/path", "secret")
-        run.return_value = subprocess.CompletedProcess([], 1, "", "secret private/path (HTTP 403)")
-        with self.assertRaisesRegex(life.LifecycleError, "HTTP 403") as err:
-            life.api("private/path", "secret", missing_ok=True)
-        self.assertNotIn("secret", str(err.exception))
-        self.assertNotIn("private/path", str(err.exception))
-        run.return_value = subprocess.CompletedProcess([], 0, '{"ok": true}', "")
-        self.assertEqual(life.api("private/path", "secret"), {"ok": True})
+    def test_open_parallel_prs_and_closed_grace_and_reopen(self):
+        self.publish(channel="pr-1")
+        self.publish(channel="pr-1", code=11)
+        self.publish(channel="pr-2")
+        self.pr["state"] = "open"
+        self.assertEqual(self.decisions(), {"app-qnn-pr-1-vc10": "delete", "app-qnn-pr-1-vc11": "keep",
+                                            "app-qnn-pr-2-vc10": "keep"})
+        self.pr.update(state="closed", merged=False, merged_at=None)
+        self.assertEqual(set(self.decisions().values()), {"hold"})
+        self.pr["closed_at"] = "2026-12-11T00:00:00Z"
+        self.assertEqual(set(self.decisions().values()), {"delete"})
+        self.pr["state"] = "open"
+        self.assertEqual(self.decisions()["app-qnn-pr-2-vc10"], "keep")
 
-    @patch.object(life, "checked_private", return_value=("owner/private", "secret"))
-    @patch.object(life, "api")
-    def test_discover_skips_unknown_pr_and_null_tag(self, api, private):
-        api.side_effect = [
-            [[{"tag_name": None}, {}, {"tag_name": "app-qnn-pr-1"},
-              {"tag_name": "app-qnn-pr-2"}, {"tag_name": "lab-qnn-pr-3"},
-              {"tag_name": "app-qnn-main"}]],
-            [{"ref": "refs/tags/app-qnn-pr-3"}, {"ref": "refs/tags/app-qnn-dev"}],
-            None, {"state": "closed"}, {"state": "open"},
-        ]
-        stderr = io.StringIO()
-        with redirect_stderr(stderr):
-            self.assertEqual(life.discover_channels("app-qnn", self.repo, "source"),
-                             ["dev", "pr-2"])
-        self.assertIn("PR #1", stderr.getvalue())
-        self.assertTrue(api.call_args_list[2].kwargs["missing_ok"])
+    def test_two_main_descendants_and_fixed_link_and_product_isolation(self):
+        for code in (10, 11, 12):
+            self.publish(code=code)
+        self.publish(prefix="lab-qnn")
+        self.github.releases.extend([
+            {"tag_name": "app-qnn-main", "body": (
+                f"- Source repository: `{self.source}`\n"
+                f"- Source commit SHA (PR HEAD / ref): `{'a' * 40}`\nversionCode `9`"
+            )},
+            {"tag_name": "app-qnn-main-vc1-extra"},
+        ])
+        self.assertEqual(self.decisions(lambda *_: True), {
+            "app-qnn-main-vc10": "delete", "app-qnn-main-vc11": "keep",
+            "app-qnn-main-vc12": "keep", "app-qnn-main": "hold",
+        })
+        self.assertEqual(self.decisions()["app-qnn-main-vc10"], "hold")
 
-    @patch.object(life, "checked_private", return_value=("owner/private", "secret"))
-    @patch.object(life, "api")
-    def test_discover_matrix_limit(self, api, private):
-        api.side_effect = [
-            [[{"tag_name": f"app-qnn-pr-{n}"} for n in range(1, 260)]],
-            [],
-        ] + [{"state": "closed"}] * 259
-        channels = life.discover_channels("app-qnn", self.repo, "source")
-        self.assertEqual(len(channels), 256)
+    def test_dry_run_and_concurrent_state_change(self):
+        self.publish(channel="pr-1")
+        self.publish(code=11, sha=self.merge)
+        with patch.object(life, "checked_private", return_value=(life.TARGET, "token")), \
+             patch.object(life, "releases", return_value=self.github.releases), \
+             patch.object(life, "api", return_value=self.pr) as request:
+            life.sweep(self.prefix, self.source, "source", dry_run=True)
+            self.assertTrue(all(call.kwargs.get("method", "GET") == "GET" for call in request.call_args_list))
+            request.reset_mock()
+            request.side_effect = [self.pr, dict(self.pr, state="open")]
+            life.sweep(self.prefix, self.source, "source", dry_run=False, channel="pr-1")
+            self.assertTrue(all(call.kwargs.get("method", "GET") == "GET" for call in request.call_args_list))
 
-    @patch.object(life, "checked_private")
-    @patch.object(life, "api", return_value=None)
-    def test_delete_unknown_pr_never_accesses_private_repo(self, api, private):
-        with redirect_stderr(io.StringIO()):
-            life.delete_channel("app-qnn", "pr-7", self.repo, "source")
-        private.assert_not_called()
+    def test_persistent_api_failure_aborts_without_delete(self):
+        self.publish(channel="pr-1")
+        with patch.object(life, "checked_private", return_value=(life.TARGET, "token")), \
+             patch.object(life, "releases", return_value=self.github.releases), \
+             patch.object(life, "api", side_effect=life.LifecycleError("API unavailable")) as request:
+            with self.assertRaises(life.LifecycleError):
+                life.sweep(self.prefix, self.source, "source", dry_run=False, channel="pr-1")
+            self.assertEqual(request.call_count, 1)
+            self.assertNotIn("method", request.call_args.kwargs)
 
-    def test_diagnostic_is_readable_without_leaking_unexpected_errors(self):
-        self.assertIn("Ambiguous dispatch", life.error_message(
-            life.LifecycleError("Ambiguous dispatch: rerun the intended PR workflow")))
-        self.assertNotIn("private-secret", life.error_message(ValueError("private-secret")))
+    def test_retry_503_then_succeed(self):
+        error = subprocess.CompletedProcess([], 1, "", "HTTP 503")
+        ok = subprocess.CompletedProcess([], 0, "HTTP/2.0 200 OK\n\n{}", "")
+        with patch.object(life.time, "sleep") as sleep:
+            runner = Mock(side_effect=[error, ok])
+            self.assertEqual(life.api("repos/example", "token", runner=runner), {})
+            sleep.assert_called_once_with(2)
 
-    def test_resolve_cli_writes_outputs(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            event_path = Path(tmp) / "event.json"
-            event_path.write_text(json.dumps({"pull_request": self.pr(7)}))
-            output = Path(tmp) / "output"
-            env = {"GITHUB_REPOSITORY": self.repo, "GITHUB_EVENT_PATH": str(event_path),
-                   "GITHUB_EVENT_NAME": "pull_request", "GITHUB_REF": "refs/pull/7/merge",
-                   "GITHUB_OUTPUT": str(output)}
-            with patch.dict(os.environ, env), patch.object(sys, "argv", ["life", "resolve"]):
-                life.main()
-            self.assertEqual(output.read_text(), "ref=refs/pull/7/merge\nchannel=pr-7\n")
-
-    @patch.object(life, "discover_channels", return_value=["pr-7"])
-    def test_discover_cli_outputs_only_json(self, discover):
-        stdout = io.StringIO()
-        with patch.dict(os.environ, {"GITHUB_REPOSITORY": self.repo, "SOURCE_TOKEN": "source"}), \
-                patch.object(sys, "argv", ["life", "discover", "--prefix", "app-qnn"]), \
-                redirect_stdout(stdout):
-            life.main()
-        self.assertEqual(json.loads(stdout.getvalue()), ["pr-7"])
-        discover.assert_called_once_with("app-qnn", self.repo, "source")
 
 if __name__ == "__main__":
     unittest.main()

@@ -1,8 +1,4 @@
-"""Upload restricted personal-use APKs to the owner's private GitHub Release.
-
-Never prints PRIVATE_RELEASE_TOKEN or PRIVATE_RELEASE_REPO in logs or errors.
-Refuses to upload unless GitHub confirms the target repository is private.
-"""
+"""Stage and verify fixed-signature APK delivery in the owner's private repository."""
 from __future__ import annotations
 
 import argparse
@@ -13,404 +9,193 @@ import os
 from pathlib import Path
 import re
 import shutil
-import subprocess
 import sys
 import tempfile
-from typing import Callable, Mapping, Sequence
+from urllib.parse import urlencode
 
-REPO_SLUG_RE = re.compile(r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$")
-TAG_PREFIX_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,47}$")
-ASSET_PREFIX_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
-BODY_VERSION_CODE_RE = re.compile(r"\bversionCode\s+`?([0-9]+)`?")
-TITLE_VERSION_CODE_RE = re.compile(r"\bvc([0-9]+)\b")
-
-
-def sha256_file(path: Path) -> str:
-    h = hashlib.sha256()
-    with path.open("rb") as f:
-        for chunk in iter(lambda: f.read(1024 * 1024), b""):
-            h.update(chunk)
-    return h.hexdigest()
+from release_lifecycle import (
+    MANIFEST, PRODUCTS, SHA, TARGET, LifecycleError, api, channel_for_ref, complete, contains_commit,
+    current, error_message, managed_tag, manifest,
+)
 
 
-def sanitize_text(text: str, secrets: Sequence[str]) -> str:
-    out = text
-    for secret in secrets:
-        if secret:
-            out = out.replace(secret, "<redacted>")
-            if "/" in secret:
-                owner, repo_name = secret.split("/", 1)
-                if repo_name:
-                    out = out.replace(repo_name, "<redacted>")
-                if owner and repo_name:
-                    out = out.replace(f"{owner}/{repo_name}", "<redacted>")
-    return out
-
-
-def validate_repo_slug(repo: str) -> str:
-    cleaned = repo.strip()
-    if not REPO_SLUG_RE.fullmatch(cleaned):
-        raise ValueError("Invalid PRIVATE_RELEASE_REPO format; expected 'owner/repo'.")
-    return cleaned
-
-
-def parse_version_code(raw: str) -> int | None:
-    cleaned = raw.strip()
-    if not cleaned:
-        return None
-    if not cleaned.isdigit() or int(cleaned) <= 0:
-        raise ValueError(f"Invalid versionCode: {raw!r}")
-    return int(cleaned)
-
-
-def extract_release_version_code(name: str, body: str) -> int | None:
-    found: list[int] = []
-    for match in BODY_VERSION_CODE_RE.finditer(body or ""):
-        found.append(int(match.group(1)))
-    for match in TITLE_VERSION_CODE_RE.finditer(name or ""):
-        found.append(int(match.group(1)))
-    return max(found) if found else None
-
-
-def resolve_release_target(
-    tag_prefix: str,
-    ref: str,
-    *,
-    title_prefix: str = "KitsuneScan QNN",
-    version_name: str = "",
-    version_code: str = "",
-) -> tuple[str, str, bool]:
-    if not TAG_PREFIX_RE.fullmatch(tag_prefix):
-        raise ValueError(f"Invalid tag prefix: {tag_prefix!r}")
-    is_main = ref == "refs/heads/main"
-    if is_main:
-        channel = "main"
-    else:
-        match = re.fullmatch(r"refs/pull/([1-9][0-9]*)/merge", ref)
-        if not match:
-            raise ValueError("Private release requires main or a canonical PR ref")
-        channel = f"pr-{match.group(1)}"
-    tag = f"{tag_prefix}-{channel}"
-    label = title_prefix.strip() or "KitsuneScan QNN"
-    if version_name and version_code:
-        title = f"{label} ({channel} · v{version_name} · vc{version_code})"
-    elif version_name:
-        title = f"{label} ({channel} · v{version_name})"
-    else:
-        title = f"{label} ({channel})"
-    return tag, title, not is_main
-
-
-def build_notes(
-    *,
-    source_repo: str,
-    source_ref: str,
-    sha: str,
-    build_sha: str,
-    run_url: str,
-    signing_mode: str,
-    timestamp_utc: str,
-    hashes: Sequence[tuple[str, str]],
-    version_name: str = "",
-    version_code: str = "",
-) -> str:
-    lines = [
-        "Personal-use KitsuneScan QNN APKs (private delivery only; never published to public artifacts or releases).",
-        "",
-    ]
-    if version_name or version_code:
-        lines.append(
-            f"- Version: `{version_name or 'unknown'}` (versionCode `{version_code or 'unknown'}`)"
-        )
-    lines.extend(
-        [
-            f"- Source repository: `{source_repo}`",
-            f"- Source ref: `{source_ref}`",
-            f"- Source commit SHA (PR HEAD / ref): `{sha}`",
-        ]
-    )
-    if build_sha:
-        lines.append(f"- Built checkout SHA: `{build_sha}`")
-    lines.extend(
-        [
-            f"- Signing mode: `{signing_mode}`",
-            f"- Built at (UTC): `{timestamp_utc}`",
-            f"- Workflow run: {run_url}",
-            "",
-            "## SHA-256",
-            "```text",
-        ]
-    )
-    for filename, digest in hashes:
-        lines.append(f"{digest}  {filename}")
-    lines.append("```")
-    lines.append("")
-    return "\n".join(lines)
-
-
-def _default_runner(
-    cmd: Sequence[str], env: Mapping[str, str]
-) -> subprocess.CompletedProcess[str]:
-    return subprocess.run(
-        list(cmd),
-        env=dict(env),
-        capture_output=True,
-        text=True,
-        check=False,
-    )
-
-
-def _run_gh(
-    runner: Callable[[Sequence[str], Mapping[str, str]], subprocess.CompletedProcess[str]],
-    args: Sequence[str],
-    env: Mapping[str, str],
-    secrets: Sequence[str],
-    *,
-    allow_failure: bool = False,
-) -> subprocess.CompletedProcess[str]:
-    proc = runner(["gh", *args], env)
-    if proc.returncode != 0 and not allow_failure:
-        detail = sanitize_text((proc.stderr or proc.stdout or "").strip(), secrets)
-        if "Repository is empty" in detail or "422" in detail:
-            detail += " (Ensure the private target repository has at least one initial commit.)"
-        raise RuntimeError(f"gh {' '.join(args[:2])} failed (exit {proc.returncode}): {detail}")
-    return proc
+def asset_metadata(path):
+    with path.open("rb") as stream:
+        digest = hashlib.file_digest(stream, "sha256").hexdigest()
+    return {"size": path.stat().st_size, "sha256": digest}
 
 
 def publish_private_release(
-    *,
-    release_apk: Path,
-    debug_apk: Path,
-    tag_prefix: str,
-    asset_prefix: str,
-    source_repo: str,
-    ref: str,
-    sha: str,
-    run_url: str,
-    signing_mode: str,
-    title_prefix: str = "KitsuneScan QNN",
-    source_ref: str = "",
-    build_sha: str = "",
-    version_name: str = "",
-    version_code: str = "",
-    require_delivery: bool = False,
-    require_fixed_signing: bool = False,
-    env: Mapping[str, str] | None = None,
-    runner: Callable[[Sequence[str], Mapping[str, str]], subprocess.CompletedProcess[str]] = _default_runner,
-) -> bool:
-    src_env = os.environ if env is None else env
-    token = src_env.get("PRIVATE_RELEASE_TOKEN", "").strip()
-    raw_repo = src_env.get("PRIVATE_RELEASE_REPO", "").strip()
-    if not token and not raw_repo:
-        if require_delivery:
-            raise ValueError(
-                "Private QNN APK delivery is required on this trigger, but PRIVATE_RELEASE_TOKEN "
-                "and PRIVATE_RELEASE_REPO secrets are missing."
-            )
-        print("Private release secrets absent; skipping private QNN APK upload.")
+    *, release_apk, debug_apk, tag_prefix, asset_prefix, source_repo, ref, sha,
+    run_url, signing_mode, source_ref="", build_sha="", version_name="",
+    version_code="", require_delivery=False, require_fixed_signing=False,
+    built_at="", env=None, runner=None,
+):
+    env = os.environ if env is None else env
+    token = env.get("PRIVATE_RELEASE_TOKEN", "").strip()
+    repo = env.get("PRIVATE_RELEASE_REPO", "").strip()
+    if not repo and not token and not require_delivery:
+        print("Private delivery configuration absent; skipping upload.")
         return False
-    if not token:
-        raise ValueError("PRIVATE_RELEASE_REPO is configured, but PRIVATE_RELEASE_TOKEN secret is missing.")
-    if not raw_repo:
-        raise ValueError(
-            "PRIVATE_RELEASE_TOKEN is configured, but PRIVATE_RELEASE_REPO secret is missing "
-            "(expected repository secret in 'owner/repo' format)."
-        )
-    if require_fixed_signing and signing_mode != "fixed":
-        raise ValueError(
-            f"Refusing private release upload: fixed signing is required, got signing_mode={signing_mode!r}."
-        )
+    if repo != TARGET or not token:
+        raise LifecycleError("Private delivery requires the configured owner repository and token")
+    product = PRODUCTS.get(tag_prefix)
+    if not product or source_repo != product[0] or asset_prefix != product[2]:
+        raise LifecycleError("Source repository, product and asset prefix must match")
+    if (require_fixed_signing or token) and signing_mode != "fixed":
+        raise LifecycleError("Private APK delivery requires fixed signing")
+    channel = channel_for_ref(ref)
+    if (not re.fullmatch(r"[1-9][0-9]*", version_code) or not version_name
+            or not SHA.fullmatch(sha) or not SHA.fullmatch(build_sha)
+            or (channel == "main" and sha != build_sha)
+            or not re.fullmatch(rf"https://github.com/{re.escape(source_repo)}/actions/runs/[1-9][0-9]*", run_url)):
+        raise LifecycleError("Invalid delivery version or provenance")
+    built_at = built_at or datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    build_time = datetime.strptime(built_at, "%Y-%m-%dT%H:%M:%SZ")
+    code = int(version_code)
+    prerelease = channel != "main"
+    tag = f"{tag_prefix}-{channel}-vc{code}"
+    label = f"PR #{channel[3:]}" if prerelease else "main"
+    title = f"{product[1]} | {label} | vc{code} | {sha[:7]} | {build_time:%Y-%m-%d %H:%M UTC}"
 
-    incoming_vc = parse_version_code(version_code)
-    if require_delivery and incoming_vc is None:
-        raise ValueError("Private QNN APK delivery requires a valid positive integer --version-code.")
+    def request(path, **kwargs):
+        return api(path, token, runner=runner, **kwargs)
 
-    repo = validate_repo_slug(raw_repo)
-    if not ASSET_PREFIX_RE.fullmatch(asset_prefix):
-        raise ValueError(f"Invalid asset prefix: {asset_prefix!r}")
-    for label, apk in (("release APK", release_apk), ("debug APK", debug_apk)):
-        if not apk.is_file() or apk.stat().st_size == 0:
-            raise FileNotFoundError(f"Missing or empty {label}: {apk}")
+    root = f"repos/{repo}"
+    if request(root).get("private") is not True:
+        raise LifecycleError("Refusing upload: target repository is not private")
 
-    display_ref = source_ref.strip() or ref
-    resolved_build_sha = build_sha.strip() or sha
-    tag, title, is_prerelease = resolve_release_target(
-        tag_prefix,
-        ref,
-        title_prefix=title_prefix,
-        version_name=version_name,
-        version_code=version_code,
-    )
-    secrets = (token, repo)
+    def inventory():
+        return [r for page in request(f"{root}/releases?per_page=100", paginate=True) for r in page]
 
-    gh_env = {k: v for k, v in src_env.items() if k != "GITHUB_TOKEN"}
-    gh_env["GH_TOKEN"] = token
+    source_token = env.get("SOURCE_TOKEN", "")
 
-    # Verify target repository is strictly private before uploading any bytes.
-    repo_check = _run_gh(runner, ["api", f"repos/{repo}"], gh_env, secrets)
-    try:
-        meta = json.loads(repo_check.stdout)
-    except json.JSONDecodeError as exc:
-        raise RuntimeError("Failed to parse target repository metadata from GitHub API.") from exc
-    if meta.get("private") is not True:
-        raise RuntimeError("Refusing upload: target repository is not private.")
+    def eligible():
+        if not prerelease:
+            tip = api(f"repos/{source_repo}/git/ref/heads/main", source_token, runner=runner)["object"]["sha"]
+            if not SHA.fullmatch(tip) or not contains_commit(source_repo, source_token, sha, tip, runner=runner):
+                raise LifecycleError("Build is outside current main history")
+        if prerelease and not current(ref, source_repo, sha, lambda n: api(
+            f"repos/{source_repo}/pulls/{n}", source_token, runner=runner,
+        )):
+            raise LifecycleError("PR closed or superseded before publication")
 
-    timestamp_utc = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
-    release_name = f"{asset_prefix}-release.apk"
-    debug_name = f"{asset_prefix}-debug.apk"
-    checksums_name = f"{asset_prefix}-sha256.txt"
-
-    release_hash = sha256_file(release_apk)
-    debug_hash = sha256_file(debug_apk)
-    hashes = [(release_name, release_hash), (debug_name, debug_hash)]
-    notes = build_notes(
-        source_repo=source_repo,
-        source_ref=display_ref,
-        sha=sha,
-        build_sha=resolved_build_sha,
-        run_url=run_url,
-        signing_mode=signing_mode,
-        timestamp_utc=timestamp_utc,
-        hashes=hashes,
-        version_name=version_name,
-        version_code=version_code,
-    )
-
-    with tempfile.TemporaryDirectory(prefix="private-release-") as tmp:
+    with tempfile.TemporaryDirectory(prefix="private-apk-") as tmp:
         stage = Path(tmp)
-        staged_release = stage / release_name
-        staged_debug = stage / debug_name
-        staged_checksums = stage / checksums_name
-        notes_file = stage / "notes.md"
-
-        shutil.copy2(release_apk, staged_release)
-        shutil.copy2(debug_apk, staged_debug)
-        version_meta = ""
-        if version_name or version_code:
-            version_meta = f" versionName={version_name} versionCode={version_code}"
-        staged_checksums.write_text(
-            f"# source={source_repo} ref={display_ref} source_sha={sha} build_sha={resolved_build_sha}"
-            f"{version_meta} signing={signing_mode} built_utc={timestamp_utc}\n"
-            f"{release_hash}  {release_name}\n"
-            f"{debug_hash}  {debug_name}\n",
-            encoding="utf-8",
+        apk_names = [f"{asset_prefix}-release.apk", f"{asset_prefix}-debug.apk"]
+        hashes = {}
+        for name, path in zip(apk_names, (release_apk, debug_apk)):
+            shutil.copyfile(path, stage / name)
+            hashes[name] = asset_metadata(stage / name)
+            if not hashes[name]["size"]:
+                raise LifecycleError("Missing or empty APK")
+        identity = dict(source_repo=source_repo, ref=ref, source_ref=source_ref or ref,
+                        source_sha=sha, build_sha=build_sha, signing=signing_mode,
+                        version_name=version_name, version_code=code, apk_assets=hashes)
+        checksum_name = f"{asset_prefix}-sha256.txt"
+        hashes_text = "".join(f"{meta['sha256']}  {name}\n" for name, meta in hashes.items())
+        (stage / checksum_name).write_text(hashes_text, encoding="utf-8")
+        assets = {**hashes, checksum_name: asset_metadata(stage / checksum_name)}
+        metadata = dict(identity, run_url=run_url, built_at=built_at, assets=assets)
+        notes = (
+            f"{product[1]} private APK delivery · {label}\n\n"
+            f"- Version: `{version_name}` (versionCode `{code}`)\n"
+            f"- Source repository: `{source_repo}`\n- Source ref: `{identity['source_ref']}`\n"
+            f"- Source SHA: `{sha}`\n- Build SHA: `{build_sha}`\n"
+            f"- Built at (UTC): `{built_at}`\n- Workflow run: {run_url}\n"
+            f"- Signing mode: `{signing_mode}`\n- Delivery: verified APK pair and checksum file\n"
+            f"\n## SHA-256\n\n```text\n{hashes_text}```\n"
+            + MANIFEST + json.dumps(metadata, sort_keys=True) + "\n-->"
         )
-        notes_file.write_text(notes, encoding="utf-8")
+        payload = stage / "payload.json"
 
-        assets = [str(staged_release), str(staged_debug), str(staged_checksums)]
-        view = _run_gh(
-            runner,
-            ["release", "view", tag, "-R", repo, "--json", "tagName,name,body"],
-            gh_env,
-            secrets,
-            allow_failure=True,
-        )
-        if view.returncode == 0:
-            try:
-                existing = json.loads(view.stdout)
-            except json.JSONDecodeError as exc:
-                raise RuntimeError("Failed to parse existing private release metadata.") from exc
-            existing_vc = extract_release_version_code(
-                str(existing.get("name") or ""),
-                str(existing.get("body") or ""),
-            )
-            if existing_vc is not None and incoming_vc is not None and incoming_vc <= existing_vc:
-                raise RuntimeError(
-                    f"Refusing to overwrite {tag}: incoming versionCode {incoming_vc} "
-                    f"is not newer than existing versionCode {existing_vc}."
-                )
-            # Upload assets before updating release title/notes so metadata never outruns binaries.
-            _run_gh(
-                runner,
-                ["release", "upload", tag, *assets, "-R", repo, "--clobber"],
-                gh_env,
-                secrets,
-            )
-            edit_args = [
-                "release",
-                "edit",
-                tag,
-                "-R",
-                repo,
-                "--title",
-                title,
-                "--notes-file",
-                str(notes_file),
-            ]
-            if is_prerelease:
-                edit_args.append("--prerelease")
-            else:
-                edit_args.extend(["--prerelease=false", "--latest"])
-            _run_gh(runner, edit_args, gh_env, secrets)
-            action = "updated"
+        def write(path, method, fields):
+            payload.write_text(json.dumps(fields), encoding="utf-8")
+            return request(path, method=method, extra=("--input", str(payload)))
+
+        rows = inventory()
+        existing = [r for r in rows if r.get("tag_name") == tag]
+        if existing:
+            if len(existing) != 1:
+                raise LifecycleError(f"Ambiguous releases for {tag}")
+            release = existing[0]
+            stored = manifest(release) or {}
+            if any(stored.get(key) != value for key, value in identity.items()):
+                raise LifecycleError(f"versionCode conflict for {tag}; existing delivery retained")
+            if complete(release, tag_prefix):
+                print(f"Private release already verified: {tag}")
+                return True
+            if release.get("draft") is not True or stored.get("assets") != assets:
+                raise LifecycleError(f"Inconsistent existing delivery for {tag}")
         else:
-            create_args = [
-                "release",
-                "create",
-                tag,
-                *assets,
-                "-R",
-                repo,
-                "--title",
-                title,
-                "--notes-file",
-                str(notes_file),
-            ]
-            if is_prerelease:
-                create_args.append("--prerelease")
-            else:
-                create_args.append("--latest")
-            _run_gh(runner, create_args, gh_env, secrets)
-            action = "created"
+            release = None
 
-    version_summary = f", version={version_name}(vc{version_code})" if version_name or version_code else ""
-    print(
-        f"Private release {action}: tag={tag}{version_summary}, signing={signing_mode}, "
-        f"assets={len(assets)} (target repository redacted)."
-    )
+        for candidate in rows:
+            match = managed_tag(tag_prefix, candidate.get("tag_name") or "")
+            if not match or match[1] != channel:
+                continue
+            if match[2] and complete(candidate, tag_prefix):
+                previous = manifest(candidate)
+                if int(match[2]) > code or (not prerelease and not contains_commit(
+                    source_repo, source_token, previous["build_sha"], build_sha, runner=runner,
+                )):
+                    raise LifecycleError(f"Stale build for {tag}; existing delivery retained")
+            if not match[2] and not candidate.get("draft"):
+                legacy = re.search(r"\bversionCode `([1-9][0-9]*)`", candidate.get("body") or "")
+                if legacy and int(legacy[1]) >= code:
+                    raise LifecycleError(f"Version does not advance fixed-tag delivery for {tag}")
+
+        eligible()
+        if release is None:
+            if request(f"{root}/git/ref/tags/{tag}", missing_ok=True):
+                raise LifecycleError(f"Unowned existing tag for {tag}")
+            release = write(f"{root}/releases", "POST", dict(
+                tag_name=tag, name=title, body=notes, draft=True, prerelease=prerelease, make_latest="false",
+            ))
+        endpoint = f"{root}/releases/{int(release['id'])}"
+        upload_url = release["upload_url"].split("{", 1)[0]
+        if upload_url != f"https://uploads.github.com/{root}/releases/{int(release['id'])}/assets":
+            raise LifecycleError("Unexpected private asset upload endpoint")
+        existing_assets = {a["name"]: a for a in release.get("assets", [])}
+        for name, meta in assets.items():
+            if name in existing_assets:
+                asset = existing_assets[name]
+                if (asset.get("state"), asset.get("size"), asset.get("digest")) != (
+                    "uploaded", meta["size"], "sha256:" + meta["sha256"],
+                ):
+                    if asset.get("state") != "starter" or asset.get("size") != 0:
+                        raise LifecycleError(f"Draft asset requires reconciliation for {tag}")
+                    request(f"{root}/releases/assets/{int(asset['id'])}", method="DELETE", missing_ok=True)
+                else:
+                    continue
+            request(f"{upload_url}?{urlencode({'name': name})}", method="POST", extra=(
+                "-H", "Content-Type: application/octet-stream", "--input", str(stage / name),
+            ))
+        staged = request(endpoint)
+        if not complete(staged, tag_prefix, draft=True) or manifest(staged) != (stored if existing else metadata):
+            raise LifecycleError(f"Private draft verification failed for {tag}")
+        eligible()
+        write(endpoint, "PATCH", {"draft": False, "make_latest": "false"})
+        published = request(endpoint)
+        if not complete(published, tag_prefix) or published.get("body") != staged.get("body") or published.get("name") != staged.get("name"):
+            raise LifecycleError(f"Private publication verification failed for {tag}")
+    print(f"Private release published and verified: {tag}, versionName={version_name}")
     return True
 
 
-def main(argv: Sequence[str] | None = None) -> int:
-    p = argparse.ArgumentParser(description="Publish KitsuneScan QNN APKs to a private GitHub Release.")
-    p.add_argument("--release-apk", type=Path, required=True)
-    p.add_argument("--debug-apk", type=Path, required=True)
-    p.add_argument("--tag-prefix", required=True)
-    p.add_argument("--title-prefix", default="KitsuneScan QNN")
-    p.add_argument("--asset-prefix", required=True)
-    p.add_argument("--source-repo", required=True)
-    p.add_argument("--ref", required=True)
-    p.add_argument("--source-ref", default="")
-    p.add_argument("--sha", required=True)
-    p.add_argument("--build-sha", default="")
-    p.add_argument("--run-url", required=True)
-    p.add_argument("--signing-mode", choices=("fixed", "ephemeral"), required=True)
-    p.add_argument("--version-name", default="")
-    p.add_argument("--version-code", default="")
-    p.add_argument("--require-delivery", action="store_true")
-    p.add_argument("--require-fixed-signing", action="store_true")
-    args = p.parse_args(argv)
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    for arg in ("release-apk", "debug-apk"):
+        parser.add_argument(f"--{arg}", type=Path, required=True)
+    for arg in ("tag-prefix", "asset-prefix", "source-repo", "ref", "sha", "run-url", "signing-mode",
+                "source-ref", "build-sha", "version-name", "version-code", "built-at"):
+        parser.add_argument(f"--{arg}", default="")
+    parser.add_argument("--require-delivery", action="store_true")
+    parser.add_argument("--require-fixed-signing", action="store_true")
     try:
-        publish_private_release(
-            release_apk=args.release_apk,
-            debug_apk=args.debug_apk,
-            tag_prefix=args.tag_prefix,
-            title_prefix=args.title_prefix,
-            asset_prefix=args.asset_prefix,
-            source_repo=args.source_repo,
-            ref=args.ref,
-            source_ref=args.source_ref,
-            sha=args.sha,
-            build_sha=args.build_sha,
-            run_url=args.run_url,
-            signing_mode=args.signing_mode,
-            version_name=args.version_name,
-            version_code=args.version_code,
-            require_delivery=args.require_delivery,
-            require_fixed_signing=args.require_fixed_signing,
-        )
+        publish_private_release(**vars(parser.parse_args()))
     except Exception as exc:
-        print(f"::error::{exc}", file=sys.stderr)
+        print(f"::error::{error_message(exc)}", file=sys.stderr)
         return 1
     return 0
 
