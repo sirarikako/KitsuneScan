@@ -1,17 +1,16 @@
 package com.kitsunescan.feature
 
-import android.content.ComponentName
-import android.content.Intent
+import android.app.Activity
+import android.app.Application
 import android.graphics.Bitmap
 import android.graphics.Color
 import android.graphics.pdf.PdfDocument
 import android.net.Uri
-import android.os.ParcelFileDescriptor
+import android.os.Bundle
 import android.view.KeyEvent
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
-import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.ViewModelProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
@@ -206,18 +205,30 @@ class PostScanHandoffTest {
         // recreate() alone, this approximates the process-death navigation boundary.
         val scenario = ui.activityRule.scenario
         lateinit var before: EditorViewModel
-        scenario.onActivity { activity ->
-            before = ViewModelProvider(activity)["page-editor", EditorViewModel::class.java]
+        lateinit var original: MainActivity
+        val discardRetainedViewModels = object : Application.ActivityLifecycleCallbacks {
+            override fun onActivityPostSaveInstanceState(activity: Activity, outState: Bundle) {
+                if (activity === original) original.viewModelStore.clear()
+            }
+
+            override fun onActivityCreated(activity: Activity, savedInstanceState: Bundle?) = Unit
+            override fun onActivityStarted(activity: Activity) = Unit
+            override fun onActivityResumed(activity: Activity) = Unit
+            override fun onActivityPaused(activity: Activity) = Unit
+            override fun onActivityStopped(activity: Activity) = Unit
+            override fun onActivitySaveInstanceState(activity: Activity, outState: Bundle) = Unit
+            override fun onActivityDestroyed(activity: Activity) = Unit
         }
-        ParcelFileDescriptor.AutoCloseInputStream(
-            inst.uiAutomation.executeShellCommand("input keyevent KEYCODE_HOME")
-        ).use { it.readBytes() }
-        ui.waitUntil(30_000) { scenario.state == Lifecycle.State.CREATED }
-        scenario.onActivity { it.viewModelStore.clear() }
-        scenario.recreate()
-        context.startActivity(Intent.makeMainActivity(ComponentName(context, MainActivity::class.java))
-            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-        ui.waitUntil(30_000) { scenario.state == Lifecycle.State.RESUMED }
+        scenario.onActivity { activity ->
+            original = activity
+            before = ViewModelProvider(activity)["page-editor", EditorViewModel::class.java]
+            activity.application.registerActivityLifecycleCallbacks(discardRetainedViewModels)
+        }
+        try {
+            scenario.recreate()
+        } finally {
+            original.application.unregisterActivityLifecycleCallbacks(discardRetainedViewModels)
+        }
         awaitEnabled("editor-done")
         scenario.onActivity { activity ->
             val after = ViewModelProvider(activity)["page-editor", EditorViewModel::class.java]
