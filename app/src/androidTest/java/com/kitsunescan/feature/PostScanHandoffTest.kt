@@ -192,6 +192,37 @@ class PostScanHandoffTest {
         awaitEnabled("document-ai")
     }
 
+    @Test fun automaticSingleChoiceSurvivesSettingsAndModelManagement() {
+        noModels()
+        data().aiPreferences.setBinarizationEnabled(true)
+        val doc = import(null, listOf(image()), true)
+        val page = pages(doc).single()
+        awaitTag("quality-binarization")
+        ui.onNodeWithTag("quality-binarization").performScrollTo().assertIsOn().performClick()
+        ui.onNodeWithTag("quality-binarization").assertIsOff()
+
+        for (entry in listOf("ai-open-settings", "ai-import-model")) {
+            awaitEnabled(entry)
+            ui.onNodeWithTag(entry).performScrollTo().performClick()
+            awaitEnabled("settings-back")
+            ui.onNodeWithTag("settings-back").performClick()
+            awaitTag("quality-binarization")
+            ui.onNodeWithTag("quality-binarization").performScrollTo().assertIsOff()
+            assertTrue(data().aiPreferences.current.binarizationEnabled)
+            ui.activityRule.scenario.onActivity { activity ->
+                val editor = ViewModelProvider(activity)["page-editor", EditorViewModel::class.java]
+                assertEquals(page, editor.state.value.snapshot?.page?.id)
+            }
+        }
+
+        back()
+        awaitEnabled("editor-done")
+        ui.onNodeWithTag("quality-binarization").assertDoesNotExist()
+        ui.onNodeWithTag("editor-tab-3").performClick()
+        awaitTag("quality-binarization")
+        ui.onNodeWithTag("quality-binarization").performScrollTo().assertIsOn()
+    }
+
     @Test fun dismissedInitialPanelDoesNotReplayWithFreshViewModelAndRestoredActivityState() {
         noModels()
         val doc = import(null, listOf(image()), true)
@@ -272,6 +303,9 @@ class PostScanHandoffTest {
                 awaitEnabled("ai-run")
                 ui.onNodeWithText(conflict).assertDoesNotExist()
                 back()
+                ui.waitUntil(30_000) {
+                    ui.onAllNodesWithTag("quality-binarization").fetchSemanticsNodes().isEmpty()
+                }
                 awaitEnabled("editor-done")
                 back()
                 awaitEnabled("document-ai")

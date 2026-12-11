@@ -62,25 +62,24 @@ fun EditorScreen(
     close: (String?) -> Unit,
     openSettings: (SettingsStart) -> Unit = {},
     vm: EditorViewModel,
-    initialPanel: EditorPanel = EditorPanel.MAIN,
-    initialBinarization: Boolean = true,
+    initialAutoBinarization: Boolean? = null,
     hasActiveBatchJob: Boolean = false,
     onInitialPanelConsumed: () -> Unit = {}
 ) {
     val state by vm.state.collectAsStateWithLifecycle()
-    val brushes by vm.brushSession.collectAsStateWithLifecycle()
     val compareState = rememberSaveableStateHolder()
-    LaunchedEffect(pageId, session) { vm.open(pageId, session, initialPanel, initialBinarization) }
+    LaunchedEffect(pageId, session) { vm.open(pageId, session, initialAutoBinarization) }
     // Consume only after this session has finished initialization. A retained VM
     // keeps the pending request through rotation; restored navigation cannot replay it.
     SideEffect {
-        if (initialPanel == EditorPanel.AI && state.initialPanelHandledSession == session) {
+        if (initialAutoBinarization != null && state.initialPanelHandledSession == session) {
             onInitialPanelConsumed()
         }
     }
     var destination by rememberSaveable(session) { mutableStateOf<String?>(null) }
     LaunchedEffect(state.closed) { if (state.closed && vm.state.value.closed) close(destination) }
     var askExit by rememberSaveable(session) { mutableStateOf(false) }
+    val workspace = state.workspace
     val panel = state.panel
     var sizeOpen by rememberSaveable(session) { mutableStateOf(false) }
     var pageMenu by remember { mutableStateOf(false) }
@@ -126,7 +125,7 @@ fun EditorScreen(
         leave(null)
     }
 
-    BackHandler(enabled = state.candidate == null && brushes == null) { back() }
+    BackHandler(enabled = workspace.target == WorkspaceObject.Draft && workspace.mode != WorkspaceMode.BRUSH) { back() }
 
     if (state.restorationRunning) {
         RestorationProgressDialog(
@@ -180,17 +179,17 @@ fun EditorScreen(
         onDispose { leases.forEach { it.release() } }
     }
     val editorBitmap = state.bitmap
-    val brushSession = brushes
+    val brushSession = state.brushSession
     val comparisonViewport = rememberSaveable(session, candidate?.row?.id, stateSaver = BrushViewportSaver) {
         mutableStateOf(BrushViewport())
     }
-    if (brushSession != null) {
+    if (workspace.mode == WorkspaceMode.BRUSH && brushSession != null) {
         val sharedViewport = comparisonViewport.takeIf {
             brushSession.candidateId != null && brushSession.candidateId == candidate?.row?.id
         }
         BrushEditorScreen(brushSession, state.busy, vm, snack, sharedViewport)
-    } else if (candidate != null && snapshot != null) {
-        if (panel == EditorPanel.REGION_RESTORE) {
+    } else if (workspace.target is WorkspaceObject.Candidate && candidate != null && snapshot != null) {
+        if (workspace.mode == WorkspaceMode.REGION_RESTORE) {
             RegionRestoreScreen(
                 snapshot = snapshot.copy(restoration = null, mask = null),
                 restoration = candidate.row,
@@ -222,7 +221,7 @@ fun EditorScreen(
                 )
             }
         }
-    } else if (panel == EditorPanel.REGION_RESTORE && snapshot != null && vm.hasAlignedRestoration(snapshot)) {
+    } else if (workspace.mode == WorkspaceMode.REGION_RESTORE && snapshot != null && vm.hasAlignedRestoration(snapshot)) {
         val restoration = checkNotNull(snapshot.restoration)
         val initialRegions = remember(snapshot.mask?.id, snapshot.mask?.regionsJson) {
             runCatching { MaskRegions.parse(snapshot.mask?.regionsJson) }.getOrDefault(emptyList())
@@ -239,7 +238,7 @@ fun EditorScreen(
                 vm.applyEditorMaskRegions(updatedRegions)
             }
         )
-    } else if (panel == EditorPanel.HISTORY && snapshot != null) {
+    } else if (workspace.mode == WorkspaceMode.HISTORY && snapshot != null) {
         VersionHistoryScreen(
             snapshot = snapshot,
             vm = vm,
@@ -249,7 +248,7 @@ fun EditorScreen(
                 vm.switchToRevision(revisionId)
             }
         )
-    } else if (panel == EditorPanel.GEOMETRY && snapshot != null && editorBitmap != null) {
+    } else if (workspace.mode == WorkspaceMode.GEOMETRY && snapshot != null && editorBitmap != null) {
         GeometryScreen(snapshot, vm, { vm.setPanel(EditorPanel.MAIN) }) { geometry ->
             vm.setPanel(EditorPanel.MAIN)
             vm.geometry { geometry }
@@ -418,7 +417,7 @@ fun EditorScreen(
                 }
             }
         }
-        if (panel == EditorPanel.AI && !state.restorationRunning && state.candidate == null && snapshot != null) {
+        if (workspace.overlay == WorkspaceOverlay.HANDWRITING && snapshot != null) {
             AiMethodSheet(
                 state = state,
                 snapshot = snapshot,

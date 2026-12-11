@@ -68,7 +68,6 @@ import com.kitsunescan.feature.batch.BatchProgressScreen
 import com.kitsunescan.feature.batch.RecoveryCenterDialog
 import com.kitsunescan.feature.settings.SettingsScreen
 import com.kitsunescan.feature.settings.SettingsStart
-import com.kitsunescan.feature.editor.EditorPanel
 import com.kitsunescan.feature.editor.EditorScreen
 import com.kitsunescan.feature.output.OutputScreen
 import com.kitsunescan.engine.renderer.RenderSpec
@@ -339,8 +338,7 @@ fun DocumentScreen(
         EditorScreen(
             pageId = editing,
             session = editorSession,
-            initialPanel = if (editorInitialAi) EditorPanel.AI else EditorPanel.MAIN,
-            initialBinarization = editorInitialBinarization,
+            initialAutoBinarization = editorInitialBinarization.takeIf { editorInitialAi },
             onInitialPanelConsumed = { editorInitialAi = false },
             hasActiveBatchJob = runningBatchJob != null,
             close = { target ->

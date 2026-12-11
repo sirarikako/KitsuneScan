@@ -147,7 +147,7 @@ internal fun rememberBrushPreview(
         // Observe Compose state for undo/redo, and read through to the VM on lift so
         // clearing the in-flight stroke cannot momentarily remove the committed stroke.
         val observed = latestAdded
-        return BrushFrame(vm.brushSession.value?.added ?: observed, active.value)
+        return BrushFrame(vm.state.value.brushSession?.added ?: observed, active.value)
     }
     fun preferred() = if (wantsHigh) high ?: low else low
 

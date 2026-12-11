@@ -5,13 +5,17 @@ import android.graphics.Bitmap
 import android.graphics.Color
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
+import androidx.lifecycle.ViewModelProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import com.kitsunescan.KitsuneScanApplication
 import com.kitsunescan.MainActivity
 import com.kitsunescan.core.data.LocalAiPreferences
 import com.kitsunescan.core.data.ScanData
+import com.kitsunescan.feature.editor.EditorTransactionResult
+import com.kitsunescan.feature.editor.EditorViewModel
 import com.kitsunescan.engine.output.MmSize
+import com.kitsunescan.engine.renderer.Adjustment
 import com.kitsunescan.engine.renderer.RenderSpec
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
@@ -333,6 +337,46 @@ class VersionHistoryAndLifecycleTest {
             d.localEngine.endBatch()
             assertTrue(d.localEngine.hasCachedSession())
         }
+    }
+
+    @Test
+    fun editorDistinguishesRejectedWritesFromCommittedChangesWithABrokenPreview() {
+        val (docId, pageId) = seedPage()
+        click("document-$docId")
+        click("page-$pageId")
+        awaitEnabled("editor-done")
+        lateinit var editor: EditorViewModel
+        ui.activityRule.scenario.onActivity { activity ->
+            editor = ViewModelProvider(activity)["page-editor", EditorViewModel::class.java]
+        }
+        val original = checkNotNull(editor.state.value.snapshot)
+        val source = data()
+        ui.runOnIdle {
+            editor.geometry { geometry ->
+                // The storage contract requires a nonblank string. An unknown encoding fails in the renderer.
+                geometry.copy(id = UUID.randomUUID().toString(), transformJson = """{"type":"test-unreadable"}""")
+            }
+        }
+        ui.waitUntil(30_000) { !editor.state.value.busy && editor.state.value.transactionResult != null }
+        val state = editor.state.value
+        assertEquals(EditorTransactionResult.COMMITTED_PREVIEW_FAILED, state.transactionResult)
+        val saved = runBlocking { source.documents.beginDraft(pageId) }
+        assertNotEquals(original.revision.id, saved.workingRevisionId)
+        assertEquals(saved.workingRevisionId, state.snapshot?.revision?.id)
+        assertTrue(state.canUndo)
+
+        ui.runOnIdle { editor.undo() }
+        ui.waitUntil(30_000) { !editor.state.value.busy && editor.state.value.bitmap != null }
+        assertEquals(original.revision.id, editor.state.value.snapshot?.revision?.id)
+
+        val concurrent = runBlocking {
+            source.documents.savePhysicalSize(source.documents.beginDraft(pageId), MmSize(210.0, 297.0))
+        }
+        ui.runOnIdle { editor.adjustment(Adjustment(brightness = 20)) }
+        ui.waitUntil(30_000) { !editor.state.value.busy && editor.state.value.transactionResult != null }
+        assertEquals(EditorTransactionResult.COMMIT_FAILED, editor.state.value.transactionResult)
+        assertEquals(original.revision.id, editor.state.value.snapshot?.revision?.id)
+        assertEquals(concurrent, runBlocking { source.documents.beginDraft(pageId) })
     }
 
     @Test

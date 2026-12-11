@@ -527,9 +527,9 @@ internal class BrushLayout(
     sliding: Boolean = false,
     showingOriginal: Boolean = false
 ) {
-    private val fit = minOf(viewport.width / width, viewport.height / height)
-    private val fitWidth = width * fit
-    private val fitHeight = height * fit
+    private val fit = CanvasDisplay.fit(viewport, width.toFloat(), height.toFloat()).image
+    private val fitWidth = fit.width
+    private val fitHeight = fit.height
 
     val resultPage: Rect = run {
         val center = viewport.center + limitPan(state.pan, state.zoom)
@@ -550,10 +550,8 @@ internal class BrushLayout(
     }
     val slideTop = maxOf(viewport.top, resultPage.top)
     val slideBottom = minOf(viewport.bottom, resultPage.bottom)
-    fun position(point: BrushPoint) = Offset(
-        resultPage.left + point.x * resultPage.width,
-        resultPage.top + point.y * resultPage.height
-    )
+    private val display = CanvasDisplay(resultPage)
+    fun position(point: BrushPoint) = display.screen(Offset(point.x, point.y))
 
     val clip: MaskRect? get() = if (resultArea.isEmpty) null else {
         val start = point(resultArea.topLeft)
@@ -561,10 +559,10 @@ internal class BrushLayout(
         if (start.x < end.x && start.y < end.y) MaskRect(start.x, start.y, end.x, end.y) else null
     }
 
-    fun point(position: Offset) = BrushPoint(
-        ((position.x - resultPage.left) / resultPage.width).coerceIn(0f, 1f),
-        ((position.y - resultPage.top) / resultPage.height).coerceIn(0f, 1f)
-    )
+    fun point(position: Offset): BrushPoint {
+        val normalized = display.normalized(position)
+        return BrushPoint(normalized.x.coerceIn(0f, 1f), normalized.y.coerceIn(0f, 1f))
+    }
 
     fun limitPan(pan: Offset, zoom: Float): Offset {
         val x = ((fitWidth * zoom - viewport.width) / 2).coerceAtLeast(0f)

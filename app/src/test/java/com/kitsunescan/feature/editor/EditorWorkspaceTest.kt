@@ -1,0 +1,101 @@
+package com.kitsunescan.feature.editor
+
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
+import com.kitsunescan.core.imaging.PreviewLifetime
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class EditorWorkspaceTest {
+    @Test fun handwritingAndProcessingKeepTheDraftAsTheTarget() {
+        val edit = EditorWorkspace.main
+        val sheet = edit.openPanel(EditorPanel.AI)
+        assertEquals(WorkspaceMode.EDIT, sheet.mode)
+        assertEquals(WorkspaceObject.Draft, sheet.target)
+        assertEquals(WorkspaceOverlay.HANDWRITING, sheet.overlay)
+        val processing = sheet.startProcessing()
+        assertEquals(WorkspaceOverlay.PROCESSING, processing.overlay)
+        assertEquals(processing, processing.openPanel(EditorPanel.GEOMETRY))
+        assertEquals(sheet, processing.finishProcessing())
+        assertEquals(edit, sheet.openPanel(EditorPanel.MAIN))
+    }
+
+    @Test fun candidateToolsShareTheirCandidateAndHaveExplicitReturnTargets() {
+        val sheet = EditorWorkspace.main.openPanel(EditorPanel.AI)
+        val compare = sheet.startProcessing().showCandidate("candidate-1")
+        assertEquals(WorkspaceMode.COMPARE, compare.mode)
+        assertEquals(WorkspaceObject.Candidate("candidate-1"), compare.target)
+        assertEquals(compare, compare.openPanel(EditorPanel.GEOMETRY))
+        assertEquals(compare, compare.openPanel(EditorPanel.MAIN))
+
+        val region = compare.openPanel(EditorPanel.REGION_RESTORE)
+        assertEquals(WorkspaceMode.REGION_RESTORE, region.mode)
+        assertEquals(compare.target, region.target)
+        assertEquals(compare, region.openPanel(EditorPanel.AI))
+
+        val brush = compare.openBrush()
+        assertEquals(WorkspaceMode.BRUSH, brush.mode)
+        assertEquals(compare.target, brush.target)
+        assertEquals(compare, brush.closeBrush(applied = true))
+        assertEquals(compare, brush.closeBrush())
+        assertEquals(sheet, compare.rejectCandidate())
+    }
+
+    @Test fun ordinaryBrushCommitReturnsToEditWhileLegacyCancelReturnsToTheSheet() {
+        val sheet = EditorWorkspace.main.openPanel(EditorPanel.AI)
+        val brush = sheet.openBrush()
+        assertEquals(WorkspaceObject.Draft, brush.target)
+        assertEquals(sheet, brush.closeBrush())
+        assertEquals(EditorWorkspace.main, brush.closeBrush(applied = true))
+    }
+
+    @Test fun previewRequestsCannotPublishAfterReplacementOrInputChange() {
+        val requests = PreviewRequests()
+        val input = PreviewIdentity("editing", "page", "geometry", "revision", "candidate")
+        val first = requests.begin(input)
+        assertTrue(requests.accepts(first, input))
+        assertFalse(requests.accepts(first, input.copy(session = "new session")))
+        assertFalse(requests.accepts(first, input.copy(page = "new page")))
+        assertFalse(requests.accepts(first, input.copy(geometry = "new geometry")))
+        assertFalse(requests.accepts(first, input.copy(revision = "new draft")))
+        assertFalse(requests.accepts(first, input.copy(candidate = "new candidate")))
+        val second = requests.begin(input)
+        assertFalse(requests.accepts(first, input))
+        assertTrue(requests.accepts(second, input))
+        requests.invalidate()
+        assertFalse(requests.accepts(second, input))
+    }
+
+    @Test fun commitFailureAndRenderingFailureHaveDifferentResults() {
+        assertEquals(EditorTransactionResult.UNCHANGED, EditorTransactionResult.afterOperation(false, false))
+        assertEquals(EditorTransactionResult.COMMITTED, EditorTransactionResult.afterOperation(true, false))
+        assertEquals(EditorTransactionResult.COMMIT_FAILED, EditorTransactionResult.afterOperation(false, true))
+        assertEquals(EditorTransactionResult.COMMITTED_PREVIEW_FAILED, EditorTransactionResult.afterOperation(true, true))
+    }
+
+    @Test fun retiringAFrameDisposesItAfterTheLastDrawAndOnlyOnce() {
+        val events = mutableListOf<String>()
+        val frame = PreviewLifetime { events += "disposed" }
+        assertTrue(frame.acquire())
+        assertTrue(frame.acquire())
+        frame.retire()
+        assertFalse(frame.acquire())
+        frame.release()
+        assertTrue(events.isEmpty())
+        events += "draw finished"
+        frame.release()
+        frame.retire()
+        assertEquals(listOf("draw finished", "disposed"), events)
+    }
+
+    @Test fun fitAndHitTestShareImageBoundsIndependentlyOfBitmapResolution() {
+        val fit = CanvasDisplay.fit(Rect(12f, 20f, 412f, 220f), 2000f, 4000f)
+        assertEquals(Rect(162f, 20f, 262f, 220f), fit.image)
+        val point = Offset(.25f, .75f)
+        assertEquals(Offset(187f, 170f), fit.screen(point))
+        assertEquals(point, fit.normalized(fit.screen(point)))
+        assertEquals(fit, CanvasDisplay.fit(Rect(12f, 20f, 412f, 220f), 250f, 500f))
+    }
+}

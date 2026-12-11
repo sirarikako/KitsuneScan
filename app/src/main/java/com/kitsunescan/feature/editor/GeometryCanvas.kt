@@ -55,12 +55,7 @@ private class GeometryDrawCache {
 }
 
 internal fun fittedGeometryImage(canvas: Size, aspect: Float, margin: Float): Rect {
-    val width = (canvas.width - 2 * margin).coerceAtLeast(0f)
-    val height = (canvas.height - 2 * margin).coerceAtLeast(0f)
-    val fittedWidth = minOf(width, height * aspect)
-    val fittedHeight = fittedWidth / aspect
-    return Rect(Offset((canvas.width - fittedWidth) / 2, (canvas.height - fittedHeight) / 2),
-        Size(fittedWidth, fittedHeight))
+    return CanvasDisplay.fit(Rect(margin, margin, canvas.width - margin, canvas.height - margin), aspect, 1f).image
 }
 
 private fun geometryImageRect(canvas: Size, aspect: Float, margin: Float, zoom: Float, pan: Offset): Rect {
@@ -74,7 +69,7 @@ private fun geometryImageRect(canvas: Size, aspect: Float, margin: Float, zoom: 
 }
 
 private fun Rect.project(points: List<Float>, corner: Int) =
-    Offset(left + points[2 * corner] * width, top + points[2 * corner + 1] * height)
+    CanvasDisplay(this).screen(Offset(points[2 * corner], points[2 * corner + 1]))
 
 internal fun geometryCornerAt(position: Offset, image: Rect, points: List<Float>, radius: Float): Int? {
     if (image.isEmpty) return null
@@ -137,8 +132,8 @@ internal fun GeometryCanvas(bitmap: Bitmap, viewport: GeometryViewport, session:
                         if (!change.pressed || change.isConsumed) break
                         if (change.position != change.previousPosition) {
                             val target = change.position + grabOffset
-                            session.drag(corner, (target.x - image.left) / image.width,
-                                (target.y - image.top) / image.height, currentAspect)
+                            val point = CanvasDisplay(image).normalized(target)
+                            session.drag(corner, point.x, point.y, currentAspect)
                             active = CornerTouch(corner, change.position)
                             change.consume()
                         }
