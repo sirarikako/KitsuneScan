@@ -35,3 +35,9 @@ Kotlin + Jetpack Compose Material 3、ViewModel/StateFlow、Coroutines、Room、
 
 - KitsuneScan 的 `main` 应配置：禁止删除与非快进更新、要求通过 PR 合并（单人仓库无需额外审批人以免自锁）、要求合并分支基于最新 `main`、要求通过 GitHub Actions 的 `Formal engine for main`。带 Android 变更的 PR 还应核对完整 `Android` 流水线结果（现有 `android.yml` 按路径触发，纯文档 PR 由 `Formal engine for main` 覆盖）。
 - Lab 的 `main` 应配置：禁止删除与非快进更新、要求通过 PR 合并（单人仓库无需额外审批人）、要求合并分支基于最新 `main`、要求通过 `Android Lab P0` 全部 4 项检查（`android (standard, Standard)`、`android (qnnExperimental, QnnExperimental)`、`android-native-smoke`、`pr-merge-compat`）；同时为 `refs/tags/engine-v*` 配置禁止更新与删除的 tag 保护规则。新 tag 创建由所有者在实际验收后授权。实际是否已生效以仓库实时 Ruleset 状态为准。
+
+## 外部文档与普通导入
+
+MainActivity 区分系统文档 Intent 与批处理通知。系统文档只接受具备读取授权的外部 content URI。进程级接收队列先暂存原始字节，再由文档 UI 在已恢复前台且可安全导航时串行执行现有 ImportCoordinator。MainActivity 使用 singleTask 以便跨应用启动命中已有编辑会话，已有编辑会话负责保存、放弃和草稿恢复。导航空闲时先处理明确点击的批处理通知，再消费队首分享。后台批处理继续受现有 AI 并发约束。
+
+导入返回本次新增的页面 ID，所有正常入口共享单页和批量 S11 路由。导入来源决定自动弹窗的二值化初始值，编辑会话或批量面板持有本次选择，手动打开 S11 才能写入全局记忆。推理继续由用户确认启动。

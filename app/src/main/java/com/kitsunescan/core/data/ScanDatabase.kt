@@ -32,6 +32,15 @@ internal interface AssetDao {
         ) AND NOT EXISTS (SELECT 1 FROM pages WHERE sourceAssetId = :id)
     """)
     suspend fun removeUnreferencedRestoration(id: String): Int
+    @Query("""
+        DELETE FROM assets WHERE id = :id AND state = 'BROKEN' AND kind IN ('IMAGE','PDF')
+        AND NOT EXISTS (SELECT 1 FROM pages WHERE sourceAssetId = :id)
+    """)
+    suspend fun removeBrokenImport(id: String): Int
+
+    @Query("SELECT EXISTS(SELECT 1 FROM pages WHERE sourceAssetId = :id)")
+    suspend fun hasSourcePages(id: String): Boolean
+
     @Insert suspend fun insert(row: AssetRow)
     @Query("SELECT * FROM assets WHERE id = :id") suspend fun get(id: String): AssetRow?
     @Query("SELECT * FROM assets WHERE state IN ('WRITING','PREPARED','READY') ORDER BY createdAt")

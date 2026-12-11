@@ -22,10 +22,12 @@ class DocumentRepository internal constructor(private val db: ScanDatabase, priv
     fun observeDrafts() = dao.observeDrafts()
     fun observeRecoverableDrafts() = dao.observeRecoverableDrafts()
 
-    suspend fun createDocument(name: String): DocumentRow {
+    suspend fun createDocument(name: String): DocumentRow = createDocument(name, id())
+
+    internal suspend fun createDocument(name: String, documentId: String): DocumentRow {
         require(name.isNotBlank())
         val t = now()
-        val row = DocumentRow(id(), name.trim(), t, t)
+        val row = DocumentRow(documentId, name.trim(), t, t)
         dao.insertDocument(row)
         return row
     }

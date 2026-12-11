@@ -1,0 +1,310 @@
+package com.kitsunescan.feature.importing
+
+import android.content.ClipData
+import android.content.Intent
+import android.graphics.Bitmap
+import android.graphics.Color
+import android.graphics.pdf.PdfDocument
+import android.net.Uri
+import android.os.Bundle
+import android.view.KeyEvent
+import androidx.compose.ui.test.*
+import androidx.compose.ui.test.junit4.v2.createEmptyComposeRule
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.ViewModelProvider
+import androidx.test.core.app.ActivityScenario
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.platform.app.InstrumentationRegistry
+import com.kitsunescan.MainActivity
+import com.kitsunescan.R
+import com.kitsunescan.core.data.ScanData
+import com.kitsunescan.feature.documents.DocumentsViewModel
+import com.kitsunescan.engine.ai.BatchRestorationService
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.runBlocking
+import org.junit.After
+import org.junit.Assert.*
+import org.junit.Before
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import java.io.ByteArrayOutputStream
+import java.io.File
+import java.security.MessageDigest
+
+@RunWith(AndroidJUnit4::class)
+class ExternalShareTest {
+    @get:Rule val ui = createEmptyComposeRule()
+    private val instrumentation = InstrumentationRegistry.getInstrumentation()
+    private val context = instrumentation.targetContext
+    private val uris = mutableSetOf<Uri>()
+    private lateinit var source: ScanData
+    private lateinit var oldDocuments: Set<String>
+    private lateinit var vm: DocumentsViewModel
+    private var scenario: ActivityScenario<MainActivity>? = null
+
+    @Before fun setup() = runBlocking {
+        source = ScanData.get(context)
+        oldDocuments = documentIds()
+    }
+
+    @After fun cleanup() {
+        scenario?.close()
+        uris.toList().forEach(::revoke)
+        runBlocking {
+            val added = documentIds() - oldDocuments
+            if (added.isNotEmpty()) source.documents.deleteDocuments(added)
+        }
+    }
+
+    private suspend fun documentIds() = source.documents.observeDocuments().first().map { it.id }.toSet()
+
+    private fun publish(bytes: ByteArray, mime: String = "image/png", grant: Boolean = true): Uri {
+        val payload = Bundle().apply {
+            putByteArray("bytes", bytes)
+            putString("mime", mime)
+            putBoolean("grant", grant)
+        }
+        val reply = checkNotNull(context.contentResolver.call(ShareFixtureProvider.ROOT, "publish", null, payload))
+        return checkNotNull(reply.getParcelable("uri", Uri::class.java)).also { uris.add(it) }
+    }
+
+    private fun revoke(uri: Uri) {
+        context.contentResolver.call(ShareFixtureProvider.ROOT, "revoke", uri.toString(), null)
+        uris.remove(uri)
+    }
+
+    private fun share(vararg items: Uri) = Intent(
+        if (items.size == 1) Intent.ACTION_SEND else Intent.ACTION_SEND_MULTIPLE
+    ).setClass(context, MainActivity::class.java).setType("image/*").apply {
+        if (items.size == 1) putExtra(Intent.EXTRA_STREAM, items.single())
+        else putParcelableArrayListExtra(Intent.EXTRA_STREAM, ArrayList(items.toList()))
+        clipData = ClipData.newRawUri("documents", items.first()).apply {
+            items.drop(1).forEach { addItem(ClipData.Item(it)) }
+        }
+        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+    }
+
+    private fun launch(intent: Intent): ActivityScenario<MainActivity> =
+        ActivityScenario.launch<MainActivity>(intent).also { opened ->
+            scenario = opened
+            opened.onActivity { vm = ViewModelProvider(it)[DocumentsViewModel::class.java] }
+        }
+
+    private fun deliver(intent: Intent) {
+        checkNotNull(scenario).onActivity { it.startActivity(intent) }
+    }
+
+    private fun image(width: Int, color: Int): ByteArray {
+        val bitmap = Bitmap.createBitmap(width, 120, Bitmap.Config.ARGB_8888)
+        bitmap.eraseColor(color)
+        return try {
+            ByteArrayOutputStream().use {
+                check(bitmap.compress(Bitmap.CompressFormat.PNG, 100, it))
+                it.toByteArray()
+            }
+        } finally { bitmap.recycle() }
+    }
+
+    private fun pdf(): ByteArray {
+        val pdf = PdfDocument()
+        return try {
+            for (index in 1..2) {
+                val page = pdf.startPage(PdfDocument.PageInfo.Builder(72, 144, index).create())
+                pdf.finishPage(page)
+            }
+            ByteArrayOutputStream().use { pdf.writeTo(it); it.toByteArray() }
+        } finally { pdf.close() }
+    }
+
+    private fun awaitTag(tag: String) {
+        ui.waitUntil(30_000) { ui.onAllNodesWithTag(tag).fetchSemanticsNodes().isNotEmpty() }
+    }
+
+    private fun press(tag: String) {
+        ui.waitUntil(30_000) { ui.onAllNodes(hasTestTag(tag) and isEnabled()).fetchSemanticsNodes().isNotEmpty() }
+        ui.onNodeWithTag(tag).performClick()
+    }
+
+    private fun back() {
+        instrumentation.sendKeyDownUpSync(KeyEvent.KEYCODE_BACK)
+        ui.waitForIdle()
+    }
+
+    private fun awaitStaged() = ui.waitUntil(30_000) { vm.externalImports.ready.value.isNotEmpty() }
+
+    private fun sha(bytes: ByteArray) = MessageDigest.getInstance("SHA-256").digest(bytes)
+
+    @Test fun coldSharePreservesOrderAndBytesAndRecreationDoesNotReimport() {
+        val bytes = listOf(image(71, Color.RED), image(83, Color.BLUE))
+        val incoming = bytes.map { publish(it) }
+        val opened = launch(share(*incoming.toTypedArray()))
+        awaitTag("batch-scope-label")
+        ui.onNodeWithTag("batch-scope-label").assertTextEquals(context.getString(R.string.batch_scope_selected, 2))
+        val id = checkNotNull(vm.selected.value)
+        incoming.forEach(::revoke)
+        opened.recreate()
+        awaitTag("batch-scope-label")
+        back()
+        opened.recreate()
+        awaitTag("selection-close")
+        ui.onNodeWithTag("batch-scope-label").assertDoesNotExist()
+        runBlocking {
+            val pages = source.documents.pages(id)
+            assertEquals(listOf(id), (documentIds() - oldDocuments).toList())
+            assertEquals(2, pages.size)
+            for ((index, page) in pages.withIndex()) {
+                assertEquals(listOf(71, 83)[index], source.documents.renderSnapshot(page.id).geometry.width)
+                assertArrayEquals(sha(bytes[index]), source.assets.openVerified(page.sourceAssetId).use { sha(it.readBytes()) })
+            }
+        }
+        assertTrue(File(context.filesDir, "external-imports").listFiles().orEmpty().isEmpty())
+    }
+
+    @Test fun newIntentsQueueBehindDirtyEditorAndAllowSharingSameFileAgain() {
+        val uri = publish(image(70, Color.GRAY))
+        val opened = launch(share(uri))
+        awaitTag("quality-binarization")
+        val original = checkNotNull(vm.selected.value)
+        back()
+        press("editor-tab-2")
+        awaitTag("filter-GRAYSCALE")
+        ui.onNodeWithTag("filter-GRAYSCALE").performScrollTo().performClick()
+        back()
+        deliver(share(uri))
+        deliver(share(uri))
+        ui.waitUntil(30_000) { vm.externalImports.ready.value.size == 2 }
+        revoke(uri)
+        opened.recreate()
+        press("editor-back")
+        awaitTag("editor-continue")
+        assertEquals(original, vm.selected.value)
+        assertEquals(setOf(original), runBlocking { documentIds() - oldDocuments })
+        press("editor-discard")
+
+        awaitTag("quality-binarization")
+        val second = checkNotNull(vm.selected.value)
+        assertNotEquals(original, second)
+        back()
+        press("editor-back")
+        awaitTag("quality-binarization")
+        val third = checkNotNull(vm.selected.value)
+        assertNotEquals(second, third)
+        assertEquals(setOf(original, second, third), runBlocking { documentIds() - oldDocuments })
+    }
+
+    @Test fun backgroundViewPdfWaitsForSettingsThenUsesRememberedDpi() {
+        val bytes = pdf()
+        val uri = publish(bytes, "application/pdf")
+        val preferences = com.kitsunescan.core.designsystem.UiPreferences(context)
+        val previous = preferences.settings.pdfDpi
+        preferences.update { it.copy(pdfDpi = 150) }
+        try {
+            val opened = launch(Intent(context, MainActivity::class.java))
+            press("settings-open")
+            awaitTag("settings-back")
+            opened.moveToState(Lifecycle.State.CREATED)
+            context.startActivity(Intent(Intent.ACTION_VIEW).setClass(context, MainActivity::class.java)
+                .setDataAndType(uri, "application/pdf")
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_GRANT_READ_URI_PERMISSION))
+            opened.moveToState(Lifecycle.State.RESUMED)
+            awaitStaged()
+            revoke(uri)
+            assertEquals(oldDocuments, runBlocking { documentIds() })
+            press("settings-back")
+            awaitTag("batch-scope-label")
+            runBlocking {
+                val pages = source.documents.pages(checkNotNull(vm.selected.value))
+                assertEquals(listOf(0, 1), pages.map { it.pdfPageIndex })
+                val geometry = source.documents.renderSnapshot(pages.first().id).geometry
+                assertEquals(150, geometry.width)
+                assertEquals(50.8, checkNotNull(geometry.physicalHeightMm), 0.001)
+                assertArrayEquals(sha(bytes), source.assets.openVerified(pages.first().sourceAssetId).use { sha(it.readBytes()) })
+            }
+        } finally {
+            preferences.update { it.copy(pdfDpi = previous) }
+        }
+    }
+
+    @Test fun cropAndOutputMustCloseBeforeQueuedImportCanNavigate() {
+        val uri = publish(image(75, Color.GRAY))
+        launch(share(uri))
+        awaitTag("quality-binarization")
+        val first = checkNotNull(vm.selected.value)
+        back()
+        press("editor-tab-0")
+        awaitTag("geometry-cancel")
+        deliver(share(uri))
+        awaitStaged()
+        assertEquals(first, vm.selected.value)
+        press("geometry-cancel")
+        assertEquals(first, vm.selected.value)
+        press("editor-back")
+        awaitTag("quality-binarization")
+        val second = checkNotNull(vm.selected.value)
+        assertNotEquals(first, second)
+        back()
+        press("editor-back")
+        press("document-export")
+        awaitTag("export-content")
+        deliver(share(uri))
+        awaitStaged()
+        assertEquals(second, vm.selected.value)
+        press("output-back")
+        awaitTag("quality-binarization")
+        assertNotEquals(second, vm.selected.value)
+    }
+
+    @Test fun notificationWinsAtSafePointAndActiveBatchStillDisablesAi() {
+        val first = publish(image(81, Color.GRAY))
+        val second = publish(image(82, Color.GRAY))
+        val existingModel = runBlocking { source.models.defaultModel() }
+        val model = existingModel ?: runBlocking {
+            source.models.importModel("strnet2-256.onnx") {
+                instrumentation.context.assets.open("generated/strnet2-256.onnx")
+            }
+        }
+        try {
+            launch(share(first))
+            awaitTag("quality-binarization")
+            val original = checkNotNull(vm.selected.value)
+            back()
+            val job = runBlocking { source.batch.createJob(original) }
+            try {
+                deliver(share(first, second))
+                deliver(Intent(context, MainActivity::class.java)
+                    .putExtra(BatchRestorationService.EXTRA_OPEN_JOB_ID, job.id))
+                awaitStaged()
+                ui.onNodeWithTag("batch-back").assertDoesNotExist()
+                press("editor-back")
+                awaitTag("batch-back")
+                assertEquals(original, vm.selected.value)
+                press("batch-back")
+                awaitTag("batch-scope-label")
+                ui.onNodeWithTag("batch-ai-start").assertIsNotEnabled()
+                assertNotEquals(original, vm.selected.value)
+            } finally {
+                runBlocking { source.batch.cancelJob(job.id) }
+            }
+        } finally {
+            if (existingModel == null) runBlocking { source.models.deleteModel(model.id) }
+        }
+    }
+
+    @Test fun ungrantedAndMixedPayloadsFailWhileReadableImagesSurvivePartialFailure() {
+        val good = publish(image(72, Color.BLACK))
+        val bad = publish(image(73, Color.WHITE))
+        val ungranted = publish(image(74, Color.RED), grant = false)
+        revoke(bad)
+        val pdf = publish(pdf(), "application/pdf")
+        launch(share(good, pdf))
+        val error = context.getString(R.string.external_import_failed)
+        ui.waitUntil(30_000) { ui.onAllNodesWithText(error).fetchSemanticsNodes().isNotEmpty() }
+        assertEquals(oldDocuments, runBlocking { documentIds() })
+        deliver(share(good, bad, ungranted).apply { flags = 0 })
+        awaitTag("document-ai")
+        val pages = runBlocking { source.documents.pages(checkNotNull(vm.selected.value)) }
+        assertEquals(1, pages.size)
+        ui.onNodeWithTag("quality-binarization").assertDoesNotExist()
+    }
+}

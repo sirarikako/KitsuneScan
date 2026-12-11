@@ -17,6 +17,7 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.InputStream
+import java.util.UUID
 import kotlin.math.ceil
 
 private data class PageInfo(
@@ -36,10 +37,74 @@ class ImportCoordinator internal constructor(
         mutex.withLock {
             require(kind == "IMAGE" || kind == "PDF")
             require(dpi in setOf(150, 200, 300, 600))
-            val asset = store.ingestForDocument(kind, documentId, dpi, open)
+            val asset = store.ingestForDocument(kind, documentId, dpi, open = open)
             val pending = checkNotNull(db.imports().get(asset.id))
             link(pending)
         }
+
+    internal suspend fun importExternal(
+        request: StagedImport, name: String
+    ): ExternalImportResult = mutex.withLock {
+        val documentId = request.id
+        val assetIds = (0 until request.count).map { index ->
+            UUID.nameUUIDFromBytes("$documentId:$index".toByteArray()).toString()
+        }
+        if (db.documents().document(documentId) == null) {
+            // A request may have been visible before restart and deleted by the user.
+            if (assetIds.any { db.assets().get(it) != null }) {
+                return@withLock ExternalImportResult(documentId, emptyList(), false)
+            }
+            repo.createDocument(name, documentId)
+        }
+        var complete = true
+        val pageIds = mutableListOf<String>()
+        val existingPages = db.documents().pages(documentId).groupBy { it.sourceAssetId }
+        for ((index, assetId) in assetIds.withIndex()) {
+            val file = request.file(index)
+            val pages = existingPages[assetId].orEmpty()
+            if (pages.isNotEmpty()) {
+                pageIds += pages.map { it.id }
+                continue
+            }
+            try {
+                val needsIngest = db.assets().get(assetId) == null ||
+                    (file.isFile && store.resetInterruptedImport(assetId, documentId))
+                if (needsIngest) {
+                    if (!file.isFile) {
+                        complete = false
+                        continue
+                    }
+                    store.ingestForDocument(request.kind, documentId, request.dpi, assetId) { file.inputStream() }
+                }
+                val pending = db.imports().get(assetId)
+                if (pending == null || pending.error != null) {
+                    complete = false
+                    continue
+                }
+                pageIds += link(pending)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                complete = false
+                // A PREPARED asset or a retryable transaction still has a recovery row.
+            } finally {
+                store.discardFailedImportBytes(assetId, documentId)
+            }
+        }
+        if (pageIds.isEmpty() && !hasRecoverableImport(documentId)) discardEmptyDocument(documentId)
+        ExternalImportResult(documentId, pageIds, complete && pageIds.isNotEmpty())
+    }
+
+    private suspend fun hasRecoverableImport(documentId: String): Boolean =
+        db.imports().pending().any { it.documentId == documentId }
+
+    internal suspend fun discardEmptyDocument(documentId: String) = db.withTransaction {
+        if (db.documents().document(documentId) != null && db.documents().pages(documentId).isEmpty() &&
+            !hasRecoverableImport(documentId)
+        ) {
+            repo.deleteDocuments(setOf(documentId))
+        }
+    }
 
     internal suspend fun recoverPending() = mutex.withLock {
         for (pending in db.imports().pending()) {

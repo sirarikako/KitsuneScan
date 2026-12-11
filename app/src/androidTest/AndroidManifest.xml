@@ -1,0 +1,11 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <permission android:name="com.kitsunescan.test.FIXTURE_READ" android:protectionLevel="signature"/>
+    <application>
+        <provider
+            android:name="com.kitsunescan.feature.importing.ShareFixtureProvider"
+            android:authorities="com.kitsunescan.test.external-fixtures"
+            android:exported="true"
+            android:grantUriPermissions="true"
+            android:readPermission="com.kitsunescan.test.FIXTURE_READ"/>
+    </application>
+</manifest>

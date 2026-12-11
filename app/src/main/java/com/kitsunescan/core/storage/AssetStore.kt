@@ -47,15 +47,16 @@ class AssetStore internal constructor(private val db: ScanDatabase, private val 
     suspend fun ingest(kind: String, open: () -> InputStream): AssetRow =
         ingestInternal(kind, null, 300, open)
 
-    internal suspend fun ingestForDocument(kind: String, documentId: String, dpi: Int, open: () -> InputStream): AssetRow =
-        ingestInternal(kind, documentId, dpi, open)
+    internal suspend fun ingestForDocument(kind: String, documentId: String, dpi: Int,
+        id: String = UUID.randomUUID().toString(), open: () -> InputStream
+    ): AssetRow = ingestInternal(kind, documentId, dpi, open, id)
 
-    private suspend fun ingestInternal(kind: String, documentId: String?, dpi: Int, open: () -> InputStream): AssetRow =
-        withContext(Dispatchers.IO) {
+    private suspend fun ingestInternal(kind: String, documentId: String?, dpi: Int, open: () -> InputStream,
+        id: String = UUID.randomUUID().toString()
+    ): AssetRow = withContext(Dispatchers.IO) {
             lock.withLock {
                 ensureDirectories()
                 require(kind in setOf("IMAGE", "PDF", "RESTORATION", "BINARY_REFERENCE"))
-                val id = UUID.randomUUID().toString()
                 db.withTransaction {
                     val now = System.currentTimeMillis()
                     dao.insert(AssetRow(id, kind, "WRITING", createdAt = now))
@@ -138,7 +139,7 @@ class AssetStore internal constructor(private val db: ScanDatabase, private val 
                     "WRITING" -> {
                         // No validated hash was committed. Never promote this data.
                         if (temp.exists()) Files.delete(temp.toPath())
-                        dao.broken(row.id, "Interrupted before validation")
+                        dao.broken(row.id, INTERRUPTED_WRITE)
                     }
                     "PREPARED" -> when {
                         final.exists() && matches(final, row) -> {
@@ -156,6 +157,34 @@ class AssetStore internal constructor(private val db: ScanDatabase, private val 
                         dao.broken(row.id, "Committed file missing or wrong size")
                     }
                 }
+            }
+        }
+    }
+
+    /** Restricted to a staged external request's own failed reservation. */
+    internal suspend fun resetInterruptedImport(id: String, documentId: String): Boolean =
+        withContext(Dispatchers.IO) {
+            lock.withLock {
+                db.withTransaction {
+                    val pending = db.imports().get(id)
+                    if (pending?.documentId != documentId || dao.get(id)?.error != INTERRUPTED_WRITE ||
+                        dao.hasSourcePages(id)) return@withTransaction false
+                    check(!stage(id).exists() && !finalFile(id).exists())
+                    check(db.imports().complete(id) == 1)
+                    check(dao.removeBrokenImport(id) == 1)
+                    true
+                }
+            }
+        }
+
+    /** Preserve the failure record while removing only its unpublished bytes. */
+    internal suspend fun discardFailedImportBytes(id: String, documentId: String) = withContext(Dispatchers.IO) {
+        lock.withLock {
+            val pending = db.imports().get(id)
+            if (pending?.documentId == documentId && pending.error != null && !dao.hasSourcePages(id)) {
+                dao.broken(id, pending.error)
+                Files.deleteIfExists(stage(id).toPath())
+                Files.deleteIfExists(finalFile(id).toPath())
             }
         }
     }
@@ -213,5 +242,8 @@ class AssetStore internal constructor(private val db: ScanDatabase, private val 
             }
             file.inputStream()
         }
+    }
+    private companion object {
+        const val INTERRUPTED_WRITE = "Interrupted before validation"
     }
 }

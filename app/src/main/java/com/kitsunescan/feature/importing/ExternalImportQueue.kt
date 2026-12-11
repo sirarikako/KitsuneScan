@@ -1,0 +1,252 @@
+package com.kitsunescan.feature.importing
+
+import android.app.Application
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.graphics.BitmapFactory
+import android.os.Process
+import com.kitsunescan.R
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.io.File
+import java.io.FileOutputStream
+import java.nio.file.Files
+import java.nio.file.StandardCopyOption.ATOMIC_MOVE
+import java.util.UUID
+import kotlin.coroutines.coroutineContext
+
+internal data class StagedImport(val directory: File, val kind: String, val dpi: Int, val count: Int) {
+    val id: String get() = directory.name.substringAfter('_').removeSuffix(".ready")
+    fun file(index: Int) = File(directory, index.toString())
+}
+
+internal data class ExternalImportResult(val documentId: String, val pageIds: List<String>, val complete: Boolean)
+
+/** One process-wide receiver. Only private staged bytes are used once UI navigation is safe. */
+internal class ExternalImportQueue(
+    private val app: Application,
+    private val root: File = File(app.filesDir, "external-imports")
+) {
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val incoming = Channel<Incoming>(MAX_REQUESTS)
+    private val _ready = MutableStateFlow<List<StagedImport>>(emptyList())
+    val ready = _ready.asStateFlow()
+    // Snapshot only the journal names on initialization. All content I/O is on Dispatchers.IO.
+    private val startup = root.listFiles().orEmpty().sortedBy { it.name }
+    private var sequence = startup.maxOfOrNull { it.name.substringBefore('_').toLongOrNull() ?: 0L } ?: 0L
+    private val _waiting = MutableStateFlow(startup.count { it.extension == "ready" })
+    val waiting = _waiting.asStateFlow()
+    private val _notice = MutableStateFlow<Int?>(null)
+    val notice = _notice.asStateFlow()
+    private var claimed: StagedImport? = null
+    private var deferred: StagedImport? = null
+
+    private data class Incoming(val directory: File, val document: ExternalDocumentIntent, val dpi: Int)
+    private class UnsupportedType : IllegalArgumentException()
+    private class StagingFull : IllegalStateException()
+
+    init {
+        scope.launch {
+            try {
+                load()
+            } catch (_: Exception) {
+                _notice.value = R.string.external_import_failed
+            }
+            for (request in incoming) {
+                try {
+                    val staged = stage(request)
+                    _ready.update { it + staged }
+                } catch (_: Exception) {
+                    _notice.value = R.string.external_import_failed
+                    _waiting.update { it - 1 }
+                }
+            }
+        }
+    }
+
+    fun receive(intent: Intent, dpi: Int) {
+        val document = try {
+            ExternalDocumentIntent.parse(intent)
+        } catch (_: RuntimeException) {
+            _notice.value = R.string.external_import_failed
+            return
+        }
+        // Reserve a journal entry before relinquishing the launch Intent. If the process
+        // stops before any bytes are published, startup can report the interrupted receipt.
+        try {
+            require(_waiting.value < MAX_REQUESTS)
+            check(root.isDirectory || root.mkdirs())
+            sequence = maxOf(System.currentTimeMillis(), sequence + 1)
+            val prefix = sequence.toString().padStart(19, '0')
+            val directory = File(root, "${prefix}_${UUID.randomUUID()}.receiving")
+            check(directory.mkdir())
+            _waiting.update { it + 1 }
+            if (incoming.trySend(Incoming(directory, document, dpi)).isFailure) {
+                directory.delete()
+                _waiting.update { it - 1 }
+                error("Unable to queue request")
+            }
+        } catch (_: Exception) {
+            _notice.value = R.string.external_import_failed
+        }
+    }
+
+    fun acknowledgeNotice(notice: Int) { _notice.compareAndSet(notice, null) }
+
+    // These methods are called on the main thread by the UI/ViewModel.
+    fun claim(request: StagedImport): Boolean {
+        if (claimed != null || deferred == request || _ready.value.firstOrNull() != request) return false
+        claimed = request
+        return true
+    }
+
+    fun deferUntilRestart(request: StagedImport) { deferred = request }
+
+    fun release(request: StagedImport) {
+        if (claimed == request) claimed = null
+    }
+
+    suspend fun finish(request: StagedImport) {
+        withContext(Dispatchers.IO) {
+            // Rename before deleting so a crash during cleanup cannot replay this request.
+            val done = File(root, request.directory.name.removeSuffix(".ready") + ".done")
+            Files.move(request.directory.toPath(), done.toPath(), ATOMIC_MOVE)
+            done.deleteRecursively()
+        }
+        _ready.update { it - request }
+        _waiting.update { it - 1 }
+    }
+
+    private fun load() {
+        check(root.isDirectory || root.mkdirs())
+        val requests = startup.mapNotNull { directory ->
+            when (directory.extension) {
+                "ready" -> try {
+                    val parts = File(directory, "request").readLines()
+                    val request = StagedImport(directory, parts[0], parts[1].toInt(), parts[2].toInt())
+                    require(UUID.fromString(request.id).toString() == request.id)
+                    require(request.dpi in setOf(150, 200, 300, 600))
+                    require((request.kind == "PDF" && request.count == 1) ||
+                        (request.kind == "IMAGE" && request.count in 1..50))
+                    request
+                } catch (_: Exception) {
+                    directory.deleteRecursively()
+                    _notice.value = R.string.external_import_failed
+                    null
+                }
+                "receiving", "done" -> {
+                    if (directory.extension == "receiving") _notice.value = R.string.external_import_failed
+                    directory.deleteRecursively()
+                    null
+                }
+                else -> null
+            }
+        }
+        _waiting.update { it + requests.size - startup.count { dir -> dir.extension == "ready" } }
+        _ready.value = requests
+    }
+
+    private suspend fun stage(incoming: Incoming): StagedImport {
+        val receiving = incoming.directory
+        val existing = root.listFiles().orEmpty()
+        var used = existing.sumOf { dir -> dir.listFiles().orEmpty().sumOf { it.length() } }
+        try {
+            incoming.document.uris.forEachIndexed { index, uri ->
+                val file = File(receiving, index.toString())
+                try {
+                    val authority = uri.authority.orEmpty().substringAfter('@')
+                    val provider = app.packageManager.resolveContentProvider(authority, 0)
+                    require(authority != app.packageName && !authority.startsWith(app.packageName + "."))
+                    require(provider?.applicationInfo?.uid != Process.myUid())
+                    require(app.checkUriPermission(uri, Process.myPid(), Process.myUid(), Intent.FLAG_GRANT_READ_URI_PERMISSION) ==
+                        PackageManager.PERMISSION_GRANTED)
+                    val providerType = app.contentResolver.getType(uri)
+                    if (providerType != null && providerType != "application/octet-stream" &&
+                        (if (incoming.document.kind == "PDF") providerType != "application/pdf"
+                        else !providerType.startsWith("image/"))
+                    ) throw UnsupportedType()
+                    val copied = checkNotNull(app.contentResolver.openInputStream(uri)).use { input ->
+                        FileOutputStream(file).use { output ->
+                            val buffer = ByteArray(64 * 1024)
+                            var size = 0L
+                            while (true) {
+                                coroutineContext.ensureActive()
+                                val length = input.read(buffer)
+                                if (length < 0) break
+                                size += length
+                                if (used + size > MAX_STAGED_BYTES) throw StagingFull()
+                                require(size <= MAX_RESOURCE_BYTES)
+                                output.write(buffer, 0, length)
+                            }
+                            require(size > 0)
+                            output.fd.sync()
+                            size
+                        }
+                    }
+                    val pdf = file.inputStream().use { input ->
+                        val magic = ByteArray(5)
+                        input.read(magic) == magic.size && magic.contentEquals("%PDF-".toByteArray())
+                    }
+                    if (pdf != (incoming.document.kind == "PDF")) throw UnsupportedType()
+                    if (!pdf) validateImageHeader(file, incoming.document.mimeType, providerType)
+                    used += copied
+                } catch (e: kotlinx.coroutines.CancellationException) {
+                    throw e
+                } catch (e: UnsupportedType) {
+                    throw e
+                } catch (e: StagingFull) {
+                    throw e
+                } catch (_: Exception) {
+                    Files.deleteIfExists(file.toPath())
+                }
+            }
+            require(receiving.listFiles().orEmpty().isNotEmpty())
+            val count = incoming.document.uris.size
+            FileOutputStream(File(receiving, "request")).use { output ->
+                output.write("${incoming.document.kind}\n${incoming.dpi}\n$count\n".toByteArray())
+                output.fd.sync()
+            }
+            val destination = File(root, receiving.nameWithoutExtension + ".ready")
+            Files.move(receiving.toPath(), destination.toPath(), ATOMIC_MOVE)
+            return StagedImport(destination, incoming.document.kind, incoming.dpi, count)
+        } finally {
+            receiving.deleteRecursively()
+        }
+    }
+
+    private fun validateImageHeader(file: File, intentType: String, providerType: String?) {
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeFile(file.path, bounds)
+        require(bounds.outWidth > 0 && bounds.outHeight > 0 &&
+            bounds.outWidth.toLong() * bounds.outHeight <= 40_000_000L)
+        val actual = canonicalImageType(bounds.outMimeType)
+        if (listOf(intentType, providerType).any { declared ->
+                declared != null && declared.startsWith("image/") &&
+                    declared != "image/*" && canonicalImageType(declared) != actual
+            }) throw UnsupportedType()
+    }
+
+    private fun canonicalImageType(mimeType: String?) = when (mimeType) {
+        "image/jpg", "image/pjpeg" -> "image/jpeg"
+        "image/x-png" -> "image/png"
+        else -> mimeType
+    }
+
+    companion object {
+        private const val MAX_REQUESTS = 8
+        private const val MAX_RESOURCE_BYTES = 512L * 1024 * 1024
+        private const val MAX_STAGED_BYTES = 1024L * 1024 * 1024
+        private var instance: ExternalImportQueue? = null
+
+        @Synchronized
+        fun get(app: Application) = instance ?: ExternalImportQueue(app).also { instance = it }
+    }
+}

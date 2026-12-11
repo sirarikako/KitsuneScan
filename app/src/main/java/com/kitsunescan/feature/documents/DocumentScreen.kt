@@ -55,6 +55,8 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.core.content.FileProvider
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.google.mlkit.vision.documentscanner.GmsDocumentScanning
@@ -92,6 +94,8 @@ fun DocumentScreen(
     val message by vm.message.collectAsStateWithLifecycle()
     val selected by vm.selected.collectAsStateWithLifecycle()
     val postScanHandoff by vm.postScanHandoff.collectAsStateWithLifecycle()
+    val externalRequests by vm.externalImports.ready.collectAsStateWithLifecycle()
+    val lifecycleState by LocalLifecycleOwner.current.lifecycle.currentStateFlow.collectAsState()
     val prefs = LocalUiPreferences.current
     val scope = rememberCoroutineScope()
     var settingsStart by rememberSaveable { mutableStateOf<String?>(null) }
@@ -130,7 +134,7 @@ fun DocumentScreen(
         cameraPath = null
         if (ok && file != null && file.isFile && file.length() > 0) {
             val uri = FileProvider.getUriForFile(activity, activity.packageName + ".camera", file)
-            vm.import(requestTarget, listOf(uri), "IMAGE", cameraFile = file, openHandwritingAfterImport = true)
+            vm.import(requestTarget, listOf(uri), "IMAGE", cameraFile = file, binarizeInitially = true)
         } else {
             file?.delete()
         }
@@ -141,7 +145,7 @@ fun DocumentScreen(
             val uris = GmsDocumentScanningResult.fromActivityResultIntent(result.data)
                 ?.pages?.map { it.imageUri }.orEmpty()
             if (uris.isEmpty()) scannerFailed = true
-            else vm.import(requestTarget, uris, "IMAGE", openHandwritingAfterImport = true)
+            else vm.import(requestTarget, uris, "IMAGE", binarizeInitially = true)
         } else if (result.data?.hasExtra(ActivityResultContracts.StartIntentSenderForResult.EXTRA_SEND_INTENT_EXCEPTION) == true) {
             scannerFailed = true
         }
@@ -245,6 +249,7 @@ fun DocumentScreen(
     var editorPage by rememberSaveable { mutableStateOf<String?>(null) }
     var editorSession by rememberSaveable { mutableStateOf("") }
     var editorInitialAi by rememberSaveable { mutableStateOf(false) }
+    var editorInitialBinarization by rememberSaveable { mutableStateOf(true) }
     var showRecovery by rememberSaveable { mutableStateOf(false) }
     var batchSheetOpen by rememberSaveable { mutableStateOf(false) }
     var batchAutoBinarizationChoice by rememberSaveable { mutableStateOf<Boolean?>(null) }
@@ -265,18 +270,41 @@ fun DocumentScreen(
         }
     }
     val fgsStartFailedText = stringResource(R.string.batch_fgs_start_failed)
-    LaunchedEffect(pendingJobId) {
-        if (!pendingJobId.isNullOrBlank()) {
-            activeBatchJobId = pendingJobId
-            onPendingJobConsumed()
-        }
-    }
     var outputMode by rememberSaveable { mutableIntStateOf(-1) }
     var outputSelection by rememberSaveable { mutableStateOf(arrayListOf<String>()) }
     var outputDocuments by rememberSaveable { mutableStateOf(arrayListOf<String>()) }
     var chosen by rememberSaveable(selected) { mutableStateOf(arrayListOf<String>()) }
     var searchOpen by rememberSaveable { mutableStateOf(false) }
     var search by rememberSaveable { mutableStateOf("") }
+    var renameId by rememberSaveable { mutableStateOf<String?>(null) }
+    var renameText by rememberSaveable { mutableStateOf("") }
+    var deleteIds by rememberSaveable { mutableStateOf(arrayListOf<String>()) }
+    var deleteDocument by rememberSaveable { mutableStateOf(false) }
+    var sizeOpen by rememberSaveable { mutableStateOf(false) }
+    var onlyUnknown by rememberSaveable { mutableStateOf(true) }
+    var sortOpen by remember { mutableStateOf(false) }
+    var menuId by remember { mutableStateOf<String?>(null) }
+    val sizeRequest by vm.pendingSize.collectAsStateWithLifecycle()
+    val canNavigate = lifecycleState == Lifecycle.State.RESUMED && !blocked &&
+        settingsStart == null && editorPage == null && activeBatchJobId == null && outputMode < 0 &&
+        !showAdd && !showDpi && !scannerFailed && !showRecovery && !batchSheetOpen &&
+        renameId == null && deleteIds.isEmpty() && !sizeOpen && sizeRequest == null && !sortOpen &&
+        menuId == null && postScanHandoff == null
+    val nextExternal = externalRequests.firstOrNull()
+    LaunchedEffect(canNavigate, pendingJobId, nextExternal) {
+        if (canNavigate) {
+            // A completed import's handoff takes precedence. At the next safe point,
+            // an explicit notification tap wins over the next queued share.
+            if (pendingJobId != null) {
+                if (source.batch.getJob(pendingJobId) != null) activeBatchJobId = pendingJobId
+                onPendingJobConsumed()
+            } else if (nextExternal != null) {
+                searchOpen = false
+                search = ""
+                vm.importExternal(nextExternal)
+            }
+        }
+    }
     val grid = prefs.settings.homeGrid
     val sortName = prefs.settings.homeSortByName
     val activeSettingsStart = settingsStart?.let { SettingsStart.valueOf(it) }
@@ -309,6 +337,7 @@ fun DocumentScreen(
             pageId = editing,
             session = editorSession,
             initialPanel = if (editorInitialAi) EditorPanel.AI else EditorPanel.MAIN,
+            initialBinarization = editorInitialBinarization,
             onInitialPanelConsumed = { editorInitialAi = false },
             hasActiveBatchJob = runningBatchJob != null,
             close = { target ->
@@ -323,6 +352,9 @@ fun DocumentScreen(
     }
     val recoverableScope = recoverable.filter { document == null || it.documentId == document.id }
     val recoverableJobsScope = actionableBatchJobs.filter { document == null || it.documentId == document.id }
+    if (showRecovery && recoverableScope.isEmpty() && recoverableJobsScope.isEmpty()) {
+        LaunchedEffect(Unit) { showRecovery = false }
+    }
     if (showRecovery && (recoverableScope.isNotEmpty() || recoverableJobsScope.isNotEmpty())) {
         RecoveryCenterDialog(
             drafts = recoverableScope,
@@ -363,8 +395,6 @@ fun DocumentScreen(
             }
         )
     }
-    var renameId by rememberSaveable { mutableStateOf<String?>(null) }
-    var renameText by rememberSaveable { mutableStateOf("") }
     if (renameId != null) {
         ScanDialog(onDismissRequest = { renameId = null },
             title = { Text(stringResource(R.string.rename)) },
@@ -389,13 +419,14 @@ fun DocumentScreen(
         }
         if (!vm.consumePostScanHandoff(handoff)) return@LaunchedEffect
         if (handoff.pageIds.size == 1) {
+            editorInitialBinarization = handoff.initialBinarization
             editorInitialAi = true
             editorSession = UUID.randomUUID().toString()
             editorPage = handoff.pageIds.single()
         } else {
             chosen = ArrayList(handoff.pageIds)
             batchSheetSelection = ArrayList(handoff.pageIds)
-            batchAutoBinarizationChoice = true
+            batchAutoBinarizationChoice = handoff.initialBinarization
             batchSheetOpen = true
         }
     }
@@ -403,10 +434,6 @@ fun DocumentScreen(
         if (document == null) documents.any { it.id == id } else pages.any { it.id == id }
     }.toSet()
     fun toggle(id: String) { chosen = ArrayList(if (id in active) active - id else active + id) }
-    var deleteIds by rememberSaveable { mutableStateOf(arrayListOf<String>()) }
-    var deleteDocument by rememberSaveable { mutableStateOf(false) }
-    var sizeOpen by rememberSaveable { mutableStateOf(false) }
-    var onlyUnknown by rememberSaveable { mutableStateOf(true) }
     val pageInfo = pages.map { page ->
         key(page.id) {
             val head by remember(source, page.id) { source.documents.observeHead(page.id) }.collectAsStateWithLifecycle(null)
@@ -459,7 +486,6 @@ fun DocumentScreen(
             } }, confirmButton = { ScanDialogAction(ScanDialogActionRole.Primary, enabled = expected.isNotEmpty(), onClick = { sizeOpen = false; vm.sizeRequest = SizeRequest(document.id, expected, onlyUnknown) }) { Text(stringResource(R.string.editor_apply)) } },
             dismissButton = { ScanDialogAction(ScanDialogActionRole.Neutral, onClick = { sizeOpen = false }) { Text(stringResource(R.string.cancel)) } })
     }
-    val sizeRequest by vm.pendingSize.collectAsStateWithLifecycle()
     sizeRequest?.let { request ->
         PhysicalSizeDialog(null, null, stringResource(R.string.output_original_size), { vm.sizeRequest = null }) { size ->
             vm.sizeRequest = null
@@ -524,7 +550,8 @@ fun DocumentScreen(
                     },
                     navigationIcon = { if (document != null) ScanIconButton(ScanIcon.BACK, stringResource(R.string.back), { vm.select(null) }, Modifier.testTag("document-back"), !blocked) },
                     actions = {
-                        if (document != null) DocumentMenu(blocked, { beginRename(document) }, { askDelete(setOf(document.id), true) },
+                        if (document != null) DocumentMenu(blocked, menuId == document.id, { open -> menuId = document.id.takeIf { open } },
+                            { beginRename(document) }, { askDelete(setOf(document.id), true) },
                             size = if (pages.isNotEmpty() && pageInfo.all { it != null }) ({ onlyUnknown = true; sizeOpen = true }) else null)
                         else {
                             ScanIconButton(ScanIcon.SEARCH, stringResource(R.string.search), { searchOpen = true }, Modifier.testTag("search-open"), !blocked)
@@ -599,7 +626,6 @@ fun DocumentScreen(
             }
             if (document == null) {
                 if (active.isEmpty()) Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-                    var sortOpen by remember { mutableStateOf(false) }
                     Box {
                         ScanIconButton(ScanIcon.SORT, stringResource(R.string.sort_documents), { sortOpen = true }, Modifier.testTag("sort-open"))
                         DropdownMenu(expanded = sortOpen, onDismissRequest = { sortOpen = false }) {
@@ -619,7 +645,7 @@ fun DocumentScreen(
                         Modifier.testTag("layout-toggle")
                     )
                 }
-                DocumentList(source, documents, blocked, search, grid, sortName, active,
+                DocumentList(source, documents, blocked, search, grid, sortName, active, menuId, { menuId = it },
                     select = { if (active.isEmpty()) vm.select(it) else toggle(it) }, toggle = ::toggle,
                     rename = ::beginRename, delete = { askDelete(setOf(it.id), true) })
             } else {
@@ -716,21 +742,20 @@ private fun paperLabel(width: Double, height: Double): String {
 }
 
 @Composable
-private fun DocumentMenu(blocked: Boolean, rename: () -> Unit, delete: () -> Unit, size: (() -> Unit)? = null) {
-    var open by remember { mutableStateOf(false) }
+private fun DocumentMenu(blocked: Boolean, open: Boolean, setOpen: (Boolean) -> Unit, rename: () -> Unit, delete: () -> Unit, size: (() -> Unit)? = null) {
     Box {
-        ScanIconButton(ScanIcon.MORE, stringResource(R.string.more_actions), { open = true }, enabled = !blocked)
-        DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
-            DropdownMenuItem(text = { Text(stringResource(R.string.rename)) }, onClick = { open = false; rename() })
-            if (size != null) DropdownMenuItem(text = { Text(stringResource(R.string.output_original_size)) }, onClick = { open = false; size() })
-            DropdownMenuItem(text = { Text(stringResource(R.string.delete)) }, onClick = { open = false; delete() })
+        ScanIconButton(ScanIcon.MORE, stringResource(R.string.more_actions), { setOpen(true) }, enabled = !blocked)
+        DropdownMenu(expanded = open, onDismissRequest = { setOpen(false) }) {
+            DropdownMenuItem(text = { Text(stringResource(R.string.rename)) }, onClick = { setOpen(false); rename() })
+            if (size != null) DropdownMenuItem(text = { Text(stringResource(R.string.output_original_size)) }, onClick = { setOpen(false); size() })
+            DropdownMenuItem(text = { Text(stringResource(R.string.delete)) }, onClick = { setOpen(false); delete() })
         }
     }
 }
 
 @Composable
 private fun DocumentList(data: ScanData, documents: List<DocumentRow>, blocked: Boolean,
-    search: String, grid: Boolean, sortName: Boolean, active: Set<String>,
+    search: String, grid: Boolean, sortName: Boolean, active: Set<String>, menuId: String?, setMenu: (String?) -> Unit,
     select: (String) -> Unit, toggle: (String) -> Unit, rename: (DocumentRow) -> Unit, delete: (DocumentRow) -> Unit) {
     val filtered = documents.filter { it.name.contains(search, ignoreCase = true) }
         .let { if (sortName) it.sortedBy { doc -> doc.name.lowercase() } else it.sortedByDescending { doc -> doc.modifiedAt } }
@@ -745,11 +770,11 @@ private fun DocumentList(data: ScanData, documents: List<DocumentRow>, blocked: 
         LazyVerticalGrid(columns = GridCells.Adaptive(144.dp), contentPadding = PaddingValues(bottom = 96.dp),
             horizontalArrangement = Arrangement.spacedBy(ScanSpacing.grid), verticalArrangement = Arrangement.spacedBy(ScanSpacing.grid),
             modifier = Modifier.testTag("documents-grid")) {
-            items(filtered, key = { it.id }) { doc -> DocumentCard(data, doc, blocked, doc.id in active, active.isNotEmpty(), true, { select(doc.id) }, { toggle(doc.id) }, { rename(doc) }, { delete(doc) }) }
+            items(filtered, key = { it.id }) { doc -> DocumentCard(data, doc, blocked, doc.id in active, active.isNotEmpty(), true, menuId == doc.id, { open -> setMenu(doc.id.takeIf { open }) }, { select(doc.id) }, { toggle(doc.id) }, { rename(doc) }, { delete(doc) }) }
         }
     } else {
         LazyColumn(contentPadding = PaddingValues(bottom = 96.dp), verticalArrangement = Arrangement.spacedBy(ScanSpacing.small), modifier = Modifier.testTag("documents-list")) {
-            items(filtered, key = { it.id }) { doc -> DocumentCard(data, doc, blocked, doc.id in active, active.isNotEmpty(), false, { select(doc.id) }, { toggle(doc.id) }, { rename(doc) }, { delete(doc) }) }
+            items(filtered, key = { it.id }) { doc -> DocumentCard(data, doc, blocked, doc.id in active, active.isNotEmpty(), false, menuId == doc.id, { open -> setMenu(doc.id.takeIf { open }) }, { select(doc.id) }, { toggle(doc.id) }, { rename(doc) }, { delete(doc) }) }
         }
     }
 }
@@ -757,7 +782,7 @@ private fun DocumentList(data: ScanData, documents: List<DocumentRow>, blocked: 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun DocumentCard(data: ScanData, doc: DocumentRow, blocked: Boolean, checked: Boolean,
-    selecting: Boolean, grid: Boolean, click: () -> Unit, longClick: () -> Unit, rename: () -> Unit, delete: () -> Unit) {
+    selecting: Boolean, grid: Boolean, menuOpen: Boolean, setMenuOpen: (Boolean) -> Unit, click: () -> Unit, longClick: () -> Unit, rename: () -> Unit, delete: () -> Unit) {
     val pages by remember(data, doc.id) { data.documents.observePages(doc.id) }.collectAsStateWithLifecycle(emptyList())
     Card(modifier = Modifier.fillMaxWidth().testTag("document-" + doc.id)
         .semantics { if (selecting) selected = checked }
@@ -781,12 +806,12 @@ private fun DocumentCard(data: ScanData, doc: DocumentRow, blocked: Boolean, che
             cover(Modifier.fillMaxWidth().height(132.dp))
             Row(verticalAlignment = Alignment.CenterVertically) {
                 metadata(Modifier.weight(1f))
-                if (selecting) Checkbox(checked, { click() }, enabled = !blocked) else DocumentMenu(blocked, rename, delete)
+                if (selecting) Checkbox(checked, { click() }, enabled = !blocked) else DocumentMenu(blocked, menuOpen, setMenuOpen, rename, delete)
             }
         } else Row(verticalAlignment = Alignment.CenterVertically) {
             cover(Modifier.width(88.dp).height(112.dp))
             metadata(Modifier.weight(1f))
-            if (selecting) Checkbox(checked, { click() }, enabled = !blocked) else DocumentMenu(blocked, rename, delete)
+            if (selecting) Checkbox(checked, { click() }, enabled = !blocked) else DocumentMenu(blocked, menuOpen, setMenuOpen, rename, delete)
         }
     }
 }
