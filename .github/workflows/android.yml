@@ -635,6 +635,7 @@ jobs:
           fi
           echo "Verified QNN APK version: versionName=$version_name versionCode=$version_code"
 
+          built_at="$(date -u -r "apk-qnn-signed/KitsuneScan-qnn-release.apk" +%Y-%m-%dT%H:%M:%SZ)"
           build_sha="$(git rev-parse HEAD)"
           delivery_current="$(python3 scripts/release_lifecycle.py current --ref "$DELIVERY_REF" --sha "$SOURCE_SHA")"
           if [[ "$delivery_current" != true ]]; then
@@ -645,12 +646,12 @@ jobs:
             --release-apk apk-qnn-signed/KitsuneScan-qnn-release.apk \
             --debug-apk apk-qnn-signed/KitsuneScan-qnn-debug.apk \
             --tag-prefix "app-qnn" \
-            --title-prefix "KitsuneScan QNN" \
             --asset-prefix "kitsunescan-qnn" \
             --source-repo "${{ github.repository }}" \
             --ref "$DELIVERY_REF" \
             --source-ref "$SOURCE_REF" \
             --sha "$SOURCE_SHA" \
+            --built-at "$built_at" \
             --build-sha "$build_sha" \
             --run-url "${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}" \
             --signing-mode "fixed" \

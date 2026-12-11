@@ -1,9 +1,31 @@
 # 私有 APK 交付生命周期
 
-- `app-qnn-main` 固定主分支 Release，原签名、版本号、许可边界、产物名及主分支门禁不变。
-- `app-qnn-pr-<PR号>` 每个同仓开放 PR 独立预发布，仅覆盖本 PR 的成功交付；同一渠道沿用 versionCode 严格递增检查。
-- Fork PR 不交付私有 APK。手动 dispatch main 更新 main；非 main 分支必须唯一匹配同仓开放 PR，无法关联则仅验证，多 PR 歧义时明确报错。
-- 交付和删除共用按渠道区分的 concurrency group；上传前检查 PR 仍开放且 head SHA 与本次来源一致。旧提交或已关闭 PR 跳过交付。
-- PR 关闭或合并触发独立清理工作流，按可信 main 代码重新确认 PR 状态后删除 Release 和对应 Tag；重复执行安全。源 Android CI 完成时自动补偿清理已关闭 PR 和旧 dev 渠道（包括残留 Tag），不增加定时任务；也可手动运行清理工作流。main 与其他仓库前缀不参与清理。Fork 事件不触发私有清理；同仓 CI 完成触发的补偿扫描按仓库前缀串行化，PR 关闭事件独立排队。不存在的 PR 编号仅告警并保留，空 Tag 跳过。
-- 迁移后旧 PR 应先同步最新 main，再重新运行 CI，避免旧工作流继续使用共享 dev 渠道。首次事件驱动清理会删除本仓旧 dev Release/Tag；不影响 main。
-- APK 下载仍使用私有仓库 Release 页面和直接下载链接，将 tag 替换为对应 PR 渠道即可。不同 PR APK 仍共用原包名、固定签名和全局版本号策略，切换至较低 versionCode 仍受 Android 覆盖安装规则限制。
+主 App 使用 `app-qnn`，Android Lab 使用 `lab-qnn`。两者仅向所有者私有仓库 `sirarikako/KitsuneScan.PrivateReleases` 交付固定签名 APK。按产品前缀、渠道、versionCode 和完整性选择下载项。GitHub 的 Latest 标签属于整个仓库。
+
+## 发布
+
+- 在私有仓库 Releases 页面选择 `<产品前缀>-main-vc<versionCode>` 或 `<产品前缀>-pr-<PR号>-vc<versionCode>`。Release APK 用于日常安装，Debug APK 随同交付。标题显示产品、渠道、versionCode、短 SHA 和构建时间（标题后缀为 `UTC+8`）。说明和校验文件提供 APK 的 SHA-256。
+- CI 从已验证 APK 读取版本。在独立 Draft 上传 Release APK、Debug APK 和校验文件，通过 GitHub API 检查资产名称、状态、大小及 SHA-256，确认发布资格后公开给私有仓库的授权用户。PR Release 标记为 prerelease。发布后重新验证交付。
+- 同一 Tag 的相同来源、构建提交、签名方式、版本及 APK 字节可重试。已发布交付经过验证后直接返回。部分上传的同内容 Draft 可续传。不同内容产生版本冲突并保留既有交付。已有较新交付时旧任务被拒绝。
+- 同仓 PR 按最新 head 校验。Fork PR 仅验证。手动 dispatch main 交付 main，其他分支需唯一对应一个同仓开放 PR。Lab 的 `verification_only` 仍跳过交付。
+
+## 保留与清理
+
+| 渠道 | 保留规则 |
+| --- | --- |
+| main | 保留最新两个完整版本。更旧版本仅在这两个版本都包含它的构建提交时清理。 |
+| 开放 PR | 每个 PR 保留最新一个完整版本。 |
+| 已合并 PR | 保留到至少一个保留中的已验证 main APK 包含 GitHub 记录的合并结果。比较 merge、squash 或 rebase 后的合并提交与 main 构建提交的祖先关系。 |
+| 已关闭且未合并 | 从 GitHub 记录的关闭时间起保留至少 24 小时。 |
+| 旧 dev | 归属、版本和来源可识别且存在完整的版本化 main 交付时清理。 |
+| Draft | 明确归属本机制、暂存满 24 小时且起源 CI 已结束时清理。 |
+| 归属或状态不明 | 保留，输出判断原因。 |
+
+PR 关闭、构建 Workflow 完成、手动执行和每日 UTC 巡检均可触发检查。清理只从可信 main 检出脚本。发布和删除共享按产品及渠道划分的 Actions concurrency group。不同 PR 和产品可并行。私有 APK 不经过源仓 Actions Artifact，因此发布锁覆盖同一渠道的自包含 QNN 作业。清理在删除前重新读取完整 GitHub 状态。查询失败时保留资源，可等待事件或定时巡检补偿。
+
+## 迁移与巡检
+
+- 保留旧固定 main Tag 和下载链接。以版本化 Release 累积新回退版本。待两个版本化 main 交付完整且固定链接依赖已确认移除后，再评估旧 main 的清理。
+- 旧 PR 发布遵循相同保留规则。无法从旧说明识别归属、版本或来源的项目保留。历史构建时间保持原记录。已发布的 `UTC` 和 `北京时间 (UTC+8)` 标题继续通过校验，Release Notes 和机器可读时间继续使用 UTC。GitHub 的 `created_at` 可能沿用目标提交日期，使用标题的北京时间构建时间和 `published_at` 判断新交付时间。Draft 的保留时钟使用独立记录的暂存时间。
+- 手动运行 `Private APK lifecycle cleanup` 时默认启用 `dry_run`，输出所识别 Release、保留项、清理候选和延迟原因。也可在源码目录配置 `GITHUB_REPOSITORY`、`SOURCE_TOKEN`、`PRIVATE_RELEASE_REPO` 和 `PRIVATE_RELEASE_TOKEN`，运行 `python3 scripts/release_lifecycle.py dry-run --prefix <产品前缀>`。Dry-run 只调用 GET。
+- 未知或孤立 Tag 需要先核对归属。旧工作流仍使用固定 Tag 的分支建议同步 main 后重跑，避免新旧规则在同一渠道交替执行。

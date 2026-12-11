@@ -2,7 +2,7 @@
 
 基线：main e71d409（PR #1–#5 已合并）。本 PR 为验收准备，不等于实机验收完成。测试只使用合成图或用户自备资料，禁止提交真实私人扫描素材及个人文档。
 
-本项目仅供本人使用；下文的固定签名 Release/Debug APK 为个人安装验收产物而非公开发行。`standard` 变体固定签名 APK 通过公开 Actions Artifact 交付并执行 API 36 覆盖安装验证；`qnn` 个人变体固定签名 APK 在独立单 Job 内完成固定签名与递增版本号校验后，仅推送至所有者私有仓库 `sirarikako/KitsuneScan.PrivateReleases` 的 Release（`app-qnn-main` / `app-qnn-pr-<PR号>`），绝不上传公开 Artifact。
+本项目仅供本人使用；下文的固定签名 Release/Debug APK 为个人安装验收产物而非公开发行。`standard` 变体固定签名 APK 通过公开 Actions Artifact 交付并执行 API 36 覆盖安装验证；`qnn` 个人变体固定签名 APK 在独立单 Job 内完成固定签名与递增版本号校验后，仅推送至所有者私有仓库 `sirarikako/KitsuneScan.PrivateReleases` 的 Release（`app-qnn-main-vc<versionCode>` / `app-qnn-pr-<PR号>-vc<versionCode>`），绝不上传公开 Artifact。
 
 ## 设计差异与完成条件
 
