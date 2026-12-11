@@ -414,7 +414,8 @@ fun DocumentScreen(
         }.collectAsStateWithLifecycle(emptyList())
         current
     }
-    LaunchedEffect(postScanHandoff, document?.id, pages) {
+    LaunchedEffect(postScanHandoff, document?.id, pages, lifecycleState) {
+        if (lifecycleState != Lifecycle.State.RESUMED) return@LaunchedEffect
         val handoff = postScanHandoff ?: return@LaunchedEffect
         // Room may deliver the document and its pages in separate emissions.
         if (document?.id != handoff.documentId || !handoff.pageIds.all { id -> pages.any { it.id == id } }) {

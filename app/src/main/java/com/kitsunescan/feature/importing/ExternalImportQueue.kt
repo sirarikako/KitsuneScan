@@ -51,7 +51,7 @@ internal class ExternalImportQueue(
     private val _notice = MutableStateFlow<Int?>(null)
     val notice = _notice.asStateFlow()
     private var claimed: StagedImport? = null
-    private val committedHere = mutableSetOf<String>()
+    private val results = mutableMapOf<String, ExternalImportResult>()
     private val _paused = MutableStateFlow<List<StagedImport>>(emptyList())
     val paused = _paused.asStateFlow()
     private val _retryNotice = MutableStateFlow<StagedImport?>(null)
@@ -138,19 +138,32 @@ internal class ExternalImportQueue(
     }
 
     suspend fun process(
-        request: StagedImport, import: suspend () -> ExternalImportResult
-    ): ExternalImportResult? {
+        request: StagedImport,
+        deliver: suspend (ExternalImportResult, acknowledge: () -> Unit) -> Unit,
+        import: suspend () -> ExternalImportResult
+    ) {
         check(claimed == request)
-        var result: ExternalImportResult? = null
         try {
-            val committed = request.id in committedHere ||
-                withContext(Dispatchers.IO) { File(request.directory, COMMITTED).isFile }
-            if (!committed) {
-                val imported = import()
-                committedHere.add(request.id)
-                withContext(NonCancellable + Dispatchers.IO) { mark(request.directory, COMMITTED) }
-                // A handoff is issued only after a durable completion marker exists.
-                result = imported
+            val resultFile = File(request.directory, RESULT)
+            val result = results[request.id] ?: withContext(Dispatchers.IO) { readResult(request, resultFile) }
+                ?: if (withContext(Dispatchers.IO) { File(request.directory, COMMITTED).isFile }) {
+                    // Older journals only have a completion marker; never replay their UI.
+                    null
+                } else {
+                    import().also { results[request.id] = it }
+                }
+            if (result != null) {
+                val consumed = withContext(NonCancellable + Dispatchers.IO) {
+                    if (!resultFile.isFile) writeResult(resultFile, result)
+                    mark(request.directory, COMMITTED)
+                    File(request.directory, CONSUMED).isFile
+                }
+                if (!consumed) {
+                    // The UI acknowledges at the point of use. This is a synchronous
+                    // empty marker so acknowledgment and navigation share one UI turn.
+                    deliver(result) { mark(request.directory, CONSUMED) }
+                    check(withContext(Dispatchers.IO) { File(request.directory, CONSUMED).isFile })
+                }
             }
             withContext(NonCancellable) { finish(request) }
         } catch (e: CancellationException) {
@@ -160,7 +173,21 @@ internal class ExternalImportQueue(
         } finally {
             claimed = null
         }
-        return result
+    }
+
+    private fun readResult(request: StagedImport, file: File): ExternalImportResult? {
+        if (!file.exists()) return null
+        val fields = file.readLines()
+        return ExternalImportResult(request.id, fields.drop(1), fields.first().toBooleanStrict())
+    }
+
+    private fun writeResult(file: File, result: ExternalImportResult) {
+        val temporary = File(file.parentFile, "result.tmp")
+        FileOutputStream(temporary).use { output ->
+            output.write((listOf(result.complete.toString()) + result.pageIds).joinToString("\n").toByteArray())
+            output.fd.sync()
+        }
+        Files.move(temporary.toPath(), file.toPath(), ATOMIC_MOVE)
     }
 
     private suspend fun pause(request: StagedImport) {
@@ -173,20 +200,18 @@ internal class ExternalImportQueue(
         _retryNotice.value = request
     }
 
-    internal suspend fun finish(request: StagedImport) {
+    private suspend fun finish(request: StagedImport) {
         withContext(Dispatchers.IO) {
-            // Persist business completion before touching any staged bytes. A retry
-            // of deletion or of the rename below must never call the importer.
+            // The completion and UI markers are already in place before touching bytes.
             val done = File(root, request.directory.nameWithoutExtension + ".done")
             if (request.directory.exists() || !done.isDirectory) {
-                mark(request.directory, COMMITTED)
                 for (index in 0 until request.count) Files.deleteIfExists(request.file(index).toPath())
                 Files.move(request.directory.toPath(), done.toPath(), ATOMIC_MOVE)
             }
             // Only the small journal files remain. Startup can reap a leftover .done.
             runCatching { done.deleteRecursively() }
         }
-        committedHere.remove(request.id)
+        results.remove(request.id)
         _ready.update { it - request }
         _waiting.update { it - 1 }
     }
@@ -319,7 +344,9 @@ internal class ExternalImportQueue(
 
     companion object {
         private const val PAUSED = "paused"
+        private const val RESULT = "result"
         private const val COMMITTED = "committed"
+        private const val CONSUMED = "ui-consumed"
         private const val MAX_REQUESTS = 8
 
         private fun journalRoot(filesDir: File) = File(filesDir, "external-imports")

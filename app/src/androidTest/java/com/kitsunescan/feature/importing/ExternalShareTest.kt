@@ -1,5 +1,6 @@
 package com.kitsunescan.feature.importing
 
+import android.app.Application
 import android.content.ClipData
 import android.content.ComponentName
 import android.content.Intent
@@ -14,7 +15,9 @@ import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.v2.createEmptyComposeRule
 import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModelProvider
+import androidx.lifecycle.viewModelScope
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
@@ -26,8 +29,13 @@ import com.kitsunescan.engine.ai.BatchRestorationService
 import com.kitsunescan.feature.editor.EditorViewModel
 import com.kitsunescan.engine.renderer.Adjustment
 import com.kitsunescan.engine.renderer.PageFilter
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeout
 import org.junit.After
 import org.junit.Assert.*
 import org.junit.Before
@@ -37,6 +45,7 @@ import org.junit.runner.RunWith
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.security.MessageDigest
+import java.util.UUID
 
 @RunWith(AndroidJUnit4::class)
 class ExternalShareTest {
@@ -379,6 +388,106 @@ class ExternalShareTest {
             assertFalse(a.directory.exists())
         } finally {
             collision.deleteRecursively()
+        }
+    }
+
+    @Test fun committedMarkerFailureRetainsPagesAndHandsOffAfterRetry() {
+        val opened = launch(Intent.makeMainActivity(ComponentName(context, MainActivity::class.java)))
+        press("settings-open")
+        awaitTag("settings-back")
+        deliver(share(publish(image(64, Color.BLUE))))
+        awaitStaged()
+        val request = vm.externalImports.ready.value.single()
+        val collision = File(request.directory, "committed")
+        check(collision.mkdir())
+        try {
+            press("settings-back")
+            ui.waitUntil(30_000) { !vm.busy.value && request in vm.externalImports.paused.value }
+            val page = runBlocking { source.documents.pages(request.id).single() }
+            assertNull(vm.selected.value)
+            ui.onNodeWithTag("quality-binarization").assertDoesNotExist()
+            opened.recreate()
+            awaitTag("retry-external-import")
+            check(collision.delete())
+            press("retry-external-import")
+            awaitTag("quality-binarization")
+            assertEquals(request.id, vm.selected.value)
+            dismissEditorHandwriting()
+            ui.waitUntil(30_000) { !vm.busy.value && vm.externalImports.waiting.value == 0 }
+            opened.recreate()
+            awaitTag("editor-back")
+            ui.onNodeWithTag("quality-binarization").assertDoesNotExist()
+            runBlocking {
+                assertEquals(setOf(request.id), documentIds() - oldDocuments)
+                assertEquals(page, source.documents.pages(request.id).single())
+            }
+            assertFalse(request.directory.exists())
+        } finally {
+            collision.deleteRecursively()
+        }
+    }
+
+    @Test fun freshQueueAndViewModelRecoverCommittedSingleMultiAndPartialResults() = runBlocking {
+        verifyRecoveredHandoff(inputCount = 1, stagedCount = 1)
+        verifyRecoveredHandoff(inputCount = 2, stagedCount = 2)
+        verifyRecoveredHandoff(inputCount = 2, stagedCount = 1)
+    }
+
+    @Test fun storedResultOmitsDeletedPagesAndDoesNotRestoreDeletedDocuments() = runBlocking {
+        verifyRecoveredHandoff(inputCount = 2, stagedCount = 2, deleteCount = 1)
+        verifyRecoveredHandoff(inputCount = 1, stagedCount = 1, deleteCount = 1)
+    }
+
+    private suspend fun verifyRecoveredHandoff(inputCount: Int, stagedCount: Int, deleteCount: Int = 0) {
+        val root = File(context.cacheDir, "share-recovery-${UUID.randomUUID()}")
+        val directory = File(root, "00000000000000000001_${UUID.randomUUID()}.ready")
+        check(directory.mkdirs())
+        val request = StagedImport(directory, "IMAGE", 200, inputCount)
+        File(directory, "request").writeText("IMAGE\n200\n$inputCount")
+        repeat(stagedCount) { index -> request.file(index).writeBytes(image(63 + index, Color.BLUE)) }
+        val prior = documentIds()
+        val committed = source.importer.importExternal(request, "Recovered share")
+        assertEquals(stagedCount, committed.pageIds.size)
+        assertEquals(inputCount == stagedCount, committed.complete)
+        if (deleteCount > 0) {
+            File(directory, "result").writeText(
+                (listOf(committed.complete.toString()) + committed.pageIds).joinToString("\n")
+            )
+            File(directory, "committed").createNewFile()
+            if (deleteCount == stagedCount) source.documents.deleteDocuments(setOf(request.id))
+            else source.documents.deletePages(request.id, committed.pageIds.take(deleteCount).toSet())
+        }
+        val before = source.documents.pages(request.id)
+        val app = context.applicationContext as Application
+        val queue = ExternalImportQueue(app, root)
+        val restored = withContext(Dispatchers.Main) { DocumentsViewModel(app, SavedStateHandle(), queue) }
+        try {
+            withTimeout(30_000) {
+                restored.data.filterNotNull().first()
+                restored.busy.first { !it }
+                val ready = queue.ready.first { it.isNotEmpty() }.single()
+                withContext(Dispatchers.Main) { restored.importExternal(ready) }
+                if (committed.complete && before.isNotEmpty()) {
+                    val handoff = restored.postScanHandoff.filterNotNull().first()
+                    assertEquals(request.id, handoff.documentId)
+                    assertEquals(before.map { it.id }, handoff.pageIds)
+                    withContext(Dispatchers.Main) {
+                        assertTrue(restored.consumePostScanHandoff(handoff))
+                        assertFalse(restored.consumePostScanHandoff(handoff))
+                    }
+                }
+                restored.busy.first { !it }
+            }
+            assertEquals(if (committed.complete) null else R.string.import_partial_failure, restored.message.value)
+            assertNull(restored.postScanHandoff.value)
+            assertEquals(request.id.takeIf { before.isNotEmpty() }, restored.selected.value)
+            assertEquals(before, source.documents.pages(request.id))
+            assertEquals(if (before.isEmpty()) prior else prior + request.id, documentIds())
+            assertEquals(0, queue.waiting.value)
+            assertFalse(directory.exists())
+        } finally {
+            restored.viewModelScope.cancel()
+            root.deleteRecursively()
         }
     }
 

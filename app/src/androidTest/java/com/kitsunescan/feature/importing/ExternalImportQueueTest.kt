@@ -36,7 +36,10 @@ class ExternalImportQueueTest {
             assertEquals(R.string.external_import_failed, queue.notice.value)
             assertFalse(consumed.exists())
             assertFalse(interrupted.exists())
-            queue.finish(requests.first())
+            assertTrue(queue.claim(requests.first()))
+            assertEquals(result(requests.first()), queue.processAndAcknowledge(requests.first()) {
+                result(requests.first())
+            })
             assertFalse(earlier.exists())
             assertTrue(later.exists())
             val restarted = ExternalImportQueue(app, root)
@@ -55,7 +58,7 @@ class ExternalImportQueueTest {
             var attempts = 0
             suspend fun failA() {
                 assertTrue(queue.claim(a))
-                assertNull(queue.process(a) { attempts++; error("temporary import failure") })
+                assertNull(queue.processAndAcknowledge(a) { attempts++; error("temporary import failure") })
                 assertEquals(listOf(a), queue.paused.value)
                 assertEquals(a, queue.retryNotice.value)
                 queue.acknowledgeRetryNotice(a)
@@ -70,7 +73,7 @@ class ExternalImportQueueTest {
             assertEquals(listOf(b, c, a), queue.ready.value)
             for (request in listOf(b, c)) {
                 assertTrue(queue.claim(request))
-                queue.process(request) {
+                queue.processAndAcknowledge(request) {
                     handled += request.id
                     result(request)
                 }
@@ -86,7 +89,7 @@ class ExternalImportQueueTest {
             assertTrue(restarted.ready.value.isEmpty())
             restarted.retry(a)
             assertTrue(restarted.claim(a))
-            assertEquals(result(a), restarted.process(a) { attempts++; result(a) })
+            assertEquals(result(a), restarted.processAndAcknowledge(a) { attempts++; result(a) })
             assertEquals(3, attempts)
             assertTrue(root.listFiles().orEmpty().isEmpty())
         } finally {
@@ -106,7 +109,7 @@ class ExternalImportQueueTest {
             File(collision, "block-rename").writeText("non-empty")
             var imports = 0
             assertTrue(queue.claim(a))
-            assertEquals(result(a), queue.process(a) { imports++; result(a) })
+            assertEquals(result(a), queue.processAndAcknowledge(a) { imports++; result(a) })
             assertTrue(File(a.directory, "committed").isFile)
             assertEquals(listOf(a), queue.paused.value)
             assertEquals(listOf(b), queue.ready.value)
@@ -118,14 +121,85 @@ class ExternalImportQueueTest {
             assertEquals(listOf(b, a), restarted.ready.value)
             assertTrue(b.file(0).isFile)
             assertTrue(restarted.claim(b))
-            assertEquals(result(b), restarted.process(b) { imports++; result(b) })
+            assertEquals(result(b), restarted.processAndAcknowledge(b) { imports++; result(b) })
             assertTrue(restarted.claim(a))
-            assertNull(restarted.process(a) { error("committed import must not run again") })
+            assertNull(restarted.processAndAcknowledge(a) { error("committed import must not run again") })
             assertEquals(2, imports)
             assertTrue(root.listFiles().orEmpty().isEmpty())
         } finally {
             root.deleteRecursively()
         }
+    }
+
+    @Test fun committedMarkerFailureRetainsResultAcrossRetryAndQueueReload() = runBlocking {
+        val app = InstrumentationRegistry.getInstrumentation().targetContext.applicationContext as Application
+        val root = File(app.cacheDir, "external-marker-${UUID.randomUUID()}").apply { check(mkdir()) }
+        try {
+            val (a, b, c) = (1..3).map { journal(root, it) }
+            val queue = ExternalImportQueue(app, root)
+            withTimeout(5_000) { queue.ready.first { it.size == 3 } }
+            for (request in listOf(a, b)) {
+                val collision = File(request.directory, "committed").apply { check(mkdir()) }
+                assertTrue(queue.claim(request))
+                assertNull(queue.processAndAcknowledge(request) { result(request) })
+                assertTrue(request.file(0).isFile)
+                assertTrue(File(request.directory, "result").isFile)
+                assertFalse(File(request.directory, "ui-consumed").exists())
+                assertTrue(collision.delete())
+            }
+            assertEquals(listOf(c), queue.ready.value)
+            queue.retry(a)
+            assertEquals(listOf(c, a), queue.ready.value)
+            assertTrue(queue.claim(c))
+            assertEquals(result(c), queue.processAndAcknowledge(c) { result(c) })
+            assertTrue(queue.claim(a))
+            assertEquals(result(a), queue.processAndAcknowledge(a) { error("unexpected reimport") })
+
+            val restarted = ExternalImportQueue(app, root)
+            assertEquals(listOf(b), withTimeout(5_000) { restarted.paused.first { it.isNotEmpty() } })
+            restarted.retry(b)
+            assertTrue(restarted.claim(b))
+            assertEquals(result(b), restarted.processAndAcknowledge(b) { error("unexpected reimport") })
+            assertTrue(root.listFiles().orEmpty().isEmpty())
+        } finally {
+            root.deleteRecursively()
+        }
+    }
+
+    @Test fun unacknowledgedResultWithCommittedMarkerSurvivesQueueReload() = runBlocking {
+        val app = InstrumentationRegistry.getInstrumentation().targetContext.applicationContext as Application
+        val root = File(app.cacheDir, "external-undelivered-${UUID.randomUUID()}").apply { check(mkdir()) }
+        try {
+            val request = journal(root, 1)
+            val queue = ExternalImportQueue(app, root)
+            withTimeout(5_000) { queue.ready.first { it.isNotEmpty() } }
+            assertTrue(queue.claim(request))
+            queue.process(request, deliver = { _, _ -> error("interrupted before UI consumption") }) {
+                result(request)
+            }
+            assertTrue(File(request.directory, "committed").isFile)
+            assertFalse(File(request.directory, "ui-consumed").exists())
+
+            val restarted = ExternalImportQueue(app, root)
+            withTimeout(5_000) { restarted.paused.first { it.isNotEmpty() } }
+            restarted.retry(request)
+            assertTrue(restarted.claim(request))
+            assertEquals(result(request), restarted.processAndAcknowledge(request) { error("unexpected reimport") })
+            assertTrue(root.listFiles().orEmpty().isEmpty())
+        } finally {
+            root.deleteRecursively()
+        }
+    }
+
+    private suspend fun ExternalImportQueue.processAndAcknowledge(
+        request: StagedImport, import: suspend () -> ExternalImportResult
+    ): ExternalImportResult? {
+        var received: ExternalImportResult? = null
+        process(request, deliver = { result, acknowledge ->
+            acknowledge()
+            received = result
+        }, import = import)
+        return received
     }
 
     private fun journal(root: File, number: Int): StagedImport {

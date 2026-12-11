@@ -10,6 +10,7 @@ import com.kitsunescan.core.data.ScanData
 import com.kitsunescan.feature.importing.ExternalImportQueue
 import com.kitsunescan.feature.importing.StagedImport
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -24,7 +25,13 @@ data class PostScanHandoff(val documentId: String, val pageIds: List<String>, va
 
 data class SizeRequest(val documentId: String, val expected: Map<String, String>, val onlyUnknown: Boolean)
 
-class DocumentsViewModel(private val app: Application, private val savedState: SavedStateHandle) : AndroidViewModel(app) {
+class DocumentsViewModel internal constructor(
+    private val app: Application,
+    private val savedState: SavedStateHandle,
+    internal val externalImports: ExternalImportQueue
+) : AndroidViewModel(app) {
+    constructor(app: Application, savedState: SavedStateHandle) :
+        this(app, savedState, ExternalImportQueue.get(app))
     private val _data = MutableStateFlow<ScanData?>(null)
     val data = _data.asStateFlow()
     private val _busy = MutableStateFlow(false)
@@ -36,8 +43,24 @@ class DocumentsViewModel(private val app: Application, private val savedState: S
     private val _postScanHandoff = MutableStateFlow<PostScanHandoff?>(null)
     val postScanHandoff = _postScanHandoff.asStateFlow()
 
-    fun consumePostScanHandoff(handoff: PostScanHandoff): Boolean =
-        _postScanHandoff.compareAndSet(handoff, null)
+    private class ExternalHandoff(val acknowledge: () -> Unit) {
+        val finished = CompletableDeferred<Unit>()
+    }
+
+    private var externalHandoff: ExternalHandoff? = null
+
+    fun consumePostScanHandoff(handoff: PostScanHandoff): Boolean {
+        if (!_postScanHandoff.compareAndSet(handoff, null)) return false
+        val external = externalHandoff ?: return true
+        return try {
+            external.acknowledge()
+            external.finished.complete(Unit)
+            true
+        } catch (e: Exception) {
+            external.finished.completeExceptionally(e)
+            false
+        }
+    }
 
     private val _pendingSize = MutableStateFlow<SizeRequest?>(null)
     val pendingSize = _pendingSize.asStateFlow()
@@ -51,7 +74,6 @@ class DocumentsViewModel(private val app: Application, private val savedState: S
     fun reorder(documentId: String, pageId: String, targetId: String, expected: List<String>) =
         operate { it.documents.reorderPages(documentId, pageId, targetId, expected) }
 
-    internal val externalImports = ExternalImportQueue.get(app)
     private var pendingLocalImports = 0
 
     init { initialize() }
@@ -139,14 +161,30 @@ class DocumentsViewModel(private val app: Application, private val savedState: S
         _busy.value = true
         viewModelScope.launch {
             try {
-                val result = externalImports.process(request) {
+                externalImports.process(request, deliver = { result, acknowledge ->
+                    val pages = source.documents.pages(result.documentId)
+                    val survivingIds = result.pageIds.filter { id -> pages.any { it.id == id } }
+                    if (result.complete && survivingIds.isNotEmpty()) {
+                        val external = ExternalHandoff(acknowledge)
+                        externalHandoff = external
+                        try {
+                            select(result.documentId)
+                            handoff(source, result.documentId, survivingIds, false)
+                            external.finished.await()
+                        } finally {
+                            externalHandoff = null
+                            _postScanHandoff.value = null
+                        }
+                    } else {
+                        acknowledge()
+                        if (survivingIds.isNotEmpty()) select(result.documentId)
+                        if (!result.complete && (survivingIds.isNotEmpty() || result.pageIds.isEmpty())) {
+                            reportImportFailure(survivingIds.isNotEmpty())
+                        }
+                    }
+                }) {
                     source.importer.importExternal(request, defaultName())
-                } ?: return@launch
-                if (result.pageIds.isNotEmpty()) {
-                    select(result.documentId)
-                    if (result.complete) handoff(source, result.documentId, result.pageIds, false)
                 }
-                if (!result.complete) reportImportFailure(result.pageIds.isNotEmpty())
             } finally {
                 _busy.value = false
             }
