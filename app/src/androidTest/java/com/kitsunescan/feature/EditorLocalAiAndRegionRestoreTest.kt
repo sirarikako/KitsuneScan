@@ -38,6 +38,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -999,12 +1000,12 @@ class EditorLocalAiAndRegionRestoreTest {
         val canvas = ui.onNodeWithTag("brush-canvas")
         canvas.performTouchInput { click(center) }
         awaitEnabled("brush-apply")
-        val oldApply = brushApplyAction()
+        val previousScreen = checkNotNull(editor.brushPresentation)
 
         val releaseLow = pausePreview(editor, EditorPreviewStage.BRUSH_LOW) { ui.activityRule.scenario.recreate() }
         assertEquals(1, editor.state.value.brushSession?.added?.size)
         ui.onNodeWithTag("brush-apply").assertIsNotEnabled()
-        ui.runOnIdle { oldApply() }
+        ui.runOnIdle { assertFalse(editor.applyBrush(previousScreen)) }
         assertEquals(starting, editor.state.value.draft)
         click("brush-back")
         ui.onNodeWithTag("brush-exit-apply").assertIsNotEnabled()
@@ -1013,13 +1014,13 @@ class EditorLocalAiAndRegionRestoreTest {
         awaitEnabled("brush-apply")
 
         click("brush-tool-erase")
-        val applyBeforeStroke = brushApplyAction()
+        val currentScreen = checkNotNull(editor.brushPresentation)
         val releaseStroke = pausePreview(editor, EditorPreviewStage.BRUSH_PATCH) {
             canvas.performTouchInput { click(percentOffset(.53f, .5f)) }
         }
         assertEquals(2, editor.state.value.brushSession?.added?.size)
         ui.onNodeWithTag("brush-apply").assertIsNotEnabled()
-        ui.runOnIdle { applyBeforeStroke() }
+        ui.runOnIdle { assertFalse(editor.applyBrush(currentScreen)) }
         assertEquals(starting, editor.state.value.draft)
         releaseStroke()
         awaitEnabled("brush-apply")
@@ -1040,7 +1041,7 @@ class EditorLocalAiAndRegionRestoreTest {
         val apply = brushApplyAction()
         ui.runOnIdle {
             apply()
-            apply()
+            assertFalse(editor.applyBrush(currentScreen))
         }
         awaitEnabled("editor-undo")
         releaseHd()
@@ -1070,15 +1071,19 @@ class EditorLocalAiAndRegionRestoreTest {
         val canvas = ui.onNodeWithTag("brush-canvas")
         canvas.performTouchInput { click(center) }
         awaitEnabled("brush-apply")
-        val oldApply = brushApplyAction()
+        val currentScreen = checkNotNull(editor.brushPresentation)
 
-        editor.beforePreview = { stage -> if (stage == EditorPreviewStage.BRUSH_PATCH) error("Injected brush frame failure") }
+        editor.beforePreview = { stage ->
+            if (stage == EditorPreviewStage.BRUSH_PATCH && editor.state.value.brushSession?.added?.size == 2) {
+                error("Injected completed brush frame failure")
+            }
+        }
         canvas.performTouchInput { click(percentOffset(.53f, .5f)) }
         awaitEnabled("brush-preview-retry")
         ui.onNodeWithTag("brush-apply").assertIsNotEnabled()
         click("brush-back")
         ui.onNodeWithTag("brush-exit-apply").assertIsNotEnabled()
-        ui.runOnIdle { oldApply() }
+        ui.runOnIdle { assertFalse(editor.applyBrush(currentScreen)) }
         assertEquals(2, editor.state.value.brushSession?.added?.size)
         assertEquals(starting, editor.state.value.draft)
         click("brush-exit-continue")
@@ -1092,7 +1097,7 @@ class EditorLocalAiAndRegionRestoreTest {
         val apply = checkNotNull(confirm.fetchSemanticsNode().config[SemanticsActions.OnClick].action)
         ui.runOnIdle {
             apply()
-            apply()
+            assertFalse(editor.applyBrush(currentScreen))
         }
         awaitEnabled("mock-apply")
         assertEquals(candidateId, editor.state.value.candidate?.row?.id)

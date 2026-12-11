@@ -91,7 +91,8 @@ class EditorViewModel(app: Application, private val savedState: SavedStateHandle
     private var draft: EditDraftRow?
         get() = _state.value.draft
         set(value) { _state.value = _state.value.copy(draft = value) }
-    private var brushPresentation: BrushPresentation? = null
+    internal var brushPresentation: BrushPresentation? = null
+        private set
     @Volatile internal var beforePreview: suspend (EditorPreviewStage) -> Unit = {}
     private var sessionId: String? = null
     private val undo = ArrayDeque<String>()
