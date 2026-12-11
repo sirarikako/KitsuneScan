@@ -11,26 +11,13 @@ internal sealed interface WorkspaceObject {
 }
 
 /** The route owns presentation. The draft, candidate and temporary edits still belong to the editor session. */
+@ConsistentCopyVisibility
 internal data class EditorWorkspace private constructor(
     val mode: WorkspaceMode,
     val target: WorkspaceObject = WorkspaceObject.Draft,
     val overlay: WorkspaceOverlay? = null,
     val returnTo: EditorWorkspace? = null
 ) {
-    val legacyPanel: EditorPanel
-        get() = when (mode) {
-            WorkspaceMode.EDIT -> if (overlay == WorkspaceOverlay.HANDWRITING ||
-                (overlay == WorkspaceOverlay.PROCESSING && returnTo?.overlay == WorkspaceOverlay.HANDWRITING)
-            ) EditorPanel.AI else EditorPanel.MAIN
-            WorkspaceMode.GEOMETRY -> EditorPanel.GEOMETRY
-            WorkspaceMode.ADJUST -> EditorPanel.ADJUST
-            WorkspaceMode.FILTER -> EditorPanel.FILTER
-            WorkspaceMode.COMPARE -> EditorPanel.AI
-            WorkspaceMode.BRUSH -> checkNotNull(returnTo).legacyPanel
-            WorkspaceMode.REGION_RESTORE -> EditorPanel.REGION_RESTORE
-            WorkspaceMode.HISTORY -> EditorPanel.HISTORY
-        }
-
     fun openPanel(panel: EditorPanel): EditorWorkspace {
         if (mode == WorkspaceMode.BRUSH || overlay == WorkspaceOverlay.PROCESSING) return this
         if (target is WorkspaceObject.Candidate) {
@@ -56,8 +43,7 @@ internal data class EditorWorkspace private constructor(
 
     fun showCandidate(id: String) = EditorWorkspace(
         WorkspaceMode.COMPARE,
-        WorkspaceObject.Candidate(id),
-        returnTo = finishProcessing()
+        WorkspaceObject.Candidate(id)
     )
 
     fun finishProcessing(): EditorWorkspace =
@@ -73,8 +59,9 @@ internal data class EditorWorkspace private constructor(
         return if (applied && target == WorkspaceObject.Draft) main else checkNotNull(returnTo)
     }
 
-    fun rejectCandidate(): EditorWorkspace =
-        if (mode == WorkspaceMode.COMPARE) checkNotNull(returnTo) else this
+    fun rejectCandidate(reprocess: Boolean): EditorWorkspace =
+        if (mode != WorkspaceMode.COMPARE) this
+        else if (reprocess) main.openPanel(EditorPanel.AI) else main
 
     companion object {
         val main = EditorWorkspace(WorkspaceMode.EDIT)

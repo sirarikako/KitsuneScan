@@ -64,7 +64,7 @@ fun EditorScreen(
     vm: EditorViewModel,
     initialAutoBinarization: Boolean? = null,
     hasActiveBatchJob: Boolean = false,
-    onInitialPanelConsumed: () -> Unit = {}
+    onInitialHandwritingConsumed: () -> Unit = {}
 ) {
     val state by vm.state.collectAsStateWithLifecycle()
     val compareState = rememberSaveableStateHolder()
@@ -72,15 +72,15 @@ fun EditorScreen(
     // Consume only after this session has finished initialization. A retained VM
     // keeps the pending request through rotation; restored navigation cannot replay it.
     SideEffect {
-        if (initialAutoBinarization != null && state.initialPanelHandledSession == session) {
-            onInitialPanelConsumed()
+        if (initialAutoBinarization != null && state.initialHandwritingHandledSession == session) {
+            onInitialHandwritingConsumed()
         }
     }
     var destination by rememberSaveable(session) { mutableStateOf<String?>(null) }
     LaunchedEffect(state.closed) { if (state.closed && vm.state.value.closed) close(destination) }
     var askExit by rememberSaveable(session) { mutableStateOf(false) }
     val workspace = state.workspace
-    val panel = state.panel
+    val mainEditor = workspace == EditorWorkspace.main
     var sizeOpen by rememberSaveable(session) { mutableStateOf(false) }
     var pageMenu by remember { mutableStateOf(false) }
     val snapshot = state.snapshot
@@ -120,7 +120,7 @@ fun EditorScreen(
 
     fun closePanel(cancel: Boolean) {
         if (state.busy) return
-        if (panel == EditorPanel.ADJUST) {
+        if (workspace.mode == WorkspaceMode.ADJUST) {
             if (cancel) vm.cancelAdjustmentPanel() else vm.endAdjustmentPanel()
         }
         vm.setPanel(EditorPanel.MAIN)
@@ -129,7 +129,7 @@ fun EditorScreen(
     fun back() {
         if (state.geometryPreparing) { vm.cancelGeometryPreparation(); return }
         if (state.restorationRunning) { vm.cancelRestoration(); return }
-        if (panel != EditorPanel.MAIN) { closePanel(true); return }
+        if (!mainEditor) { closePanel(true); return }
         leave(null)
     }
 
@@ -232,7 +232,10 @@ fun EditorScreen(
                     openBrush = vm::openWorkspaceBrush,
                     openRegionRestore = { vm.setPanel(EditorPanel.REGION_RESTORE) },
                     retryPreview = vm::retryCandidatePreview,
-                    apply = vm::applyCandidate
+                    apply = {
+                        ordinaryAnchor.value = comparisonViewport.value.anchor
+                        vm.applyCandidate()
+                    }
                 )
             }
         }
@@ -289,21 +292,21 @@ fun EditorScreen(
                             stringResource(R.string.action_undo),
                             vm::undo,
                             Modifier.testTag("editor-undo"),
-                            enabled && state.canUndo && panel == EditorPanel.MAIN
+                            enabled && state.canUndo && mainEditor
                         )
                         ScanIconButton(
                             ScanIcon.REDO,
                             stringResource(R.string.action_redo),
                             vm::redo,
                             Modifier.testTag("editor-redo"),
-                            enabled && state.canRedo && panel == EditorPanel.MAIN
+                            enabled && state.canRedo && mainEditor
                         )
                         ScanIconButton(
                             ScanIcon.CHECK,
                             stringResource(R.string.editor_done),
                             { destination = null; vm.finish(true) },
                             Modifier.testTag("editor-done"),
-                            enabled && panel == EditorPanel.MAIN
+                            enabled && mainEditor
                         )
                     }
                 )
@@ -344,8 +347,9 @@ fun EditorScreen(
                         }
                     }
                     if (snapshot != null) {
-                        val tools = when (panel) {
-                            EditorPanel.ADJUST, EditorPanel.FILTER -> panel
+                        val tools = when (workspace.mode) {
+                            WorkspaceMode.ADJUST -> EditorPanel.ADJUST
+                            WorkspaceMode.FILTER -> EditorPanel.FILTER
                             else -> EditorPanel.MAIN
                         }
                         WorkspacePanelHandoff(panelHeightHandoff) {
@@ -822,7 +826,7 @@ private fun CompareScreen(
     vm: EditorViewModel,
     viewportState: MutableState<BrushViewport>,
     panelHeightHandoff: MutableIntState,
-    reject: () -> Unit,
+    reject: (Boolean) -> Unit,
     openBrush: (Boolean, () -> Boolean) -> Unit,
     openRegionRestore: () -> Unit,
     retryPreview: () -> Unit,
@@ -901,7 +905,7 @@ private fun CompareScreen(
                 ScanDialogAction(ScanDialogActionRole.Destructive,
                     onClick = {
                         pendingExit = null
-                        reject()
+                        reject(reprocess)
                     },
                     modifier = Modifier.testTag("compare-confirm-discard")
                 ) {

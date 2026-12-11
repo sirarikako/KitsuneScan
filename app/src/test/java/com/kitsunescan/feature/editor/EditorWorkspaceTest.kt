@@ -41,7 +41,8 @@ class EditorWorkspaceTest {
         assertEquals(compare.target, brush.target)
         assertEquals(compare, brush.closeBrush(applied = true))
         assertEquals(compare, brush.closeBrush())
-        assertEquals(sheet, compare.rejectCandidate())
+        assertEquals(EditorWorkspace.main, compare.rejectCandidate(reprocess = false))
+        assertEquals(sheet, compare.rejectCandidate(reprocess = true))
     }
 
     @Test fun ordinaryBrushAlwaysReturnsToEditAndCanOnlyOpenFromTheToolbar() {

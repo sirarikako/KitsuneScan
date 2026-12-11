@@ -275,6 +275,63 @@ class EditorLocalAiAndRegionRestoreTest {
     }
 
     @Test
+    fun comparisonReturnClosesTheSheetAndReprocessOpensTheManualChoice() {
+        clearAllModels()
+        importSyntheticModel()
+        val page = seedPage()
+        openEditor(page)
+        val original = runBlocking { data().documents.beginDraft(page).workingRevisionId }
+        click("editor-tab-3")
+        click("ai-run")
+        awaitEnabled("mock-apply", 45_000)
+        click("compare-back")
+        click("compare-continue")
+        awaitEnabled("mock-apply")
+        click("compare-back")
+        click("compare-confirm-discard")
+        awaitEnabled("editor-tab-3")
+        ui.onNodeWithTag("quality-binarization").assertDoesNotExist()
+        assertEquals(original, runBlocking { data().documents.beginDraft(page).workingRevisionId })
+
+        click("editor-tab-3")
+        click("ai-run")
+        awaitEnabled("mock-apply", 45_000)
+        data().aiPreferences.setBinarizationEnabled(false)
+        click("compare-more")
+        click("compare-reprocess")
+        click("compare-confirm-discard")
+        awaitEnabled("ai-run")
+        ui.onNodeWithTag("quality-binarization").performScrollTo().assertIsOff()
+        ui.onNodeWithTag("compare-canvas").assertDoesNotExist()
+        assertEquals(original, runBlocking { data().documents.beginDraft(page).workingRevisionId })
+    }
+
+    @Test
+    fun candidateFromAnOlderDraftCannotReplaceTheCurrentDraft() {
+        clearAllModels()
+        importSyntheticModel()
+        val page = seedPage()
+        openEditor(page)
+        click("editor-tab-3")
+        click("ai-run")
+        awaitEnabled("mock-apply", 45_000)
+        val persisted = runBlocking {
+            val source = data().documents
+            source.savePhysicalSize(source.beginDraft(page), com.kitsunescan.engine.output.MmSize(210.0, 297.0))
+        }
+        click("mock-apply")
+        awaitEnabled("editor-done")
+        ui.onNodeWithTag("compare-canvas").assertDoesNotExist()
+        val current = runBlocking { data().documents.beginDraft(page) }
+        assertEquals(persisted, current)
+        assertNull(runBlocking { data().documents.renderSnapshot(page, current.workingRevisionId).restoration })
+        // Commit the concurrent draft through the editor to verify it adopted the persisted generation.
+        click("editor-done")
+        awaitEnabled("page-$page")
+        assertEquals(persisted.workingRevisionId, runBlocking { data().documents.renderSnapshot(page).revision.id })
+    }
+
+    @Test
     fun realLocalAiWithUnsavedDraftGeometryAndRegionRestoreCommitsCleanly() {
         clearAllModels()
         importSyntheticModel()

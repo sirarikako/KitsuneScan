@@ -140,8 +140,10 @@ class PhaseOneFlowTest {
         click("compare-more")
         click("compare-reprocess")
         click("compare-confirm-discard")
-        awaitEnabled("mock-run")
+        awaitEnabled("editor-tab-3")
+        ui.onNodeWithTag("mock-run").assertDoesNotExist()
         assertNull(runBlocking { data().documents.renderSnapshot(page).restoration })
+        click("editor-tab-3")
         click("mock-run")
         click("mock-apply")
         awaitEnabled("editor-undo")
@@ -237,6 +239,14 @@ class PhaseOneFlowTest {
         fun awaitNative() = ui.waitUntil(20_000) {
             ui.onAllNodesWithTag("editor-native-1800x2400", useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty()
         }
+        awaitNative()
+        click("editor-tab-3")
+        awaitEnabled("ai-open-settings")
+        ui.onNodeWithTag("ai-open-settings").performScrollTo().performClick()
+        click("settings-back")
+        awaitEnabled("ai-open-settings")
+        ui.activityRule.scenario.onActivity { it.onBackPressedDispatcher.onBackPressed() }
+        awaitEnabled("editor-tab-2")
         awaitNative()
         click("editor-tab-2")
         awaitNative()
