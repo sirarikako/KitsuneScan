@@ -142,6 +142,18 @@ def manifest(release):
         return None
 
 
+BEIJING = timezone(timedelta(hours=8))
+
+
+def release_title(product, channel, code, sha, built, *, legacy_utc=False):
+    label = "main" if channel == "main" else f"PR #{channel[3:]}"
+    if legacy_utc:
+        time_label = f"{built.astimezone(timezone.utc):%Y-%m-%d %H:%M} UTC"
+    else:
+        time_label = f"{built.astimezone(BEIJING):%Y-%m-%d %H:%M} 北京时间 (UTC+8)"
+    return f"{product} | {label} | vc{code} | {sha[:7]} | {time_label}"
+
+
 def complete(release, prefix, *, draft=False):
     match = managed_tag(prefix, release.get("tag_name") or "")
     data = manifest(release)
@@ -164,9 +176,8 @@ def complete(release, prefix, *, draft=False):
             or release.get("prerelease") is not (channel != "main")):
         return False
     built = timestamp(data["built_at"])
-    label = "main" if channel == "main" else f"PR #{channel[3:]}"
-    title = f"{product} | {label} | vc{code} | {data['source_sha'][:7]} | {built:%Y-%m-%d %H:%M UTC}"
-    if release.get("name") != title:
+    title_args = (product, channel, code, data["source_sha"], built)
+    if release.get("name") not in (release_title(*title_args), release_title(*title_args, legacy_utc=True)):
         return False
     assets = release.get("assets") or []
     expected = data.get("assets") or {}

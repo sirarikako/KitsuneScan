@@ -15,7 +15,7 @@ from urllib.parse import urlencode
 
 from release_lifecycle import (
     MANIFEST, PRODUCTS, SHA, TARGET, LifecycleError, api, channel_for_ref, complete, contains_commit,
-    current, error_message, managed_tag, manifest,
+    current, error_message, managed_tag, manifest, release_title,
 )
 
 
@@ -51,12 +51,12 @@ def publish_private_release(
             or not re.fullmatch(rf"https://github.com/{re.escape(source_repo)}/actions/runs/[1-9][0-9]*", run_url)):
         raise LifecycleError("Invalid delivery version or provenance")
     built_at = built_at or datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
-    build_time = datetime.strptime(built_at, "%Y-%m-%dT%H:%M:%SZ")
+    build_time = datetime.strptime(built_at, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc)
     code = int(version_code)
     prerelease = channel != "main"
     tag = f"{tag_prefix}-{channel}-vc{code}"
     label = f"PR #{channel[3:]}" if prerelease else "main"
-    title = f"{product[1]} | {label} | vc{code} | {sha[:7]} | {build_time:%Y-%m-%d %H:%M UTC}"
+    title = release_title(product[1], channel, code, sha, build_time)
 
     def request(path, **kwargs):
         return api(path, token, runner=runner, **kwargs)
