@@ -18,7 +18,7 @@
 | 已合并 PR | 保留到至少一个保留中的已验证 main APK 包含 GitHub 记录的合并结果。比较 merge、squash 或 rebase 后的合并提交与 main 构建提交的祖先关系。 |
 | 已关闭且未合并 | 从 GitHub 记录的关闭时间起保留至少 24 小时。 |
 | 旧 dev | 归属、版本和来源可识别且存在完整的版本化 main 交付时清理。 |
-| Draft | 明确归属本机制、创建满 24 小时且起源 CI 已结束时清理。 |
+| Draft | 明确归属本机制、暂存满 24 小时且起源 CI 已结束时清理。 |
 | 归属或状态不明 | 保留，输出判断原因。 |
 
 PR 关闭、构建 Workflow 完成、手动执行和每日 UTC 巡检均可触发检查。清理只从可信 main 检出脚本。发布和删除共享按产品及渠道划分的 Actions concurrency group。不同 PR 和产品可并行。私有 APK 不经过源仓 Actions Artifact，因此发布锁覆盖同一渠道的自包含 QNN 作业。清理在删除前重新读取完整 GitHub 状态。查询失败时保留资源，可等待事件或定时巡检补偿。
@@ -26,6 +26,6 @@ PR 关闭、构建 Workflow 完成、手动执行和每日 UTC 巡检均可触�
 ## 迁移与巡检
 
 - 保留旧固定 main Tag 和下载链接。以版本化 Release 累积新回退版本。待两个版本化 main 交付完整且固定链接依赖已确认移除后，再评估旧 main 的清理。
-- 旧 PR 发布遵循相同保留规则。无法从旧说明识别归属、版本或来源的项目保留。历史构建时间保持原记录。
+- 旧 PR 发布遵循相同保留规则。无法从旧说明识别归属、版本或来源的项目保留。历史构建时间保持原记录。GitHub 的 `created_at` 可能沿用目标提交日期，使用标题的 UTC 构建时间和 `published_at` 判断新交付时间。Draft 的保留时钟使用独立记录的暂存时间。
 - 手动运行 `Private APK lifecycle cleanup` 时默认启用 `dry_run`，输出所识别 Release、保留项、清理候选和延迟原因。也可在源码目录配置 `GITHUB_REPOSITORY`、`SOURCE_TOKEN`、`PRIVATE_RELEASE_REPO` 和 `PRIVATE_RELEASE_TOKEN`，运行 `python3 scripts/release_lifecycle.py dry-run --prefix <产品前缀>`。Dry-run 只调用 GET。
 - 未知或孤立 Tag 需要先核对归属。旧工作流仍使用固定 Tag 的分支建议同步 main 后重跑，避免新旧规则在同一渠道交替执行。

@@ -211,7 +211,7 @@ def plan(inventory, prefix, get_pr, contains, now, run_finished=lambda url: Fals
                         and re.search(r"\bversionCode `[1-9][0-9]*`", body))
         if release.get("draft"):
             if (code and data and data.get("source_repo") == source
-                    and timestamp(release.get("created_at")) <= now - timedelta(days=1)
+                    and timestamp(data.get("staged_at")) <= now - timedelta(days=1)
                     and run_finished(data.get("run_url") or "")):
                 yield release, "delete", "owned draft older than 24 hours and originating run completed"
             else:

@@ -96,7 +96,8 @@ def publish_private_release(
         hashes_text = "".join(f"{meta['sha256']}  {name}\n" for name, meta in hashes.items())
         (stage / checksum_name).write_text(hashes_text, encoding="utf-8")
         assets = {**hashes, checksum_name: asset_metadata(stage / checksum_name)}
-        metadata = dict(identity, run_url=run_url, built_at=built_at, assets=assets)
+        staged_at = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+        metadata = dict(identity, run_url=run_url, built_at=built_at, staged_at=staged_at, assets=assets)
         notes = (
             f"{product[1]} private APK delivery · {label}\n\n"
             f"- Version: `{version_name}` (versionCode `{code}`)\n"

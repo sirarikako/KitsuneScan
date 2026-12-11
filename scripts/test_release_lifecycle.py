@@ -1,3 +1,4 @@
+import json
 from pathlib import Path
 import subprocess
 import tempfile
@@ -138,6 +139,26 @@ class RetentionTest(unittest.TestCase):
             request.side_effect = [self.pr, dict(self.pr, state="open")]
             life.sweep(self.prefix, self.source, "source", dry_run=False, channel="pr-1")
             self.assertTrue(all(call.kwargs.get("method", "GET") == "GET" for call in request.call_args_list))
+
+    def test_draft_age_uses_staging_time_and_finished_run(self):
+        self.github.fail_publish = True
+        with self.assertRaises(life.LifecycleError):
+            self.publish(channel="pr-1")
+        draft = self.github.releases[0]
+        draft["created_at"] = "2026-12-06T00:00:00Z"
+        header = draft["body"].split(life.MANIFEST)[0]
+        metadata = life.manifest(draft)
+
+        def decision(staged_at, finished):
+            metadata["staged_at"] = staged_at
+            draft["body"] = header + life.MANIFEST + json.dumps(metadata) + "\n-->"
+            return next(life.plan(self.github.releases, self.prefix, lambda _: self.pr,
+                                  lambda *_: False, self.now, lambda _: finished))[1]
+
+        self.assertEqual(decision(None, True), "hold")
+        self.assertEqual(decision("2026-12-11T23:00:00Z", True), "hold")
+        self.assertEqual(decision("2026-12-11T00:00:00Z", False), "hold")
+        self.assertEqual(decision("2026-12-11T00:00:00Z", True), "delete")
 
     def test_persistent_api_failure_aborts_without_delete(self):
         self.publish(channel="pr-1")
