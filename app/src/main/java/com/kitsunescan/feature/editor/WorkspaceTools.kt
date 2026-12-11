@@ -36,7 +36,7 @@ import com.kitsunescan.core.designsystem.ScanIcon
 import com.kitsunescan.core.designsystem.ScanTool
 
 @Composable
-internal fun WorkspaceTools(panel: EditorPanel, content: @Composable (EditorPanel, Boolean) -> Unit) {
+internal fun <Panel> WorkspaceTools(panel: Panel, content: @Composable (Panel, Boolean) -> Unit) {
     val travel = with(LocalDensity.current) { 8.dp.roundToPx() }
     AnimatedContent(
         targetState = panel,
@@ -64,7 +64,7 @@ internal fun WorkspaceTools(panel: EditorPanel, content: @Composable (EditorPane
 
 @Composable
 internal fun WorkspaceMainTools(snapshot: RenderSnapshot, vm: EditorViewModel, enabled: Boolean,
-    previewReady: Boolean, busy: Boolean) {
+    previewReady: Boolean, busy: Boolean, openCrop: () -> Unit) {
     val access = brushAccess(snapshot, vm)
     val brushReason = access.reason?.let { stringResource(it) }
     val unavailableReason = brushReason ?: when {
@@ -87,7 +87,7 @@ internal fun WorkspaceMainTools(snapshot: RenderSnapshot, vm: EditorViewModel, e
             ScanTool(
                 ScanIcon.CROP,
                 stringResource(R.string.editor_crop),
-                { vm.setPanel(EditorPanel.GEOMETRY) },
+                openCrop,
                 Modifier.weight(1f).testTag("editor-tab-0"),
                 canUseTools
             )

@@ -125,4 +125,24 @@ class EditorWorkspaceTest {
         assertEquals(source.y, destination.y, .001f)
         assertEquals(CanvasAnchor(), layout.transform(zoomed, touch, Offset.Zero, .1f))
     }
+
+    @Test fun expandingTheSourceKeepsSavedCropCornersOnTheRenderedPage() {
+        val l1 = Rect(42f, 64f, 242f, 304f)
+        val selection = Rect(.25f, .125f, .75f, .875f)
+        val expanded = checkNotNull(expandCropBounds(l1, selection))
+        val display = CanvasDisplay(expanded)
+        assertEquals(l1.topLeft, display.screen(selection.topLeft))
+        assertEquals(l1.bottomRight, display.screen(selection.bottomRight))
+        assertEquals(selection.topLeft, display.normalized(l1.topLeft))
+        val target = Rect(12f, 24f, 332f, 424f)
+        assertEquals(expanded, rectBetween(expanded, target, 0f))
+        assertEquals(target, rectBetween(expanded, target, 1f))
+    }
+
+    @Test fun fullFrameUsesTheSameBoundsWhileTrapezoidsRequireAVisualHandoff() {
+        val full = checkNotNull(axisAlignedSelection(listOf(0f, 0f, 1f, 0f, 1f, 1f, 0f, 1f)))
+        val frame = Rect(8f, 24f, 332f, 484f)
+        assertEquals(frame, expandCropBounds(frame, full))
+        assertEquals(null, axisAlignedSelection(listOf(.1f, 0f, .9f, 0f, 1f, 1f, 0f, 1f)))
+    }
 }

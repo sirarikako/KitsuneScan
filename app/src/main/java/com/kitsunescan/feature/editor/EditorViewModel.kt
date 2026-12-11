@@ -2,6 +2,9 @@ package com.kitsunescan.feature.editor
 
 import android.app.Application
 import android.graphics.Bitmap
+import android.os.SystemClock
+import android.util.Log
+import androidx.compose.ui.geometry.Rect
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.viewModelScope
@@ -49,6 +52,9 @@ internal data class EditorState(
     val pageIds: List<String> = emptyList(),
     val workspace: EditorWorkspace = EditorWorkspace.main,
     val brushSession: BrushSession? = null,
+    val geometryPreparing: Boolean = false,
+    val geometryEdit: GeometryEdit? = null,
+    val cropReturn: CropReturn? = null,
     val transactionResult: EditorTransactionResult? = null,
     val defaultModel: ModelPackageRow? = null,
     val installedModelCount: Int = 0,
@@ -83,6 +89,7 @@ class EditorViewModel(app: Application, private val savedState: SavedStateHandle
     private val undo = ArrayDeque<String>()
     private val redo = ArrayDeque<String>()
     private var openJob: Job? = null
+    private var geometryJob: Job? = null
     private var previewJob: Job? = null
     private var restorationJob: Job? = null
     private var candidatePreviewJob: Job? = null
@@ -91,6 +98,7 @@ class EditorViewModel(app: Application, private val savedState: SavedStateHandle
     private var prefsObserverJob: Job? = null
     private var stableBitmap: Bitmap? = null
     private val editorPreviews = PreviewRequests()
+    private val geometryPreviews = PreviewRequests()
     private data class AdjustmentCheckpoint(val revision: String, val undo: List<String>, val redo: List<String>)
     private var adjustmentCheckpoint: AdjustmentCheckpoint? = null
 
@@ -152,6 +160,66 @@ class EditorViewModel(app: Application, private val savedState: SavedStateHandle
 
     internal suspend fun prepareGeometryPreview(snapshot: RenderSnapshot, maxEdge: Int): Bitmap =
         checkNotNull(data).renderer.renderSourcePreview(snapshot, maxEdge)
+
+    internal fun openGeometry(frame: Rect?, anchor: CanvasAnchor) {
+        val current = _state.value
+        val snapshot = current.snapshot ?: return
+        val still = current.bitmap ?: return
+        val identity = previewIdentity() ?: return
+        if (current.busy || current.geometryPreparing || current.workspace != EditorWorkspace.main) return
+        val entry = frame?.takeUnless { it.isEmpty }?.let { CropEntry(still, it, anchor) }
+        val request = geometryPreviews.begin(identity)
+        _state.value = current.copy(geometryPreparing = true)
+        geometryJob = viewModelScope.launch {
+            var pending: Bitmap? = null
+            try {
+                val start = SystemClock.elapsedRealtime()
+                val maxEdge = minOf(2560, maxOf(snapshot.sourceWidth, snapshot.sourceHeight))
+                val bitmap = prepareGeometryPreview(snapshot, maxEdge)
+                pending = bitmap
+                currentCoroutineContext().ensureActive()
+                if (!geometryPreviews.accepts(request, previewIdentity())) return@launch
+                val latest = _state.value
+                val geometry = GeometrySession(snapshot.geometry, snapshot.sourceWidth, snapshot.sourceHeight, snapshot.sourceGeometry)
+                _state.value = latest.copy(
+                    workspace = latest.workspace.openPanel(EditorPanel.GEOMETRY),
+                    geometryEdit = GeometryEdit(snapshot, bitmap, geometry, entry)
+                )
+                pending = null
+                Log.d("GeometryScreen", "S06 preview prepared: ${bitmap.width}×${bitmap.height}, ${SystemClock.elapsedRealtime() - start}ms")
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.e("GeometryScreen", "Unable to prepare geometry preview", e)
+                if (geometryPreviews.accepts(request, previewIdentity())) {
+                    val latest = _state.value
+                    _state.value = latest.copy(error = true, errorMessage = null, errorNonce = latest.errorNonce + 1)
+                }
+            } finally {
+                pending?.recycle()
+                if (geometryPreviews.accepts(request, previewIdentity())) {
+                    _state.value = _state.value.copy(geometryPreparing = false)
+                }
+            }
+        }
+    }
+
+    internal fun cancelGeometryPreparation() {
+        geometryPreviews.invalidate()
+        geometryJob?.cancel()
+        geometryJob = null
+        _state.value = _state.value.copy(geometryPreparing = false)
+    }
+
+    internal fun closeGeometry() {
+        val current = _state.value
+        if (current.busy) return
+        _state.value = current.copy(workspace = EditorWorkspace.main, geometryEdit = null)
+    }
+
+    internal fun consumeCropReturn(value: CropReturn) {
+        if (_state.value.cropReturn == value) _state.value = _state.value.copy(cropReturn = null)
+    }
 
     suspend fun renderFilter(snapshot: RenderSnapshot, filter: PageFilter): Bitmap {
         val a = Adjustment.parse(snapshot.adjustment?.parametersJson).copy(filter = filter)
@@ -328,6 +396,7 @@ class EditorViewModel(app: Application, private val savedState: SavedStateHandle
     fun open(id: String, session: String, initialAutoBinarization: Boolean? = null) {
         if (sessionId == session || _state.value.restorationRunning) return
         openJob?.cancel()
+        cancelGeometryPreparation()
         releaseCandidate(_state.value)
         candidateStrokes = emptyList()
         sessionId = session
@@ -457,28 +526,84 @@ class EditorViewModel(app: Application, private val savedState: SavedStateHandle
             } catch (e: CancellationException) {
                 throw e
             } catch (_: Exception) {
-                if (session == sessionId) _state.value = _state.value.copy(
-                    error = true,
-                    errorMessage = null,
-                    errorNonce = _state.value.errorNonce + 1,
-                    transactionResult = EditorTransactionResult.afterOperation(draft != active, failed = true)
-                )
+                if (session == sessionId) {
+                    val latest = _state.value
+                    val committed = draft != active
+                    val readable = !committed || latest.snapshot?.revision?.id == draft?.workingRevisionId
+                    if (!readable) stableBitmap = null
+                    _state.value = latest.copy(
+                        snapshot = latest.snapshot.takeIf { readable },
+                        bitmap = latest.bitmap.takeIf { readable },
+                        error = true,
+                        errorMessage = null,
+                        errorNonce = latest.errorNonce + 1,
+                        transactionResult = EditorTransactionResult.afterOperation(committed, failed = true)
+                    )
+                }
             } finally {
                 if (session == sessionId) _state.value = _state.value.copy(busy = false)
             }
         }
     }
 
-    fun geometry(transform: (GeometryRow) -> GeometryRow) = operation { source, active ->
+    private suspend fun persistGeometry(source: ScanData, active: EditDraftRow, changed: GeometryRow): EditDraftRow? {
         val original = checkNotNull(_state.value.snapshot).geometry
-        val changed = transform(original)
-        if (changed.hasEquivalentCropGeometry(original)) return@operation
+        if (changed.hasEquivalentCropGeometry(original)) return null
         val next = source.documents.saveEditorChange(active, changed, null)
-        if (next.workingRevisionId == active.workingRevisionId) return@operation
+        if (next.workingRevisionId == active.workingRevisionId) return null
         draft = next
         undo.addLast(active.workingRevisionId)
         redo.clear()
-        refresh()
+        return next
+    }
+
+    fun geometry(transform: (GeometryRow) -> GeometryRow) = operation { source, active ->
+        val original = checkNotNull(_state.value.snapshot).geometry
+        if (persistGeometry(source, active, transform(original)) != null) refresh()
+    }
+
+    internal fun applyWorkspaceGeometry(edit: GeometryEdit, changed: GeometryRow, selection: Rect?) {
+        if (_state.value.geometryEdit !== edit) return
+        operation { source, active ->
+            val next = persistGeometry(source, active, changed)
+            try {
+                if (next != null) refresh()
+            } finally {
+                val cropReturn = next?.takeIf {
+                    _state.value.bitmap != null && _state.value.snapshot?.revision?.id == it.workingRevisionId
+                }?.let {
+                    CropReturn(it.workingRevisionId, selection, cropReturnAnchor(
+                        edit.snapshot.geometry, changed, edit.entry?.anchor ?: CanvasAnchor()
+                    ))
+                }
+                _state.value = _state.value.copy(
+                    workspace = EditorWorkspace.main, geometryEdit = null, cropReturn = cropReturn
+                )
+            }
+        }
+    }
+
+    internal fun retryWorkspacePreview() {
+        val current = _state.value
+        if (current.busy || current.closed || current.transactionResult != EditorTransactionResult.COMMITTED_PREVIEW_FAILED ||
+            draft == null) return
+        val session = sessionId
+        _state.value = current.copy(busy = true)
+        viewModelScope.launch {
+            try {
+                refresh()
+                if (sessionId == session) _state.value = _state.value.copy(transactionResult = EditorTransactionResult.COMMITTED)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                if (sessionId == session) {
+                    val latest = _state.value
+                    _state.value = latest.copy(error = true, errorMessage = null, errorNonce = latest.errorNonce + 1)
+                }
+            } finally {
+                if (sessionId == session) _state.value = _state.value.copy(busy = false)
+            }
+        }
     }
 
     /** Latest-only transient preview, never writes Room revisions. */
@@ -668,6 +793,7 @@ class EditorViewModel(app: Application, private val savedState: SavedStateHandle
 
     override fun onCleared() {
         openJob?.cancel()
+        cancelGeometryPreparation()
         cancelPreview()
         stopObservers()
         restorationJob?.cancel()

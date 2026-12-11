@@ -87,16 +87,22 @@ fun EditorScreen(
     var pageMenu by remember { mutableStateOf(false) }
     val snapshot = state.snapshot
     val ordinaryAnchor = rememberWorkspaceAnchor(pageId, snapshot?.geometry)
-    val enabled = !state.busy && snapshot != null && !state.closed && state.candidate == null
+    var ordinaryFrame by remember(pageId) { mutableStateOf<Rect?>(null) }
+    val enabled = !state.busy && !state.geometryPreparing && snapshot != null && !state.closed && state.candidate == null
     val snack = remember { SnackbarHostState() }
     val genericError = stringResource(R.string.editor_error)
     val recovered = stringResource(R.string.editor_recovered)
     val mockCancelledText = stringResource(R.string.mock_cancelled)
     val aiCancelledText = stringResource(R.string.ai_cancelled)
+    val retry = stringResource(R.string.retry)
     val specificErrorText = state.errorMessage?.let { stringResource(R.string.ai_failed_reason, it) }
     LaunchedEffect(state.errorNonce) {
         if (state.errorNonce > 0L) {
-            snack.showSnackbar(specificErrorText ?: genericError)
+            val canRetryPreview = state.transactionResult == EditorTransactionResult.COMMITTED_PREVIEW_FAILED
+            val action = snack.showSnackbar(
+                specificErrorText ?: genericError, actionLabel = retry.takeIf { canRetryPreview }
+            )
+            if (action == SnackbarResult.ActionPerformed && canRetryPreview) vm.retryWorkspacePreview()
         }
     }
     LaunchedEffect(state.recovered) { if (state.recovered) snack.showSnackbar(recovered) }
@@ -123,6 +129,7 @@ fun EditorScreen(
     }
 
     fun back() {
+        if (state.geometryPreparing) { vm.cancelGeometryPreparation(); return }
         if (state.restorationRunning) { vm.cancelRestoration(); return }
         if (panel != EditorPanel.MAIN) { closePanel(true); return }
         leave(null)
@@ -183,6 +190,7 @@ fun EditorScreen(
     }
     val editorBitmap = state.bitmap
     val brushSession = state.brushSession
+    val geometryEdit = state.geometryEdit
     val comparisonViewport = rememberSaveable(session, candidate?.row?.id, stateSaver = BrushViewportSaver) {
         mutableStateOf(BrushViewport())
     }
@@ -251,10 +259,9 @@ fun EditorScreen(
                 vm.switchToRevision(revisionId)
             }
         )
-    } else if (workspace.mode == WorkspaceMode.GEOMETRY && snapshot != null && editorBitmap != null) {
-        GeometryScreen(snapshot, vm, { vm.setPanel(EditorPanel.MAIN) }) { geometry ->
-            vm.setPanel(EditorPanel.MAIN)
-            vm.geometry { geometry }
+    } else if (workspace.mode == WorkspaceMode.GEOMETRY && geometryEdit != null) {
+        GeometryScreen(geometryEdit, state.busy, snack, vm::closeGeometry) { geometry, selection ->
+            vm.applyWorkspaceGeometry(geometryEdit, geometry, selection)
         }
     } else {
         val index = state.pageIds.indexOf(pageId)
@@ -317,6 +324,10 @@ fun EditorScreen(
                             preview = editorBitmap,
                             busy = state.busy,
                             transient = state.transientPreview,
+                            cropReturn = state.cropReturn,
+                            onCropReturnConsumed = vm::consumeCropReturn,
+                            onFrame = { ordinaryFrame = it },
+                            preparingCrop = state.geometryPreparing,
                             modifier = Modifier.weight(1f).fillMaxWidth()
                         ) { vm.renderNative(snapshot) }
                     } else {
@@ -393,7 +404,9 @@ fun EditorScreen(
                                             toolEnabled && index >= 0 && index < state.pageIds.lastIndex
                                         )
                                     }
-                                    WorkspaceMainTools(snapshot, vm, toolEnabled, editorBitmap != null, state.busy)
+                                    WorkspaceMainTools(snapshot, vm, toolEnabled, editorBitmap != null, state.busy) {
+                                        vm.openGeometry(ordinaryFrame, ordinaryAnchor.value)
+                                    }
                                 }
                             }
                         }

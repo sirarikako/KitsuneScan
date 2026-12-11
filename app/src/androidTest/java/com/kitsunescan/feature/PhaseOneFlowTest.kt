@@ -268,6 +268,26 @@ class PhaseOneFlowTest {
         assertEquals(80, currentWidth(page))
     }
 
+    @Test fun cropSessionAndUndoSurviveActivityRecreation() {
+        val page = seedPage()
+        open(page)
+        enterGeometry()
+        click("geometry-rotate")
+        click("editor-rotate")
+        awaitEnabled("geometry-undo")
+        assertEquals(80, currentWidth(page))
+
+        ui.activityRule.scenario.recreate()
+        awaitGeometry()
+        click("geometry-undo")
+        click("geometry-redo")
+        click("geometry-apply")
+        awaitEnabled("editor-undo")
+        click("editor-done")
+        awaitEnabled("page-" + page)
+        assertEquals(120, currentWidth(page))
+    }
+
     @Test fun geometryPanelsKeepToolbarFixedAndComposeEdits() {
         val page = seedPage()
         open(page)

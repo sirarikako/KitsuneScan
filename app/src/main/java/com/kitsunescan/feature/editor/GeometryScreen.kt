@@ -1,16 +1,16 @@
 package com.kitsunescan.feature.editor
 
-import android.graphics.Bitmap
-import android.os.SystemClock
-import android.util.Log
 import androidx.activity.compose.BackHandler
-import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.semantics
@@ -19,50 +19,45 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.text.style.TextOverflow
 import com.kitsunescan.R
 import com.kitsunescan.core.data.GeometryRow
-import com.kitsunescan.core.data.RenderSnapshot
 import com.kitsunescan.core.data.hasEquivalentCropGeometry
 import com.kitsunescan.core.designsystem.*
-import kotlinx.coroutines.CancellationException
 
 @Composable
-internal fun GeometryScreen(snapshot: RenderSnapshot, vm: EditorViewModel,
-    onClose: () -> Unit, onApply: (GeometryRow) -> Unit) {
+internal fun GeometryScreen(
+    edit: GeometryEdit,
+    busy: Boolean,
+    snackbar: SnackbarHostState,
+    onClose: () -> Unit,
+    onApply: (GeometryRow, Rect?) -> Unit
+) {
+    val snapshot = edit.snapshot
     val original = snapshot.geometry
-    val session = remember(original, snapshot.sourceWidth, snapshot.sourceHeight, snapshot.sourceGeometry) {
-        GeometrySession(original, snapshot.sourceWidth, snapshot.sourceHeight, snapshot.sourceGeometry)
-    }
-    var panel by remember(original) { mutableStateOf<GeometryPanel?>(null) }
-    var awaitingConfirmation by remember(original) { mutableStateOf<GeometryRow?>(null) }
-    var restoreConfirmation by remember(original) { mutableStateOf(false) }
-    val targetEdge = minOf(2560, maxOf(snapshot.sourceWidth, snapshot.sourceHeight))
-    var preview by remember(snapshot) { mutableStateOf<Bitmap?>(null) }
-    var previewFailed by remember(snapshot) { mutableStateOf(false) }
-    LaunchedEffect(snapshot) {
-        try {
-            val start = SystemClock.elapsedRealtime()
-            val bitmap = vm.prepareGeometryPreview(snapshot, targetEdge)
-            // The Canvas can still hold a recorded reference to the previous bitmap.
-            // Leave its reclamation to Android once neither the screen nor Canvas owns it.
-            preview = bitmap
-            Log.d("GeometryScreen", "S06 preview prepared: ${bitmap.width}×${bitmap.height}, ${SystemClock.elapsedRealtime() - start}ms")
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            Log.e("GeometryScreen", "Unable to prepare geometry preview", e)
-            previewFailed = true
+    val session = edit.session
+    var panel by remember(session) { mutableStateOf<GeometryPanel?>(null) }
+    var awaitingConfirmation by remember(session) { mutableStateOf<GeometryRow?>(null) }
+    var restoreConfirmation by remember(session) { mutableStateOf(false) }
+    var selectionInRoot by remember(session) { mutableStateOf<Rect?>(null) }
+    val progress = remember(edit) { Animatable(if (edit.animateEntry) 0f else 1f) }
+    LaunchedEffect(edit) {
+        if (edit.animateEntry) {
+            edit.animateEntry = false
+            progress.animateTo(1f, tween(280, easing = FastOutSlowInEasing))
         }
     }
     val viewport = remember(session.base, session.angle) { session.preview() }
-    val canApply = session.canApply && preview != null
+    val interactive = !busy && progress.value == 1f
+    val canApply = session.canApply && interactive
     BackHandler {
-        if (panel != null) panel = null else onClose()
+        if (!busy) {
+            if (panel != null) panel = null else onClose()
+        }
     }
     awaitingConfirmation?.let { next ->
         ScanDialog(onDismissRequest = { awaitingConfirmation = null },
             title = { Text(stringResource(R.string.editor_geometry)) },
             text = { Text(stringResource(R.string.editor_geometry_invalidates_ai)) },
             confirmButton = {
-                ScanDialogAction(ScanDialogActionRole.Destructive, onClick = { awaitingConfirmation = null; onApply(next) },
+                ScanDialogAction(ScanDialogActionRole.Destructive, onClick = { awaitingConfirmation = null; onApply(next, selectionInRoot) },
                     modifier = Modifier.testTag("geometry-confirm-invalidate")) {
                     Text(stringResource(R.string.editor_apply))
                 }
@@ -84,53 +79,50 @@ internal fun GeometryScreen(snapshot: RenderSnapshot, vm: EditorViewModel,
 
     val canvasColor = LocalCanvasTone.current.color
     Scaffold(
+        snackbarHost = { SnackbarHost(snackbar) },
         contentWindowInsets = ScaffoldDefaults.contentWindowInsets.exclude(
             WindowInsets.navigationBars.only(WindowInsetsSides.Bottom)),
         topBar = {
             ScanTopBar(title = { Text(stringResource(R.string.editor_crop), maxLines = 1, overflow = TextOverflow.Ellipsis) },
                 navigationIcon = {
-                    ScanIconButton(ScanIcon.CLOSE, stringResource(R.string.close), onClose, Modifier.testTag("geometry-cancel"))
+                    ScanIconButton(ScanIcon.CLOSE, stringResource(R.string.close), onClose,
+                        Modifier.testTag("geometry-cancel"), enabled = !busy)
                 },
                 actions = {
                     ScanIconButton(ScanIcon.UNDO, stringResource(R.string.action_undo), session::undo,
-                        Modifier.testTag("geometry-undo"), enabled = preview != null && session.canUndo)
+                        Modifier.testTag("geometry-undo"), enabled = interactive && session.canUndo)
                     ScanIconButton(ScanIcon.REDO, stringResource(R.string.action_redo), session::redo,
-                        Modifier.testTag("geometry-redo"), enabled = preview != null && session.canRedo)
+                        Modifier.testTag("geometry-redo"), enabled = interactive && session.canRedo)
                     ScanIconButton(ScanIcon.RESTORE_RANGE, stringResource(R.string.geometry_restore_source), {
                         if (session.restoreNeedsConfirmation) restoreConfirmation = true
                         else session.restoreOriginalRange()
                     }, Modifier.testTag("geometry-restore-source"),
-                        enabled = preview != null && !session.isEditingGesture)
+                        enabled = interactive && !session.isEditingGesture)
                     ScanIconButton(ScanIcon.CHECK, stringResource(R.string.editor_apply), {
                         if (canApply) runCatching { session.result() }.getOrNull()?.let { next ->
                             if (next.hasEquivalentCropGeometry(original)) onClose()
                             else if (snapshot.restoration != null || snapshot.mask != null) awaitingConfirmation = next
-                            else onApply(next)
+                            else onApply(next, selectionInRoot)
                         }
                     }, Modifier.testTag("geometry-apply"), canApply && !session.isEditingGesture)
                 })
         }) { padding ->
         BoxWithConstraints(Modifier.fillMaxSize().padding(padding)) {
-            val panelHeightLimit = maxHeight * .56f
+            val panelHeightLimit = minOf(maxHeight * .56f, (maxHeight - 144.dp - 72.dp).coerceAtLeast(48.dp))
             Column(Modifier.fillMaxSize()) {
                 Box(Modifier.weight(1f).fillMaxWidth().background(canvasColor),
                     contentAlignment = Alignment.Center) {
-                    val bitmap = preview
-                    if (bitmap != null) {
-                        GeometryCanvas(bitmap, viewport, session, panel == GeometryPanel.STRAIGHTEN, canApply)
-                    } else {
-                        Surface {
-                            Text(stringResource(if (previewFailed) R.string.preview_failed else R.string.editor_geometry_preview),
-                                Modifier.padding(ScanSpacing.small))
-                        }
-                    }
+                    GeometryCanvas(
+                        edit.preview, viewport, session, panel == GeometryPanel.STRAIGHTEN,
+                        session.canApply, interactive, edit.entry, progress.value,
+                        { selectionInRoot = it }
+                    )
+                    if (busy) CircularProgressIndicator()
                 }
-                Box(Modifier.fillMaxWidth().background(canvasColor)
-                    .animateContentSize(alignment = Alignment.BottomCenter)) {
-                    panel?.let {
-                        key(it) {
-                            GeometryToolPanel(it, session, viewport.aspect, canApply, panelHeightLimit) { panel = null }
-                        }
+                WorkspaceTools(panel) { displayed, panelInteractive ->
+                    displayed?.let {
+                        GeometryToolPanel(it, session, viewport.aspect, canApply && panelInteractive,
+                            panelHeightLimit) { panel = null }
                     }
                 }
                 Surface(color = MaterialTheme.colorScheme.surfaceContainer) {
@@ -144,7 +136,7 @@ internal fun GeometryScreen(snapshot: RenderSnapshot, vm: EditorViewModel,
                                 .semantics { stateDescription = stateLabel }
                             ScanTool(tool.icon, stringResource(tool.label), {
                                 panel = tool.panel.takeUnless { expanded }
-                            }, toolModifier, selected = expanded, enabled = preview != null)
+                            }, toolModifier, selected = expanded, enabled = interactive)
                         }
                     }
                 }

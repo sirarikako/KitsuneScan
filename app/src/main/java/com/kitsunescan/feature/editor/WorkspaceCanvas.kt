@@ -1,6 +1,9 @@
 package com.kitsunescan.feature.editor
 
 import android.graphics.Bitmap
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectTapGestures
@@ -13,7 +16,9 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.MutableState
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
@@ -21,6 +26,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.listSaver
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
@@ -30,6 +36,8 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
@@ -110,6 +118,10 @@ internal fun WorkspaceCanvas(
     preview: Bitmap?,
     busy: Boolean,
     transient: Boolean,
+    cropReturn: CropReturn?,
+    onCropReturnConsumed: (CropReturn) -> Unit,
+    onFrame: (Rect) -> Unit,
+    preparingCrop: Boolean,
     modifier: Modifier = Modifier,
     render: suspend () -> Bitmap
 ) {
@@ -117,6 +129,17 @@ internal fun WorkspaceCanvas(
     val margin = with(LocalDensity.current) { 8.dp.toPx() }
     val description = stringResource(R.string.preview)
     val newestRender by rememberUpdatedState(render)
+    val motion = remember(revision) { cropReturn?.takeIf { it.revision == revision } }
+    val progress = remember(revision) { Animatable(if (motion == null) 1f else 0f) }
+    var origin by remember { mutableStateOf(Offset.Zero) }
+    LaunchedEffect(motion) {
+        if (motion != null) {
+            anchor.value = motion.anchor
+            onCropReturnConsumed(motion)
+            progress.animateTo(1f, tween(280, easing = FastOutSlowInEasing))
+        }
+    }
+    val interactive by rememberUpdatedState(progress.value == 1f && !preparingCrop)
     BoxWithConstraints(
         modifier.clipToBounds().background(tone).testTag("editor-canvas"),
         contentAlignment = Alignment.Center
@@ -127,6 +150,9 @@ internal fun WorkspaceCanvas(
         }
         val latestLayout by rememberUpdatedState(layout)
         val display = layout.display(anchor.value)
+        val from = motion?.from?.translate(-origin)?.let { CanvasDisplay.fit(it, pixels.width.toFloat(), pixels.height.toFloat()).image }
+        val drawn = if (from != null && progress.value < 1f) rectBetween(from, display.image, progress.value) else display.image
+        SideEffect { onFrame(drawn.translate(origin)) }
         val enlarged = display.image.width / pixels.width > layout.fitScale
         val nativeRequested = enlarged && preview != null && !transient && !busy
         // Keep a matching native layer during loading/committing and prefer the current fast preview while dragging.
@@ -149,6 +175,7 @@ internal fun WorkspaceCanvas(
         val image = remember(bitmap) { bitmap?.asImageBitmap() }
         Canvas(
             Modifier.fillMaxSize()
+                .onGloballyPositioned { origin = it.positionInRoot() }
                 .semantics { contentDescription = description }
                 .testTag(when {
                     native != null -> "editor-native-${native.width}x${native.height}"
@@ -157,33 +184,39 @@ internal fun WorkspaceCanvas(
                 })
                 .pointerInput(anchor) {
                     detectTransformGestures { center, pan, zoom, _ ->
-                        anchor.value = latestLayout.transform(anchor.value, center, pan, zoom)
+                        if (interactive) anchor.value = latestLayout.transform(anchor.value, center, pan, zoom)
                     }
                 }
                 .pointerInput(anchor) {
                     detectTapGestures(onDoubleTap = {
+                        if (!interactive) return@detectTapGestures
                         val current = latestLayout
                         anchor.value = if (anchor.value.scale > current.fitScale) CanvasAnchor()
                         else CanvasAnchor(scale = current.fitScale * 2.5f)
                     })
                 }
         ) {
-            val bounds = display.image
+            val bounds = drawn
             if (image != null && !bounds.isEmpty) {
                 drawImage(
                     image,
                     dstOffset = IntOffset(bounds.left.roundToInt(), bounds.top.roundToInt()),
                     dstSize = IntSize(bounds.width.roundToInt().coerceAtLeast(1), bounds.height.roundToInt().coerceAtLeast(1)),
-                    filterQuality = FilterQuality.Medium
+                    filterQuality = FilterQuality.Medium,
+                    alpha = if (motion != null && motion.from == null) .7f + .3f * progress.value else 1f
                 )
             }
         }
-        if (busy) CircularProgressIndicator()
+        if (busy || preparingCrop) CircularProgressIndicator()
         else if (image == null) Surface { Text(stringResource(R.string.preview_failed), Modifier.padding(8.dp)) }
-        if (nativeRequested && native == null) {
+        if (preparingCrop || nativeRequested && native == null) {
             Surface(Modifier.align(Alignment.BottomCenter).padding(8.dp), shape = MaterialTheme.shapes.small) {
                 Text(
-                    stringResource(if (detail.failed) R.string.editor_hd_unavailable else R.string.editor_hd_loading),
+                    stringResource(when {
+                        preparingCrop -> R.string.editor_geometry_preview
+                        detail.failed -> R.string.editor_hd_unavailable
+                        else -> R.string.editor_hd_loading
+                    }),
                     Modifier.padding(8.dp),
                     style = MaterialTheme.typography.labelSmall
                 )
