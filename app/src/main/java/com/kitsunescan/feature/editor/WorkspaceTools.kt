@@ -3,7 +3,7 @@ package com.kitsunescan.feature.editor
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.EnterExitState
 import androidx.compose.animation.SizeTransform
-import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.animateIntAsState
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
@@ -20,12 +20,9 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.MutableIntState
-import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -48,7 +45,6 @@ import com.kitsunescan.R
 import com.kitsunescan.core.data.RenderSnapshot
 import com.kitsunescan.core.designsystem.ScanIcon
 import com.kitsunescan.core.designsystem.ScanTool
-import kotlin.math.roundToInt
 
 @Composable
 internal fun <Panel> WorkspaceTools(panel: Panel, content: @Composable (Panel, Boolean) -> Unit) {
@@ -79,28 +75,20 @@ internal fun <Panel> WorkspaceTools(panel: Panel, content: @Composable (Panel, B
 
 /** Match the outgoing measured height for the first frame of a new workspace mode. */
 @Composable
-internal fun WorkspacePanelHandoff(
-    height: MutableIntState,
-    onReady: (Boolean) -> Unit = {},
-    content: @Composable () -> Unit
-) {
+internal fun WorkspacePanelHandoff(height: MutableIntState, content: @Composable () -> Unit) {
     val previous = remember(height) { height.intValue }
-    val animated = remember(height) { Animatable(previous.toFloat()) }
-    var measured by remember { mutableIntStateOf(0) }
-    var ready by remember(height) { mutableStateOf(previous <= 0) }
-    LaunchedEffect(measured) {
-        if (!ready && measured > 0) {
-            animated.animateTo(measured.toFloat(), tween(260, easing = FastOutSlowInEasing))
-            ready = true
-        }
-    }
-    SideEffect { onReady(ready) }
+    var measured by remember(height) { mutableIntStateOf(0) }
+    val target = measured.takeIf { it > 0 } ?: previous
+    val animated by animateIntAsState(target, tween(260, easing = FastOutSlowInEasing), label = "Workspace panel height")
     Layout(
-        content = { Box(Modifier.onSizeChanged { measured = it.height }) { content() } },
+        content = {
+            Box(Modifier.onSizeChanged { if (measured == 0) measured = it.height }) { content() }
+        },
         modifier = Modifier.fillMaxWidth().clipToBounds().onSizeChanged { height.intValue = it.height }
     ) { measurables, constraints ->
         val panel = measurables.single().measure(constraints.copy(minHeight = 0))
-        val visible = if (ready) panel.height else constraints.constrainHeight(animated.value.roundToInt())
+        val visible = if (previous == 0 || measured == 0 || animated == measured) panel.height
+            else constraints.constrainHeight(animated)
         layout(panel.width, visible) { panel.placeRelative(0, visible - panel.height) }
     }
 }

@@ -73,7 +73,6 @@ internal fun BrushEditorScreen(
     var canvasSize by remember(snapshot) { mutableStateOf(IntSize.Zero) }
     val originalPreview = remember(snapshot) { OriginalPreviewState() }
     var askExit by remember(snapshot) { mutableStateOf(false) }
-    var layoutReady by remember(snapshot) { mutableStateOf(false) }
     val fitMargin = with(LocalDensity.current) { 8.dp.toPx() }
     val added = session.added
     val regions = remember(snapshot.mask?.regionsJson) { MaskRegions.parse(snapshot.mask?.regionsJson) }
@@ -88,7 +87,7 @@ internal fun BrushEditorScreen(
     val preview = displayed?.images?.preview
     val original = displayed?.images?.original
     val result = displayed?.images?.result
-    val comparisonEnabled = layoutReady && !busy && !failed && active == null && !askExit
+    val comparisonEnabled = !busy && !failed && active == null && !askExit
     val originalEnabled = comparisonEnabled && original != null
     val showingOriginal = originalPreview.isShowing(originalEnabled)
     val toolsEnabled = comparisonEnabled && !showingOriginal
@@ -150,7 +149,7 @@ internal fun BrushEditorScreen(
                         ScanIconButton(
                             ScanIcon.CHECK, stringResource(R.string.brush_apply), vm::applyBrush,
                             modifier = Modifier.testTag("brush-apply"),
-                            enabled = layoutReady && !busy && !failed && active == null && added.isNotEmpty(),
+                            enabled = !busy && !failed && active == null && added.isNotEmpty(),
                             colors = IconButtonDefaults.iconButtonColors(contentColor = MaterialTheme.colorScheme.primary)
                         )
                     }
@@ -178,13 +177,13 @@ internal fun BrushEditorScreen(
                             BoxWithConstraints(Modifier.fillMaxSize().onSizeChanged { canvasSize = it }
                                 .testTag("brush-canvas").semantics {
                                 if (active != null) stateDescription = magnifying
-                            }.pointerInput(snapshot, layoutReady, busy, failed, canRestore, canErase, showSplit, showingOriginal) {
+                            }.pointerInput(snapshot, busy, failed, canRestore, canErase, showSplit, showingOriginal) {
                                 var lastTapTime = 0L
                                 var lastTapPosition = Offset.Unspecified
                                 val handleRadius = 24.dp.toPx()
                                 val widthPx = snapshot.geometry.width
                                 val heightPx = snapshot.geometry.height
-                                if (!layoutReady || busy || failed) return@pointerInput
+                                if (busy || failed) return@pointerInput
                                 awaitEachGesture {
                                     val down = awaitFirstDown(requireUnconsumed = false)
                                     // A child that claims down owns the whole gesture, including any later fingers.
@@ -305,7 +304,7 @@ internal fun BrushEditorScreen(
                                         page = layout.resultPage,
                                         viewport = viewportState,
                                         tag = "brush-compare-handle",
-                                        enabled = layoutReady && !busy && !failed,
+                                        enabled = !busy && !failed,
                                         canStartDrag = { !canvasOwnsTouch }
                                     )
                                 }
@@ -325,7 +324,7 @@ internal fun BrushEditorScreen(
                     }
 
                 }) {
-                    WorkspacePanelHandoff(panelHeightHandoff, onReady = { layoutReady = it }) {
+                    WorkspacePanelHandoff(panelHeightHandoff) {
                         ComparisonPanel(panelHeight) {
                             val diameter = stringResource(R.string.brush_size)
                             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(ScanSpacing.small),

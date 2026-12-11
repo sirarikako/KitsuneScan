@@ -868,11 +868,10 @@ private fun CompareScreen(
     var moreOpen by remember { mutableStateOf(false) }
     var pendingExit by rememberSaveable(candidate.row.id) { mutableStateOf<CompareExit?>(null) }
 
-    var layoutReady by remember(candidate.row.id) { mutableStateOf(false) }
-    val actionsEnabled = layoutReady && editsEnabled && !busy && pendingExit == null
+    val actionsEnabled = editsEnabled && !busy && pendingExit == null
     val brushAvailability = brushAccess(snapshot.copy(restoration = candidate.row), vm)
     val brushReason = brushAvailability.reason?.let { stringResource(it) }
-    val canNavigateCanvas by rememberUpdatedState(layoutReady && !busy && pendingExit == null)
+    val canNavigateCanvas by rememberUpdatedState(!busy && pendingExit == null)
     val showingOriginal = originalPreview.isShowing(actionsEnabled)
     val showSplit = sliding && !showingOriginal
 
@@ -1110,7 +1109,7 @@ private fun CompareScreen(
                         }
                     }
                 }
-                WorkspacePanelHandoff(panelHeightHandoff, onReady = { layoutReady = it }) {
+                WorkspacePanelHandoff(panelHeightHandoff) {
                     ComparisonPanel(panelHeight) {
                         Row(
                             Modifier.fillMaxWidth(),
