@@ -401,7 +401,6 @@
     <string name="brush_wait_for_edit">Wait for the current edit to finish.</string>
     <string name="brush_checking_sources">Checking brush sources…</string>
     <string name="brush_no_sources">No brush sources. Reprocess with binarization enabled.</string>
-    <string name="brush_entry_summary">Paint back binary details or erase to white</string>
     <string name="brush_region_summary">Use rectangles to restore original scan pixels</string>
     <string name="brush_region_summary_count">Use rectangles to restore original scan pixels · %1$d</string>
     <string name="brush_original">Original</string>

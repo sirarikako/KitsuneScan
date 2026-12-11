@@ -81,7 +81,7 @@ class EditorLocalAiAndRegionRestoreTest {
         it.toByteArray()
     }
 
-    private fun seedAlignedRestoration(): String {
+    private fun seedAlignedRestoration(hasReference: Boolean = true, white: Int? = 241): String {
         val pageId = seedPage(width = 1536, height = 896)
         runBlocking {
             val source = data()
@@ -93,11 +93,11 @@ class EditorLocalAiAndRegionRestoreTest {
             val pixels = ByteArray((geometry.width * geometry.height + 7) / 8) { 0xff.toByte() }
             val packed = ByteBuffer.allocate(12 + pixels.size)
                 .putInt(0x4b425231).putInt(geometry.width).putInt(geometry.height).put(pixels).array()
-            val reference = source.assets.ingest("BINARY_REFERENCE") { ByteArrayInputStream(packed) }
+            val reference = if (hasReference) source.assets.ingest("BINARY_REFERENCE") { ByteArrayInputStream(packed) } else null
             val draft = source.documents.beginDraft(pageId)
             val row = RestorationRow(
                 UUID.randomUUID().toString(), geometry.id, snapshot.page.sourceAssetId, output.id,
-                "ci-synthetic", "1", "hash", "{}", "CPU", geometry.width, geometry.height, true, reference.id, 241
+                "ci-synthetic", "1", "hash", "{}", "CPU", geometry.width, geometry.height, true, reference?.id, white
             )
             val applied = source.documents.applyRestorationCandidate(draft, draft.workingRevisionId, row)
             source.documents.commitDraft(pageId, applied.token, applied.generation)
@@ -148,7 +148,7 @@ class EditorLocalAiAndRegionRestoreTest {
     private fun click(tag: String, timeoutMs: Long = 30_000) {
         awaitEnabled(tag, timeoutMs)
         val node = ui.onNodeWithTag(tag)
-        if (tag in listOf("ai-run", "ai-import-model", "ai-open-settings", "editor-region-restore", "editor-local-brush", "mock-run", "mock-fail") || tag.startsWith("quality-")) node.performScrollTo()
+        if (tag in listOf("ai-run", "ai-import-model", "ai-open-settings", "editor-region-restore", "mock-run", "mock-fail") || tag.startsWith("quality-")) node.performScrollTo()
         node.performClick()
     }
 
@@ -243,16 +243,9 @@ class EditorLocalAiAndRegionRestoreTest {
             "compare-handwriting-threshold", "compare-quality-advanced")) {
             ui.onNodeWithTag(tag).assertDoesNotExist()
         }
-        click("compare-local-brush")
-        awaitTag("brush-canvas")
-        ui.waitUntil(30_000) {
-            ui.onAllNodesWithText(context.getString(R.string.brush_missing_reference)).fetchSemanticsNodes().isNotEmpty()
-        }
-        ui.onNodeWithTag("brush-tool-restore").assertIsNotEnabled()
-        ui.onNodeWithTag("brush-tool-erase").assertIsNotEnabled()
-        ui.onNodeWithText(context.getString(R.string.brush_missing_white)).assertExists()
-        ui.onNodeWithTag("brush-apply").assertIsNotEnabled()
-        click("brush-back")
+        ui.onNodeWithTag("compare-local-brush").assertIsDisplayed().assertIsNotEnabled()
+        ui.onNodeWithTag("compare-brush-reason").assertTextEquals(context.getString(R.string.brush_no_sources))
+        ui.onNodeWithTag("brush-canvas").assertDoesNotExist()
         click("compare-more")
         click("compare-region-restore")
         click("region-add")
@@ -272,6 +265,13 @@ class EditorLocalAiAndRegionRestoreTest {
         assertNull(row.binaryReferenceAssetId)
         assertNull(row.whiteBackground)
         assertEquals(1, MaskRegions.parse(snapshot.mask?.regionsJson).size)
+        click("page-$pageId")
+        awaitEnabled("editor-done")
+        ui.onNodeWithTag("editor-tab-4").assertIsDisplayed().assertIsNotEnabled()
+        ui.onNodeWithTag("editor-brush-reason").assertTextEquals(context.getString(R.string.brush_no_sources))
+        click("editor-tab-3")
+        awaitEnabled("editor-region-restore")
+        ui.onNodeWithTag("editor-local-brush").assertDoesNotExist()
     }
 
     @Test
@@ -332,6 +332,7 @@ class EditorLocalAiAndRegionRestoreTest {
         ui.onNodeWithTag("compare-regions-badge").assertExists()
 
         // Put one S36 edit on top of the existing S31 rectangle before applying.
+        val draftBeforeBrush = runBlocking { data().documents.beginDraft(pageId).workingRevisionId }
         click("compare-local-brush")
         awaitTag("brush-canvas")
         click("brush-slide-toggle")
@@ -339,6 +340,7 @@ class EditorLocalAiAndRegionRestoreTest {
         ui.onNodeWithTag("brush-canvas").performTouchInput { click(center + Offset(18f, 0f)) }
         click("brush-apply")
         awaitEnabled("mock-apply")
+        assertEquals(draftBeforeBrush, runBlocking { data().documents.beginDraft(pageId).workingRevisionId })
         ui.onNodeWithTag("compare-regions-badge").assertExists()
         // Real S13 now keeps only comparison images, never a Float32 snapshot.
         lateinit var editor: com.kitsunescan.feature.editor.EditorViewModel
@@ -681,15 +683,14 @@ class EditorLocalAiAndRegionRestoreTest {
         assertNotNull(committed.mask?.strokesJson)
 
         click("page-$pageId")
-        click("editor-tab-3")
-        click("editor-local-brush")
+        click("editor-tab-4")
         awaitTag("brush-canvas")
         ui.onNodeWithTag("brush-slide-toggle").assertIsOff()
         ui.onNodeWithTag("brush-compare-handle").assertDoesNotExist()
         ui.onNodeWithTag("brush-undo").assertIsNotEnabled()
         ui.onNodeWithTag("brush-apply").assertIsNotEnabled()
         click("brush-back")
-        awaitTag("editor-local-brush")
+        awaitEnabled("editor-tab-4")
         assertEquals(committed.revision.id, runBlocking { data().documents.renderSnapshot(pageId).revision.id })
     }
 
@@ -708,7 +709,8 @@ class EditorLocalAiAndRegionRestoreTest {
         fun center() = handle.fetchSemanticsNode().boundsInRoot.center
         fun split() = handle.fetchSemanticsNode().config[SemanticsProperties.ProgressBarRangeInfo].current
         val initial = center()
-        val visibleHeight = minOf(bounds().height, bounds().width * 110 / 160)
+        val padding = 16f * context.resources.displayMetrics.density
+        val visibleHeight = minOf(bounds().height - padding, (bounds().width - padding) * 110 / 160)
         assertEquals(.5f, split(), .001f)
         assertEquals(bounds().center.x, initial.x, 1f)
         assertEquals(bounds().center.y + visibleHeight * .25f, initial.y, 1f)
@@ -837,11 +839,45 @@ class EditorLocalAiAndRegionRestoreTest {
     }
 
     @Test
+    fun readableBinaryReferenceEnablesRestoreWithoutAWhiteBackground() {
+        val page = seedAlignedRestoration(white = null)
+        openEditor(page)
+        click("editor-tab-4")
+        awaitEnabled("brush-tool-restore")
+        ui.onNodeWithTag("brush-tool-erase").assertIsNotEnabled()
+        ui.onNodeWithText(context.getString(R.string.brush_missing_white)).assertExists()
+    }
+
+    @Test
+    fun recordedWhiteBackgroundEnablesEraseWithoutABinaryReference() {
+        val page = seedAlignedRestoration(hasReference = false)
+        openEditor(page)
+        click("editor-tab-4")
+        awaitEnabled("brush-tool-erase")
+        ui.onNodeWithTag("brush-tool-restore").assertIsNotEnabled()
+        ui.onNodeWithText(context.getString(R.string.brush_missing_reference)).assertExists()
+    }
+
+    @Test
+    fun ordinaryBrushReturnsToTheSameZoomedPage() {
+        val pageId = seedAlignedRestoration()
+        openEditor(pageId)
+        ui.onNodeWithTag("editor-canvas").performTouchInput { doubleClick() }
+        awaitTag("editor-native-1536x896")
+        click("editor-tab-4")
+        awaitTag("brush-canvas")
+        ui.onNodeWithTag("brush-slide-toggle").assertIsOff()
+        ui.onNodeWithTag("brush-apply").assertIsNotEnabled()
+        click("brush-back")
+        awaitEnabled("editor-tab-4")
+        awaitTag("editor-native-1536x896")
+    }
+
+    @Test
     fun brushHandleOwnsTouchAndStaysReachableAfterPanAndHdSwitch() {
         val pageId = seedAlignedRestoration()
         openEditor(pageId)
-        click("editor-tab-3")
-        click("editor-local-brush")
+        click("editor-tab-4")
         click("brush-slide-toggle")
         awaitTag("brush-canvas")
         val canvas = ui.onNodeWithTag("brush-canvas")
@@ -861,7 +897,8 @@ class EditorLocalAiAndRegionRestoreTest {
         }
 
         val canvasBounds = canvas.fetchSemanticsNode().boundsInRoot
-        val expectedImageHeight = minOf(canvasBounds.height, canvasBounds.width * 896 / 1536)
+        val padding = 16f * context.resources.displayMetrics.density
+        val expectedImageHeight = minOf(canvasBounds.height - padding, (canvasBounds.width - padding) * 896 / 1536)
         val initial = handle.fetchSemanticsNode().boundsInRoot.center
         assertEquals(.5f, split(), .001f)
         assertEquals(canvasBounds.center.x, initial.x, 1f)
@@ -949,8 +986,7 @@ class EditorLocalAiAndRegionRestoreTest {
     fun brushOriginalPreviewPreservesToolsAndMagnifierShowsTheActivePatch() {
         val pageId = seedAlignedRestoration()
         openEditor(pageId)
-        click("editor-tab-3")
-        click("editor-local-brush")
+        click("editor-tab-4")
         click("brush-tool-erase")
         val canvas = ui.onNodeWithTag("brush-canvas")
         val lens = ui.onNodeWithTag("brush-magnifier")

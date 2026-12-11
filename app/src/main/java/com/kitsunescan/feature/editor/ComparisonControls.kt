@@ -148,13 +148,15 @@ internal fun ComparisonPanel(
 internal data class BrushViewport(
     val split: Float = .5f,
     val handleY: Float = .75f,
-    val zoom: Float = 1f,
-    val pan: Offset = Offset.Zero
+    val anchor: CanvasAnchor = CanvasAnchor()
 )
 
 internal val BrushViewportSaver = listSaver<BrushViewport, Float>(
-    save = { listOf(it.split, it.handleY, it.zoom, it.pan.x, it.pan.y) },
-    restore = { BrushViewport(split = it[0], handleY = it[1], zoom = it[2], pan = Offset(it[3], it[4])) }
+    save = { listOf(1f, it.split, it.handleY, it.anchor.center.x, it.anchor.center.y, it.anchor.scale) },
+    restore = {
+        if (it.size == 6) BrushViewport(it[1], it[2], CanvasAnchor(Offset(it[3], it[4]), it[5]))
+        else BrushViewport(split = it[0], handleY = it[1])
+    }
 )
 
 @Composable

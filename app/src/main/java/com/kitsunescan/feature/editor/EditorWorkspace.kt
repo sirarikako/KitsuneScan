@@ -64,7 +64,7 @@ internal data class EditorWorkspace private constructor(
         if (overlay == WorkspaceOverlay.PROCESSING) checkNotNull(returnTo) else this
 
     fun openBrush(): EditorWorkspace =
-        if (mode == WorkspaceMode.EDIT || mode == WorkspaceMode.COMPARE) {
+        if ((mode == WorkspaceMode.EDIT && overlay == null) || mode == WorkspaceMode.COMPARE) {
             EditorWorkspace(WorkspaceMode.BRUSH, target, returnTo = this)
         } else this
 

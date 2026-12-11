@@ -90,6 +90,7 @@ class EditorViewModel(app: Application, private val savedState: SavedStateHandle
     private val redo = ArrayDeque<String>()
     private var openJob: Job? = null
     private var geometryJob: Job? = null
+    private var brushOpenJob: Job? = null
     private var previewJob: Job? = null
     private var restorationJob: Job? = null
     private var candidatePreviewJob: Job? = null
@@ -232,21 +233,27 @@ class EditorViewModel(app: Application, private val savedState: SavedStateHandle
     internal suspend fun hasReadableBrushReference(snapshot: RenderSnapshot): Boolean =
         data?.renderer?.hasReadableBrushReference(snapshot) == true
 
-    internal fun openWorkspaceBrush() {
+    internal fun openWorkspaceBrush(sliding: Boolean = false, stillAllowed: () -> Boolean = { true }) {
         val requested = previewIdentity() ?: return
-        val snapshot = _state.value.snapshot ?: return
-        if (!snapshot.hasAlignedBrushResult() || _state.value.workspace != EditorWorkspace.main) return
-        if (snapshot.restoration?.whiteBackground?.let { it in 0..255 } == true) {
-            openBrush()
+        val current = _state.value
+        val snapshot = current.snapshot ?: return
+        val input = current.candidate?.let { snapshot.copy(restoration = it.row) } ?: snapshot
+        if (!stillAllowed() || current.busy || current.closed || current.geometryPreparing ||
+            current.candidatePreviewUpdating || current.candidatePreviewFailed ||
+            current.workspace.openBrush().mode != WorkspaceMode.BRUSH ||
+            current.brushSession != null || !input.hasAlignedBrushResult()) return
+        if (input.restoration?.whiteBackground?.let { it in 0..255 } == true) {
+            openBrush(sliding)
             return
         }
-        viewModelScope.launch {
-            if (hasReadableBrushReference(snapshot) && previewIdentity() == requested &&
-                _state.value.workspace == EditorWorkspace.main) openBrush()
+        if (brushOpenJob?.isActive == true) return
+        brushOpenJob = viewModelScope.launch {
+            if (hasReadableBrushReference(input) && previewIdentity() == requested && stillAllowed() &&
+                _state.value.workspace == current.workspace) openBrush(sliding)
         }
     }
 
-    internal fun openBrush(sliding: Boolean = false) {
+    private fun openBrush(sliding: Boolean) {
         val current = _state.value
         val snap = current.snapshot ?: return
         val active = draft ?: return
@@ -256,7 +263,7 @@ class EditorViewModel(app: Application, private val savedState: SavedStateHandle
             restoration = candidate.row,
             mask = BrushStrokes.mask(candidate.row.geometryId, current.candidateMaskRegions, candidateStrokes)
         )
-        if (!hasAlignedRestoration(input)) return
+        if (!input.hasAlignedBrushResult()) return
         val workspace = current.workspace.openBrush()
         if (workspace.mode != WorkspaceMode.BRUSH || current.brushSession != null) return
         saveAutoChoice(sessionId, null)
@@ -309,8 +316,7 @@ class EditorViewModel(app: Application, private val savedState: SavedStateHandle
         val row = checkNotNull(session.snapshot.restoration)
         val strokes = BrushStrokes.parse(session.snapshot.mask?.strokesJson) + session.added
         if (session.candidateId != null) {
-            closeBrush()
-            updateCandidateEdits(current.candidateMaskRegions, strokes)
+            updateCandidateEdits(current.candidateMaskRegions, strokes, returnFromBrush = true)
             return
         }
         operation { source, active ->
@@ -396,6 +402,7 @@ class EditorViewModel(app: Application, private val savedState: SavedStateHandle
     fun open(id: String, session: String, initialAutoBinarization: Boolean? = null) {
         if (sessionId == session || _state.value.restorationRunning) return
         openJob?.cancel()
+        brushOpenJob?.cancel()
         cancelGeometryPreparation()
         releaseCandidate(_state.value)
         candidateStrokes = emptyList()
@@ -793,6 +800,7 @@ class EditorViewModel(app: Application, private val savedState: SavedStateHandle
 
     override fun onCleared() {
         openJob?.cancel()
+        brushOpenJob?.cancel()
         cancelGeometryPreparation()
         cancelPreview()
         stopObservers()
@@ -842,7 +850,7 @@ class EditorViewModel(app: Application, private val savedState: SavedStateHandle
 
     fun updateCandidateMaskRegions(regions: List<MaskRect>) = updateCandidateEdits(regions, candidateStrokes)
 
-    private fun updateCandidateEdits(regions: List<MaskRect>, strokes: List<BrushStroke>) {
+    private fun updateCandidateEdits(regions: List<MaskRect>, strokes: List<BrushStroke>, returnFromBrush: Boolean = false) {
         val currentState = _state.value
         val currentCandidate = currentState.candidate ?: return
         val snapshot = currentState.snapshot ?: return
@@ -858,6 +866,8 @@ class EditorViewModel(app: Application, private val savedState: SavedStateHandle
         val request = candidatePreviews.begin(identity)
         candidatePreviewJob?.cancel()
         _state.value = currentState.copy(
+            workspace = if (returnFromBrush) currentState.workspace.closeBrush(applied = true) else currentState.workspace,
+            brushSession = currentState.brushSession.takeUnless { returnFromBrush },
             candidateMaskRegions = regions,
             candidatePreviewUpdating = true,
             candidatePreviewFailed = false

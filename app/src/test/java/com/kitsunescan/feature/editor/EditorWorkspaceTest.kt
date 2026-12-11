@@ -44,11 +44,12 @@ class EditorWorkspaceTest {
         assertEquals(sheet, compare.rejectCandidate())
     }
 
-    @Test fun ordinaryBrushCommitReturnsToEditWhileLegacyCancelReturnsToTheSheet() {
+    @Test fun ordinaryBrushAlwaysReturnsToEditAndCanOnlyOpenFromTheToolbar() {
         val sheet = EditorWorkspace.main.openPanel(EditorPanel.AI)
-        val brush = sheet.openBrush()
+        assertEquals(sheet, sheet.openBrush())
+        val brush = EditorWorkspace.main.openBrush()
         assertEquals(WorkspaceObject.Draft, brush.target)
-        assertEquals(sheet, brush.closeBrush())
+        assertEquals(EditorWorkspace.main, brush.closeBrush())
         assertEquals(EditorWorkspace.main, brush.closeBrush(applied = true))
     }
 
