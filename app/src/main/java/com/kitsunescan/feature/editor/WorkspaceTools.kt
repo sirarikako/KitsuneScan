@@ -87,7 +87,7 @@ internal fun WorkspacePanelHandoff(height: MutableIntState, content: @Composable
         modifier = Modifier.fillMaxWidth().clipToBounds().onSizeChanged { height.intValue = it.height }
     ) { measurables, constraints ->
         val panel = measurables.single().measure(constraints.copy(minHeight = 0))
-        val visible = if (previous == 0 || measured == 0 || animated == measured) panel.height
+        val visible = if (previous == 0 || (measured > 0 && animated == measured)) panel.height
             else constraints.constrainHeight(animated)
         layout(panel.width, visible) { panel.placeRelative(0, visible - panel.height) }
     }

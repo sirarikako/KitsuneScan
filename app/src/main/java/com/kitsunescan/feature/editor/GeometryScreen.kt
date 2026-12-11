@@ -11,6 +11,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.semantics
@@ -108,7 +109,8 @@ internal fun GeometryScreen(
                 })
         }) { padding ->
         BoxWithConstraints(Modifier.fillMaxSize().padding(padding)) {
-            val panelHeightLimit = minOf(maxHeight * .56f, (maxHeight - 144.dp - 72.dp).coerceAtLeast(48.dp))
+            val navBottom = with(LocalDensity.current) { WindowInsets.navigationBars.getBottom(this).toDp() }
+            val panelHeightLimit = minOf(maxHeight * .56f, (maxHeight - 144.dp - 72.dp - navBottom).coerceAtLeast(48.dp))
             Column(Modifier.fillMaxSize()) {
                 Box(Modifier.weight(1f).fillMaxWidth().background(canvasColor),
                     contentAlignment = Alignment.Center) {
