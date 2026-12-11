@@ -538,4 +538,6 @@
     <string name="external_import_waiting">Shared files are queued. Import will continue after you leave the current operation.</string>
     <string name="external_import_failed">Could not receive the shared files. Share supported images or one PDF and try again.</string>
     <string name="import_partial_failure">Some pages could not be imported. Successfully imported pages were kept.</string>
+    <string name="external_import_paused">A share is paused. You can retry it while other shares continue.</string>
+    <string name="external_import_retry_paused">Retry a paused share (%1$d)</string>
 </resources>

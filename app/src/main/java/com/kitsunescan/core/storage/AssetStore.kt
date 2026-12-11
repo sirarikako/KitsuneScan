@@ -48,11 +48,11 @@ class AssetStore internal constructor(private val db: ScanDatabase, private val 
         ingestInternal(kind, null, 300, open)
 
     internal suspend fun ingestForDocument(kind: String, documentId: String, dpi: Int,
-        id: String = UUID.randomUUID().toString(), open: () -> InputStream
-    ): AssetRow = ingestInternal(kind, documentId, dpi, open, id)
+        id: String = UUID.randomUUID().toString(), retryWrite: Boolean = false, open: () -> InputStream
+    ): AssetRow = ingestInternal(kind, documentId, dpi, open, id, retryWrite)
 
     private suspend fun ingestInternal(kind: String, documentId: String?, dpi: Int, open: () -> InputStream,
-        id: String = UUID.randomUUID().toString()
+        id: String = UUID.randomUUID().toString(), retryWrite: Boolean = false
     ): AssetRow = withContext(Dispatchers.IO) {
             lock.withLock {
                 ensureDirectories()
@@ -94,8 +94,10 @@ class AssetStore internal constructor(private val db: ScanDatabase, private val 
                         try {
                             if (dao.get(id)?.state == "WRITING") {
                                 db.withTransaction {
-                                    dao.broken(id, "Asset write interrupted or failed")
-                                    if (documentId != null) db.imports().fail(id, "Asset write interrupted or failed")
+                                    val resumable = retryWrite && failure !is IllegalArgumentException
+                                    val reason = if (resumable) INTERRUPTED_WRITE else "Asset write interrupted or failed"
+                                    dao.broken(id, reason)
+                                    if (documentId != null && !resumable) db.imports().fail(id, reason)
                                 }
                                 if (temp.exists()) temp.delete()
                             }
@@ -133,31 +135,50 @@ class AssetStore internal constructor(private val db: ScanDatabase, private val 
             ensureDirectories()
             for (id in dao.orphanedBinaryReferences()) deleteUnreferencedBinaryReference(id)
             for (row in dao.recoverable()) {
-                val temp = stage(row.id)
                 val final = finalFile(row.id)
                 when (row.state) {
                     "WRITING" -> {
                         // No validated hash was committed. Never promote this data.
-                        if (temp.exists()) Files.delete(temp.toPath())
-                        dao.broken(row.id, INTERRUPTED_WRITE)
+                        discardInterruptedWrite(row.id)
                     }
-                    "PREPARED" -> when {
-                        final.exists() && matches(final, row) -> {
-                            check(dao.ready(row.id) == 1)
-                            // A duplicate stage is not needed once final is verified.
-                            if (temp.exists()) Files.delete(temp.toPath())
-                        }
-                        !final.exists() && matches(temp, row) -> {
-                            publish(temp, final)
-                            check(dao.ready(row.id) == 1)
-                        }
-                        else -> dao.broken(row.id, "Prepared file missing or invalid")
-                    }
+                    "PREPARED" -> recoverPrepared(row)
                     "READY" -> if (!final.isFile || final.length() != row.byteCount) {
                         dao.broken(row.id, "Committed file missing or wrong size")
                     }
                 }
             }
+        }
+    }
+
+    internal suspend fun recoverExternalWrite(id: String) = withContext(Dispatchers.IO) {
+        lock.withLock {
+            val asset = dao.get(id) ?: return@withLock
+            when (asset.state) {
+                "PREPARED" -> recoverPrepared(asset)
+                "WRITING" -> discardInterruptedWrite(id)
+                else -> Unit
+            }
+        }
+    }
+
+    private suspend fun discardInterruptedWrite(id: String) {
+        Files.deleteIfExists(stage(id).toPath())
+        dao.broken(id, INTERRUPTED_WRITE)
+    }
+
+    private suspend fun recoverPrepared(row: AssetRow) {
+        val temp = stage(row.id)
+        val final = finalFile(row.id)
+        when {
+            final.exists() && matches(final, row) -> {
+                check(dao.ready(row.id) == 1)
+                if (temp.exists()) Files.delete(temp.toPath())
+            }
+            !final.exists() && matches(temp, row) -> {
+                publish(temp, final)
+                check(dao.ready(row.id) == 1)
+            }
+            else -> dao.broken(row.id, "Prepared file missing or invalid")
         }
     }
 
@@ -169,7 +190,8 @@ class AssetStore internal constructor(private val db: ScanDatabase, private val 
                     val pending = db.imports().get(id)
                     if (pending?.documentId != documentId || dao.get(id)?.error != INTERRUPTED_WRITE ||
                         dao.hasSourcePages(id)) return@withTransaction false
-                    check(!stage(id).exists() && !finalFile(id).exists())
+                    check(!finalFile(id).exists())
+                    Files.deleteIfExists(stage(id).toPath())
                     check(db.imports().complete(id) == 1)
                     check(dao.removeBrokenImport(id) == 1)
                     true

@@ -341,6 +341,47 @@ class ExternalShareTest {
         }
     }
 
+    @Test fun cleanupFailureDoesNotBlockFollowingSharesAndRetrySurvivesRecreation() {
+        val opened = launch(Intent.makeMainActivity(ComponentName(context, MainActivity::class.java)))
+        press("settings-open")
+        awaitTag("settings-back")
+        for (width in listOf(61, 62, 63)) deliver(share(publish(image(width, Color.BLUE))))
+        ui.waitUntil(30_000) { vm.externalImports.ready.value.size == 3 }
+        val (a, b, c) = vm.externalImports.ready.value
+        val collision = File(a.directory.parentFile, a.directory.nameWithoutExtension + ".done")
+        check(collision.mkdir())
+        File(collision, "block-rename").writeText("non-empty")
+        try {
+            press("settings-back")
+            for (request in listOf(a, b, c)) {
+                ui.waitUntil(30_000) { vm.selected.value == request.id }
+                awaitTag("quality-binarization")
+                dismissEditorHandwriting()
+                press("editor-back")
+                ui.waitUntil(30_000) { ui.onAllNodesWithTag("editor-back").fetchSemanticsNodes().isEmpty() ||
+                    vm.selected.value != request.id }
+            }
+            assertEquals(listOf(a), vm.externalImports.paused.value)
+            val before = runBlocking { source.documents.pages(a.id).single() }
+            opened.recreate()
+            awaitTag("retry-external-import")
+            check(collision.deleteRecursively())
+            press("retry-external-import")
+            ui.waitUntil(30_000) { !vm.busy.value && vm.externalImports.waiting.value == 0 }
+            assertEquals(c.id, vm.selected.value)
+            ui.onNodeWithTag("quality-binarization").assertDoesNotExist()
+            runBlocking {
+                assertEquals(setOf(a.id, b.id, c.id), documentIds() - oldDocuments)
+                assertEquals(before, source.documents.pages(a.id).single())
+                assertEquals(1, source.documents.pages(b.id).size)
+                assertEquals(1, source.documents.pages(c.id).size)
+            }
+            assertFalse(a.directory.exists())
+        } finally {
+            collision.deleteRecursively()
+        }
+    }
+
     @Test fun ungrantedAndMixedPayloadsFailWhileReadableImagesSurvivePartialFailure() {
         val good = publish(image(72, Color.BLACK))
         val bad = publish(image(73, Color.WHITE))

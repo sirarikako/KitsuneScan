@@ -46,14 +46,12 @@ class ImportCoordinator internal constructor(
         request: StagedImport, name: String
     ): ExternalImportResult = mutex.withLock {
         val documentId = request.id
-        val assetIds = (0 until request.count).map { index ->
-            UUID.nameUUIDFromBytes("$documentId:$index".toByteArray()).toString()
-        }
+        val assetIds = externalAssetIds(documentId).take(request.count)
         if (db.documents().document(documentId) == null) {
-            // A request may have been visible before restart and deleted by the user.
-            if (assetIds.any { db.assets().get(it) != null }) {
-                return@withLock ExternalImportResult(documentId, emptyList(), false)
-            }
+            // Keep user deletions and terminal empty requests terminal on replay.
+            if (assetIds.any { db.assets().get(it) != null } ||
+                (0 until request.count).none { request.file(it).isFile }
+            ) return@withLock ExternalImportResult(documentId, emptyList(), false)
             repo.createDocument(name, documentId)
         }
         var complete = true
@@ -66,32 +64,34 @@ class ImportCoordinator internal constructor(
                 pageIds += pages.map { it.id }
                 continue
             }
-            try {
-                val needsIngest = db.assets().get(assetId) == null ||
-                    (file.isFile && store.resetInterruptedImport(assetId, documentId))
-                if (needsIngest) {
-                    if (!file.isFile) {
-                        complete = false
-                        continue
-                    }
-                    store.ingestForDocument(request.kind, documentId, request.dpi, assetId) { file.inputStream() }
+            val asset = db.assets().get(assetId)
+            if (asset?.state == "WRITING" || asset?.state == "PREPARED") store.recoverExternalWrite(assetId)
+            val needsIngest = asset == null ||
+                (file.isFile && store.resetInterruptedImport(assetId, documentId))
+            if (needsIngest && file.isFile) {
+                try {
+                    store.ingestForDocument(request.kind, documentId, request.dpi, assetId, retryWrite = true) { file.inputStream() }
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    // The store records an input/write failure. Publication and database
+                    // errors with an unfinished reservation must suspend this request.
+                    if (db.imports().get(assetId)?.error == null) throw e
                 }
-                val pending = db.imports().get(assetId)
-                if (pending == null || pending.error != null) {
-                    complete = false
-                    continue
-                }
-                pageIds += link(pending)
-            } catch (e: CancellationException) {
-                throw e
-            } catch (_: Exception) {
-                complete = false
-                // A PREPARED asset or a retryable transaction still has a recovery row.
-            } finally {
-                store.discardFailedImportBytes(assetId, documentId)
             }
+            val pending = db.imports().get(assetId)
+            if (pending != null && pending.error == null) {
+                try {
+                    pageIds += link(pending, assetIds)
+                    continue
+                } catch (_: PermanentImportFailure) {
+                    // Keep going in source order only after recording a terminal failure.
+                }
+            }
+            complete = false
+            store.discardFailedImportBytes(assetId, documentId)
         }
-        if (pageIds.isEmpty() && !hasRecoverableImport(documentId)) discardEmptyDocument(documentId)
+        if (pageIds.isEmpty()) discardEmptyDocument(documentId)
         ExternalImportResult(documentId, pageIds, complete && pageIds.isNotEmpty())
     }
 
@@ -106,46 +106,85 @@ class ImportCoordinator internal constructor(
         }
     }
 
-    internal suspend fun recoverPending() = mutex.withLock {
-        for (pending in db.imports().pending()) {
-            try {
-                link(pending)
-            } catch (e: CancellationException) {
-                throw e
-            } catch (_: Exception) {
-                // link records validation errors; other failures can be retried on next startup.
+    internal suspend fun recoverPending(managedExternal: Set<String> = emptySet()) = mutex.withLock {
+        for ((documentId, pending) in db.imports().pending().groupBy { it.documentId }) {
+            if (documentId in managedExternal) continue
+            val ids = externalAssetIds(documentId)
+            val indexed = pending.map { it to ids.indexOf(it.assetId) }
+            // Room's timestamp tie-breaker is an asset UUID, not the share order.
+            var pauseExternal = false
+            for ((row, index) in indexed.sortedBy { (_, index) -> if (index >= 0) index else Int.MAX_VALUE }) {
+                val isExternal = index >= 0
+                if (isExternal && pauseExternal) continue
+                try {
+                    link(row, ids.takeIf { isExternal })
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: PermanentImportFailure) {
+                    // Validation already recorded the permanent failure.
+                } catch (_: Exception) {
+                    if (isExternal) pauseExternal = true
+                }
             }
         }
     }
 
-    private suspend fun link(pending: PendingImportRow): List<String> {
+    private class PermanentImportFailure(cause: Exception? = null) : IllegalStateException("Invalid import resource", cause)
+
+    private suspend fun link(pending: PendingImportRow, externalIds: List<String>? = null): List<String> {
         val asset = checkNotNull(db.assets().get(pending.assetId))
-        if (asset.state != "READY") {
+        if (asset.state == "BROKEN") {
             db.imports().fail(asset.id, "Interrupted or invalid asset")
-            error("Interrupted or invalid asset")
+            throw PermanentImportFailure()
+        }
+        check(asset.state == "READY")
+        val file = try {
+            store.verifiedFile(asset.id)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            if (db.assets().get(asset.id)?.state != "BROKEN") throw e
+            db.imports().fail(asset.id, "Unreadable or unsupported document")
+            throw PermanentImportFailure(e)
         }
         val pages = try {
             withContext(Dispatchers.IO) {
-                val file = store.verifiedFile(asset.id)
                 if (asset.kind == "PDF") pdfInfo(file, pending.dpi) else listOf(imageInfo(file))
             }
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
             db.imports().fail(asset.id, "Unreadable or unsupported document")
-            throw e
+            throw PermanentImportFailure(e)
         }
         return db.withTransaction {
             if (db.imports().get(asset.id) == null) return@withTransaction emptyList()
             val filter = defaultFilter()
+            val beforePageId = externalIds?.takeIf { pages.size == 1 && asset.kind == "IMAGE" }
+                ?.let { insertionAnchor(pending, it) }
             val pageIds = pages.map { page ->
                 repo.appendPage(pending.documentId, asset.id,
-                    page.width, page.height, page.pdfIndex, page.widthMm, page.heightMm, filter).id
+                    page.width, page.height, page.pdfIndex, page.widthMm, page.heightMm, filter, beforePageId).id
             }
             repo.finishDocument(pending.documentId)
             check(db.imports().complete(asset.id) == 1)
             pageIds
         }
+    }
+
+    /** Legacy requests could have already linked later resources. Preserve all existing
+     * relative positions, and only infer a gap when the imported pages are still ordered. */
+    private suspend fun insertionAnchor(pending: PendingImportRow, ids: List<String>): String? {
+        val index = ids.indexOf(pending.assetId)
+        val ordered = db.documents().pages(pending.documentId).mapNotNull { page ->
+            ids.indexOf(page.sourceAssetId).takeIf { it >= 0 }?.let { it to page.id }
+        }
+        if (ordered.zipWithNext().any { (a, b) -> a.first > b.first }) return null
+        return ordered.firstOrNull { it.first > index }?.second
+    }
+
+    private fun externalAssetIds(documentId: String) = (0 until MAX_EXTERNAL_IMAGES).map { index ->
+        UUID.nameUUIDFromBytes("$documentId:$index".toByteArray()).toString()
     }
 
     private fun imageInfo(file: File): PageInfo {

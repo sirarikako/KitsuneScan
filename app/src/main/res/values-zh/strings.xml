@@ -532,4 +532,6 @@
     <string name="external_import_waiting">分享的文件已排队。退出当前操作后将继续导入。</string>
     <string name="external_import_failed">无法接收分享的文件。请分享受支持的图片或单个 PDF 后重试。</string>
     <string name="import_partial_failure">部分页面无法导入，已保留成功导入的页面。</string>
+    <string name="external_import_paused">一笔分享已暂停。你可以重试，其他分享会继续处理。</string>
+    <string name="external_import_retry_paused">重试已暂停的分享（%1$d）</string>
 </resources>

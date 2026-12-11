@@ -36,14 +36,22 @@ class DocumentRepository internal constructor(private val db: ScanDatabase, priv
         documentId: String, sourceAssetId: String, width: Int, height: Int,
         pdfPageIndex: Int? = null,
         physicalWidthMm: Double? = null, physicalHeightMm: Double? = null,
-        initialFilter: PageFilter = PageFilter.ORIGINAL
+        initialFilter: PageFilter = PageFilter.ORIGINAL,
+        beforePageId: String? = null
     ): PageRow = db.withTransaction {
         checkNotNull(dao.document(documentId))
         val asset = requireReady(sourceAssetId)
         require(width > 0 && height > 0)
         require((asset.kind == "IMAGE" && pdfPageIndex == null) ||
             (asset.kind == "PDF" && pdfPageIndex != null && pdfPageIndex >= 0))
-        val page = PageRow(id(), documentId, dao.nextPosition(documentId), sourceAssetId, pdfPageIndex)
+        val position = if (beforePageId == null) dao.nextPosition(documentId) else {
+            val following = dao.pages(documentId).dropWhile { it.id != beforePageId }
+            val insertion = following.first().position
+            // Shift only the suffix, in descending order to respect the unique index.
+            following.asReversed().forEach { dao.setPosition(it.id, it.position + 1) }
+            insertion
+        }
+        val page = PageRow(id(), documentId, position, sourceAssetId, pdfPageIndex)
         dao.insertPage(page)
         val inherited = if (asset.kind == "IMAGE") defaultSize(documentId) else null
         val geometry = GeometryRow(id(), page.id, width, height, "{\"type\":\"identity\"}",

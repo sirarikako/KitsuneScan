@@ -139,22 +139,15 @@ class DocumentsViewModel(private val app: Application, private val savedState: S
         _busy.value = true
         viewModelScope.launch {
             try {
-                val result = source.importer.importExternal(request, defaultName())
-                withContext(NonCancellable) {
-                    externalImports.finish(request)
-                    if (result.pageIds.isNotEmpty()) {
-                        select(result.documentId)
-                        if (result.complete) handoff(source, result.documentId, result.pageIds, false)
-                    }
-                    if (!result.complete) reportImportFailure(result.pageIds.isNotEmpty())
+                val result = externalImports.process(request) {
+                    source.importer.importExternal(request, defaultName())
+                } ?: return@launch
+                if (result.pageIds.isNotEmpty()) {
+                    select(result.documentId)
+                    if (result.complete) handoff(source, result.documentId, result.pageIds, false)
                 }
-            } catch (e: CancellationException) {
-                throw e
-            } catch (_: Exception) {
-                externalImports.deferUntilRestart(request)
-                reportImportFailure(false)
+                if (!result.complete) reportImportFailure(result.pageIds.isNotEmpty())
             } finally {
-                externalImports.release(request)
                 _busy.value = false
             }
         }

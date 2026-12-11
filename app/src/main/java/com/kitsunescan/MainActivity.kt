@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.SnackbarResult
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -43,15 +44,26 @@ class MainActivity : ComponentActivity() {
             KitsuneScanTheme(this, preferences) {
                 val waiting by imports.waiting.collectAsStateWithLifecycle()
                 val notice by imports.notice.collectAsStateWithLifecycle()
+                val paused by imports.paused.collectAsStateWithLifecycle()
+                val retryNotice by imports.retryNotice.collectAsStateWithLifecycle()
                 val snack = remember { SnackbarHostState() }
                 val waitingText = stringResource(R.string.external_import_waiting)
                 val errorText = notice?.let { stringResource(it) }
-                LaunchedEffect(waiting > 0, notice) {
+                val pausedText = stringResource(R.string.external_import_paused)
+                val retryText = stringResource(R.string.retry)
+                val showWaiting = retryNotice == null && notice == null && waiting > paused.size
+                LaunchedEffect(showWaiting, notice, retryNotice) {
+                    val request = retryNotice
                     val error = notice
-                    if (errorText != null && error != null) {
+                    if (request != null) {
+                        val choice = snack.showSnackbar(pausedText, actionLabel = retryText,
+                            withDismissAction = true, duration = SnackbarDuration.Long)
+                        imports.acknowledgeRetryNotice(request)
+                        if (choice == SnackbarResult.ActionPerformed) imports.retry(request)
+                    } else if (errorText != null && error != null) {
                         snack.showSnackbar(errorText, withDismissAction = true, duration = SnackbarDuration.Long)
                         imports.acknowledgeNotice(error)
-                    } else if (waiting > 0) {
+                    } else if (showWaiting) {
                         snack.showSnackbar(waitingText, withDismissAction = true, duration = SnackbarDuration.Long)
                     }
                 }

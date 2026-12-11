@@ -95,6 +95,7 @@ fun DocumentScreen(
     val selected by vm.selected.collectAsStateWithLifecycle()
     val postScanHandoff by vm.postScanHandoff.collectAsStateWithLifecycle()
     val externalRequests by vm.externalImports.ready.collectAsStateWithLifecycle()
+    val pausedExternalRequests by vm.externalImports.paused.collectAsStateWithLifecycle()
     val lifecycleState by LocalLifecycleOwner.current.lifecycle.currentStateFlow.collectAsState()
     val prefs = LocalUiPreferences.current
     val scope = rememberCoroutineScope()
@@ -594,6 +595,14 @@ fun DocumentScreen(
     ) { padding ->
         Column(Modifier.fillMaxSize().padding(padding).padding(horizontal = ScanSpacing.page)) {
             if (blocked) LinearProgressIndicator(Modifier.fillMaxWidth())
+            pausedExternalRequests.firstOrNull()?.let { request ->
+                TextButton(
+                    onClick = { vm.externalImports.retry(request) },
+                    modifier = Modifier.testTag("retry-external-import")
+                ) {
+                    Text(stringResource(R.string.external_import_retry_paused, pausedExternalRequests.size))
+                }
+            }
             if (failedCount > 0) Text(stringResource(R.string.failed_imports, failedCount),
                 color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(vertical = ScanSpacing.small))
             if (runningBatchJob != null && active.isEmpty()) {
