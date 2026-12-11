@@ -19,6 +19,7 @@ class DocumentRepository internal constructor(private val db: ScanDatabase, priv
 
     fun observeDocuments() = dao.observeDocuments()
     fun observePages(documentId: String) = dao.observePages(documentId)
+    internal suspend fun pageDocumentId(pageId: String): String = checkNotNull(dao.page(pageId)).documentId
     fun observeDrafts() = dao.observeDrafts()
     fun observeRecoverableDrafts() = dao.observeRecoverableDrafts()
 

@@ -33,8 +33,11 @@ internal data class BrushSession(
     val candidateId: String?,
     val initialSliding: Boolean,
     val added: List<BrushStroke> = emptyList(),
-    val undone: List<BrushStroke> = emptyList()
+    val undone: List<BrushStroke> = emptyList(),
+    val key: Any = Any()
 )
+
+internal enum class EditorPreviewStage { SNAPSHOT, BITMAP, BRUSH_LOW, BRUSH_HIGH, BRUSH_PATCH }
 
 internal data class EditorState(
     val busy: Boolean = true,
@@ -43,7 +46,8 @@ internal data class EditorState(
     val transientPreview: Boolean = false,
     val canUndo: Boolean = false,
     val canRedo: Boolean = false,
-    val dirty: Boolean = false,
+    val draft: EditDraftRow? = null,
+    val previewFailed: Boolean = false,
     val recovered: Boolean = false,
     val error: Boolean = false,
     val errorMessage: String? = null,
@@ -71,7 +75,9 @@ internal data class EditorState(
     val candidatePreviewFailed: Boolean = false,
     val initialHandwritingHandledSession: String? = null,
     val autoBinarizationChoice: Boolean? = null
-)
+) {
+    val dirty: Boolean get() = draft?.let { it.baseRevisionId != it.workingRevisionId } == true
+}
 
 class EditorViewModel(app: Application, private val savedState: SavedStateHandle) : AndroidViewModel(app) {
     private companion object {
@@ -82,7 +88,11 @@ class EditorViewModel(app: Application, private val savedState: SavedStateHandle
     internal val state = _state.asStateFlow()
     private var candidateStrokes = emptyList<BrushStroke>()
     private var data: ScanData? = null
-    private var draft: EditDraftRow? = null
+    private var draft: EditDraftRow?
+        get() = _state.value.draft
+        set(value) { _state.value = _state.value.copy(draft = value) }
+    private var brushPresentation: BrushPresentation? = null
+    @Volatile internal var beforePreview: suspend (EditorPreviewStage) -> Unit = {}
     private var sessionId: String? = null
     private val undo = ArrayDeque<String>()
     private val redo = ArrayDeque<String>()
@@ -274,12 +284,14 @@ class EditorViewModel(app: Application, private val savedState: SavedStateHandle
 
     internal fun addBrushStroke(stroke: BrushStroke) {
         val current = _state.value
+        if (current.busy) return
         val session = current.brushSession ?: return
         _state.value = current.copy(brushSession = session.copy(added = session.added + stroke, undone = emptyList()))
     }
 
     internal fun undoBrushStroke() {
         val current = _state.value
+        if (current.busy) return
         val session = current.brushSession ?: return
         val stroke = session.added.lastOrNull() ?: return
         _state.value = current.copy(brushSession = session.copy(
@@ -289,6 +301,7 @@ class EditorViewModel(app: Application, private val savedState: SavedStateHandle
 
     internal fun redoBrushStroke() {
         val current = _state.value
+        if (current.busy) return
         val session = current.brushSession ?: return
         val stroke = session.undone.lastOrNull() ?: return
         _state.value = current.copy(brushSession = session.copy(
@@ -297,25 +310,43 @@ class EditorViewModel(app: Application, private val savedState: SavedStateHandle
     }
 
     internal fun closeBrush() {
-        closeBrush(applied = false)
+        if (!_state.value.busy) closeBrush(applied = false)
     }
 
     private fun closeBrush(applied: Boolean) {
         val current = _state.value
+        brushPresentation = null
         _state.value = current.copy(workspace = current.workspace.closeBrush(applied), brushSession = null)
     }
 
-    internal fun applyBrush() {
+    internal fun attachBrushPresentation(presentation: BrushPresentation) {
+        if (_state.value.brushSession?.key === presentation.sessionKey) brushPresentation = presentation
+    }
+
+    internal fun detachBrushPresentation(presentation: BrushPresentation) {
+        if (brushPresentation === presentation) brushPresentation = null
+    }
+
+    internal fun canApplyBrush(presentation: BrushPresentation): Boolean {
         val current = _state.value
-        val session = current.brushSession ?: return
-        if (session.added.isEmpty()) return
-        if (current.busy || current.closed || current.snapshot?.revision?.id != session.snapshot.revision.id ||
-            draft != session.draft || current.candidate?.row?.id != session.candidateId) return
+        val session = current.brushSession ?: return false
+        return brushPresentation === presentation && session.key === presentation.sessionKey &&
+            current.workspace.mode == WorkspaceMode.BRUSH && !current.busy && !current.closed &&
+            !current.previewFailed && !current.candidatePreviewUpdating && !current.candidatePreviewFailed &&
+            current.snapshot?.revision?.id == session.snapshot.revision.id && current.draft == session.draft &&
+            current.candidate?.row?.id == session.candidateId && session.added.isNotEmpty() &&
+            presentation.showsCompletedStrokes(session.added)
+    }
+
+    internal fun applyBrush(presentation: BrushPresentation): Boolean {
+        if (!canApplyBrush(presentation)) return false
+        val current = _state.value
+        val session = checkNotNull(current.brushSession)
         val row = checkNotNull(session.snapshot.restoration)
         val strokes = BrushStrokes.parse(session.snapshot.mask?.strokesJson) + session.added
         if (session.candidateId != null) {
             updateCandidateEdits(current.candidateMaskRegions, strokes, returnFromBrush = true)
-            return
+            return true
         }
         operation { source, active ->
             if (active != session.draft) throw EditConflictException()
@@ -327,10 +358,13 @@ class EditorViewModel(app: Application, private val savedState: SavedStateHandle
             redo.clear()
             refresh()
         }
+        return true
     }
 
-    internal suspend fun prepareBrushPreview(snapshot: RenderSnapshot, maxEdge: Int?) =
-        checkNotNull(data).renderer.prepareBrushPreview(snapshot, maxEdge)
+    internal suspend fun prepareBrushPreview(snapshot: RenderSnapshot, maxEdge: Int?): PageRenderer.BrushPreview {
+        beforePreview(if (maxEdge == null) EditorPreviewStage.BRUSH_HIGH else EditorPreviewStage.BRUSH_LOW)
+        return checkNotNull(data).renderer.prepareBrushPreview(snapshot, maxEdge)
+    }
 
     internal suspend fun renderBrushPatch(
         preview: PageRenderer.BrushPreview,
@@ -408,7 +442,7 @@ class EditorViewModel(app: Application, private val savedState: SavedStateHandle
         cancelPreview()
         stopObservers()
         stableBitmap = null
-        draft = null
+        brushPresentation = null
         adjustmentCheckpoint = null
         undo.clear()
         redo.clear()
@@ -477,39 +511,54 @@ class EditorViewModel(app: Application, private val savedState: SavedStateHandle
         val source = checkNotNull(data)
         val active = checkNotNull(draft)
         val session = sessionId
-        val snapshot = source.documents.renderSnapshot(active.pageId, active.workingRevisionId)
-        val pages = source.documents.observePages(snapshot.page.documentId).first().map { it.id }
-        currentCoroutineContext().ensureActive()
-        if (session != sessionId || active != draft) return
-        val previous = stableBitmap.takeIf {
-            _state.value.snapshot?.geometry?.hasEquivalentCropGeometry(snapshot.geometry) == true
-        }
         _state.value = _state.value.copy(
-            snapshot = snapshot,
-            bitmap = previous,
-            transientPreview = false,
-            pageIds = pages,
-            dirty = active.workingRevisionId != active.baseRevisionId,
             canUndo = undo.isNotEmpty(),
-            canRedo = redo.isNotEmpty(),
-            error = false
+            canRedo = redo.isNotEmpty()
         )
-        stableBitmap = null
-        val rendered = try {
-            source.renderer.render(snapshot, RenderSpec(maxEdge = 1440))
+        try {
+            val documentId = _state.value.snapshot?.page?.documentId ?: source.documents.pageDocumentId(active.pageId)
+            val pages = source.documents.observePages(documentId).first().map { it.id }
+            currentCoroutineContext().ensureActive()
+            if (session != sessionId || active != draft) return
+            _state.value = _state.value.copy(pageIds = pages)
+
+            beforePreview(EditorPreviewStage.SNAPSHOT)
+            val snapshot = source.documents.renderSnapshot(active.pageId, active.workingRevisionId)
+            currentCoroutineContext().ensureActive()
+            if (session != sessionId || active != draft) return
+            val previous = stableBitmap.takeIf {
+                _state.value.snapshot?.geometry?.hasEquivalentCropGeometry(snapshot.geometry) == true
+            }
+            _state.value = _state.value.copy(snapshot = snapshot, bitmap = previous, transientPreview = false)
+
+            beforePreview(EditorPreviewStage.BITMAP)
+            val rendered = try {
+                source.renderer.render(snapshot, RenderSpec(maxEdge = 1440))
+            } catch (failure: OutOfMemoryError) {
+                throw IllegalStateException("Unable to allocate editor preview", failure)
+            }
+            if (session != sessionId || active != draft || !currentCoroutineContext().isActive) {
+                rendered.recycle()
+                currentCoroutineContext().ensureActive()
+                return
+            }
+            stableBitmap = rendered
+            _state.value = _state.value.copy(bitmap = rendered, previewFailed = false, error = false)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            if (session == sessionId && active == draft) _state.value = _state.value.copy(bitmap = null)
+            if (session == sessionId && active == draft) {
+                stableBitmap = null
+                val current = _state.value
+                _state.value = current.copy(
+                    snapshot = current.snapshot?.takeIf { it.revision.id == active.workingRevisionId },
+                    bitmap = null,
+                    transientPreview = false,
+                    previewFailed = true
+                )
+            }
             throw e
         }
-        if (session != sessionId || active != draft || !currentCoroutineContext().isActive) {
-            rendered.recycle()
-            currentCoroutineContext().ensureActive()
-            return
-        }
-        stableBitmap = rendered
-        _state.value = _state.value.copy(bitmap = rendered)
     }
 
     private fun operation(candidateId: String? = null, action: suspend (ScanData, EditDraftRow) -> Unit) {
@@ -535,11 +584,7 @@ class EditorViewModel(app: Application, private val savedState: SavedStateHandle
                     val latest = _state.value
                     val changedDraft = draft != active
                     val committed = changedDraft && failure !is EditConflictException
-                    val readable = !changedDraft || latest.snapshot?.revision?.id == draft?.workingRevisionId
-                    if (!readable) stableBitmap = null
                     _state.value = latest.copy(
-                        snapshot = latest.snapshot.takeIf { readable },
-                        bitmap = latest.bitmap.takeIf { readable },
                         error = true,
                         errorMessage = null,
                         errorNonce = latest.errorNonce + 1,
@@ -591,14 +636,15 @@ class EditorViewModel(app: Application, private val savedState: SavedStateHandle
 
     internal fun retryWorkspacePreview() {
         val current = _state.value
-        if (current.busy || current.closed || current.transactionResult != EditorTransactionResult.COMMITTED_PREVIEW_FAILED ||
-            draft == null) return
+        if (current.busy || current.closed || !current.previewFailed || current.draft == null) return
         val session = sessionId
         _state.value = current.copy(busy = true)
         viewModelScope.launch {
             try {
                 refresh()
-                if (sessionId == session) _state.value = _state.value.copy(transactionResult = EditorTransactionResult.COMMITTED)
+                if (sessionId == session && current.transactionResult == EditorTransactionResult.COMMITTED_PREVIEW_FAILED) {
+                    _state.value = _state.value.copy(transactionResult = EditorTransactionResult.COMMITTED)
+                }
             } catch (e: CancellationException) {
                 throw e
             } catch (_: Exception) {
@@ -780,7 +826,7 @@ class EditorViewModel(app: Application, private val savedState: SavedStateHandle
         restorationJob?.cancel()
         releaseCandidate(_state.value)
         stableBitmap = null
-        draft = null
+        brushPresentation = null
         undo.clear()
         redo.clear()
         _state.value = EditorState(busy = false, closed = true)
@@ -1020,7 +1066,6 @@ class EditorViewModel(app: Application, private val savedState: SavedStateHandle
         if (save) source.documents.commitDraft(active.pageId, active.token, active.generation)
         else source.documents.discardDraft(active.pageId, active.token, active.generation)
         stopObservers()
-        draft = null
         stableBitmap = null
         undo.clear()
         redo.clear()

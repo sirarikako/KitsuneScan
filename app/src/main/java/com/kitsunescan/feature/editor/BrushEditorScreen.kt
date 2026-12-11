@@ -83,14 +83,24 @@ internal fun BrushEditorScreen(
         }
     }
     val zoomed = viewport.anchor.scale > 0f
-    val (displayed, failed) = rememberBrushPreview(snapshot, vm, added, activeStroke, zoomed)
+    var retry by remember(session.key) { mutableIntStateOf(0) }
+    val previewState = rememberBrushPreview(session, vm, activeStroke, zoomed, retry)
+    val (displayed, failed) = previewState.value
+    val presentation = remember(previewState, activeStroke) { BrushPresentation(session.key, previewState, activeStroke) }
+    DisposableEffect(presentation) {
+        vm.attachBrushPresentation(presentation)
+        onDispose { vm.detachBrushPresentation(presentation) }
+    }
+    SideEffect { presentation.displayed = displayed }
+    val applyEnabled = vm.canApplyBrush(presentation)
     val preview = displayed?.images?.preview
     val original = displayed?.images?.original
     val result = displayed?.images?.result
     val comparisonEnabled = !busy && !failed && active == null && !askExit
     val originalEnabled = comparisonEnabled && original != null
     val showingOriginal = originalPreview.isShowing(originalEnabled)
-    val toolsEnabled = comparisonEnabled && !showingOriginal
+    val historyEnabled = !busy && active == null && !askExit && !showingOriginal
+    val toolsEnabled = historyEnabled && !failed
     val showSplit = sliding && !showingOriginal
 
     fun close() {
@@ -107,13 +117,17 @@ internal fun BrushEditorScreen(
             text = { Text(stringResource(R.string.brush_exit_message)) },
             confirmButton = {
                 ScanDialogActionRow {
-                    ScanDialogAction(ScanDialogActionRole.Destructive, onClick = { askExit = false; vm.closeBrush() }) {
+                    ScanDialogAction(ScanDialogActionRole.Destructive, onClick = { askExit = false; vm.closeBrush() },
+                        modifier = Modifier.testTag("brush-exit-discard")) {
                         Text(stringResource(R.string.editor_discard))
                     }
-                    ScanDialogAction(ScanDialogActionRole.Secondary, onClick = { askExit = false }) {
+                    ScanDialogAction(ScanDialogActionRole.Secondary, onClick = { askExit = false },
+                        modifier = Modifier.testTag("brush-exit-continue")) {
                         Text(stringResource(R.string.editor_continue))
                     }
-                    ScanDialogAction(ScanDialogActionRole.Primary, onClick = { askExit = false; vm.applyBrush() }) {
+                    ScanDialogAction(ScanDialogActionRole.Primary,
+                        onClick = { if (vm.applyBrush(presentation)) askExit = false },
+                        modifier = Modifier.testTag("brush-exit-apply"), enabled = applyEnabled) {
                         Text(stringResource(R.string.brush_apply))
                     }
                 }
@@ -143,13 +157,13 @@ internal fun BrushEditorScreen(
                     },
                     actions = {
                         ScanIconButton(ScanIcon.UNDO, stringResource(R.string.action_undo), vm::undoBrushStroke,
-                            Modifier.testTag("brush-undo"), toolsEnabled && added.isNotEmpty())
+                            Modifier.testTag("brush-undo"), historyEnabled && added.isNotEmpty())
                         ScanIconButton(ScanIcon.REDO, stringResource(R.string.action_redo), vm::redoBrushStroke,
-                            Modifier.testTag("brush-redo"), toolsEnabled && session.undone.isNotEmpty())
+                            Modifier.testTag("brush-redo"), historyEnabled && session.undone.isNotEmpty())
                         ScanIconButton(
-                            ScanIcon.CHECK, stringResource(R.string.brush_apply), vm::applyBrush,
+                            ScanIcon.CHECK, stringResource(R.string.brush_apply), { vm.applyBrush(presentation) },
                             modifier = Modifier.testTag("brush-apply"),
-                            enabled = !busy && !failed && active == null && added.isNotEmpty(),
+                            enabled = applyEnabled && !askExit,
                             colors = IconButtonDefaults.iconButtonColors(contentColor = MaterialTheme.colorScheme.primary)
                         )
                     }
@@ -166,8 +180,7 @@ internal fun BrushEditorScreen(
                     Box(canvas) {
                         if (before == null || after == null || prepared == null) {
                             Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                                if (failed) Surface { Text(stringResource(R.string.preview_failed), Modifier.padding(8.dp)) }
-                                else CircularProgressIndicator()
+                                if (!failed) CircularProgressIndicator()
                             }
                         } else {
                             val tone = LocalCanvasTone.current.color
@@ -308,15 +321,20 @@ internal fun BrushEditorScreen(
                                         canStartDrag = { !canvasOwnsTouch }
                                     )
                                 }
-                                if (failed) {
-                                    Surface(Modifier.align(Alignment.Center)) {
-                                        Text(stringResource(R.string.preview_failed), Modifier.padding(ScanSpacing.grid))
-                                    }
-                                }
                                 if (zoomed && (after.width < snapshot.geometry.width || after.height < snapshot.geometry.height)) {
                                     Surface(Modifier.align(Alignment.BottomCenter).padding(ScanSpacing.small).testTag("brush-hd-pending")) {
                                         Text(stringResource(R.string.editor_compare_hd_pending), Modifier.padding(ScanSpacing.small),
                                             style = MaterialTheme.typography.labelSmall)
+                                    }
+                                }
+                            }
+                        }
+                        if (failed) {
+                            Surface(Modifier.align(Alignment.Center)) {
+                                Column(Modifier.padding(ScanSpacing.grid), horizontalAlignment = Alignment.CenterHorizontally) {
+                                    Text(stringResource(R.string.preview_failed))
+                                    TextButton(onClick = { retry++ }, modifier = Modifier.testTag("brush-preview-retry")) {
+                                        Text(stringResource(R.string.retry))
                                     }
                                 }
                             }

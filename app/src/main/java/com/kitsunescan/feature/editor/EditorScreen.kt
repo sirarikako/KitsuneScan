@@ -87,7 +87,8 @@ fun EditorScreen(
     val snapshot = state.snapshot
     val ordinaryAnchor = rememberWorkspaceAnchor(pageId, snapshot?.geometry)
     var ordinaryFrame by remember(pageId) { mutableStateOf<Rect?>(null) }
-    val enabled = !state.busy && !state.geometryPreparing && snapshot != null && !state.closed && state.candidate == null
+    val canNavigateDraft = !state.busy && !state.geometryPreparing && !state.closed && state.candidate == null && state.draft != null
+    val enabled = canNavigateDraft && snapshot != null && !state.previewFailed
     val snack = remember { SnackbarHostState() }
     val genericError = stringResource(R.string.editor_error)
     val recovered = stringResource(R.string.editor_recovered)
@@ -97,11 +98,7 @@ fun EditorScreen(
     val specificErrorText = state.errorMessage?.let { stringResource(R.string.ai_failed_reason, it) }
     LaunchedEffect(state.errorNonce) {
         if (state.errorNonce > 0L) {
-            val canRetryPreview = state.transactionResult == EditorTransactionResult.COMMITTED_PREVIEW_FAILED
-            val action = snack.showSnackbar(
-                specificErrorText ?: genericError, actionLabel = retry.takeIf { canRetryPreview }
-            )
-            if (action == SnackbarResult.ActionPerformed && canRetryPreview) vm.retryWorkspacePreview()
+            snack.showSnackbar(specificErrorText ?: genericError)
         }
     }
     LaunchedEffect(state.recovered) { if (state.recovered) snack.showSnackbar(recovered) }
@@ -112,10 +109,11 @@ fun EditorScreen(
     }
 
     fun leave(target: String?) {
-        if (state.busy) return
+        val current = vm.state.value
+        if (current.busy || current.closed) return
         destination = target
-        if (snapshot == null) close(target)
-        else if (state.dirty) askExit = true
+        if (current.draft == null) close(target)
+        else if (current.dirty) askExit = true
         else vm.finish(false)
     }
 
@@ -130,7 +128,7 @@ fun EditorScreen(
     fun back() {
         if (state.geometryPreparing) { vm.cancelGeometryPreparation(); return }
         if (state.restorationRunning) { vm.cancelRestoration(); return }
-        if (!mainEditor) { closePanel(true); return }
+        if (!mainEditor && !state.previewFailed) { closePanel(true); return }
         leave(null)
     }
 
@@ -306,7 +304,7 @@ fun EditorScreen(
                             stringResource(R.string.editor_done),
                             { destination = null; vm.finish(true) },
                             Modifier.testTag("editor-done"),
-                            enabled && mainEditor
+                            canNavigateDraft && mainEditor
                         )
                     }
                 )
@@ -323,7 +321,7 @@ fun EditorScreen(
                             style = MaterialTheme.typography.labelSmall
                         )
                     }
-                    if (snapshot != null) {
+                    if (snapshot != null && !state.previewFailed) {
                         WorkspaceCanvas(
                             revision = snapshot.revision.id,
                             pixels = IntSize(snapshot.geometry.width, snapshot.geometry.height),
@@ -343,20 +341,29 @@ fun EditorScreen(
                             contentAlignment = Alignment.Center
                         ) {
                             if (state.busy) CircularProgressIndicator()
-                            else Surface { Text(stringResource(R.string.preview_failed), Modifier.padding(8.dp)) }
+                            else Surface {
+                                Column(Modifier.padding(8.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                                    Text(stringResource(R.string.preview_failed))
+                                    if (state.previewFailed && state.draft != null) {
+                                        TextButton(onClick = vm::retryWorkspacePreview, modifier = Modifier.testTag("editor-preview-retry")) {
+                                            Text(retry)
+                                        }
+                                    }
+                                }
+                            }
                         }
                     }
-                    if (snapshot != null) {
-                        val tools = when (workspace.mode) {
-                            WorkspaceMode.ADJUST -> EditorPanel.ADJUST
-                            WorkspaceMode.FILTER -> EditorPanel.FILTER
+                    if (state.draft != null) {
+                        val tools = when {
+                            !state.previewFailed && workspace.mode == WorkspaceMode.ADJUST -> EditorPanel.ADJUST
+                            !state.previewFailed && workspace.mode == WorkspaceMode.FILTER -> EditorPanel.FILTER
                             else -> EditorPanel.MAIN
                         }
                         WorkspacePanelHandoff(panelHeightHandoff) {
                             WorkspaceTools(tools) { displayed, interactive ->
                                 val toolEnabled = enabled && interactive
                                 when (displayed) {
-                                    EditorPanel.ADJUST -> AdjustmentPanel(
+                                    EditorPanel.ADJUST -> if (snapshot != null) AdjustmentPanel(
                                         Adjustment.parse(snapshot.adjustment?.parametersJson),
                                         toolEnabled,
                                         parameterHeight,
@@ -364,7 +371,9 @@ fun EditorScreen(
                                         { closePanel(true) },
                                         { closePanel(false) }
                                     )
-                                    EditorPanel.FILTER -> FilterPanel(snapshot, toolEnabled, parameterHeight, vm) { closePanel(false) }
+                                    EditorPanel.FILTER -> if (snapshot != null) {
+                                        FilterPanel(snapshot, toolEnabled, parameterHeight, vm) { closePanel(false) }
+                                    }
                                     else -> {
                                         Row(
                                             Modifier.fillMaxWidth().heightIn(min = 48.dp).padding(horizontal = 8.dp),
@@ -376,7 +385,7 @@ fun EditorScreen(
                                                 stringResource(R.string.action_previous),
                                                 { leave(state.pageIds.getOrNull(index - 1)) },
                                                 Modifier.testTag("editor-previous"),
-                                                toolEnabled && index > 0
+                                                canNavigateDraft && interactive && index > 0
                                             )
                                             Box {
                                                 TextButton(
@@ -410,11 +419,13 @@ fun EditorScreen(
                                                 stringResource(R.string.action_next),
                                                 { leave(state.pageIds.getOrNull(index + 1)) },
                                                 Modifier.testTag("editor-next"),
-                                                toolEnabled && index >= 0 && index < state.pageIds.lastIndex
+                                                canNavigateDraft && interactive && index >= 0 && index < state.pageIds.lastIndex
                                             )
                                         }
-                                        WorkspaceMainTools(snapshot, vm, toolEnabled, editorBitmap != null, state.busy) {
-                                            vm.openGeometry(ordinaryFrame, ordinaryAnchor.value)
+                                        if (snapshot != null) {
+                                            WorkspaceMainTools(snapshot, vm, toolEnabled, editorBitmap != null, state.busy) {
+                                                vm.openGeometry(ordinaryFrame, ordinaryAnchor.value)
+                                            }
                                         }
                                     }
                                 }

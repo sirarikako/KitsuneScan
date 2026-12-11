@@ -18,6 +18,7 @@ import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.unit.dp
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
+import androidx.lifecycle.ViewModelProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import com.kitsunescan.MainActivity
@@ -26,10 +27,13 @@ import com.kitsunescan.core.data.LocalAiPreferences
 import com.kitsunescan.core.data.ScanData
 import com.kitsunescan.core.data.RestorationRow
 import com.kitsunescan.core.designsystem.CanvasTone
+import com.kitsunescan.feature.editor.EditorPreviewStage
+import com.kitsunescan.feature.editor.EditorViewModel
 import com.kitsunescan.engine.renderer.BrushStrokes
 import com.kitsunescan.engine.renderer.BrushTool
 import com.kitsunescan.engine.renderer.MaskRegions
 import com.kitsunescan.engine.renderer.RenderSpec
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import org.junit.After
@@ -959,6 +963,144 @@ class EditorLocalAiAndRegionRestoreTest {
         val ending = runBlocking { data().documents.renderSnapshot(pageId) }
         assertEquals(starting.revision.id, ending.revision.id)
         assertEquals(starting.mask?.id, ending.mask?.id)
+    }
+
+    private fun editorViewModel(): EditorViewModel {
+        lateinit var editor: EditorViewModel
+        ui.activityRule.scenario.onActivity { editor = ViewModelProvider(it)["page-editor", EditorViewModel::class.java] }
+        return editor
+    }
+
+    private fun pausePreview(editor: EditorViewModel, stage: EditorPreviewStage, action: () -> Unit): () -> Unit {
+        val entered = CompletableDeferred<Unit>()
+        val release = CompletableDeferred<Unit>()
+        editor.beforePreview = { current ->
+            if (current == stage) {
+                entered.complete(Unit)
+                release.await()
+            }
+        }
+        action()
+        ui.waitUntil(30_000) { entered.isCompleted }
+        return { editor.beforePreview = {}; release.complete(Unit) }
+    }
+
+    private fun brushApplyAction(): () -> Boolean =
+        checkNotNull(ui.onNodeWithTag("brush-apply").fetchSemanticsNode().config[SemanticsActions.OnClick].action)
+
+    @Test
+    fun draftBrushWaitsForTheVisibleStrokesAcrossRotationAndAllowsApplyDuringHdLoad() {
+        val page = seedAlignedRestoration()
+        openEditor(page)
+        val editor = editorViewModel()
+        val starting = checkNotNull(editor.state.value.draft)
+        click("editor-tab-4")
+        click("brush-tool-erase")
+        val canvas = ui.onNodeWithTag("brush-canvas")
+        canvas.performTouchInput { click(center) }
+        awaitEnabled("brush-apply")
+        val oldApply = brushApplyAction()
+
+        val releaseLow = pausePreview(editor, EditorPreviewStage.BRUSH_LOW) { ui.activityRule.scenario.recreate() }
+        assertEquals(1, editor.state.value.brushSession?.added?.size)
+        ui.onNodeWithTag("brush-apply").assertIsNotEnabled()
+        ui.runOnIdle { oldApply() }
+        assertEquals(starting, editor.state.value.draft)
+        click("brush-back")
+        ui.onNodeWithTag("brush-exit-apply").assertIsNotEnabled()
+        click("brush-exit-continue")
+        releaseLow()
+        awaitEnabled("brush-apply")
+
+        click("brush-tool-erase")
+        val applyBeforeStroke = brushApplyAction()
+        val releaseStroke = pausePreview(editor, EditorPreviewStage.BRUSH_PATCH) {
+            canvas.performTouchInput { click(percentOffset(.53f, .5f)) }
+        }
+        assertEquals(2, editor.state.value.brushSession?.added?.size)
+        ui.onNodeWithTag("brush-apply").assertIsNotEnabled()
+        ui.runOnIdle { applyBeforeStroke() }
+        assertEquals(starting, editor.state.value.draft)
+        releaseStroke()
+        awaitEnabled("brush-apply")
+
+        for (action in listOf("brush-undo", "brush-redo")) {
+            val releaseHistory = pausePreview(editor, EditorPreviewStage.BRUSH_PATCH) { click(action) }
+            ui.onNodeWithTag("brush-apply").assertIsNotEnabled()
+            releaseHistory()
+            awaitEnabled("brush-apply")
+        }
+
+        // Double tap in the canvas margin to zoom without adding another stroke.
+        val releaseHd = pausePreview(editor, EditorPreviewStage.BRUSH_HIGH) {
+            canvas.performTouchInput { doubleClick(percentOffset(.5f, .02f)) }
+        }
+        ui.onNodeWithTag("brush-hd-pending").assertIsDisplayed()
+        awaitEnabled("brush-apply")
+        val apply = brushApplyAction()
+        ui.runOnIdle {
+            apply()
+            apply()
+        }
+        awaitEnabled("editor-undo")
+        releaseHd()
+
+        val edited = checkNotNull(editor.state.value.draft)
+        assertEquals(starting.generation + 1, edited.generation)
+        assertEquals(2, BrushStrokes.parse(editor.state.value.snapshot?.mask?.strokesJson).size)
+        click("editor-undo")
+        awaitEnabled("editor-redo")
+        assertEquals(starting.workingRevisionId, editor.state.value.draft?.workingRevisionId)
+    }
+
+    @Test
+    fun candidateBrushExitUsesTheSameGateAfterAPreviewErrorAndOnlyEditsTheCandidate() {
+        importSyntheticModel()
+        val page = seedPage()
+        openEditor(page)
+        click("editor-tab-3")
+        click("ai-run")
+        awaitEnabled("compare-local-brush", timeoutMs = 45_000)
+        val editor = editorViewModel()
+        val starting = checkNotNull(editor.state.value.draft)
+        val candidateId = checkNotNull(editor.state.value.candidate).row.id
+        click("compare-local-brush")
+        click("brush-slide-toggle")
+        click("brush-tool-erase")
+        val canvas = ui.onNodeWithTag("brush-canvas")
+        canvas.performTouchInput { click(center) }
+        awaitEnabled("brush-apply")
+        val oldApply = brushApplyAction()
+
+        editor.beforePreview = { stage -> if (stage == EditorPreviewStage.BRUSH_PATCH) error("Injected brush frame failure") }
+        canvas.performTouchInput { click(percentOffset(.53f, .5f)) }
+        awaitEnabled("brush-preview-retry")
+        ui.onNodeWithTag("brush-apply").assertIsNotEnabled()
+        click("brush-back")
+        ui.onNodeWithTag("brush-exit-apply").assertIsNotEnabled()
+        ui.runOnIdle { oldApply() }
+        assertEquals(2, editor.state.value.brushSession?.added?.size)
+        assertEquals(starting, editor.state.value.draft)
+        click("brush-exit-continue")
+        editor.beforePreview = {}
+        click("brush-preview-retry")
+        awaitEnabled("brush-apply")
+
+        click("brush-back")
+        val confirm = ui.onNodeWithTag("brush-exit-apply")
+        confirm.assertIsEnabled()
+        val apply = checkNotNull(confirm.fetchSemanticsNode().config[SemanticsActions.OnClick].action)
+        ui.runOnIdle {
+            apply()
+            apply()
+        }
+        awaitEnabled("mock-apply")
+        assertEquals(candidateId, editor.state.value.candidate?.row?.id)
+        assertEquals(starting, runBlocking { data().documents.beginDraft(page) })
+        click("mock-apply")
+        awaitEnabled("editor-undo")
+        assertEquals(starting.generation + 1, editor.state.value.draft?.generation)
+        assertEquals(2, BrushStrokes.parse(editor.state.value.snapshot?.mask?.strokesJson).size)
     }
 
     @Test
