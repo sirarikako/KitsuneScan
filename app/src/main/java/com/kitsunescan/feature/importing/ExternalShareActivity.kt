@@ -50,7 +50,7 @@ class ExternalShareActivity : ComponentActivity() {
     private fun bringDocumentsForward() {
         val component = ComponentName(this, MainActivity::class.java)
         val existing = getSystemService(ActivityManager::class.java)?.appTasks.orEmpty()
-            .firstOrNull { it.taskInfo.baseActivity == component }
+            .firstOrNull { it.taskInfo?.baseActivity == component }
         val broughtForward = existing != null && runCatching { existing.moveToFront() }.isSuccess
         if (!broughtForward) {
             startActivity(Intent.makeMainActivity(component).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
