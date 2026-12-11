@@ -12,6 +12,7 @@ import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.lifecycle.ViewModelProvider
+import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import com.kitsunescan.MainActivity
@@ -236,30 +237,10 @@ class PostScanHandoffTest {
         // recreate() alone, this approximates the process-death navigation boundary.
         val scenario = ui.activityRule.scenario
         lateinit var before: EditorViewModel
-        lateinit var original: MainActivity
-        val discardRetainedViewModels = object : Application.ActivityLifecycleCallbacks {
-            override fun onActivityPostSaveInstanceState(activity: Activity, outState: Bundle) {
-                if (activity === original) original.viewModelStore.clear()
-            }
-
-            override fun onActivityCreated(activity: Activity, savedInstanceState: Bundle?) = Unit
-            override fun onActivityStarted(activity: Activity) = Unit
-            override fun onActivityResumed(activity: Activity) = Unit
-            override fun onActivityPaused(activity: Activity) = Unit
-            override fun onActivityStopped(activity: Activity) = Unit
-            override fun onActivitySaveInstanceState(activity: Activity, outState: Bundle) = Unit
-            override fun onActivityDestroyed(activity: Activity) = Unit
-        }
         scenario.onActivity { activity ->
-            original = activity
             before = ViewModelProvider(activity)["page-editor", EditorViewModel::class.java]
-            activity.application.registerActivityLifecycleCallbacks(discardRetainedViewModels)
         }
-        try {
-            scenario.recreate()
-        } finally {
-            original.application.unregisterActivityLifecycleCallbacks(discardRetainedViewModels)
-        }
+        scenario.recreateWithoutRetainedViewModels()
         awaitEnabled("editor-done")
         scenario.onActivity { activity ->
             val after = ViewModelProvider(activity)["page-editor", EditorViewModel::class.java]
@@ -384,5 +365,32 @@ class PostScanHandoffTest {
         ui.onNodeWithTag("batch-scope-label").assertDoesNotExist()
         ui.onNodeWithTag("editor-done").assertDoesNotExist()
         assertNull(vm.postScanHandoff.value)
+    }
+}
+
+/** Preserves saved activity state while forcing a fresh ViewModel store. */
+internal fun ActivityScenario<MainActivity>.recreateWithoutRetainedViewModels() {
+    lateinit var original: MainActivity
+    val clearStore = object : Application.ActivityLifecycleCallbacks {
+        override fun onActivityPostSaveInstanceState(activity: Activity, state: Bundle) {
+            if (activity === original) original.viewModelStore.clear()
+        }
+
+        override fun onActivityCreated(activity: Activity, savedInstanceState: Bundle?) = Unit
+        override fun onActivityStarted(activity: Activity) = Unit
+        override fun onActivityResumed(activity: Activity) = Unit
+        override fun onActivityPaused(activity: Activity) = Unit
+        override fun onActivityStopped(activity: Activity) = Unit
+        override fun onActivitySaveInstanceState(activity: Activity, state: Bundle) = Unit
+        override fun onActivityDestroyed(activity: Activity) = Unit
+    }
+    onActivity { activity ->
+        original = activity
+        activity.application.registerActivityLifecycleCallbacks(clearStore)
+    }
+    try {
+        recreate()
+    } finally {
+        original.application.unregisterActivityLifecycleCallbacks(clearStore)
     }
 }

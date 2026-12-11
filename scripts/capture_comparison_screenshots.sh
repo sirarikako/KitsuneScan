@@ -24,13 +24,19 @@ capture() {
   local label="$1" testcase="$2"
   shift 2
   mkdir -p "$destination/$label"
-  adb shell am instrument -w -r -e class "$test_suite#$testcase" -e comparisonScreenshots true "$runner" \
+  adb shell am instrument -w -r -e class "$testcase" -e comparisonScreenshots true "$runner" \
     | tee "$destination/$label/instrumentation.txt"
   grep -F 'OK (1 test)' "$destination/$label/instrumentation.txt"
   for name in "$@"; do
-    adb exec-out run-as "$app" cat "cache/comparison-screenshots/$name.png" > "$destination/$label/$name.png"
-    test -s "$destination/$label/$name.png"
+    adb exec-out run-as "$app" cat "cache/comparison-screenshots/$name" > "$destination/$label/$name"
+    test -s "$destination/$label/$name"
   done
+}
+
+capture_workspace() {
+  capture "$1/workspace" 'com.kitsunescan.feature.PhaseOneFlowTest#workspaceControlsAndCanvasRemainReachable' \
+    s05-workspace.png s06-workspace.png s07-workspace.png s08-workspace.png s11-workspace.png \
+    workspace-baseline.csv workspace-frame-nanos.txt
 }
 
 capture_portrait() {
@@ -38,8 +44,9 @@ capture_portrait() {
   adb shell wm size "${width}x${height}"
   adb shell cmd uimode night "$night"
   adb shell cmd locale set-app-locales "$app" --user 0 --locales "$locale"
-  capture "$label" brushesInheritComparisonAndOnlyConfirmWithNewStrokes \
-    s13-slide s13-discard s36-result s36-erase s36-magnifier
+  capture "$label" "$test_suite#brushesInheritComparisonAndOnlyConfirmWithNewStrokes" \
+    s13-slide.png s13-discard.png s36-result.png s36-erase.png s36-magnifier.png
+  capture_workspace "$label"
 }
 
 capture_portrait 720 1560 no en-US light-360dp-en
@@ -49,7 +56,9 @@ adb shell wm size 720x1560
 adb shell cmd uimode night no
 adb shell cmd locale set-app-locales "$app" --user 0 --locales en-US
 adb shell settings put system font_scale 2.0
-capture portrait-font-200 comparisonActionsAndPanelsRemainReachable s13-adaptive-layout s36-adaptive-layout
+capture portrait-font-200 "$test_suite#comparisonActionsAndPanelsRemainReachable" s13-adaptive-layout.png s36-adaptive-layout.png
+capture_workspace portrait-font-200
 adb shell wm size 824x1760
 adb shell wm user-rotation lock 1
-capture landscape-font-200 comparisonActionsAndPanelsRemainReachable s13-adaptive-layout s36-adaptive-layout
+capture landscape-font-200 "$test_suite#comparisonActionsAndPanelsRemainReachable" s13-adaptive-layout.png s36-adaptive-layout.png
+capture_workspace landscape-font-200

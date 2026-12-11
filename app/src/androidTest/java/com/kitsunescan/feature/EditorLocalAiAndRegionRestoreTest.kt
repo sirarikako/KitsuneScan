@@ -929,6 +929,39 @@ class EditorLocalAiAndRegionRestoreTest {
     }
 
     @Test
+    fun unconfirmedBrushRetainsHistoryOnRotationAndDropsItWithAFreshEditor() {
+        val pageId = seedAlignedRestoration()
+        val starting = runBlocking { data().documents.renderSnapshot(pageId) }
+        openEditor(pageId)
+        click("editor-tab-4")
+        click("brush-tool-erase")
+        val canvas = ui.onNodeWithTag("brush-canvas")
+        canvas.performTouchInput { click(center) }
+        awaitEnabled("brush-undo")
+
+        ui.activityRule.scenario.recreate()
+        awaitEnabled("brush-undo")
+        click("brush-undo")
+        awaitEnabled("brush-redo")
+        click("brush-redo")
+        awaitEnabled("brush-apply")
+
+        ui.activityRule.scenario.recreateWithoutRetainedViewModels()
+        awaitEnabled("editor-tab-4")
+        canvas.assertDoesNotExist()
+        click("editor-tab-4")
+        awaitTag("brush-canvas")
+        ui.onNodeWithTag("brush-undo").assertIsNotEnabled()
+        ui.onNodeWithTag("brush-apply").assertIsNotEnabled()
+        click("brush-back")
+        click("editor-done")
+        awaitEnabled("page-$pageId")
+        val ending = runBlocking { data().documents.renderSnapshot(pageId) }
+        assertEquals(starting.revision.id, ending.revision.id)
+        assertEquals(starting.mask?.id, ending.mask?.id)
+    }
+
+    @Test
     fun brushHandleOwnsTouchAndStaysReachableAfterPanAndHdSwitch() {
         val pageId = seedAlignedRestoration()
         openEditor(pageId)
