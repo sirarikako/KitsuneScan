@@ -36,7 +36,9 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge()
         val preferences = UiPreferences(this)
         pendingBatchJobId = savedInstanceState?.getString("pendingBatchJobId")
-        if (savedInstanceState == null) handleIntent(intent) else clearLaunchIntent()
+        // A recreated Activity retains its original launch Intent. Only fresh
+        // launches and onNewIntent deliveries represent new external requests.
+        if (savedInstanceState == null) handleIntent(intent)
         setContent {
             KitsuneScanTheme(this, preferences) {
                 val waiting by imports.waiting.collectAsStateWithLifecycle()
@@ -75,8 +77,6 @@ class MainActivity : ComponentActivity() {
         super.onSaveInstanceState(outState)
     }
 
-    private fun clearLaunchIntent() = setIntent(Intent(Intent.ACTION_MAIN))
-
     private fun handleIntent(intent: Intent) {
         if (ExternalDocumentIntent.handles(intent)) {
             imports.receive(intent, UiPreferences(this).settings.pdfDpi)
@@ -85,8 +85,5 @@ class MainActivity : ComponentActivity() {
                 intent.getStringExtra(BatchRestorationService.EXTRA_OPEN_JOB_ID)
             }.getOrNull()?.takeIf { it.isNotBlank() } ?: pendingBatchJobId
         }
-        // The OS may restore the original launch Intent. Saved instance state, rather
-        // than an untrusted Intent extra, distinguishes restoration from new delivery.
-        clearLaunchIntent()
     }
 }
