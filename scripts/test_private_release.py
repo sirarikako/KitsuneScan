@@ -93,16 +93,18 @@ class PublisherTest(unittest.TestCase):
                 self.assertTrue(life.complete(row, prefix))
                 self.assertEqual(row["prerelease"], channel != "main")
                 self.assertEqual(row["make_latest"], "false")
-                self.assertIn("2026-12-11 08:08 北京时间 (UTC+8)", row["name"])
+                self.assertIn("2026-12-11 08:08 UTC+8", row["name"])
 
     def test_title_rolls_over_at_beijing_midnight_and_previous_title_is_valid(self):
         product = life.PRODUCTS["app-qnn"][1]
         self.assertTrue(life.release_title(
             product, "main", 10, "a" * 40, life.timestamp("2026-12-10T16:00:00Z"),
-        ).endswith("2026-12-11 00:00 北京时间 (UTC+8)"))
+        ).endswith("2026-12-11 00:00 UTC+8"))
         self.publish()
         row = self.github.releases[0]
         row["name"] = f"{product} | main | vc10 | aaaaaaa | 2026-12-11 00:08 UTC"
+        self.assertTrue(life.complete(row, "app-qnn"))
+        row["name"] = f"{product} | main | vc10 | aaaaaaa | 2026-12-11 08:08 北京时间 (UTC+8)"
         self.assertTrue(life.complete(row, "app-qnn"))
 
     def test_identical_repeat_is_read_only_and_content_conflict_is_rejected(self):

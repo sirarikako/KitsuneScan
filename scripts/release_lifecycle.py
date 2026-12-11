@@ -150,7 +150,7 @@ def release_title(product, channel, code, sha, built, *, legacy_utc=False):
     if legacy_utc:
         time_label = f"{built.astimezone(timezone.utc):%Y-%m-%d %H:%M} UTC"
     else:
-        time_label = f"{built.astimezone(BEIJING):%Y-%m-%d %H:%M} 北京时间 (UTC+8)"
+        time_label = f"{built.astimezone(BEIJING):%Y-%m-%d %H:%M} UTC+8"
     return f"{product} | {label} | vc{code} | {sha[:7]} | {time_label}"
 
 
@@ -177,7 +177,9 @@ def complete(release, prefix, *, draft=False):
         return False
     built = timestamp(data["built_at"])
     title_args = (product, channel, code, data["source_sha"], built)
-    if release.get("name") not in (release_title(*title_args), release_title(*title_args, legacy_utc=True)):
+    title = release_title(*title_args)
+    previous_title = title.removesuffix("UTC+8") + "北京时间 (UTC+8)"
+    if release.get("name") not in (title, previous_title, release_title(*title_args, legacy_utc=True)):
         return False
     assets = release.get("assets") or []
     expected = data.get("assets") or {}
