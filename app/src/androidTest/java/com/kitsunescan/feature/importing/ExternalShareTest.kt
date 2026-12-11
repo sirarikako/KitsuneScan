@@ -10,6 +10,7 @@ import android.net.Uri
 import android.os.Bundle
 import android.os.ParcelFileDescriptor
 import android.view.KeyEvent
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.v2.createEmptyComposeRule
 import androidx.lifecycle.Lifecycle
@@ -140,12 +141,19 @@ class ExternalShareTest {
 
     private fun press(tag: String) {
         ui.waitUntil(30_000) { ui.onAllNodes(hasTestTag(tag) and isEnabled()).fetchSemanticsNodes().isNotEmpty() }
-        ui.onNodeWithTag(tag).performClick()
+        ui.onNodeWithTag(tag).performSemanticsAction(SemanticsActions.OnClick) { it() }
     }
 
     private fun back() {
         instrumentation.sendKeyDownUpSync(KeyEvent.KEYCODE_BACK)
         ui.waitForIdle()
+    }
+
+    private fun dismissEditorHandwriting() {
+        back()
+        ui.waitUntil(30_000) {
+            ui.onAllNodesWithTag("quality-binarization").fetchSemanticsNodes().isEmpty()
+        }
     }
 
     private fun awaitStaged() = ui.waitUntil(30_000) { vm.externalImports.ready.value.isNotEmpty() }
@@ -202,7 +210,7 @@ class ExternalShareTest {
         val opened = launch(share(uri))
         awaitTag("quality-binarization")
         val original = checkNotNull(vm.selected.value)
-        back()
+        dismissEditorHandwriting()
         lateinit var editor: EditorViewModel
         opened.onActivity { activity ->
             editor = ViewModelProvider(activity)["page-editor", EditorViewModel::class.java]
@@ -225,7 +233,7 @@ class ExternalShareTest {
         awaitTag("quality-binarization")
         val second = checkNotNull(vm.selected.value)
         assertNotEquals(original, second)
-        back()
+        dismissEditorHandwriting()
         press("editor-back")
         awaitTag("quality-binarization")
         val third = checkNotNull(vm.selected.value)
@@ -273,7 +281,7 @@ class ExternalShareTest {
         launch(share(uri))
         awaitTag("quality-binarization")
         val first = checkNotNull(vm.selected.value)
-        back()
+        dismissEditorHandwriting()
         press("editor-tab-0")
         awaitTag("geometry-cancel")
         deliver(share(uri))
@@ -285,7 +293,7 @@ class ExternalShareTest {
         awaitTag("quality-binarization")
         val second = checkNotNull(vm.selected.value)
         assertNotEquals(first, second)
-        back()
+        dismissEditorHandwriting()
         press("editor-back")
         press("document-export")
         awaitTag("export-content")
@@ -310,7 +318,7 @@ class ExternalShareTest {
             launch(share(first))
             awaitTag("quality-binarization")
             val original = checkNotNull(vm.selected.value)
-            back()
+            dismissEditorHandwriting()
             val job = runBlocking { source.batch.createJob(original) }
             try {
                 deliver(share(first, second))
