@@ -1,6 +1,7 @@
 package com.kitsunescan.feature.importing
 
 import android.content.ClipData
+import android.content.ComponentName
 import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.Color
@@ -135,6 +136,25 @@ class ExternalShareTest {
 
     private fun sha(bytes: ByteArray) = MessageDigest.getInstance("SHA-256").digest(bytes)
 
+    @Test fun implicitShareStartsTheAppThroughTheExportedReceiver() {
+        val uri = publish(image(77, Color.GRAY))
+        val monitor = instrumentation.addMonitor(MainActivity::class.java.name, null, false)
+        var opened: MainActivity? = null
+        try {
+            context.startActivity(share(uri).setComponent(null).setPackage(context.packageName)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+            val main = checkNotNull(monitor.waitForActivityWithTimeout(15_000) as? MainActivity)
+            opened = main
+            instrumentation.runOnMainSync { vm = ViewModelProvider(main)[DocumentsViewModel::class.java] }
+            awaitTag("quality-binarization")
+            assertEquals(1, runBlocking { (documentIds() - oldDocuments).size })
+        } finally {
+            instrumentation.removeMonitor(monitor)
+            opened?.let { main -> instrumentation.runOnMainSync { main.finishAndRemoveTask() } }
+            instrumentation.waitForIdleSync()
+        }
+    }
+
     @Test fun coldSharePreservesOrderAndBytesAndRecreationDoesNotReimport() {
         val bytes = listOf(image(71, Color.RED), image(83, Color.BLUE))
         val incoming = bytes.map { publish(it) }
@@ -204,11 +224,11 @@ class ExternalShareTest {
         val previous = preferences.settings.pdfDpi
         preferences.update { it.copy(pdfDpi = 150) }
         try {
-            val opened = launch(Intent(context, MainActivity::class.java))
+            val opened = launch(Intent.makeMainActivity(ComponentName(context, MainActivity::class.java)))
             press("settings-open")
             awaitTag("settings-back")
             opened.moveToState(Lifecycle.State.CREATED)
-            context.startActivity(Intent(Intent.ACTION_VIEW, uri).setClass(context, MainActivity::class.java)
+            context.startActivity(Intent(Intent.ACTION_VIEW, uri).setClass(context, ExternalShareActivity::class.java)
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_GRANT_READ_URI_PERMISSION))
             opened.moveToState(Lifecycle.State.RESUMED)
             awaitStaged()

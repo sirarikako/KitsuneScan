@@ -6,7 +6,9 @@ import android.content.pm.PackageManager
 import android.graphics.BitmapFactory
 import android.os.Process
 import com.kitsunescan.R
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.channels.Channel
@@ -49,7 +51,10 @@ internal class ExternalImportQueue(
     private var claimed: StagedImport? = null
     private var deferred: StagedImport? = null
 
-    private data class Incoming(val directory: File, val document: ExternalDocumentIntent, val dpi: Int)
+    private data class Incoming(
+        val directory: File, val document: ExternalDocumentIntent, val dpi: Int,
+        val staged: CompletableDeferred<Unit>
+    )
     private class UnsupportedType : IllegalArgumentException()
     private class StagingFull : IllegalStateException()
 
@@ -67,21 +72,23 @@ internal class ExternalImportQueue(
                 } catch (_: Exception) {
                     _notice.value = R.string.external_import_failed
                     _waiting.update { it - 1 }
+                } finally {
+                    request.staged.complete(Unit)
                 }
             }
         }
     }
 
-    fun receive(intent: Intent, dpi: Int) {
+    fun receive(intent: Intent, dpi: Int): Deferred<Unit>? {
         val document = try {
             ExternalDocumentIntent.parse(intent)
         } catch (_: RuntimeException) {
             _notice.value = R.string.external_import_failed
-            return
+            return null
         }
         // Reserve a journal entry before relinquishing the launch Intent. If the process
         // stops before any bytes are published, startup can report the interrupted receipt.
-        try {
+        return try {
             require(_waiting.value < MAX_REQUESTS)
             check(root.isDirectory || root.mkdirs())
             sequence = maxOf(System.currentTimeMillis(), sequence + 1)
@@ -89,13 +96,16 @@ internal class ExternalImportQueue(
             val directory = File(root, "${prefix}_${UUID.randomUUID()}.receiving")
             check(directory.mkdir())
             _waiting.update { it + 1 }
-            if (incoming.trySend(Incoming(directory, document, dpi)).isFailure) {
+            val staged = CompletableDeferred<Unit>()
+            if (incoming.trySend(Incoming(directory, document, dpi, staged)).isFailure) {
                 directory.delete()
                 _waiting.update { it - 1 }
                 error("Unable to queue request")
             }
+            staged
         } catch (_: Exception) {
             _notice.value = R.string.external_import_failed
+            null
         }
     }
 

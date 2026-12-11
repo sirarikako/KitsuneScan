@@ -38,6 +38,6 @@ Kotlin + Jetpack Compose Material 3、ViewModel/StateFlow、Coroutines、Room、
 
 ## 外部文档与普通导入
 
-MainActivity 区分系统文档 Intent 与批处理通知。系统文档只接受具备读取授权的外部 content URI。进程级接收队列先暂存原始字节，再由文档 UI 在已恢复前台且可安全导航时串行执行现有 ImportCoordinator。MainActivity 使用 singleTask 以便跨应用启动命中已有编辑会话，已有编辑会话负责保存、放弃和草稿恢复。导航空闲时先处理明确点击的批处理通知，再消费队首分享。后台批处理继续受现有 AI 并发约束。
+系统文档只接受具备读取授权的外部 content URI。无界面的接收 Activity 保持临时读取授权并唤回已有 App 任务。它与 MainActivity 共用进程级接收队列。MainActivity 保持 singleTop，在已恢复前台且可安全导航时串行执行现有 ImportCoordinator。已有编辑会话负责保存、放弃和草稿恢复。导航空闲时先处理明确点击的批处理通知，再消费队首分享。后台批处理继续受现有 AI 并发约束。
 
 导入返回本次新增的页面 ID，所有正常入口共享单页和批量 S11 路由。导入来源决定自动弹窗的二值化初始值，编辑会话或批量面板持有本次选择，手动打开 S11 才能写入全局记忆。推理继续由用户确认启动。
