@@ -1,13 +1,16 @@
 package com.kitsunescan.feature
 
+import android.app.Activity
+import android.app.Application
 import android.graphics.Bitmap
 import android.graphics.Color
 import android.graphics.pdf.PdfDocument
 import android.net.Uri
+import android.os.Bundle
 import android.view.KeyEvent
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
-import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.ViewModelProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
@@ -43,13 +46,15 @@ class PostScanHandoffTest {
         return Uri.fromFile(file)
     }
 
-    private fun pdf(): Uri {
+    private fun pdf(pageCount: Int = 1): Uri {
         val file = File.createTempFile("post-scan", ".pdf", context.cacheDir).also { files.add(it) }
         val document = PdfDocument()
         try {
-            val page = document.startPage(PdfDocument.PageInfo.Builder(72, 96, 1).create())
-            page.canvas.drawColor(Color.WHITE)
-            document.finishPage(page)
+            for (index in 1..pageCount) {
+                val page = document.startPage(PdfDocument.PageInfo.Builder(72, 96, index).create())
+                page.canvas.drawColor(Color.WHITE)
+                document.finishPage(page)
+            }
             file.outputStream().use { document.writeTo(it) }
         } finally {
             document.close()
@@ -64,10 +69,12 @@ class PostScanHandoffTest {
         source.models.listModels().forEach { source.models.deleteModel(it.id) }
     }
 
-    private fun import(target: String?, uris: List<Uri>, scan: Boolean, kind: String = "IMAGE"): String {
+    private fun import(
+        target: String?, uris: List<Uri>, scan: Boolean, kind: String = "IMAGE", automatic: Boolean = true
+    ): String {
         ui.activityRule.scenario.onActivity { activity ->
             vm = ViewModelProvider(activity)[DocumentsViewModel::class.java]
-            vm.import(target, uris, kind, openHandwritingAfterImport = scan)
+            vm.import(target, uris, kind, openHandwritingAfterImport = automatic, binarizeInitially = scan)
         }
         ui.waitUntil(30_000) { !vm.busy.value && vm.selected.value != null }
         return checkNotNull(vm.selected.value).also { docs.add(it) }
@@ -123,10 +130,12 @@ class PostScanHandoffTest {
         awaitEnabled("editor-tab-3")
         ui.onNodeWithTag("editor-tab-3").performClick()
         awaitTag("quality-binarization")
-        ui.onNodeWithTag("quality-binarization").performScrollTo().assertIsOff().performClick()
-        assertTrue(data().aiPreferences.current.binarizationEnabled)
-        ui.onNodeWithTag("quality-binarization").performClick()
-        assertFalse(data().aiPreferences.current.binarizationEnabled)
+        ui.onNodeWithTag("quality-binarization").performScrollTo().assertIsOff()
+            .performSemanticsAction(SemanticsActions.OnClick) { it() }
+        ui.waitUntil(10_000) { data().aiPreferences.current.binarizationEnabled }
+        ui.onNodeWithTag("quality-binarization").assertIsOn()
+            .performSemanticsAction(SemanticsActions.OnClick) { it() }
+        ui.waitUntil(10_000) { !data().aiPreferences.current.binarizationEnabled }
         back()
         awaitEnabled("editor-done")
         back()
@@ -196,13 +205,30 @@ class PostScanHandoffTest {
         // recreate() alone, this approximates the process-death navigation boundary.
         val scenario = ui.activityRule.scenario
         lateinit var before: EditorViewModel
-        scenario.onActivity { activity ->
-            before = ViewModelProvider(activity)["page-editor", EditorViewModel::class.java]
+        lateinit var original: MainActivity
+        val discardRetainedViewModels = object : Application.ActivityLifecycleCallbacks {
+            override fun onActivityPostSaveInstanceState(activity: Activity, outState: Bundle) {
+                if (activity === original) original.viewModelStore.clear()
+            }
+
+            override fun onActivityCreated(activity: Activity, savedInstanceState: Bundle?) = Unit
+            override fun onActivityStarted(activity: Activity) = Unit
+            override fun onActivityResumed(activity: Activity) = Unit
+            override fun onActivityPaused(activity: Activity) = Unit
+            override fun onActivityStopped(activity: Activity) = Unit
+            override fun onActivitySaveInstanceState(activity: Activity, outState: Bundle) = Unit
+            override fun onActivityDestroyed(activity: Activity) = Unit
         }
-        scenario.moveToState(Lifecycle.State.CREATED)
-        scenario.onActivity { it.viewModelStore.clear() }
-        scenario.recreate()
-        scenario.moveToState(Lifecycle.State.RESUMED)
+        scenario.onActivity { activity ->
+            original = activity
+            before = ViewModelProvider(activity)["page-editor", EditorViewModel::class.java]
+            activity.application.registerActivityLifecycleCallbacks(discardRetainedViewModels)
+        }
+        try {
+            scenario.recreate()
+        } finally {
+            original.application.unregisterActivityLifecycleCallbacks(discardRetainedViewModels)
+        }
         awaitEnabled("editor-done")
         scenario.onActivity { activity ->
             val after = ViewModelProvider(activity)["page-editor", EditorViewModel::class.java]
@@ -228,7 +254,7 @@ class PostScanHandoffTest {
             }
         }
         try {
-            val doc = import(null, listOf(image()), false)
+            val doc = import(null, listOf(image()), false, automatic = false)
             awaitEnabled("document-ai")
             // A queued job is active without launching inference or a foreground service.
             val job = runBlocking { source.batch.createJob(doc) }
@@ -290,15 +316,35 @@ class PostScanHandoffTest {
         awaitEnabled("document-ai")
     }
 
-    @Test fun ordinaryImagePdfAndPartialFailureDoNotHandoff() {
+    @Test fun ordinaryImageAndPdfUseRememberedBinarizationAndOnlyNewPages() {
+        noModels()
+        data().aiPreferences.setBinarizationEnabled(false)
         val doc = import(null, listOf(image()), false)
+        awaitTag("quality-binarization")
+        ui.onNodeWithTag("quality-binarization").performScrollTo().assertIsOff().performClick()
+        ui.activityRule.scenario.recreate()
+        awaitTag("quality-binarization")
+        ui.onNodeWithTag("quality-binarization").assertIsOn()
+        assertFalse(data().aiPreferences.current.binarizationEnabled)
+        back()
+        back()
         awaitEnabled("document-ai")
-        ui.onNodeWithTag("batch-scope-label").assertDoesNotExist()
-        import(doc, listOf(pdf()), false, "PDF")
-        assertEquals(2, pages(doc).size)
+
+        import(doc, listOf(pdf(2)), false, "PDF")
+        assertBatchScope(2)
+        ui.onNodeWithTag("quality-binarization").performScrollTo().assertIsOff()
+        assertEquals(3, pages(doc).size)
+        back()
+        awaitEnabled("selection-close")
+        ui.onNodeWithTag("selection-close").performClick()
+        awaitEnabled("document-ai")
+    }
+
+    @Test fun partialFailureKeepsSuccessfulPagesWithoutHandoff() {
+        val doc = import(null, listOf(image()), false, automatic = false)
         awaitEnabled("document-ai")
         val absent = Uri.fromFile(File(context.cacheDir, "absent-post-scan-${java.util.UUID.randomUUID()}.png"))
-        import(doc, listOf(image(), absent), true)
+        import(doc, listOf(image(), absent, image()), true)
         assertEquals(3, pages(doc).size)
         awaitEnabled("document-ai")
         ui.onNodeWithTag("batch-scope-label").assertDoesNotExist()

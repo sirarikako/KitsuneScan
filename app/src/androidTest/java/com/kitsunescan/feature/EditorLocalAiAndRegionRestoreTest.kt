@@ -325,9 +325,9 @@ class EditorLocalAiAndRegionRestoreTest {
 
         // Back on S13 with region badge visible; apply result + mask atomically to draft.
         awaitTag("compare-regions-badge")
-        systemBack()
+        click("compare-back")
         awaitTag("compare-continue")
-        systemBack()
+        click("compare-continue")
         ui.onNodeWithTag("compare-continue").assertDoesNotExist()
         ui.onNodeWithTag("compare-regions-badge").assertExists()
 

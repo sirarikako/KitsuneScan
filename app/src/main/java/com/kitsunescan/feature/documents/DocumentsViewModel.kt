@@ -7,19 +7,31 @@ import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.viewModelScope
 import com.kitsunescan.R
 import com.kitsunescan.core.data.ScanData
+import com.kitsunescan.feature.importing.ExternalImportQueue
+import com.kitsunescan.feature.importing.StagedImport
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import java.io.File
 import java.text.DateFormat
 import java.util.Date
 
-data class PostScanHandoff(val documentId: String, val pageIds: List<String>)
+data class PostScanHandoff(val documentId: String, val pageIds: List<String>, val initialBinarization: Boolean)
 
 data class SizeRequest(val documentId: String, val expected: Map<String, String>, val onlyUnknown: Boolean)
 
-class DocumentsViewModel(private val app: Application, private val savedState: SavedStateHandle) : AndroidViewModel(app) {
+class DocumentsViewModel internal constructor(
+    private val app: Application,
+    private val savedState: SavedStateHandle,
+    internal val externalImports: ExternalImportQueue
+) : AndroidViewModel(app) {
+    constructor(app: Application, savedState: SavedStateHandle) :
+        this(app, savedState, ExternalImportQueue.get(app))
     private val _data = MutableStateFlow<ScanData?>(null)
     val data = _data.asStateFlow()
     private val _busy = MutableStateFlow(false)
@@ -31,8 +43,24 @@ class DocumentsViewModel(private val app: Application, private val savedState: S
     private val _postScanHandoff = MutableStateFlow<PostScanHandoff?>(null)
     val postScanHandoff = _postScanHandoff.asStateFlow()
 
-    fun consumePostScanHandoff(handoff: PostScanHandoff): Boolean =
-        _postScanHandoff.compareAndSet(handoff, null)
+    private class ExternalHandoff(val acknowledge: () -> Unit) {
+        val finished = CompletableDeferred<Unit>()
+    }
+
+    private var externalHandoff: ExternalHandoff? = null
+
+    fun consumePostScanHandoff(handoff: PostScanHandoff): Boolean {
+        if (!_postScanHandoff.compareAndSet(handoff, null)) return false
+        val external = externalHandoff ?: return true
+        return try {
+            external.acknowledge()
+            external.finished.complete(Unit)
+            true
+        } catch (e: Exception) {
+            external.finished.completeExceptionally(e)
+            false
+        }
+    }
 
     private val _pendingSize = MutableStateFlow<SizeRequest?>(null)
     val pendingSize = _pendingSize.asStateFlow()
@@ -46,7 +74,7 @@ class DocumentsViewModel(private val app: Application, private val savedState: S
     fun reorder(documentId: String, pageId: String, targetId: String, expected: List<String>) =
         operate { it.documents.reorderPages(documentId, pageId, targetId, expected) }
 
-    private var importRunning = false
+    private var pendingLocalImports = 0
 
     init { initialize() }
 
@@ -57,7 +85,7 @@ class DocumentsViewModel(private val app: Application, private val savedState: S
             try { _data.value = ScanData.get(app) }
             catch (e: CancellationException) { throw e }
             catch (_: Exception) { _message.value = R.string.storage_failed }
-            finally { if (!importRunning) _busy.value = false }
+            finally { _busy.value = false }
         }
     }
 
@@ -70,40 +98,110 @@ class DocumentsViewModel(private val app: Application, private val savedState: S
 
     fun import(
         target: String?, uris: List<Uri>, kind: String, dpi: Int = 300, cameraFile: File? = null,
-        openHandwritingAfterImport: Boolean = false
+        openHandwritingAfterImport: Boolean = true, binarizeInitially: Boolean = false
     ) {
-        if (uris.isEmpty() || importRunning) return
-        _postScanHandoff.value = null
-        importRunning = true
-        _busy.value = true
+        if (uris.isEmpty()) return
+        pendingLocalImports++
         viewModelScope.launch {
-            var allSucceeded = false
             try {
-                val data = _data.value ?: ScanData.get(app).also { _data.value = it }
-                val id = target ?: data.documents.createDocument(
-                    app.getString(R.string.new_document, DateFormat.getDateTimeInstance().format(Date()))
-                ).id
-                select(id)
-                val importedPageIds = mutableListOf<String>()
+                while (_busy.value) _busy.first { !it }
+            } finally {
+                pendingLocalImports--
+            }
+            _postScanHandoff.value = null
+            _busy.value = true
+            var id = target
+            var allSucceeded = true
+            val pageIds = mutableListOf<String>()
+            try {
+                val source = _data.value ?: ScanData.get(app).also { _data.value = it }
+                val documentId = id ?: source.documents.createDocument(defaultName()).id.also { id = it }
                 for (uri in uris) {
-                    importedPageIds += data.importer.import(id, kind, dpi) {
-                        checkNotNull(app.contentResolver.openInputStream(uri))
+                    try {
+                        pageIds += source.importer.import(documentId, kind, dpi) {
+                            checkNotNull(app.contentResolver.openInputStream(uri))
+                        }
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (_: Exception) {
+                        allSucceeded = false
                     }
                 }
-                allSucceeded = true
-                if (openHandwritingAfterImport && allSucceeded && importedPageIds.isNotEmpty() && selected.value == id) {
-                    _postScanHandoff.value = PostScanHandoff(id, importedPageIds.toList())
+                if (pageIds.isNotEmpty()) {
+                    select(documentId)
+                    if (allSucceeded && openHandwritingAfterImport) {
+                        handoff(source, documentId, pageIds, binarizeInitially)
+                    }
                 }
+                if (!allSucceeded || pageIds.isEmpty()) reportImportFailure(pageIds.isNotEmpty())
             } catch (e: CancellationException) {
                 throw e
             } catch (_: Exception) {
-                _message.value = R.string.import_failed
+                reportImportFailure(pageIds.isNotEmpty())
             } finally {
-                if (allSucceeded) cameraFile?.delete()
-                importRunning = false
+                try {
+                    withContext(NonCancellable) {
+                        if (target == null && pageIds.isEmpty()) id?.let { documentId ->
+                            runCatching { _data.value?.importer?.discardEmptyDocument(documentId) }
+                        }
+                    }
+                } finally {
+                    if (allSucceeded && pageIds.isNotEmpty()) cameraFile?.delete()
+                    _busy.value = false
+                }
+            }
+        }
+    }
+
+    internal fun importExternal(request: StagedImport) {
+        val source = _data.value ?: return
+        if (_busy.value || pendingLocalImports > 0 || _postScanHandoff.value != null ||
+            !externalImports.claim(request)
+        ) return
+        _busy.value = true
+        viewModelScope.launch {
+            try {
+                externalImports.process(request, deliver = { result, acknowledge ->
+                    val pages = source.documents.pages(result.documentId)
+                    val survivingIds = result.pageIds.filter { id -> pages.any { it.id == id } }
+                    if (result.complete && survivingIds.isNotEmpty()) {
+                        val external = ExternalHandoff(acknowledge)
+                        externalHandoff = external
+                        try {
+                            select(result.documentId)
+                            handoff(source, result.documentId, survivingIds, false)
+                            external.finished.await()
+                        } finally {
+                            externalHandoff = null
+                            _postScanHandoff.value = null
+                        }
+                    } else {
+                        acknowledge()
+                        if (survivingIds.isNotEmpty()) select(result.documentId)
+                        if (!result.complete && (survivingIds.isNotEmpty() || result.pageIds.isEmpty())) {
+                            reportImportFailure(survivingIds.isNotEmpty())
+                        }
+                    }
+                }) {
+                    source.importer.importExternal(request, defaultName())
+                }
+            } finally {
                 _busy.value = false
             }
         }
+    }
+
+    private fun defaultName() =
+        app.getString(R.string.new_document, DateFormat.getDateTimeInstance().format(Date()))
+
+    private fun handoff(source: ScanData, documentId: String, pageIds: List<String>, binarizeInitially: Boolean) {
+        _postScanHandoff.value = PostScanHandoff(
+            documentId, pageIds.toList(), binarizeInitially || source.aiPreferences.current.binarizationEnabled
+        )
+    }
+
+    private fun reportImportFailure(partial: Boolean) {
+        _message.value = if (partial) R.string.import_partial_failure else R.string.import_failed
     }
 
     fun rename(documentId: String, name: String) = operate { it.documents.rename(documentId, name) }

@@ -3,10 +3,12 @@ package com.kitsunescan.core.data
 import android.graphics.Bitmap
 import android.graphics.pdf.PdfDocument
 import androidx.room.Room
+import androidx.room.withTransaction
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import com.kitsunescan.core.storage.AssetStore
 import com.kitsunescan.feature.importing.ImportCoordinator
+import com.kitsunescan.feature.importing.StagedImport
 import com.kitsunescan.engine.renderer.Adjustment
 import com.kitsunescan.engine.renderer.PageFilter
 import kotlinx.coroutines.flow.first
@@ -109,6 +111,157 @@ class ImportCoordinatorTest {
         importer.recoverPending()
         assertEquals(1, repo.observePages(doc.id).first().size)
         assertNull(db.imports().get(asset.id))
+    }
+
+    @Test fun stagedRequestResumesCommittedReadyAndInterruptedResourcesWithoutRepeatingPages() = runBlocking {
+        val id = UUID.randomUUID().toString()
+        val staged = File(root, "000_$id.ready").apply { check(mkdirs()) }
+        val request = StagedImport(staged, "IMAGE", 300, 3)
+        val bytes = imageBytes()
+        for (index in 0..2) request.file(index).writeBytes(bytes)
+        fun assetId(index: Int) = UUID.nameUUIDFromBytes("$id:$index".toByteArray()).toString()
+        repo.createDocument("external", id)
+
+        // First asset and its pages were committed before the request was consumed.
+        store.ingestForDocument("IMAGE", id, 300, assetId(0)) { ByteArrayInputStream(bytes) }
+        importer.recoverPending()
+        val firstPage = repo.pages(id).single()
+        // Next asset was published but page linking had not committed.
+        store.ingestForDocument("IMAGE", id, 300, assetId(1)) { ByteArrayInputStream(bytes) }
+        // The last write was interrupted before its checksum was committed.
+        db.assets().insert(AssetRow(assetId(2), "IMAGE", "WRITING", createdAt = 1))
+        db.imports().insert(PendingImportRow(assetId(2), id, 300, 1))
+        store.recover()
+        val recovered = ImportCoordinator(db, store, repo)
+        recovered.recoverPending()
+        val result = recovered.importExternal(request, "ignored on recovery")
+        assertTrue(result.complete)
+        assertEquals(firstPage.id, result.pageIds.first())
+        assertEquals((0..2).map(::assetId), repo.pages(id).map { it.sourceAssetId })
+        assertEquals(result, recovered.importExternal(request, "ignored on replay"))
+        assertEquals(3, repo.pages(id).size)
+        assertEquals(1, repo.observeDocuments().first().size)
+        assertTrue(db.imports().pending().isEmpty())
+    }
+
+    @Test fun legacyPendingImageIsInsertedBeforeAlreadyLinkedSuccessors() = runBlocking {
+        val request = stagedImages(4)
+        repo.createDocument("legacy", request.id)
+        val first = seedLinked(request, 0)
+        val pending = request.assetId(1)
+        store.ingestForDocument("IMAGE", request.id, 300, pending) { request.file(1).inputStream() }
+        val third = seedLinked(request, 2)
+        val fourth = seedLinked(request, 3)
+
+        importer.recoverPending(setOf(request.id))
+        assertEquals(listOf(first, third, fourth), repo.pages(request.id).map { it.id })
+        importer.recoverPending()
+        val restored = repo.pages(request.id)
+        assertEquals((0..3).map { request.assetId(it) }, restored.map { it.sourceAssetId })
+        assertEquals((0..3).toList(), restored.map { it.position })
+        assertEquals(listOf(first, third, fourth), restored.filter { it.sourceAssetId != pending }.map { it.id })
+        importer.recoverPending()
+        assertEquals(restored, repo.pages(request.id))
+    }
+
+    @Test fun temporaryLinkFailureStopsLaterResourcesAndRetryReusesCommittedPages() = runBlocking {
+        val request = stagedImages(4)
+        var calls = 0
+        val temporarilyFailing = ImportCoordinator(db, store, repo) {
+            if (++calls == 2) error("Injected link transaction failure")
+            PageFilter.ORIGINAL
+        }
+        try {
+            temporarilyFailing.importExternal(request, "test")
+            fail("Expected request to pause")
+        } catch (e: IllegalStateException) {
+            assertEquals("Injected link transaction failure", e.message)
+        }
+        val first = repo.pages(request.id).single()
+        assertEquals(request.assetId(0), first.sourceAssetId)
+        assertEquals("READY", db.assets().get(request.assetId(1))?.state)
+        val pending = checkNotNull(db.imports().get(request.assetId(1)))
+        assertNull(pending.error)
+        assertNull(db.assets().get(request.assetId(2)))
+        assertNull(db.assets().get(request.assetId(3)))
+
+        assertTrue(temporarilyFailing.importExternal(request, "retry").complete)
+        val restored = repo.pages(request.id)
+        assertEquals(first, restored.first())
+        assertEquals((0..3).map { request.assetId(it) }, restored.map { it.sourceAssetId })
+        assertEquals((0..3).toList(), restored.map { it.position })
+        assertEquals(restored.map { it.id }, importer.importExternal(request, "replay").pageIds)
+        assertEquals(4, repo.pages(request.id).size)
+        assertEquals(1, repo.observeDocuments().first().size)
+    }
+
+    @Test fun recoveryPreservesUserReorderingAndDoesNotResurrectDeletedPages() = runBlocking {
+        val request = stagedImages(4)
+        repo.createDocument("legacy", request.id)
+        val deleted = seedLinked(request, 0)
+        store.ingestForDocument("IMAGE", request.id, 300, request.assetId(1)) { request.file(1).inputStream() }
+        val third = seedLinked(request, 2)
+        val fourth = seedLinked(request, 3)
+        repo.movePage(request.id, fourth, -1)
+        repo.deletePages(request.id, setOf(deleted))
+
+        importer.recoverPending()
+        importer.importExternal(request, "replay")
+        val pages = repo.pages(request.id)
+        assertEquals(listOf(fourth, third), pages.take(2).map { it.id })
+        assertEquals(listOf(3, 2, 1).map { request.assetId(it) }, pages.map { it.sourceAssetId })
+        assertEquals(listOf(0, 1, 2), pages.map { it.position })
+        assertFalse(pages.any { it.id == deleted })
+
+        repo.deleteDocuments(setOf(request.id))
+        assertTrue(importer.importExternal(request, "deleted").pageIds.isEmpty())
+        assertNull(db.documents().document(request.id))
+    }
+
+    private fun stagedImages(count: Int): StagedImport {
+        val directory = File(root, "000_${UUID.randomUUID()}.ready").apply { check(mkdirs()) }
+        val request = StagedImport(directory, "IMAGE", 300, count)
+        val bytes = imageBytes()
+        repeat(count) { request.file(it).writeBytes(bytes) }
+        return request
+    }
+
+    private fun StagedImport.assetId(index: Int) = UUID.nameUUIDFromBytes("$id:$index".toByteArray()).toString()
+
+    private suspend fun seedLinked(request: StagedImport, index: Int): String {
+        val asset = store.ingestForDocument("IMAGE", request.id, 300, request.assetId(index)) {
+            request.file(index).inputStream()
+        }
+        return db.withTransaction {
+            val page = repo.appendPage(request.id, asset.id, 100, 200)
+            repo.finishDocument(request.id)
+            check(db.imports().complete(asset.id) == 1)
+            page.id
+        }
+    }
+
+    @Test fun stagedPartialFailureRemovesOnlyInvalidBytesAndRetainsFailureRecord() = runBlocking {
+        val id = UUID.randomUUID().toString()
+        val staged = File(root, "000_$id.ready").apply { check(mkdirs()) }
+        val request = StagedImport(staged, "IMAGE", 300, 3)
+        val bytes = imageBytes()
+        request.file(0).writeBytes(bytes)
+        request.file(1).writeBytes(byteArrayOf(1, 2, 3))
+        request.file(2).writeBytes(bytes)
+
+        val result = importer.importExternal(request, "partial")
+        assertFalse(result.complete)
+        assertEquals(2, result.pageIds.size)
+        val ordered = repo.pages(id)
+        assertEquals(listOf(0, 2).map { request.assetId(it) }, ordered.map { it.sourceAssetId })
+        assertEquals(listOf(0, 1), ordered.map { it.position })
+        val failure = importer.observeImports().first().single()
+        assertNotNull(failure.error)
+        assertEquals("BROKEN", db.assets().get(failure.assetId)?.state)
+        assertFalse(File(root, "assets/${failure.assetId}").exists())
+        repo.pages(id).forEach { page ->
+            assertArrayEquals(bytes, store.openVerified(page.sourceAssetId).use { it.readBytes() })
+        }
     }
 
     @Test fun invalidImageDoesNotReplaceCommittedPage() = runBlocking {

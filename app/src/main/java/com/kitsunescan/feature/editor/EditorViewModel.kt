@@ -3,6 +3,7 @@ package com.kitsunescan.feature.editor
 import android.app.Application
 import android.graphics.Bitmap
 import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.viewModelScope
 import com.kitsunescan.core.data.*
 import com.kitsunescan.engine.ai.*
@@ -64,7 +65,7 @@ data class EditorState(
     val autoBinarizationChoice: Boolean? = null
 )
 
-class EditorViewModel(app: Application) : AndroidViewModel(app) {
+class EditorViewModel(app: Application, private val savedState: SavedStateHandle) : AndroidViewModel(app) {
     private companion object {
         // A destroyed ViewModel cannot own cleanup of unpublished candidate assets.
         val candidateCleanupScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -91,6 +92,11 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
     private var adjustmentCheckpoint: AdjustmentCheckpoint? = null
 
     /** Single session-owned route; do not infer full-screen navigation from transient composition. */
+    private fun saveAutoChoice(session: String?, choice: Boolean?) {
+        savedState["autoAiSession"] = session.takeIf { choice != null }
+        savedState["autoBinarizationChoice"] = choice
+    }
+
     fun setPanel(panel: EditorPanel) {
         val current = _state.value
         if (current.closed) return
@@ -99,10 +105,12 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
                 !current.busy && !current.candidatePreviewUpdating && !current.candidatePreviewFailed
             } else !current.busy && hasAlignedRestoration(current.snapshot)
             if (!allowed) return
+            saveAutoChoice(sessionId, null)
             _state.value = current.copy(panel = panel, autoBinarizationChoice = null)
             return
         }
         if (panel != EditorPanel.MAIN && (current.busy || current.snapshot == null || current.bitmap == null)) return
+        if (panel != EditorPanel.AI) saveAutoChoice(sessionId, null)
         _state.value = current.copy(panel = panel,
             autoBinarizationChoice = current.autoBinarizationChoice.takeIf { panel == EditorPanel.AI })
     }
@@ -161,6 +169,7 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
             mask = BrushStrokes.mask(candidate.row.geometryId, current.candidateMaskRegions, candidateStrokes)
         )
         if (!hasAlignedRestoration(input)) return
+        saveAutoChoice(sessionId, null)
         _state.value = current.copy(autoBinarizationChoice = null)
         _brushSession.value = BrushSession(input, active, candidate?.row?.id, sliding)
     }
@@ -274,7 +283,7 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
         candidatePreviewJob = null
     }
 
-    fun open(id: String, session: String, initialPanel: EditorPanel = EditorPanel.MAIN) {
+    fun open(id: String, session: String, initialPanel: EditorPanel = EditorPanel.MAIN, initialBinarization: Boolean = true) {
         if (sessionId == session || _state.value.restorationRunning) return
         closeBrush()
         releaseCandidate(_state.value)
@@ -287,6 +296,10 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
         adjustmentCheckpoint = null
         undo.clear()
         redo.clear()
+        val restoredChoice = savedState.get<Boolean>("autoBinarizationChoice")
+            .takeIf { savedState.get<String>("autoAiSession") == session }
+        val automaticChoice = restoredChoice ?: initialBinarization.takeIf { initialPanel == EditorPanel.AI }
+        saveAutoChoice(session, automaticChoice)
         _state.value = EditorState()
         viewModelScope.launch {
             try {
@@ -306,13 +319,14 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
             } finally {
                 if (sessionId == session) {
                     val current = _state.value
-                    val panel = if (initialPanel == EditorPanel.AI && !current.error &&
+                    val panel = if (automaticChoice != null && !current.error &&
                         current.snapshot != null && current.bitmap != null) EditorPanel.AI else current.panel
+                    if (panel != EditorPanel.AI) saveAutoChoice(session, null)
                     _state.value = current.copy(
                         busy = false,
                         panel = panel,
                         initialPanelHandledSession = session.takeIf { initialPanel == EditorPanel.AI },
-                        autoBinarizationChoice = true.takeIf { initialPanel == EditorPanel.AI && panel == EditorPanel.AI }
+                        autoBinarizationChoice = automaticChoice.takeIf { panel == EditorPanel.AI }
                     )
                 }
             }
@@ -439,6 +453,7 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
     fun setSheetBinarization(enabled: Boolean) {
         val current = _state.value
         if (current.autoBinarizationChoice != null) {
+            saveAutoChoice(sessionId, enabled)
             _state.value = current.copy(autoBinarizationChoice = enabled)
         } else {
             data?.aiPreferences?.setBinarizationEnabled(enabled)
@@ -454,6 +469,7 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
         val params = overrideParameters ?: source.aiPreferences.current.copy(
             binarizationEnabled = _state.value.autoBinarizationChoice ?: source.aiPreferences.current.binarizationEnabled)
         cancelPreview()
+        saveAutoChoice(sessionId, null)
         _state.value = _state.value.copy(
             busy = true,
             error = false,
@@ -512,6 +528,7 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
         val active = draft ?: return
         val snapshot = _state.value.snapshot ?: return
         cancelPreview()
+        saveAutoChoice(sessionId, null)
         _state.value = _state.value.copy(
             busy = true,
             error = false,
@@ -799,6 +816,7 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
         undo.clear()
         redo.clear()
         restorationJob = null
+        saveAutoChoice(sessionId, null)
         _state.value = EditorState(busy = false, closed = true)
     }
 }
