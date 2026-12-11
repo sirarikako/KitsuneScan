@@ -8,6 +8,7 @@ import android.graphics.Color
 import android.graphics.pdf.PdfDocument
 import android.net.Uri
 import android.os.Bundle
+import android.os.ParcelFileDescriptor
 import android.view.KeyEvent
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.v2.createEmptyComposeRule
@@ -227,10 +228,13 @@ class ExternalShareTest {
             val opened = launch(Intent.makeMainActivity(ComponentName(context, MainActivity::class.java)))
             press("settings-open")
             awaitTag("settings-back")
-            opened.moveToState(Lifecycle.State.CREATED)
+            ParcelFileDescriptor.AutoCloseInputStream(
+                instrumentation.uiAutomation.executeShellCommand("input keyevent KEYCODE_HOME")
+            ).use { it.readBytes() }
+            ui.waitUntil(30_000) { opened.state == Lifecycle.State.CREATED }
             context.startActivity(Intent(Intent.ACTION_VIEW, uri).setClass(context, ExternalShareActivity::class.java)
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_GRANT_READ_URI_PERMISSION))
-            opened.moveToState(Lifecycle.State.RESUMED)
+            ui.waitUntil(30_000) { opened.state == Lifecycle.State.RESUMED }
             awaitStaged()
             revoke(uri)
             assertEquals(oldDocuments, runBlocking { documentIds() })

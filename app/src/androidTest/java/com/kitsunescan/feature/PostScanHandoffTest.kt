@@ -1,10 +1,14 @@
 package com.kitsunescan.feature
 
+import android.content.ComponentName
+import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.Color
 import android.graphics.pdf.PdfDocument
 import android.net.Uri
+import android.os.ParcelFileDescriptor
 import android.view.KeyEvent
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.lifecycle.Lifecycle
@@ -127,10 +131,12 @@ class PostScanHandoffTest {
         awaitEnabled("editor-tab-3")
         ui.onNodeWithTag("editor-tab-3").performClick()
         awaitTag("quality-binarization")
-        ui.onNodeWithTag("quality-binarization").performScrollTo().assertIsOff().performClick()
-        assertTrue(data().aiPreferences.current.binarizationEnabled)
-        ui.onNodeWithTag("quality-binarization").performClick()
-        assertFalse(data().aiPreferences.current.binarizationEnabled)
+        ui.onNodeWithTag("quality-binarization").performScrollTo().assertIsOff()
+            .performSemanticsAction(SemanticsActions.OnClick) { it() }
+        ui.waitUntil(10_000) { data().aiPreferences.current.binarizationEnabled }
+        ui.onNodeWithTag("quality-binarization").assertIsOn()
+            .performSemanticsAction(SemanticsActions.OnClick) { it() }
+        ui.waitUntil(10_000) { !data().aiPreferences.current.binarizationEnabled }
         back()
         awaitEnabled("editor-done")
         back()
@@ -203,10 +209,15 @@ class PostScanHandoffTest {
         scenario.onActivity { activity ->
             before = ViewModelProvider(activity)["page-editor", EditorViewModel::class.java]
         }
-        scenario.moveToState(Lifecycle.State.CREATED)
+        ParcelFileDescriptor.AutoCloseInputStream(
+            inst.uiAutomation.executeShellCommand("input keyevent KEYCODE_HOME")
+        ).use { it.readBytes() }
+        ui.waitUntil(30_000) { scenario.state == Lifecycle.State.CREATED }
         scenario.onActivity { it.viewModelStore.clear() }
         scenario.recreate()
-        scenario.moveToState(Lifecycle.State.RESUMED)
+        context.startActivity(Intent.makeMainActivity(ComponentName(context, MainActivity::class.java))
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        ui.waitUntil(30_000) { scenario.state == Lifecycle.State.RESUMED }
         awaitEnabled("editor-done")
         scenario.onActivity { activity ->
             val after = ViewModelProvider(activity)["page-editor", EditorViewModel::class.java]
