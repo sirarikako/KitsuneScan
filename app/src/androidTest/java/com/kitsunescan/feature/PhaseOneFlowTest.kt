@@ -425,6 +425,10 @@ class PhaseOneFlowTest {
         ui.activityRule.scenario.recreateWithoutRetainedViewModels()
         awaitEnabled("editor-tab-0")
         ui.onNodeWithTag("geometry-canvas").assertDoesNotExist()
+        val recovered = ui.activity.getString(R.string.editor_recovered)
+        val notice = ui.onNodeWithText(recovered).assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+        val tools = ui.onNodeWithTag("editor-main-tools", useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
+        assertTrue("Recovery notice must stay above the main tools", notice.bottom <= tools.top)
         enterGeometry()
         ui.onNodeWithTag("geometry-undo").assertIsNotEnabled()
         click("geometry-cancel")

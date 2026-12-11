@@ -11,11 +11,13 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.text.style.TextOverflow
 import com.kitsunescan.R
@@ -80,7 +82,6 @@ internal fun GeometryScreen(
 
     val canvasColor = LocalCanvasTone.current.color
     Scaffold(
-        snackbarHost = { SnackbarHost(snackbar) },
         contentWindowInsets = ScaffoldDefaults.contentWindowInsets.exclude(
             WindowInsets.navigationBars.only(WindowInsetsSides.Bottom)),
         topBar = {
@@ -111,6 +112,7 @@ internal fun GeometryScreen(
         BoxWithConstraints(Modifier.fillMaxSize().padding(padding)) {
             val navBottom = with(LocalDensity.current) { WindowInsets.navigationBars.getBottom(this).toDp() }
             val panelHeightLimit = minOf(maxHeight * .56f, (maxHeight - 144.dp - 72.dp - navBottom).coerceAtLeast(48.dp))
+            var toolsHeight by remember { mutableIntStateOf(0) }
             Column(Modifier.fillMaxSize()) {
                 Box(Modifier.weight(1f).fillMaxWidth().background(canvasColor),
                     contentAlignment = Alignment.Center) {
@@ -121,28 +123,31 @@ internal fun GeometryScreen(
                     )
                     if (busy) CircularProgressIndicator()
                 }
-                WorkspaceTools(panel) { displayed, panelInteractive ->
-                    displayed?.let {
-                        GeometryToolPanel(it, session, viewport.aspect, canApply && panelInteractive,
-                            panelHeightLimit) { panel = null }
+                Column(Modifier.onSizeChanged { toolsHeight = it.height }) {
+                    WorkspaceTools(panel) { displayed, panelInteractive ->
+                        displayed?.let {
+                            GeometryToolPanel(it, session, viewport.aspect, canApply && panelInteractive,
+                                panelHeightLimit) { panel = null }
+                        }
                     }
-                }
-                Surface(color = MaterialTheme.colorScheme.surfaceContainer) {
-                    Row(Modifier.fillMaxWidth().windowInsetsPadding(WindowInsets.navigationBars.only(WindowInsetsSides.Bottom))
-                        .padding(horizontal = 4.dp).testTag("geometry-tools")) {
-                        for (tool in GeometryTool.entries) {
-                            val expanded = panel == tool.panel
-                            val stateLabel = stringResource(if (expanded) R.string.geometry_panel_expanded
-                                else R.string.geometry_panel_collapsed)
-                            val toolModifier = Modifier.weight(1f).testTag(tool.tag)
-                                .semantics { stateDescription = stateLabel }
-                            ScanTool(tool.icon, stringResource(tool.label), {
-                                panel = tool.panel.takeUnless { expanded }
-                            }, toolModifier, selected = expanded, enabled = interactive)
+                    Surface(color = MaterialTheme.colorScheme.surfaceContainer) {
+                        Row(Modifier.fillMaxWidth().windowInsetsPadding(WindowInsets.navigationBars.only(WindowInsetsSides.Bottom))
+                            .padding(horizontal = 4.dp).testTag("geometry-tools")) {
+                            for (tool in GeometryTool.entries) {
+                                val expanded = panel == tool.panel
+                                val stateLabel = stringResource(if (expanded) R.string.geometry_panel_expanded
+                                    else R.string.geometry_panel_collapsed)
+                                val toolModifier = Modifier.weight(1f).testTag(tool.tag)
+                                    .semantics { stateDescription = stateLabel }
+                                ScanTool(tool.icon, stringResource(tool.label), {
+                                    panel = tool.panel.takeUnless { expanded }
+                                }, toolModifier, selected = expanded, enabled = interactive)
+                            }
                         }
                     }
                 }
             }
+            SnackbarHost(snackbar, Modifier.align(Alignment.BottomCenter).offset { IntOffset(0, -toolsHeight) })
         }
     }
 }

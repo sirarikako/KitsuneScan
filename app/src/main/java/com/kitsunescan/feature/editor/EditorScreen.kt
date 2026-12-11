@@ -33,6 +33,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -273,7 +274,6 @@ fun EditorScreen(
     } else {
         val index = state.pageIds.indexOf(pageId)
         Scaffold(
-            snackbarHost = { SnackbarHost(snack) },
             topBar = {
                 ScanTopBar(
                     title = { Text(stringResource(R.string.editor_title), maxLines = 1) },
@@ -422,6 +422,10 @@ fun EditorScreen(
                         }
                     }
                 }
+                SnackbarHost(
+                    snack,
+                    Modifier.align(Alignment.BottomCenter).offset { IntOffset(0, -panelHeightHandoff.intValue) }
+                )
             }
         }
         if (workspace.overlay == WorkspaceOverlay.HANDWRITING && snapshot != null) {
