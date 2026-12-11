@@ -1,5 +1,6 @@
 package com.kitsunescan.feature.importing
 
+import android.app.ActivityManager
 import android.content.ComponentName
 import android.content.Intent
 import android.os.Bundle
@@ -22,18 +23,53 @@ class ExternalShareActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         if (savedInstanceState == null) {
-            receipt.staged = ExternalImportQueue.get(application)
-                .receive(intent, UiPreferences(this).settings.pdfDpi)
-            startActivity(Intent.makeMainActivity(ComponentName(this, MainActivity::class.java))
-                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-        }
-        lifecycleScope.launch {
-            receipt.staged?.await()
-            finish()
+            receive(intent)
+        } else {
+            receipt.pending.toList().forEach(::awaitStaging)
+            finishIfStaged()
         }
     }
 
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        receive(intent)
+    }
+
+    private fun receive(intent: Intent) {
+        val staged = ExternalImportQueue.get(application)
+            .receive(intent, UiPreferences(this).settings.pdfDpi)
+        bringDocumentsForward()
+        if (staged != null) {
+            receipt.pending.add(staged)
+            awaitStaging(staged)
+        } else {
+            finishIfStaged()
+        }
+    }
+
+    private fun bringDocumentsForward() {
+        val component = ComponentName(this, MainActivity::class.java)
+        val existing = getSystemService(ActivityManager::class.java)?.appTasks.orEmpty()
+            .firstOrNull { it.taskInfo.baseActivity == component }
+        val broughtForward = existing != null && runCatching { existing.moveToFront() }.isSuccess
+        if (!broughtForward) {
+            startActivity(Intent.makeMainActivity(component).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        }
+    }
+
+    private fun awaitStaging(staged: Deferred<Unit>) {
+        lifecycleScope.launch {
+            staged.await()
+            receipt.pending.remove(staged)
+            finishIfStaged()
+        }
+    }
+
+    private fun finishIfStaged() {
+        if (receipt.pending.isEmpty()) finish()
+    }
+
     class Receipt : ViewModel() {
-        internal var staged: Deferred<Unit>? = null
+        internal val pending = mutableSetOf<Deferred<Unit>>()
     }
 }

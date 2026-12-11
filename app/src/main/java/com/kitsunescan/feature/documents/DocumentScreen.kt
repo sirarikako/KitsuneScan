@@ -289,7 +289,7 @@ fun DocumentScreen(
         settingsStart == null && editorPage == null && activeBatchJobId == null && outputMode < 0 &&
         !showAdd && !showDpi && !scannerFailed && !showRecovery && !batchSheetOpen &&
         renameId == null && deleteIds.isEmpty() && !sizeOpen && sizeRequest == null && !sortOpen &&
-        menuId == null && postScanHandoff == null
+        menuId == null && postScanHandoff == null && message == null
     val nextExternal = externalRequests.firstOrNull()
     LaunchedEffect(canNavigate(), pendingJobId, nextExternal) {
         if (canNavigate()) {
