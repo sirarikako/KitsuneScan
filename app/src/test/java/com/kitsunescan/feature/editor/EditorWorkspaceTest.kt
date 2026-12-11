@@ -2,6 +2,7 @@ package com.kitsunescan.feature.editor
 
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.geometry.Size
 import com.kitsunescan.core.imaging.PreviewLifetime
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -97,5 +98,31 @@ class EditorWorkspaceTest {
         assertEquals(Offset(187f, 170f), fit.screen(point))
         assertEquals(point, fit.normalized(fit.screen(point)))
         assertEquals(fit, CanvasDisplay.fit(Rect(12f, 20f, 412f, 220f), 250f, 500f))
+    }
+
+    @Test fun maximumFitAndActualZoomSurviveAChangeInToolHeight() {
+        val pixels = Size(1000f, 1000f)
+        val ordinary = WorkspaceCanvasLayout(Size(400f, 500f), pixels, 8f)
+        val adjusted = WorkspaceCanvasLayout(Size(400f, 320f), pixels, 8f)
+        assertEquals(384f, ordinary.display(CanvasAnchor()).image.width, .001f)
+        assertEquals(304f, adjusted.display(CanvasAnchor()).image.width, .001f)
+        val observation = CanvasAnchor(Offset(.38f, .55f), 1.2f)
+        val ordinaryDisplay = ordinary.display(observation)
+        val adjustedDisplay = adjusted.display(observation)
+        assertEquals(1200f, ordinaryDisplay.image.width, .001f)
+        assertEquals(ordinaryDisplay.image.width, adjustedDisplay.image.width, .001f)
+        assertEquals(observation.center.x, adjustedDisplay.normalized(Offset(200f, 160f)).x, .001f)
+        assertEquals(observation.center.y, adjustedDisplay.normalized(Offset(200f, 160f)).y, .001f)
+    }
+
+    @Test fun zoomKeepsTheTouchedImageCoordinateAndFitClearsPan() {
+        val layout = WorkspaceCanvasLayout(Size(400f, 400f), Size(1000f, 1000f), 8f)
+        val touch = Offset(145f, 125f)
+        val source = layout.display(CanvasAnchor()).normalized(touch)
+        val zoomed = layout.transform(CanvasAnchor(), touch, Offset.Zero, 3f)
+        val destination = layout.display(zoomed).normalized(touch)
+        assertEquals(source.x, destination.x, .001f)
+        assertEquals(source.y, destination.y, .001f)
+        assertEquals(CanvasAnchor(), layout.transform(zoomed, touch, Offset.Zero, .1f))
     }
 }

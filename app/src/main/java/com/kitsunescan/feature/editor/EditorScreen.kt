@@ -34,6 +34,8 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -84,6 +86,7 @@ fun EditorScreen(
     var sizeOpen by rememberSaveable(session) { mutableStateOf(false) }
     var pageMenu by remember { mutableStateOf(false) }
     val snapshot = state.snapshot
+    val ordinaryAnchor = rememberWorkspaceAnchor(pageId, snapshot?.geometry)
     val enabled = !state.busy && snapshot != null && !state.closed && state.candidate == null
     val snack = remember { SnackbarHostState() }
     val genericError = stringResource(R.string.editor_error)
@@ -295,122 +298,103 @@ fun EditorScreen(
                 )
             }
         ) { padding ->
-            Column(Modifier.fillMaxSize().padding(padding)) {
-                if (snapshot?.restoration?.actualBackend == "MOCK") {
-                    Text(
-                        stringResource(R.string.mock_applied),
-                        color = MaterialTheme.colorScheme.error,
-                        modifier = Modifier.padding(horizontal = 8.dp),
-                        style = MaterialTheme.typography.labelSmall
-                    )
-                }
-                if (snapshot != null) {
-                    ZoomCanvas(
-                        snapshot.revision.id,
-                        state.bitmap,
-                        state.busy,
-                        panel == EditorPanel.MAIN,
-                        Modifier.weight(1f).fillMaxWidth()
-                    ) { vm.renderNative(snapshot) }
-                } else {
-                    Box(
-                        Modifier.weight(1f).fillMaxWidth().background(LocalCanvasTone.current.color),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        if (state.busy) CircularProgressIndicator()
-                        else Surface { Text(stringResource(R.string.preview_failed), Modifier.padding(8.dp)) }
-                    }
-                }
-                if (snapshot != null) {
-                    when (panel) {
-                        EditorPanel.ADJUST -> AdjustmentPanel(
-                            Adjustment.parse(snapshot.adjustment?.parametersJson),
-                            enabled,
-                            vm,
-                            { closePanel(true) },
-                            { closePanel(false) }
+            BoxWithConstraints(Modifier.fillMaxSize().padding(padding)) {
+                val parameterHeight = (maxHeight - 96.dp).coerceAtLeast(96.dp)
+                Column(Modifier.fillMaxSize()) {
+                    if (snapshot?.restoration?.actualBackend == "MOCK") {
+                        Text(
+                            stringResource(R.string.mock_applied),
+                            color = MaterialTheme.colorScheme.error,
+                            modifier = Modifier.padding(horizontal = 8.dp),
+                            style = MaterialTheme.typography.labelSmall
                         )
-                        EditorPanel.FILTER -> FilterPanel(snapshot, enabled, vm) { closePanel(false) }
-                        else -> {
-                            Row(
-                                Modifier.fillMaxWidth().heightIn(min = 48.dp).padding(horizontal = 8.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.SpaceBetween
-                            ) {
-                                ScanIconButton(
-                                    ScanIcon.PREVIOUS,
-                                    stringResource(R.string.action_previous),
-                                    { leave(state.pageIds.getOrNull(index - 1)) },
-                                    Modifier.testTag("editor-previous"),
-                                    enabled && index > 0
+                    }
+                    if (snapshot != null) {
+                        WorkspaceCanvas(
+                            revision = snapshot.revision.id,
+                            pixels = IntSize(snapshot.geometry.width, snapshot.geometry.height),
+                            anchor = ordinaryAnchor,
+                            preview = editorBitmap,
+                            busy = state.busy,
+                            transient = state.transientPreview,
+                            modifier = Modifier.weight(1f).fillMaxWidth()
+                        ) { vm.renderNative(snapshot) }
+                    } else {
+                        Box(
+                            Modifier.weight(1f).fillMaxWidth().background(LocalCanvasTone.current.color),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            if (state.busy) CircularProgressIndicator()
+                            else Surface { Text(stringResource(R.string.preview_failed), Modifier.padding(8.dp)) }
+                        }
+                    }
+                    if (snapshot != null) {
+                        val tools = when (panel) {
+                            EditorPanel.ADJUST, EditorPanel.FILTER -> panel
+                            else -> EditorPanel.MAIN
+                        }
+                        WorkspaceTools(tools) { displayed, interactive ->
+                            val toolEnabled = enabled && interactive
+                            when (displayed) {
+                                EditorPanel.ADJUST -> AdjustmentPanel(
+                                    Adjustment.parse(snapshot.adjustment?.parametersJson),
+                                    toolEnabled,
+                                    parameterHeight,
+                                    vm,
+                                    { closePanel(true) },
+                                    { closePanel(false) }
                                 )
-                                Box {
-                                    TextButton(
-                                        enabled = enabled,
-                                        onClick = { pageMenu = true },
-                                        modifier = Modifier.testTag("editor-page-count")
+                                EditorPanel.FILTER -> FilterPanel(snapshot, toolEnabled, parameterHeight, vm) { closePanel(false) }
+                                else -> {
+                                    Row(
+                                        Modifier.fillMaxWidth().heightIn(min = 48.dp).padding(horizontal = 8.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.SpaceBetween
                                     ) {
-                                        Text(
-                                            stringResource(
-                                                R.string.editor_page_count,
-                                                (index + 1).coerceAtLeast(1),
-                                                state.pageIds.size.coerceAtLeast(1)
-                                            )
+                                        ScanIconButton(
+                                            ScanIcon.PREVIOUS,
+                                            stringResource(R.string.action_previous),
+                                            { leave(state.pageIds.getOrNull(index - 1)) },
+                                            Modifier.testTag("editor-previous"),
+                                            toolEnabled && index > 0
+                                        )
+                                        Box {
+                                            TextButton(
+                                                enabled = toolEnabled,
+                                                onClick = { pageMenu = true },
+                                                modifier = Modifier.testTag("editor-page-count")
+                                            ) {
+                                                Text(
+                                                    stringResource(
+                                                        R.string.editor_page_count,
+                                                        (index + 1).coerceAtLeast(1),
+                                                        state.pageIds.size.coerceAtLeast(1)
+                                                    )
+                                                )
+                                            }
+                                            DropdownMenu(expanded = pageMenu, onDismissRequest = { pageMenu = false }) {
+                                                DropdownMenuItem(
+                                                    text = { Text(stringResource(R.string.output_original_size)) },
+                                                    onClick = { pageMenu = false; sizeOpen = true },
+                                                    modifier = Modifier.testTag("editor-size")
+                                                )
+                                                DropdownMenuItem(
+                                                    text = { Text(stringResource(R.string.history_title)) },
+                                                    onClick = { pageMenu = false; vm.setPanel(EditorPanel.HISTORY) },
+                                                    modifier = Modifier.testTag("editor-history")
+                                                )
+                                            }
+                                        }
+                                        ScanIconButton(
+                                            ScanIcon.NEXT,
+                                            stringResource(R.string.action_next),
+                                            { leave(state.pageIds.getOrNull(index + 1)) },
+                                            Modifier.testTag("editor-next"),
+                                            toolEnabled && index >= 0 && index < state.pageIds.lastIndex
                                         )
                                     }
-                                    DropdownMenu(expanded = pageMenu, onDismissRequest = { pageMenu = false }) {
-                                        DropdownMenuItem(
-                                            text = { Text(stringResource(R.string.output_original_size)) },
-                                            onClick = { pageMenu = false; sizeOpen = true },
-                                            modifier = Modifier.testTag("editor-size")
-                                        )
-                                        DropdownMenuItem(
-                                            text = { Text(stringResource(R.string.history_title)) },
-                                            onClick = { pageMenu = false; vm.setPanel(EditorPanel.HISTORY) },
-                                            modifier = Modifier.testTag("editor-history")
-                                        )
-                                    }
+                                    WorkspaceMainTools(snapshot, vm, toolEnabled, editorBitmap != null, state.busy)
                                 }
-                                ScanIconButton(
-                                    ScanIcon.NEXT,
-                                    stringResource(R.string.action_next),
-                                    { leave(state.pageIds.getOrNull(index + 1)) },
-                                    Modifier.testTag("editor-next"),
-                                    enabled && index >= 0 && index < state.pageIds.lastIndex
-                                )
-                            }
-                            Row(
-                                Modifier.fillMaxWidth().padding(horizontal = 8.dp),
-                                horizontalArrangement = Arrangement.spacedBy(4.dp)
-                            ) {
-                                ScanTool(
-                                    ScanIcon.CROP,
-                                    stringResource(R.string.editor_crop),
-                                    { vm.setPanel(EditorPanel.GEOMETRY) },
-                                    Modifier.weight(1f).testTag("editor-tab-0"),
-                                    enabled && editorBitmap != null
-                                )
-                                ScanTool(
-                                    ScanIcon.ADJUST,
-                                    stringResource(R.string.editor_adjust),
-                                    { vm.beginAdjustmentPanel(); vm.setPanel(EditorPanel.ADJUST) },
-                                    Modifier.weight(1f).testTag("editor-tab-1"),
-                                    enabled && editorBitmap != null
-                                )
-                                ScanTool(
-                                    ScanIcon.PALETTE,
-                                    stringResource(R.string.editor_filters),
-                                    { vm.setPanel(EditorPanel.FILTER) },
-                                    Modifier.weight(1f).testTag("editor-tab-2"),
-                                    enabled && editorBitmap != null
-                                )
-                                ScanTool(
-                                    ScanIcon.AI,
-                                    stringResource(R.string.editor_tool_ai),
-                                    { vm.setPanel(EditorPanel.AI) },
-                                    Modifier.weight(1f).testTag("editor-tab-3"),
-                                    enabled && editorBitmap != null
-                                )
                             }
                         }
                     }
@@ -651,106 +635,36 @@ private fun AiMethodSheet(
     }
 }
 
-internal data class NativePreview(val bitmap: Bitmap? = null, val failed: Boolean = false)
-
-@Composable
-internal fun ZoomCanvas(
-    identity: String,
-    preview: Bitmap?,
-    busy: Boolean,
-    nativeEnabled: Boolean,
-    modifier: Modifier = Modifier,
-    render: suspend () -> Bitmap
-) {
-    var zoom by remember(identity) { mutableFloatStateOf(1f) }
-    var offset by remember(identity) { mutableStateOf(Offset.Zero) }
-    val detail by produceState(NativePreview(), identity, zoom > 1f && nativeEnabled, preview) {
-        value = NativePreview()
-        if (zoom > 1f && nativeEnabled && preview != null) {
-            try { value = NativePreview(render()) }
-            catch (e: CancellationException) { throw e }
-            catch (_: Exception) { value = NativePreview(failed = true) }
-        }
-    }
-    Box(
-        modifier
-            .clipToBounds()
-            .background(LocalCanvasTone.current.color)
-            .pointerInput(identity) {
-                detectTransformGestures { _, pan, scale, _ ->
-                    zoom = (zoom * scale).coerceIn(1f, 8f)
-                    offset = if (zoom == 1f) Offset.Zero else Offset(
-                        (offset.x + pan.x).coerceIn(-size.width * zoom / 2, size.width * zoom / 2),
-                        (offset.y + pan.y).coerceIn(-size.height * zoom / 2, size.height * zoom / 2)
-                    )
-                }
-            }
-            .pointerInput(identity) {
-                detectTapGestures(onDoubleTap = { zoom = if (zoom > 1f) 1f else 2.5f; offset = Offset.Zero })
-            }
-            .testTag("editor-canvas"),
-        contentAlignment = Alignment.Center
-    ) {
-        val bitmap = detail.bitmap ?: preview
-        if (bitmap != null) {
-            Image(
-                bitmap.asImageBitmap(),
-                stringResource(R.string.preview),
-                Modifier
-                    .fillMaxSize()
-                    .padding(8.dp)
-                    .testTag(if (detail.bitmap != null) "editor-native-${bitmap.width}x${bitmap.height}" else "editor-preview")
-                    .graphicsLayer {
-                        scaleX = zoom
-                        scaleY = zoom
-                        translationX = offset.x
-                        translationY = offset.y
-                    },
-                contentScale = ContentScale.Fit
-            )
-        } else if (!busy) {
-            Surface { Text(stringResource(R.string.preview_failed), Modifier.padding(8.dp)) }
-        }
-        if (busy) CircularProgressIndicator()
-        if (zoom > 1f && nativeEnabled && detail.bitmap == null && preview != null) {
-            Surface(Modifier.align(Alignment.BottomCenter).padding(8.dp), shape = MaterialTheme.shapes.small) {
-                Text(
-                    stringResource(if (detail.failed) R.string.editor_hd_unavailable else R.string.editor_hd_loading),
-                    Modifier.padding(8.dp),
-                    style = MaterialTheme.typography.labelSmall
-                )
-            }
-        }
-    }
-}
-
 @Composable
 private fun AdjustmentPanel(
     value: Adjustment,
     enabled: Boolean,
+    maxHeight: Dp,
     vm: EditorViewModel,
     cancel: () -> Unit,
     done: () -> Unit
 ) {
-    Column(Modifier.fillMaxWidth().heightIn(max = 300.dp).verticalScroll(rememberScrollState()).padding(horizontal = 16.dp)) {
-        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            Text(stringResource(R.string.editor_adjust), Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
-            TextButton(enabled = enabled, onClick = { vm.adjustment(Adjustment(filter = value.filter)) }) {
-                Text(stringResource(R.string.editor_reset))
+    Column(Modifier.fillMaxWidth().heightIn(max = minOf(300.dp, maxHeight)).padding(horizontal = 16.dp)) {
+        Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState())) {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Text(stringResource(R.string.editor_adjust), Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
+                TextButton(enabled = enabled, onClick = { vm.adjustment(Adjustment(filter = value.filter)) }) {
+                    Text(stringResource(R.string.editor_reset))
+                }
             }
+            AdjustmentSlider(
+                R.string.editor_brightness, value.brightness, -100..100, enabled,
+                { vm.previewAdjustment(value.copy(brightness = it)) }
+            ) { vm.adjustment(value.copy(brightness = it)) }
+            AdjustmentSlider(
+                R.string.editor_contrast, value.contrast, -100..100, enabled,
+                { vm.previewAdjustment(value.copy(contrast = it)) }
+            ) { vm.adjustment(value.copy(contrast = it)) }
+            AdjustmentSlider(
+                R.string.editor_sharpen, value.sharpen, 0..100, enabled,
+                { vm.previewAdjustment(value.copy(sharpen = it)) }
+            ) { vm.adjustment(value.copy(sharpen = it)) }
         }
-        AdjustmentSlider(
-            R.string.editor_brightness, value.brightness, -100..100, enabled,
-            { vm.previewAdjustment(value.copy(brightness = it)) }
-        ) { vm.adjustment(value.copy(brightness = it)) }
-        AdjustmentSlider(
-            R.string.editor_contrast, value.contrast, -100..100, enabled,
-            { vm.previewAdjustment(value.copy(contrast = it)) }
-        ) { vm.adjustment(value.copy(contrast = it)) }
-        AdjustmentSlider(
-            R.string.editor_sharpen, value.sharpen, 0..100, enabled,
-            { vm.previewAdjustment(value.copy(sharpen = it)) }
-        ) { vm.adjustment(value.copy(sharpen = it)) }
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
             TextButton(enabled = enabled, onClick = cancel, modifier = Modifier.testTag("adjust-cancel")) {
                 Text(stringResource(R.string.cancel))
@@ -784,7 +698,13 @@ private fun AdjustmentSlider(
 }
 
 @Composable
-private fun FilterPanel(snapshot: RenderSnapshot, enabled: Boolean, vm: EditorViewModel, close: () -> Unit) {
+private fun FilterPanel(
+    snapshot: RenderSnapshot,
+    enabled: Boolean,
+    maxHeight: Dp,
+    vm: EditorViewModel,
+    close: () -> Unit
+) {
     val value = Adjustment.parse(snapshot.adjustment?.parametersJson)
     val labels = listOf(R.string.editor_original, R.string.editor_enhance, R.string.editor_gray, R.string.editor_bw)
     Column(Modifier.fillMaxWidth().padding(8.dp)) {
@@ -810,7 +730,8 @@ private fun FilterPanel(snapshot: RenderSnapshot, enabled: Boolean, vm: EditorVi
                 }
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
                     Box(
-                        Modifier.size(width = 72.dp, height = 84.dp).background(LocalCanvasTone.current.color),
+                        Modifier.size(width = 72.dp, height = (maxHeight - 110.dp).coerceIn(0.dp, 84.dp))
+                            .background(LocalCanvasTone.current.color),
                         contentAlignment = Alignment.Center
                     ) {
                         thumb?.let { Image(it.asImageBitmap(), null, Modifier.fillMaxSize(), contentScale = ContentScale.Fit) }

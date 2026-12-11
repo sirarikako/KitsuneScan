@@ -152,6 +152,8 @@ class PageRenderer internal constructor(private val store: AssetStore) {
         }
     }
 
+    internal suspend fun hasReadableBrushReference(snapshot: RenderSnapshot): Boolean = loadReference(snapshot) != null
+
     internal class BrushPreview(
         val base: Bitmap,
         val reference: BinaryReference?,

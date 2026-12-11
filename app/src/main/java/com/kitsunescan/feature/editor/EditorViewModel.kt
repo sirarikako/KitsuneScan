@@ -37,6 +37,7 @@ internal data class EditorState(
     val busy: Boolean = true,
     val snapshot: RenderSnapshot? = null,
     val bitmap: Bitmap? = null,
+    val transientPreview: Boolean = false,
     val canUndo: Boolean = false,
     val canRedo: Boolean = false,
     val dirty: Boolean = false,
@@ -128,7 +129,7 @@ class EditorViewModel(app: Application, private val savedState: SavedStateHandle
     fun endAdjustmentPanel() {
         cancelPreview()
         adjustmentCheckpoint = null
-        _state.value = _state.value.copy(bitmap = stableBitmap)
+        _state.value = _state.value.copy(bitmap = stableBitmap, transientPreview = false)
     }
 
     fun cancelAdjustmentPanel() {
@@ -141,7 +142,7 @@ class EditorViewModel(app: Application, private val savedState: SavedStateHandle
                 redo.clear(); redo.addAll(checkpoint.redo)
                 refresh()
             } else {
-                _state.value = _state.value.copy(bitmap = stableBitmap)
+                _state.value = _state.value.copy(bitmap = stableBitmap, transientPreview = false)
             }
         }
     }
@@ -158,6 +159,23 @@ class EditorViewModel(app: Application, private val savedState: SavedStateHandle
             snapshot.copy(adjustment = AdjustmentRow("filter-preview", snapshot.page.id, a.json())),
             RenderSpec(maxEdge = 160)
         )
+    }
+
+    internal suspend fun hasReadableBrushReference(snapshot: RenderSnapshot): Boolean =
+        data?.renderer?.hasReadableBrushReference(snapshot) == true
+
+    internal fun openWorkspaceBrush() {
+        val requested = previewIdentity() ?: return
+        val snapshot = _state.value.snapshot ?: return
+        if (!snapshot.hasAlignedBrushResult() || _state.value.workspace != EditorWorkspace.main) return
+        if (snapshot.restoration?.whiteBackground?.let { it in 0..255 } == true) {
+            openBrush()
+            return
+        }
+        viewModelScope.launch {
+            if (hasReadableBrushReference(snapshot) && previewIdentity() == requested &&
+                _state.value.workspace == EditorWorkspace.main) openBrush()
+        }
     }
 
     internal fun openBrush(sliding: Boolean = false) {
@@ -389,9 +407,13 @@ class EditorViewModel(app: Application, private val savedState: SavedStateHandle
         val pages = source.documents.observePages(snapshot.page.documentId).first().map { it.id }
         currentCoroutineContext().ensureActive()
         if (session != sessionId || active != draft) return
+        val previous = stableBitmap.takeIf {
+            _state.value.snapshot?.geometry?.hasEquivalentCropGeometry(snapshot.geometry) == true
+        }
         _state.value = _state.value.copy(
             snapshot = snapshot,
-            bitmap = null,
+            bitmap = previous,
+            transientPreview = false,
             pageIds = pages,
             dirty = active.workingRevisionId != active.baseRevisionId,
             canUndo = undo.isNotEmpty(),
@@ -399,7 +421,14 @@ class EditorViewModel(app: Application, private val savedState: SavedStateHandle
             error = false
         )
         stableBitmap = null
-        val rendered = source.renderer.render(snapshot, RenderSpec(maxEdge = 1440))
+        val rendered = try {
+            source.renderer.render(snapshot, RenderSpec(maxEdge = 1440))
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            if (session == sessionId && active == draft) _state.value = _state.value.copy(bitmap = null)
+            throw e
+        }
         if (session != sessionId || active != draft || !currentCoroutineContext().isActive) {
             rendered.recycle()
             currentCoroutineContext().ensureActive()
@@ -416,7 +445,8 @@ class EditorViewModel(app: Application, private val savedState: SavedStateHandle
         if (_state.value.busy || _state.value.closed || _state.value.candidate != null) return
         cancelPreview()
         _state.value = _state.value.copy(
-            busy = true, error = false, errorMessage = null, bitmap = stableBitmap, transactionResult = null
+            busy = true, error = false, errorMessage = null, bitmap = stableBitmap,
+            transientPreview = false, transactionResult = null
         )
         viewModelScope.launch {
             try {
@@ -459,7 +489,7 @@ class EditorViewModel(app: Application, private val savedState: SavedStateHandle
         if (_state.value.busy || _state.value.closed || _state.value.candidate != null) return
         cancelPreview()
         if (Adjustment.parse(snapshot.adjustment?.parametersJson) == value) {
-            _state.value = _state.value.copy(bitmap = stableBitmap)
+            _state.value = _state.value.copy(bitmap = stableBitmap, transientPreview = false)
             return
         }
         val request = editorPreviews.begin(identity)
@@ -470,14 +500,16 @@ class EditorViewModel(app: Application, private val savedState: SavedStateHandle
                 val bitmap = source.renderer.render(transient, RenderSpec(maxEdge = 720))
                 if (editorPreviews.accepts(request, previewIdentity()) && !_state.value.busy &&
                     currentCoroutineContext().isActive) {
-                    _state.value = _state.value.copy(bitmap = bitmap)
+                    _state.value = _state.value.copy(bitmap = bitmap, transientPreview = true)
                 } else {
                     bitmap.recycle()
                 }
             } catch (e: CancellationException) {
                 throw e
             } catch (_: Exception) {
-                if (editorPreviews.accepts(request, previewIdentity())) _state.value = _state.value.copy(bitmap = stableBitmap)
+                if (editorPreviews.accepts(request, previewIdentity())) {
+                    _state.value = _state.value.copy(bitmap = stableBitmap, transientPreview = false)
+                }
             }
         }
     }

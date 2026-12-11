@@ -230,9 +230,27 @@ class PhaseOneFlowTest {
     @Test fun zoomRequestsNativeResolution() {
         val page = seedPage(width = 1800, height = 2400)
         open(page)
+        ui.onNodeWithTag("editor-tab-4").assertIsDisplayed().assertIsNotEnabled()
+        ui.onNodeWithTag("editor-brush-reason").assertIsDisplayed()
         ui.waitUntil(20_000) { ui.onAllNodesWithTag("editor-preview", useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty() }
         ui.onNodeWithTag("editor-canvas").performTouchInput { doubleClick() }
-        ui.waitUntil(20_000) { ui.onAllNodesWithTag("editor-native-1800x2400", useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty() }
+        fun awaitNative() = ui.waitUntil(20_000) {
+            ui.onAllNodesWithTag("editor-native-1800x2400", useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty()
+        }
+        awaitNative()
+        click("editor-tab-2")
+        awaitNative()
+        click("filter-GRAYSCALE")
+        awaitEnabled("filter-GRAYSCALE")
+        ui.onNodeWithTag("filter-GRAYSCALE").assertIsSelected()
+        awaitNative()
+        ui.activityRule.scenario.onActivity { it.onBackPressedDispatcher.onBackPressed() }
+        awaitEnabled("editor-tab-1")
+        click("editor-tab-1")
+        awaitEnabled("adjust-cancel")
+        awaitNative()
+        click("adjust-cancel")
+        awaitNative()
         click("editor-done")
         awaitEnabled("page-" + page)
     }
