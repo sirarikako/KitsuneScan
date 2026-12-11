@@ -170,6 +170,10 @@ class ExternalShareTest {
         press("editor-tab-2")
         awaitTag("filter-GRAYSCALE")
         ui.onNodeWithTag("filter-GRAYSCALE").performScrollTo().performClick()
+        ui.waitUntil(30_000) {
+            ui.onAllNodes(hasTestTag("filter-GRAYSCALE") and isSelected() and isEnabled())
+                .fetchSemanticsNodes().isNotEmpty()
+        }
         back()
         deliver(share(uri))
         deliver(share(uri))
@@ -204,8 +208,7 @@ class ExternalShareTest {
             press("settings-open")
             awaitTag("settings-back")
             opened.moveToState(Lifecycle.State.CREATED)
-            context.startActivity(Intent(Intent.ACTION_VIEW).setClass(context, MainActivity::class.java)
-                .setDataAndType(uri, "application/pdf")
+            context.startActivity(Intent(Intent.ACTION_VIEW, uri).setClass(context, MainActivity::class.java)
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_GRANT_READ_URI_PERMISSION))
             opened.moveToState(Lifecycle.State.RESUMED)
             awaitStaged()

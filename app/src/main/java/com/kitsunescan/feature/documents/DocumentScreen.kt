@@ -285,18 +285,20 @@ fun DocumentScreen(
     var sortOpen by remember { mutableStateOf(false) }
     var menuId by remember { mutableStateOf<String?>(null) }
     val sizeRequest by vm.pendingSize.collectAsStateWithLifecycle()
-    val canNavigate = lifecycleState == Lifecycle.State.RESUMED && !blocked &&
+    fun canNavigate() = lifecycleState == Lifecycle.State.RESUMED && !busy && !externalBusy &&
         settingsStart == null && editorPage == null && activeBatchJobId == null && outputMode < 0 &&
         !showAdd && !showDpi && !scannerFailed && !showRecovery && !batchSheetOpen &&
         renameId == null && deleteIds.isEmpty() && !sizeOpen && sizeRequest == null && !sortOpen &&
         menuId == null && postScanHandoff == null
     val nextExternal = externalRequests.firstOrNull()
-    LaunchedEffect(canNavigate, pendingJobId, nextExternal) {
-        if (canNavigate) {
+    LaunchedEffect(canNavigate(), pendingJobId, nextExternal) {
+        if (canNavigate()) {
             // A completed import's handoff takes precedence. At the next safe point,
             // an explicit notification tap wins over the next queued share.
             if (pendingJobId != null) {
-                if (source.batch.getJob(pendingJobId) != null) activeBatchJobId = pendingJobId
+                val job = source.batch.getJob(pendingJobId)
+                if (!canNavigate()) return@LaunchedEffect
+                if (job != null) activeBatchJobId = pendingJobId
                 onPendingJobConsumed()
             } else if (nextExternal != null) {
                 searchOpen = false

@@ -158,6 +158,7 @@ internal class ExternalImportQueue(
         val receiving = incoming.directory
         val existing = root.listFiles().orEmpty()
         var used = existing.sumOf { dir -> dir.listFiles().orEmpty().sumOf { it.length() } }
+        var kind = incoming.document.kind
         try {
             incoming.document.uris.forEachIndexed { index, uri ->
                 val file = File(receiving, index.toString())
@@ -169,9 +170,10 @@ internal class ExternalImportQueue(
                     require(app.checkUriPermission(uri, Process.myPid(), Process.myUid(), Intent.FLAG_GRANT_READ_URI_PERMISSION) ==
                         PackageManager.PERMISSION_GRANTED)
                     val providerType = app.contentResolver.getType(uri)
+                    val providerKind = ExternalDocumentIntent.kindOf(providerType)
+                    val resourceKind = kind ?: providerKind ?: throw UnsupportedType()
                     if (providerType != null && providerType != "application/octet-stream" &&
-                        (if (incoming.document.kind == "PDF") providerType != "application/pdf"
-                        else !providerType.startsWith("image/"))
+                        providerKind != resourceKind
                     ) throw UnsupportedType()
                     val copied = checkNotNull(app.contentResolver.openInputStream(uri)).use { input ->
                         FileOutputStream(file).use { output ->
@@ -195,8 +197,9 @@ internal class ExternalImportQueue(
                         val magic = ByteArray(5)
                         input.read(magic) == magic.size && magic.contentEquals("%PDF-".toByteArray())
                     }
-                    if (pdf != (incoming.document.kind == "PDF")) throw UnsupportedType()
+                    if (pdf != (resourceKind == "PDF")) throw UnsupportedType()
                     if (!pdf) validateImageHeader(file, incoming.document.mimeType, providerType)
+                    kind = resourceKind
                     used += copied
                 } catch (e: kotlinx.coroutines.CancellationException) {
                     throw e
@@ -210,19 +213,20 @@ internal class ExternalImportQueue(
             }
             require(receiving.listFiles().orEmpty().isNotEmpty())
             val count = incoming.document.uris.size
+            val stagedKind = checkNotNull(kind)
             FileOutputStream(File(receiving, "request")).use { output ->
-                output.write("${incoming.document.kind}\n${incoming.dpi}\n$count\n".toByteArray())
+                output.write("$stagedKind\n${incoming.dpi}\n$count\n".toByteArray())
                 output.fd.sync()
             }
             val destination = File(root, receiving.nameWithoutExtension + ".ready")
             Files.move(receiving.toPath(), destination.toPath(), ATOMIC_MOVE)
-            return StagedImport(destination, incoming.document.kind, incoming.dpi, count)
+            return StagedImport(destination, stagedKind, incoming.dpi, count)
         } finally {
             receiving.deleteRecursively()
         }
     }
 
-    private fun validateImageHeader(file: File, intentType: String, providerType: String?) {
+    private fun validateImageHeader(file: File, intentType: String?, providerType: String?) {
         val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
         BitmapFactory.decodeFile(file.path, bounds)
         require(bounds.outWidth > 0 && bounds.outHeight > 0 &&

@@ -43,6 +43,9 @@ class ExternalDocumentIntentTest {
     }
 
     @Test fun rejectsInvalidActionMimeSchemeMissingPayloadAndOverLimit() {
+        val inferred = parse(Intent(Intent.ACTION_VIEW, first))
+        assertNull(inferred.kind)
+        assertEquals(listOf(first), inferred.uris)
         val invalid = listOf(
             Intent(Intent.ACTION_EDIT).setDataAndType(first, "image/png"),
             Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_STREAM, first),
