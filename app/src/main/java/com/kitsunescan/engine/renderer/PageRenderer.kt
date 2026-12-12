@@ -62,7 +62,8 @@ class PageRenderer internal constructor(private val store: AssetStore) {
 
     internal suspend fun renderBinaryPreview(reference: BinaryReference, maxEdge: Int): Bitmap = renderOwned {
         val (w, h) = RenderSpec(maxEdge = maxEdge).size(reference.width, reference.height)
-        val result = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+        // The bounded lens preview only contains opaque black and white. Keep KBR1 packed for editing.
+        val result = Bitmap.createBitmap(w, h, Bitmap.Config.RGB_565)
         try {
             val pixels = IntArray(w)
             for (y in 0 until h) {

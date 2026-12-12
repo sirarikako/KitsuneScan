@@ -331,7 +331,7 @@ internal fun BrushEditorScreen(
                                         edited = active != null || added.isNotEmpty() || displayed.frame.strokes.isNotEmpty())
                                     visit.present(this, frame)
                                 }
-                                if (tool != null && !area.isEmpty) {
+                                if (visit.interactive && tool != null && !area.isEmpty) {
                                     clipRect(area.left, area.top, area.right, area.bottom) {
                                         drawBrushOutline(target, brushRadius)
                                     }

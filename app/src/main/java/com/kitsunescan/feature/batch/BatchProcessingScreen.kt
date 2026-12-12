@@ -25,6 +25,7 @@ import com.kitsunescan.core.data.*
 import com.kitsunescan.core.designsystem.*
 import com.kitsunescan.engine.ai.BatchLiveProgress
 import com.kitsunescan.engine.ai.BatchStage
+import com.kitsunescan.engine.ai.overallProgress
 import com.kitsunescan.engine.ai.LocalBackendChoice
 import com.kitsunescan.engine.ai.LocalRestorationParameters
 import com.kitsunescan.engine.ai.RestorationScalePlanner
@@ -218,8 +219,6 @@ internal fun BatchProgressScreen(
     var askCancel by remember(jobId) { mutableStateOf(false) }
     var actionBusy by remember(jobId) { mutableStateOf(false) }
 
-    val activeLive = liveProgress?.takeIf { it.jobId == jobId }
-
     BackHandler { onClose() }
 
     if (askCancel && job != null) {
@@ -277,6 +276,10 @@ internal fun BatchProgressScreen(
             return@Scaffold
         }
 
+        val activeLive = liveProgress?.takeIf {
+            it.jobId == currentJob.id && currentJob.status == BatchJobStatus.RUNNING &&
+                it.processedItems >= currentJob.completedItems + currentJob.failedItems
+        }
         val isRunning = currentJob.status == BatchJobStatus.RUNNING || currentJob.status == BatchJobStatus.QUEUED
         val isPaused = currentJob.status == BatchJobStatus.PAUSED_INTERRUPTED
         val isRetryable = (currentJob.status == BatchJobStatus.PARTIAL_FAILED || currentJob.status == BatchJobStatus.FAILED) &&
@@ -327,16 +330,18 @@ internal fun BatchProgressScreen(
                     Text(
                         stringResource(
                             R.string.batch_summary_counts,
-                            currentJob.completedItems,
+                            activeLive?.completedItems ?: currentJob.completedItems,
                             currentJob.totalItems,
-                            currentJob.failedItems
+                            activeLive?.failedItems ?: currentJob.failedItems
                         ),
                         style = MaterialTheme.typography.bodySmall,
                         modifier = Modifier.testTag("batch-summary-counts")
                     )
 
-                    if (activeLive != null) {
-                        val liveText = if (activeLive.stage == BatchStage.INFERRING && activeLive.tileTotal > 0) {
+                    if (isRunning) {
+                        val liveText = if (activeLive == null) {
+                            stringResource(R.string.ai_progress_preparing)
+                        } else if (activeLive.stage == BatchStage.INFERRING && activeLive.tileTotal > 0) {
                             stringResource(
                                 R.string.batch_live_page_tile,
                                 activeLive.currentPageNumber,
@@ -528,20 +533,14 @@ internal fun BatchProgressScreen(
 
 @Composable
 private fun BatchOverallProgressBar(job: ProcessingJobRow, live: BatchLiveProgress?) {
-    val total = job.totalItems.coerceAtLeast(1)
-    val done = job.completedItems + job.failedItems
-    val indeterminate = (job.status == BatchJobStatus.QUEUED) ||
-        (job.status == BatchJobStatus.RUNNING && done == 0 && (live == null || live.tileTotal <= 0))
-    if (indeterminate) {
+    // Keep the last displayed fraction if the live stream clears before Room reports completion.
+    // A new job, pause or retry starts from its own persisted counts.
+    var previous by remember(job.id, job.status) { mutableFloatStateOf(0f) }
+    val progress = job.overallProgress(live, previous)
+    SideEffect { previous = progress }
+    if (job.status == BatchJobStatus.QUEUED && progress == 0f) {
         LinearProgressIndicator(Modifier.fillMaxWidth())
     } else {
-        val tileFraction = if (live != null && live.tileTotal > 0) {
-            (live.tileCompleted.toFloat() / live.tileTotal).coerceIn(0f, 1f)
-        } else {
-            0f
-        }
-        val progress = ((done + if (job.status == BatchJobStatus.RUNNING) tileFraction else 0f) / total)
-            .coerceIn(0f, 1f)
         LinearProgressIndicator(progress = { progress }, modifier = Modifier.fillMaxWidth())
     }
 }
