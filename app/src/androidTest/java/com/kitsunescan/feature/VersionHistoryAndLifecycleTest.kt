@@ -668,6 +668,9 @@ class VersionHistoryAndLifecycleTest {
             }
             editor.beforePreview = {}
             click("editor-preview-retry")
+            awaitEnabled("editor-undo")
+            assertEquals(EditorTransactionResult.COMMITTED, editor.state.value.transactionResult)
+            assertEquals(candidate.row.id, editor.state.value.snapshot?.restoration?.id)
             awaitEnabled("editor-tab-4")
             click("editor-undo")
             awaitEnabled("editor-redo")

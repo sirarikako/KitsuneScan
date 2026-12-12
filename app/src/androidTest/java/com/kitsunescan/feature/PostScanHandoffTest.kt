@@ -92,6 +92,11 @@ class PostScanHandoffTest {
     private fun selectMode(name: String) {
         ui.onNodeWithTag("paper-mode").performScrollTo().performClick()
         ui.onNodeWithTag("paper-$name").performClick()
+        // The selection is saved before the popup's exit animation releases Back.
+        ui.waitUntil(10_000) {
+            ui.onAllNodesWithTag("paper-$name").fetchSemanticsNodes().isEmpty()
+        }
+        inst.waitForIdleSync()
     }
 
     private fun awaitTag(tag: String) {

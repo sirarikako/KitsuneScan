@@ -112,7 +112,9 @@ internal fun DraftWorkspace(
                         }
                     }
                     if (state.busy && held == null) CircularProgressIndicator()
-                    else if (!state.busy) Surface(Modifier.align(if (held == null) Alignment.Center else Alignment.BottomCenter)) {
+                    // The snackbar occupies the bottom of the canvas during a failed
+                    // candidate handoff. Keep the retry button clear of its hit area.
+                    else if (!state.busy) Surface(Modifier.align(Alignment.Center)) {
                         Column(Modifier.padding(8.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                             Text(stringResource(R.string.preview_failed))
                             if (state.previewFailed && state.draft != null) {
