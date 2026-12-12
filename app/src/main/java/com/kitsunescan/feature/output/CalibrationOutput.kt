@@ -54,7 +54,7 @@ internal fun CalibrationOutput(activity: Activity, data: ScanData, close: () -> 
         }
     }
     CalibrationDialog(prefs, initial, close, outputBusy = job != null || pending != null,
-        error = error, status = status, progress = 0f, cancelOutput = { job?.cancel() },
+        error = error, status = status, cancelOutput = { job?.cancel() },
         export = { rules ->
             error = null
             status = null

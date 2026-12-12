@@ -19,7 +19,7 @@ class PrintMediaTest {
             for (landscape in listOf(false, true)) {
                 val mm = if (landscape) paper.mm.landscape() else paper.mm
                 val system = if (landscape) original.asLandscape() else original
-                val request = PrintMedia.request(mm)
+                val request = checkNotNull(ScanPrintAdapter.attributes(mm).mediaSize)
                 assertEquals(system.id, request.id)
                 assertEquals(system.widthMils, request.widthMils)
                 assertEquals(system.heightMils, request.heightMils)
@@ -40,7 +40,7 @@ class PrintMediaTest {
 
     @Test fun customPaperKeepsItsDimensionsAndTolerance() {
         val custom = MmSize(172.2, 103.5)
-        val requested = PrintMedia.request(custom)
+        val requested = checkNotNull(ScanPrintAdapter.attributes(custom).mediaSize)
         assertEquals("KITSUNE_CUSTOM", requested.id)
         assertEquals(custom.width, requested.widthMils * 0.0254, 0.013)
         assertEquals(custom.height, requested.heightMils * 0.0254, 0.013)

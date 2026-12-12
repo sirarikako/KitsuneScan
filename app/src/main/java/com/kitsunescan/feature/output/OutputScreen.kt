@@ -67,6 +67,10 @@ private enum class ExportType(val mime:String,val extension:String){
     PDF("application/pdf","pdf"), PNG("image/png","png"), ZIP("application/zip","zip")
 }
 
+// The keyboard overlaps the bottom bar. Reserve only the portion above Scaffold's padding.
+internal fun Modifier.outputInsets(bars: PaddingValues, keyboard: WindowInsets): Modifier =
+    padding(bars).consumeWindowInsets(bars).windowInsetsPadding(keyboard)
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun OutputScreen(activity:Activity,data:ScanData,document:DocumentRow,selected:Set<String>?,
@@ -87,6 +91,7 @@ fun OutputScreen(activity:Activity,data:ScanData,document:DocumentRow,selected:S
     fun update(value:LayoutRules){rulesJson=OutputPreferences.encode(value)}
     var paperW by rememberSaveable{mutableStateOf(rules.paper.width.toString())}
     var paperH by rememberSaveable{mutableStateOf(rules.paper.height.toString())}
+    var suggestSize by rememberSaveable{mutableStateOf(prefs.defaultPreset()==null)}
     var customW by rememberSaveable{mutableStateOf(rules.custom.width.toString())}
     var customH by rememberSaveable{mutableStateOf(rules.custom.height.toString())}
     var left by rememberSaveable{mutableStateOf(rules.margins.left.toString())}
@@ -124,6 +129,7 @@ fun OutputScreen(activity:Activity,data:ScanData,document:DocumentRow,selected:S
         manual=value.horizontal!=.5 || value.vertical!=.5
         separate=!value.margins.uniform()
         customPaper=matchingPaper(paperW,paperH)==null
+        suggestSize=false
         customW=value.custom.width.toString();customH=value.custom.height.toString()
         left=value.margins.left.toString();top=value.margins.top.toString();right=value.margins.right.toString();bottom=value.margins.bottom.toString()
     }
@@ -286,7 +292,7 @@ fun OutputScreen(activity:Activity,data:ScanData,document:DocumentRow,selected:S
             }
         }
     }){padding->
-        BoxWithConstraints(Modifier.fillMaxSize().padding(padding).padding(horizontal=16.dp)){
+        BoxWithConstraints(Modifier.fillMaxSize().outputInsets(padding, WindowInsets.ime).padding(horizontal=16.dp)){
             val printing=tab==1
             val pinPreview=printing && maxHeight>=384.dp
             val previewHeight=(maxHeight*.40f).coerceIn(144.dp,280.dp)
@@ -362,7 +368,18 @@ fun OutputScreen(activity:Activity,data:ScanData,document:DocumentRow,selected:S
                             }
                         }else{
                             PaperFields(paperW,paperH,{w,h->paperW=w;paperH=h},available,customPaper,{customPaper=it},compact=true)
-                            PrintModes(rules.mode,available){update(rules.copy(mode=it))}
+                            PrintModes(rules.mode,available){mode->
+                                if(mode==PrintMode.CUSTOM_SIZE && suggestSize){
+                                    // Seed once. Page and mode changes must never resize a user-entered target.
+                                    if(rules.keepAspect){
+                                        val scale=100.0/maxOf(g.width,g.height)
+                                        customW=format(g.width*scale)
+                                        customH=format(g.height*scale)
+                                    }
+                                    suggestSize=false
+                                }
+                                update(rules.copy(mode=mode))
+                            }
                             if(rules.mode==PrintMode.FILL && rules.keepAspect)Text(stringResource(R.string.output_fill_crop),style=MaterialTheme.typography.bodySmall)
                             if(rules.mode==PrintMode.ORIGINAL_SIZE){
                                 val physical=g.physicalWidthMm?.let{"${format(it)} × ${format(checkNotNull(g.physicalHeightMm))} mm"}?:stringResource(R.string.output_unknown)
@@ -386,9 +403,10 @@ fun OutputScreen(activity:Activity,data:ScanData,document:DocumentRow,selected:S
                             }
                             if(rules.mode==PrintMode.CUSTOM_SIZE){
                                 val aspect=g.width.toDouble()/g.height
-                                Row(horizontalArrangement=Arrangement.spacedBy(8.dp)){
-                                    NumberField(customW,{v->customW=v;if(rules.keepAspect)v.toDoubleOrNull()?.let{customH=format(it/aspect)}},stringResource(R.string.output_width),Modifier.weight(1f).testTag("output-custom-width"),enabled=available)
-                                    NumberField(customH,{v->customH=v;if(rules.keepAspect)v.toDoubleOrNull()?.let{customW=format(it*aspect)}},stringResource(R.string.output_height),Modifier.weight(1f).testTag("output-custom-height"),enabled=available)
+                                if(customPaper)Text(stringResource(R.string.output_custom_size),style=MaterialTheme.typography.titleSmall)
+                                NumberFieldPair { field ->
+                                    NumberField(customW,{v->customW=v;if(rules.keepAspect)v.toDoubleOrNull()?.let{customH=format(it/aspect)}},stringResource(R.string.output_width),field.testTag("output-custom-width"),enabled=available)
+                                    NumberField(customH,{v->customH=v;if(rules.keepAspect)v.toDoubleOrNull()?.let{customW=format(it*aspect)}},stringResource(R.string.output_height),field.testTag("output-custom-height"),enabled=available)
                                 }
                             }
                             if(rules.mode==PrintMode.CUSTOM_SIZE || rules.mode==PrintMode.ORIGINAL_SIZE || more || !rules.keepAspect){
@@ -423,13 +441,13 @@ fun OutputScreen(activity:Activity,data:ScanData,document:DocumentRow,selected:S
                                     NumberField(left,{left=it;right=it;top=it;bottom=it},stringResource(R.string.output_uniform),
                                         Modifier.fillMaxWidth().testTag("output-margin"),min=0.0,max=1000.0,enabled=available)
                                 }else{
-                                    Row(horizontalArrangement=Arrangement.spacedBy(8.dp)){
-                                        NumberField(left,{left=it},stringResource(R.string.output_left),Modifier.weight(1f),min=0.0,max=1000.0,enabled=available)
-                                        NumberField(right,{right=it},stringResource(R.string.output_right),Modifier.weight(1f),min=0.0,max=1000.0,enabled=available)
+                                    NumberFieldPair { field ->
+                                        NumberField(left,{left=it},stringResource(R.string.output_left),field,min=0.0,max=1000.0,enabled=available)
+                                        NumberField(right,{right=it},stringResource(R.string.output_right),field,min=0.0,max=1000.0,enabled=available)
                                     }
-                                    Row(horizontalArrangement=Arrangement.spacedBy(8.dp)){
-                                        NumberField(top,{top=it},stringResource(R.string.output_top),Modifier.weight(1f),min=0.0,max=1000.0,enabled=available)
-                                        NumberField(bottom,{bottom=it},stringResource(R.string.output_bottom),Modifier.weight(1f),min=0.0,max=1000.0,enabled=available)
+                                    NumberFieldPair { field ->
+                                        NumberField(top,{top=it},stringResource(R.string.output_top),field,min=0.0,max=1000.0,enabled=available)
+                                        NumberField(bottom,{bottom=it},stringResource(R.string.output_bottom),field,min=0.0,max=1000.0,enabled=available)
                                     }
                                 }
                                 PrintSwitch(stringResource(R.string.output_guides),guide,available,"output-guides"){guide=it}
@@ -536,9 +554,9 @@ internal fun PaperFields(w:String,h:String,change:(String,String)->Unit,enabled:
             }else Column{selector();direction()}
         }
     }else{selector();direction()}
-    if(custom&&allowCustom)Row(horizontalArrangement=Arrangement.spacedBy(8.dp)){
-        NumberField(w,{change(it,h)},stringResource(R.string.output_width),Modifier.weight(1f).testTag("paper-custom-width"),enabled=enabled)
-        NumberField(h,{change(w,it)},stringResource(R.string.output_height),Modifier.weight(1f).testTag("paper-custom-height"),enabled=enabled)
+    if(custom&&allowCustom)NumberFieldPair { field ->
+        NumberField(w,{change(it,h)},stringResource(R.string.output_width),field.testTag("paper-custom-width"),enabled=enabled)
+        NumberField(h,{change(w,it)},stringResource(R.string.output_height),field.testTag("paper-custom-height"),enabled=enabled)
     }
 }
 

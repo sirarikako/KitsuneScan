@@ -53,6 +53,8 @@ capture_share() {
 capture_print() {
   capture "$1/print" 'com.kitsunescan.feature.DocumentHomeDetailTest#compactPrintLayoutAndAdvancedControls' \
     s10-print.png s10-position.png s10-custom.png
+  capture "$1/calibration" 'com.kitsunescan.feature.DocumentHomeDetailTest#calibrationFormValidatesMeasurement' \
+    s30-calibration.png
 }
 
 capture_portrait() {
