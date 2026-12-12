@@ -109,6 +109,12 @@
     <string name="output_left">Left (mm)</string>
     <string name="output_load_edit">Load for editing</string>
     <string name="output_make_default">Make default</string>
+    <string name="output_more">More settings</string>
+    <string name="output_uniform">All margins (mm)</string>
+    <string name="output_individual">Individual margins</string>
+    <string name="output_manual">Manual position</string>
+    <string name="output_manage_sizes">Batch and document sizes</string>
+    <string name="output_fill_crop">Filling the paper may crop the image.</string>
     <string name="output_margins">Safety margins</string>
     <string name="output_measured_x">Measured horizontal 100 mm ruler</string>
     <string name="output_measured_y">Measured vertical 100 mm ruler</string>

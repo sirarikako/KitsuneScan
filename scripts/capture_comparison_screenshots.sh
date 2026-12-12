@@ -50,6 +50,11 @@ capture_share() {
     s01-home.png s01-selection.png s04-document.png s04-selection.png s37-share.png s37-progress.png s37-error.png
 }
 
+capture_print() {
+  capture "$1/print" 'com.kitsunescan.feature.DocumentHomeDetailTest#compactPrintLayoutAndAdvancedControls' \
+    s10-print.png s10-position.png s10-custom.png
+}
+
 capture_portrait() {
   local width="$1" height="$2" night="$3" locale="$4" label="$5"
   adb shell wm size "${width}x${height}"
@@ -60,6 +65,7 @@ capture_portrait() {
   capture_workspace "$label"
   capture "$label/reuse" "$test_suite#editorPreviewRoundTrips" editor-reuse.csv editor-reuse-nanos.txt
   capture_share "$label"
+  capture_print "$label"
 }
 
 if [[ "$group" == all || "$group" == layouts ]]; then
@@ -99,6 +105,7 @@ if [[ "$group" == all || "$group" == layouts ]]; then
   capture portrait-font-200 "$test_suite#comparisonActionsAndPanelsRemainReachable" s13-adaptive-layout.png s36-adaptive-layout.png
   capture_workspace portrait-font-200
   capture_share portrait-font-200
+  capture_print portrait-font-200
   adb shell wm size 824x1760
   adb shell wm user-rotation lock 1
   capture landscape-font-200 "$test_suite#comparisonActionsAndPanelsRemainReachable" s13-adaptive-layout.png s36-adaptive-layout.png

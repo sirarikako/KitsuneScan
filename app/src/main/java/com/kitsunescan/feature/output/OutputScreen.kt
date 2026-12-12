@@ -16,7 +16,9 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.platform.testTag
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
-import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.Dp
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -106,7 +108,10 @@ fun OutputScreen(activity:Activity,data:ScanData,document:DocumentRow,selected:S
     var showBatchSize by rememberSaveable{mutableStateOf(false)}
     var batchUnknownOnly by rememberSaveable{mutableStateOf(true)}
     var showPresets by rememberSaveable{mutableStateOf(false)}
-    var showCalibration by rememberSaveable{mutableStateOf(false)}
+    var more by rememberSaveable{mutableStateOf(false)}
+    var manageSizes by rememberSaveable{mutableStateOf(false)}
+    var manual by rememberSaveable{mutableStateOf(rules.horizontal!=.5 || rules.vertical!=.5)}
+    var separate by rememberSaveable{mutableStateOf(!rules.margins.uniform())}
     var prefsVersion by remember{mutableIntStateOf(0)}
     var stagedPath by rememberSaveable{mutableStateOf<String?>(null)}
     val failed=stringResource(R.string.output_failed)
@@ -116,6 +121,8 @@ fun OutputScreen(activity:Activity,data:ScanData,document:DocumentRow,selected:S
     val invalidFields=stringResource(R.string.output_invalid_fields)
     fun loadRules(value:LayoutRules){
         update(value);paperW=value.paper.width.toString();paperH=value.paper.height.toString()
+        manual=value.horizontal!=.5 || value.vertical!=.5
+        separate=!value.margins.uniform()
         customPaper=matchingPaper(paperW,paperH)==null
         customW=value.custom.width.toString();customH=value.custom.height.toString()
         left=value.margins.left.toString();top=value.margins.top.toString();right=value.margins.right.toString();bottom=value.margins.bottom.toString()
@@ -178,24 +185,20 @@ fun OutputScreen(activity:Activity,data:ScanData,document:DocumentRow,selected:S
             }
         }else path?.let{File(it).delete()}
     }
-    fun prepare(type:ExportType,share:Boolean=false,calibrationRules:LayoutRules?=null){
-        val calibration=calibrationRules!=null
-        if(working||stagedPath!=null)return
-        if(calibrationRules!=null&&!CalibrationArtwork.canDraw(calibrationRules))return
-        if(!calibration&&(mock||snapshots.isEmpty()||(type==ExportType.PDF&&!canLayout)))return
+    fun prepare(type:ExportType,share:Boolean=false){
+        if(working||stagedPath!=null||mock||snapshots.isEmpty()||(type==ExportType.PDF&&!canLayout))return
         working=true;error=null;status=null;progress=0f
         exportJob=scope.launch{
             var file:File?=null
             var handedOff=false
             try{
-                val safeName=if(calibration)"KitsuneScan-calibration" else safeOutputName(filename)
+                val safeName=safeOutputName(filename)
                 file=withContext(Dispatchers.IO){
                     File(createExportFolder(activity.cacheDir),safeName+"."+type.extension)
                 }
                 val target=checkNotNull(file)
                 val updateProgress:(Int,Int)->Unit={a,b->scope.launch{progress=a.toFloat()/b}}
-                if(calibrationRules!=null)exporter.calibration(calibrationRules,target)
-                else if(type==ExportType.PDF)exporter.write(pages,target,progress=updateProgress)
+                if(type==ExportType.PDF)exporter.write(pages,target,progress=updateProgress)
                 else ImageExporter(data.renderer).write(snapshots,target,updateProgress)
                 ensureActive()
                 if(share){
@@ -221,17 +224,11 @@ fun OutputScreen(activity:Activity,data:ScanData,document:DocumentRow,selected:S
             finally{if(!handedOff)file?.delete();working=false}
         }
     }
-    fun print(calibrationRules:LayoutRules?=null){
-        val calibration=calibrationRules!=null
-        if(working||stagedPath!=null)return
-        if(!calibration&&!canLayout)return
-        val actual=calibrationRules?:validRules?:return
-        if(calibration&&!CalibrationArtwork.canDraw(actual))return
+    fun print(){
+        if(!canLayout||stagedPath!=null)return
+        val actual=validRules?:return
         try{
-            val manager=activity.getSystemService(PrintManager::class.java)
-            val name=if(calibration)"KitsuneScan calibration"else if(multiple)"KitsuneScan" else document.name
-            manager.print(name,ScanPrintAdapter(activity,name,exporter,if(calibration)emptyList()else pages,
-                if(calibration)actual else null,::problemLabel),ScanPrintAdapter.attributes(actual.paper))
+            startPrint(activity,if(multiple)"KitsuneScan" else document.name,exporter,actual,pages)
         }catch(e:Exception){error=e.message?:failed}
     }
     fun back(){if(!working&&stagedPath==null){if(tab==1&&!printFirst)tab=0 else close()}}
@@ -268,9 +265,6 @@ fun OutputScreen(activity:Activity,data:ScanData,document:DocumentRow,selected:S
         }
     }
     if(showPresets)PresetDialog(prefs,validRules,close={showPresets=false},load={loadRules(it);showPresets=false})
-    if(showCalibration)CalibrationDialog(prefs,validRules?:LayoutRules(),close={if(!working&&stagedPath==null){showCalibration=false;error=null;status=null}},
-        outputBusy=working||stagedPath!=null,error=error,status=status,progress=progress,cancelOutput={exportJob?.cancel()},
-        export={prepare(ExportType.PDF,calibrationRules=it)},print={print(it)})
     val available=!loading&&!working&&stagedPath==null
     val canExport=available&&!mock&&snapshots.isNotEmpty()&&filename.isNotBlank()&&
         (type!=ExportType.PDF||canLayout)
@@ -292,123 +286,171 @@ fun OutputScreen(activity:Activity,data:ScanData,document:DocumentRow,selected:S
             }
         }
     }){padding->
-        Column(Modifier.fillMaxSize().padding(padding).padding(horizontal=16.dp).verticalScroll(if(tab==0)exportScroll else printScroll).testTag(if(tab==0)"export-content" else "print-content"),
-            verticalArrangement=Arrangement.spacedBy(12.dp)){
-            if(loading){LinearProgressIndicator(Modifier.fillMaxWidth());return@Column}
-            error?.let{Text(it,color=MaterialTheme.colorScheme.error)}
-            status?.let{Text(it)}
-            if(working){
-                LinearProgressIndicator(progress={progress},modifier=Modifier.fillMaxWidth())
-                TextButton(onClick={exportJob?.cancel()}){Text(stringResource(R.string.cancel))}
-            }
-            if(tab==0) Text(if(multiple) "KitsuneScan" else document.name,style=MaterialTheme.typography.titleLarge)
-            Text(stringResource(R.string.output_scope,snapshots.size),style=MaterialTheme.typography.titleMedium)
-            if(mock)Text(mockError,color=MaterialTheme.colorScheme.error)
-            if(page!=null){
-                val g=page.geometry
-                val physical=g.physicalWidthMm?.let{"${format(it)} × ${format(checkNotNull(g.physicalHeightMm))} mm"}?:stringResource(R.string.output_unknown)
-                val placement=runCatching{pages.getOrNull(index)?.placement()}.getOrNull()
-                if(tab==1&&validRules!=null){
-                    if(placement!=null)LayoutPreview(preview,validRules.paper,placement,guide)
-                    else {
-                        val r=validRules
-                        val safe=MmRect(r.margins.left,r.margins.top,r.paper.width-r.margins.right,r.paper.height-r.margins.bottom)
-                        val target=when(r.mode){PrintMode.CUSTOM_SIZE->r.custom;PrintMode.ORIGINAL_SIZE->g.physicalWidthMm?.let{MmSize(it,checkNotNull(g.physicalHeightMm))};else->null}
-                        val shown=if(target!=null&&safe.width>0&&safe.height>0){
-                            val x=safe.left+(safe.width-target.width)*r.horizontal
-                            val y=safe.top+(safe.height-target.height)*r.vertical
-                            Placement(safe,MmRect(x,y,x+target.width,y+target.height),false)
-                        }else null
-                        LayoutPreview(if(shown!=null)preview else null,r.paper,shown,guide)
-                    }
-                }else Box(Modifier.fillMaxWidth().height(260.dp).background(Color(0xFF383838)),contentAlignment=Alignment.Center){
-                    preview?.let{Image(it.asImageBitmap(),null,Modifier.fillMaxSize().padding(8.dp),contentScale=ContentScale.Fit)}
-                }
-                Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.Center){
-                    ScanIconButton(ScanIcon.PREVIOUS,stringResource(R.string.action_previous),{index--},enabled=available&&index>0)
-                    Text("${index+1} / ${snapshots.size}",Modifier.padding(horizontal=16.dp))
-                    ScanIconButton(ScanIcon.NEXT,stringResource(R.string.action_next),{index++},enabled=available&&index<snapshots.lastIndex)
-                }
-                if(tab==0){
-                    Text("${g.width} × ${g.height} px",style=MaterialTheme.typography.bodySmall)
-                    Text(stringResource(R.string.output_format),style=MaterialTheme.typography.titleMedium)
-                    OutputRadio("PDF",type==ExportType.PDF,available){exportType=ExportType.PDF.name}
-                    OutputRadio(imageType.name,type!=ExportType.PDF,available){exportType=imageType.name}
-                    Text(stringResource(R.string.output_quality),style=MaterialTheme.typography.titleMedium)
-                    Text(stringResource(R.string.output_raster_notice),style=MaterialTheme.typography.bodyMedium)
-                    OutlinedTextField(filename,{filename=it},enabled=available,label={Text(stringResource(R.string.output_filename))},
-                        suffix={Text("."+currentType.extension)},singleLine=true,isError=filename.isBlank(),modifier=Modifier.fillMaxWidth().testTag("output-filename"))
-                    if(type==ExportType.PDF){
-                        SettingsEntry(ScanIcon.PRINT,stringResource(R.string.output_print_layout),{if(available)tab=1},
-                            modifier=Modifier.testTag("output-paper-layout"),summary="${paperW} × ${paperH} mm")
-                        layoutFailure?.let{Text(stringResource(problemLabel(it)),color=MaterialTheme.colorScheme.error,modifier=Modifier.testTag("output-layout-error"))}
-                        if(validRules==null)Text(invalidFields,color=MaterialTheme.colorScheme.error)
-                    }
-                }else{
-                    Text(stringResource(R.string.output_paper),style=MaterialTheme.typography.titleMedium)
-                    PaperFields(paperW,paperH,{w,h->paperW=w;paperH=h},available,customPaper,{customPaper=it})
-                    SettingsEntry(ScanIcon.INFO,stringResource(R.string.output_original_size),{if(available)showSize=true},summary=physical)
-                    Text(stringResource(R.string.output_print_mode),style=MaterialTheme.typography.titleMedium)
-                    PrintMode.entries.forEach{mode->
-                        OutputRadio(stringResource(modeLabel(mode)),rules.mode==mode,available){update(rules.copy(mode=mode))}
-                    }
-                    if(placement!=null)Text(stringResource(R.string.output_actual_size,format(placement.image.width),format(placement.image.height)))
-                    if(rules.mode==PrintMode.CUSTOM_SIZE){
-                        val aspect=g.width.toDouble()/g.height
-                        Row(horizontalArrangement=Arrangement.spacedBy(8.dp)){
-                            NumberField(customW,{v->customW=v;if(rules.keepAspect)v.toDoubleOrNull()?.let{customH=format(it/aspect)}},stringResource(R.string.output_width),Modifier.weight(1f).testTag("output-custom-width"))
-                            NumberField(customH,{v->customH=v;if(rules.keepAspect)v.toDoubleOrNull()?.let{customW=format(it*aspect)}},stringResource(R.string.output_height),Modifier.weight(1f).testTag("output-custom-height"))
+        BoxWithConstraints(Modifier.fillMaxSize().padding(padding).padding(horizontal=16.dp)){
+            val printing=tab==1
+            val pinPreview=printing && maxHeight>=384.dp
+            val previewHeight=(maxHeight*.40f).coerceIn(144.dp,280.dp)
+            val pagePlacement=runCatching{pages.getOrNull(index)?.placement()}.getOrNull()
+            val previewPanel: @Composable () -> Unit = {
+                if(page!=null && printing){
+                    val g=page.geometry
+                    val placement=pagePlacement
+                    if(validRules!=null){
+                        if(placement!=null)LayoutPreview(preview,validRules.paper,placement,guide,previewHeight)
+                        else {
+                            val r=validRules
+                            val safe=MmRect(r.margins.left,r.margins.top,r.paper.width-r.margins.right,r.paper.height-r.margins.bottom)
+                            val target=when(r.mode){PrintMode.CUSTOM_SIZE->r.custom;PrintMode.ORIGINAL_SIZE->g.physicalWidthMm?.let{MmSize(it,checkNotNull(g.physicalHeightMm))};else->null}
+                            val shown=if(target!=null&&safe.width>0&&safe.height>0){
+                                val x=safe.left+(safe.width-target.width)*r.horizontal
+                                val y=safe.top+(safe.height-target.height)*r.vertical
+                                Placement(safe,MmRect(x,y,x+target.width,y+target.height),false)
+                            }else null
+                            LayoutPreview(if(shown!=null)preview else null,r.paper,shown,guide,previewHeight)
                         }
-                    }
-                    Row(verticalAlignment=Alignment.CenterVertically){
-                        Text(stringResource(R.string.output_aspect),Modifier.weight(1f))
-                        Switch(checked=rules.keepAspect,onCheckedChange={update(rules.copy(keepAspect=it))},enabled=available,modifier=Modifier.testTag("output-aspect"))
-                    }
-                    if(!rules.keepAspect)Text(stringResource(R.string.output_stretch_warning),color=MaterialTheme.colorScheme.error)
-                    Text(stringResource(R.string.output_position),style=MaterialTheme.typography.titleMedium)
-                    Text(stringResource(R.string.output_horizontal)+" ${(rules.horizontal*100).roundToInt()}%")
-                    Slider(rules.horizontal.toFloat(),{update(rules.copy(horizontal=it.toDouble()))},enabled=available)
-                    Text(stringResource(R.string.output_vertical)+" ${(rules.vertical*100).roundToInt()}%")
-                    Slider(rules.vertical.toFloat(),{update(rules.copy(vertical=it.toDouble()))},enabled=available)
-                    TextButton(enabled=available,onClick={update(rules.copy(horizontal=.5,vertical=.5))}){Text(stringResource(R.string.output_center))}
-                    Text(stringResource(R.string.output_margins),style=MaterialTheme.typography.titleMedium)
-                    Row(horizontalArrangement=Arrangement.spacedBy(8.dp)){
-                        NumberField(left,{left=it},stringResource(R.string.output_left),Modifier.weight(1f),min=0.0,max=1000.0)
-                        NumberField(right,{right=it},stringResource(R.string.output_right),Modifier.weight(1f),min=0.0,max=1000.0)
-                    }
-                    Row(horizontalArrangement=Arrangement.spacedBy(8.dp)){
-                        NumberField(top,{top=it},stringResource(R.string.output_top),Modifier.weight(1f),min=0.0,max=1000.0)
-                        NumberField(bottom,{bottom=it},stringResource(R.string.output_bottom),Modifier.weight(1f),min=0.0,max=1000.0)
-                    }
-                    Row(verticalAlignment=Alignment.CenterVertically){
-                        Text(stringResource(R.string.output_guides),Modifier.weight(1f))
-                        Switch(checked=guide,onCheckedChange={guide=it},modifier=Modifier.testTag("output-guides"))
-                    }
-                    if(validRules==null)Text(invalidFields,color=MaterialTheme.colorScheme.error)
-                    layoutFailure?.let{Text(stringResource(problemLabel(it)),color=MaterialTheme.colorScheme.error,modifier=Modifier.testTag("output-layout-error"))}
-                    Text(stringResource(R.string.output_driver_warning),style=MaterialTheme.typography.bodySmall)
-                    HorizontalDivider()
-                    if(!multiple){
-                        val defaultSize=remember(prefsVersion){prefs.documentDefault(document.id)}
-                        SettingsEntry(ScanIcon.INFO,stringResource(R.string.output_default_size),{if(available)showDefault=true},
-                            summary=defaultSize?.let{"${format(it.width)} × ${format(it.height)} mm"}?:stringResource(R.string.output_unknown))
-                        Text(stringResource(R.string.output_default_notice),style=MaterialTheme.typography.bodySmall)
-                        Row(verticalAlignment=Alignment.CenterVertically){
-                            Checkbox(batchUnknownOnly,{batchUnknownOnly=it},enabled=available)
-                            Text(stringResource(R.string.output_unknown_only))
-                        }
-                        TextButton(enabled=available,onClick={showBatchSize=true}){Text(stringResource(R.string.output_batch_size))}
-                        Text(stringResource(R.string.output_batch_notice),style=MaterialTheme.typography.bodySmall)
-                    }
-                    SettingsEntry(ScanIcon.PRINT,stringResource(R.string.output_calibration),{if(available&&validRules!=null){error=null;status=null;showCalibration=true}},modifier=Modifier.testTag("output-calibration-entry"))
+                    }else Box(Modifier.fillMaxWidth().height(previewHeight).background(Color(0xFF383838)))
                 }
             }
-            Spacer(Modifier.height(12.dp))
+            Column(Modifier.fillMaxSize()){
+                if(pinPreview)previewPanel()
+                Column(Modifier.fillMaxWidth().weight(1f).verticalScroll(if(printing)printScroll else exportScroll)
+                    .testTag(if(printing)"print-content" else "export-content"),
+                    verticalArrangement=Arrangement.spacedBy(if(printing)8.dp else 12.dp)) content@{
+                    if(loading){LinearProgressIndicator(Modifier.fillMaxWidth());return@content}
+                    if(printing&&!pinPreview)previewPanel()
+                    error?.let{Text(it,color=MaterialTheme.colorScheme.error)}
+                    status?.let{Text(it)}
+                    if(working){
+                        LinearProgressIndicator(progress={progress},modifier=Modifier.fillMaxWidth())
+                        TextButton(onClick={exportJob?.cancel()}){Text(stringResource(R.string.cancel))}
+                    }
+                    if(!printing) Text(if(multiple) "KitsuneScan" else document.name,style=MaterialTheme.typography.titleLarge)
+                    if(!printing || page==null)Text(stringResource(R.string.output_scope,snapshots.size),style=MaterialTheme.typography.titleMedium)
+                    if(mock)Text(mockError,color=MaterialTheme.colorScheme.error)
+                    if(page!=null){
+                        val g=page.geometry
+                        if(!printing) Box(Modifier.fillMaxWidth().height(260.dp).background(Color(0xFF383838)),contentAlignment=Alignment.Center){
+                            preview?.let{Image(it.asImageBitmap(),null,Modifier.fillMaxSize().padding(8.dp),contentScale=ContentScale.Fit)}
+                        }
+                        if(printing) Row(Modifier.fillMaxWidth().padding(top=4.dp),verticalAlignment=Alignment.CenterVertically,
+                            horizontalArrangement=Arrangement.spacedBy(8.dp)){
+                            Text(stringResource(R.string.output_scope,snapshots.size),Modifier.weight(1f),style=MaterialTheme.typography.bodySmall)
+                            pagePlacement?.let{
+                                Text("${format(it.image.width)} × ${format(it.image.height)} mm",Modifier.weight(1f),
+                                    style=MaterialTheme.typography.bodySmall,textAlign=androidx.compose.ui.text.style.TextAlign.End)
+                            }
+                        }
+                        if(!printing||snapshots.size>1)Row(Modifier.fillMaxWidth().testTag("output-pages"),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.Center){
+                            ScanIconButton(ScanIcon.PREVIOUS,stringResource(R.string.action_previous),{index--},enabled=available&&index>0)
+                            Text("${index+1} / ${snapshots.size}",Modifier.padding(horizontal=16.dp))
+                            ScanIconButton(ScanIcon.NEXT,stringResource(R.string.action_next),{index++},enabled=available&&index<snapshots.lastIndex)
+                        }
+                        if(tab==0){
+                            Text("${g.width} × ${g.height} px",style=MaterialTheme.typography.bodySmall)
+                            Text(stringResource(R.string.output_format),style=MaterialTheme.typography.titleMedium)
+                            OutputRadio("PDF",type==ExportType.PDF,available){exportType=ExportType.PDF.name}
+                            OutputRadio(imageType.name,type!=ExportType.PDF,available){exportType=imageType.name}
+                            Text(stringResource(R.string.output_quality),style=MaterialTheme.typography.titleMedium)
+                            Text(stringResource(R.string.output_raster_notice),style=MaterialTheme.typography.bodyMedium)
+                            OutlinedTextField(filename,{filename=it},enabled=available,label={Text(stringResource(R.string.output_filename))},
+                                suffix={Text("."+currentType.extension)},singleLine=true,isError=filename.isBlank(),modifier=Modifier.fillMaxWidth().testTag("output-filename"))
+                            if(type==ExportType.PDF){
+                                SettingsEntry(ScanIcon.PRINT,stringResource(R.string.output_print_layout),{if(available)tab=1},
+                                    modifier=Modifier.testTag("output-paper-layout"),summary="${paperW} × ${paperH} mm")
+                                layoutFailure?.let{Text(stringResource(problemLabel(it)),color=MaterialTheme.colorScheme.error,modifier=Modifier.testTag("output-layout-error"))}
+                                if(validRules==null)Text(invalidFields,color=MaterialTheme.colorScheme.error)
+                            }
+                        }else{
+                            PaperFields(paperW,paperH,{w,h->paperW=w;paperH=h},available,customPaper,{customPaper=it},compact=true)
+                            PrintModes(rules.mode,available){update(rules.copy(mode=it))}
+                            if(rules.mode==PrintMode.FILL && rules.keepAspect)Text(stringResource(R.string.output_fill_crop),style=MaterialTheme.typography.bodySmall)
+                            if(rules.mode==PrintMode.ORIGINAL_SIZE){
+                                val physical=g.physicalWidthMm?.let{"${format(it)} × ${format(checkNotNull(g.physicalHeightMm))} mm"}?:stringResource(R.string.output_unknown)
+                                SettingsEntry(ScanIcon.INFO,stringResource(R.string.output_original_size),{if(available)showSize=true},
+                                    modifier=Modifier.testTag("output-original"),summary=physical)
+                                if(!multiple){
+                                    Disclosure(stringResource(R.string.output_manage_sizes),manageSizes,available,"output-manage-sizes"){manageSizes=!manageSizes}
+                                    if(manageSizes){
+                                        val defaultSize=remember(prefsVersion){prefs.documentDefault(document.id)}
+                                        SettingsEntry(ScanIcon.INFO,stringResource(R.string.output_default_size),{if(available)showDefault=true},
+                                            summary=defaultSize?.let{"${format(it.width)} × ${format(it.height)} mm"}?:stringResource(R.string.output_unknown))
+                                        Text(stringResource(R.string.output_default_notice),style=MaterialTheme.typography.bodySmall)
+                                        Row(verticalAlignment=Alignment.CenterVertically){
+                                            Checkbox(batchUnknownOnly,{batchUnknownOnly=it},enabled=available)
+                                            Text(stringResource(R.string.output_unknown_only))
+                                        }
+                                        TextButton(enabled=available,onClick={showBatchSize=true}){Text(stringResource(R.string.output_batch_size))}
+                                        Text(stringResource(R.string.output_batch_notice),style=MaterialTheme.typography.bodySmall)
+                                    }
+                                }
+                            }
+                            if(rules.mode==PrintMode.CUSTOM_SIZE){
+                                val aspect=g.width.toDouble()/g.height
+                                Row(horizontalArrangement=Arrangement.spacedBy(8.dp)){
+                                    NumberField(customW,{v->customW=v;if(rules.keepAspect)v.toDoubleOrNull()?.let{customH=format(it/aspect)}},stringResource(R.string.output_width),Modifier.weight(1f).testTag("output-custom-width"),enabled=available)
+                                    NumberField(customH,{v->customH=v;if(rules.keepAspect)v.toDoubleOrNull()?.let{customW=format(it*aspect)}},stringResource(R.string.output_height),Modifier.weight(1f).testTag("output-custom-height"),enabled=available)
+                                }
+                            }
+                            if(rules.mode==PrintMode.CUSTOM_SIZE || rules.mode==PrintMode.ORIGINAL_SIZE || more || !rules.keepAspect){
+                                PrintSwitch(stringResource(R.string.output_aspect),rules.keepAspect,available,"output-aspect"){
+                                    update(rules.copy(keepAspect=it))
+                                }
+                            }
+                            if(!rules.keepAspect)Text(stringResource(R.string.output_stretch_warning),color=MaterialTheme.colorScheme.error)
+                            if(validRules==null)Text(invalidFields,color=MaterialTheme.colorScheme.error)
+                            layoutFailure?.let{Text(stringResource(problemLabel(it)),color=MaterialTheme.colorScheme.error,modifier=Modifier.testTag("output-layout-error"))}
+                            HorizontalDivider()
+                            val position=if(manual)stringResource(R.string.output_manual) else stringResource(R.string.output_center)
+                            val marginSummary=if(separate)stringResource(R.string.output_individual) else "$left mm"
+                            Disclosure(stringResource(R.string.output_more),more,available,"output-more","$position · $marginSummary"){more=!more}
+                            if(more){
+                                PrintSwitch(stringResource(R.string.output_manual),manual,available,"output-manual"){
+                                    manual=it
+                                    if(!it)update(rules.copy(horizontal=.5,vertical=.5))
+                                }
+                                if(manual){
+                                    Text(stringResource(R.string.output_position),style=MaterialTheme.typography.titleMedium)
+                                    Text(stringResource(R.string.output_horizontal)+" ${(rules.horizontal*100).roundToInt()}%")
+                                    Slider(rules.horizontal.toFloat(),{update(rules.copy(horizontal=it.toDouble()))},enabled=available)
+                                    Text(stringResource(R.string.output_vertical)+" ${(rules.vertical*100).roundToInt()}%")
+                                    Slider(rules.vertical.toFloat(),{update(rules.copy(vertical=it.toDouble()))},enabled=available)
+                                }
+                                PrintSwitch(stringResource(R.string.output_individual),separate,available,"output-separate"){
+                                    separate=it
+                                    if(!it){right=left;top=left;bottom=left}
+                                }
+                                if(!separate){
+                                    NumberField(left,{left=it;right=it;top=it;bottom=it},stringResource(R.string.output_uniform),
+                                        Modifier.fillMaxWidth().testTag("output-margin"),min=0.0,max=1000.0,enabled=available)
+                                }else{
+                                    Row(horizontalArrangement=Arrangement.spacedBy(8.dp)){
+                                        NumberField(left,{left=it},stringResource(R.string.output_left),Modifier.weight(1f),min=0.0,max=1000.0,enabled=available)
+                                        NumberField(right,{right=it},stringResource(R.string.output_right),Modifier.weight(1f),min=0.0,max=1000.0,enabled=available)
+                                    }
+                                    Row(horizontalArrangement=Arrangement.spacedBy(8.dp)){
+                                        NumberField(top,{top=it},stringResource(R.string.output_top),Modifier.weight(1f),min=0.0,max=1000.0,enabled=available)
+                                        NumberField(bottom,{bottom=it},stringResource(R.string.output_bottom),Modifier.weight(1f),min=0.0,max=1000.0,enabled=available)
+                                    }
+                                }
+                                PrintSwitch(stringResource(R.string.output_guides),guide,available,"output-guides"){guide=it}
+                                Text(stringResource(R.string.output_driver_warning),style=MaterialTheme.typography.bodySmall)
+                            }
+                        }
+                    }
+                    Spacer(Modifier.height(12.dp))
+                }
+            }
         }
     }
 }
 
-private suspend fun copyToUri(activity:Activity,file:File,uri:Uri)=withContext(Dispatchers.IO){
+internal fun startPrint(activity:Activity,name:String,exporter:PdfExporter,rules:LayoutRules,pages:List<OutputPage>){
+    val manager=activity.getSystemService(PrintManager::class.java)
+    manager.print(name,ScanPrintAdapter(activity,name,exporter,pages,
+        if(pages.isEmpty())rules else null,::problemLabel),ScanPrintAdapter.attributes(rules.paper))
+}
+
+internal suspend fun copyToUri(activity:Activity,file:File,uri:Uri)=withContext(Dispatchers.IO){
     require(file.isFile)
     // The generated file is complete before opening the external destination. SAF provider writes are not atomic.
     file.inputStream().use{input->checkNotNull(activity.contentResolver.openOutputStream(uri,"wt")).use{out->
@@ -417,9 +459,9 @@ private suspend fun copyToUri(activity:Activity,file:File,uri:Uri)=withContext(D
     }}
 }
 
-@Composable private fun LayoutPreview(bitmap:Bitmap?,paper:MmSize,placement:Placement?,guide:Boolean){
+@Composable private fun LayoutPreview(bitmap:Bitmap?,paper:MmSize,placement:Placement?,guide:Boolean,height:Dp){
     val image=bitmap?.asImageBitmap()
-    Box(Modifier.fillMaxWidth().height(260.dp).background(Color(0xFF383838)).padding(10.dp),contentAlignment=Alignment.Center){
+    Box(Modifier.fillMaxWidth().height(height).testTag("output-preview").background(Color(0xFF383838)).padding(10.dp),contentAlignment=Alignment.Center){
         Canvas(Modifier.fillMaxSize()){
             val scale=minOf(size.width/paper.width,size.height/paper.height).toFloat()
             val origin=Offset((size.width-paper.width.toFloat()*scale)/2,(size.height-paper.height.toFloat()*scale)/2)
@@ -457,29 +499,99 @@ internal fun matchingPaper(w:String,h:String):Paper? = Paper.entries.firstOrNull
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun PaperFields(w:String,h:String,change:(String,String)->Unit,enabled:Boolean=true,
-    custom:Boolean=false,onCustomChange:(Boolean)->Unit={},allowCustom:Boolean=true){
+    custom:Boolean=false,onCustomChange:(Boolean)->Unit={},allowCustom:Boolean=true,compact:Boolean=false){
     var expanded by remember{mutableStateOf(false)}
     val landscape=(w.toDoubleOrNull()?:0.0)>(h.toDoubleOrNull()?:0.0)
     val paper=matchingPaper(w,h)
-    Box{
-        OutlinedButton(enabled=enabled,onClick={expanded=true},modifier=Modifier.fillMaxWidth().testTag("paper-selector")){
-            Text(if(custom)stringResource(R.string.output_custom_paper) else paper?.name?.replace('_',' ')?:stringResource(R.string.output_standard_paper))
-            Spacer(Modifier.weight(1f));Text("$w × $h mm")
-        }
-        DropdownMenu(expanded=expanded,onDismissRequest={expanded=false}){
-            Paper.entries.forEach{p->DropdownMenuItem(text={Text(p.name.replace('_',' '))},onClick={
-                val mm=if(landscape)p.mm.landscape() else p.mm
-                change(mm.width.toString(),mm.height.toString());onCustomChange(false);expanded=false
-            })}
-            if(allowCustom)DropdownMenuItem(text={Text(stringResource(R.string.output_custom_paper))},onClick={onCustomChange(true);expanded=false})
+    val selector: @Composable () -> Unit = {
+        Box{
+            OutlinedButton(enabled=enabled,onClick={expanded=true},modifier=Modifier.fillMaxWidth().testTag("paper-selector"),
+                contentPadding=if(compact)PaddingValues(horizontal=6.dp) else ButtonDefaults.ContentPadding){
+                Text(if(custom)stringResource(R.string.output_custom_paper) else paper?.name?.replace('_',' ')?:stringResource(R.string.output_standard_paper))
+                if(!compact){Spacer(Modifier.weight(1f));Text("$w × $h mm")}
+                else ScanGlyph(ScanIcon.NEXT)
+            }
+            DropdownMenu(expanded=expanded,onDismissRequest={expanded=false}){
+                Paper.entries.forEach{p->DropdownMenuItem(text={Text(p.name.replace('_',' '))},onClick={
+                    val mm=if(landscape)p.mm.landscape() else p.mm
+                    change(mm.width.toString(),mm.height.toString());onCustomChange(false);expanded=false
+                })}
+                if(allowCustom)DropdownMenuItem(text={Text(stringResource(R.string.output_custom_paper))},onClick={onCustomChange(true);expanded=false})
+            }
         }
     }
-    SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()){
-        SegmentedButton(selected=!landscape,onClick={if(landscape)change(h,w)},shape=SegmentedButtonDefaults.itemShape(0,2),enabled=enabled){Text(stringResource(R.string.output_portrait))}
-        SegmentedButton(selected=landscape,onClick={if(!landscape)change(h,w)},shape=SegmentedButtonDefaults.itemShape(1,2),enabled=enabled){Text(stringResource(R.string.output_landscape))}
+    val direction: @Composable () -> Unit = {
+        SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()){
+            SegmentedButton(selected=!landscape,onClick={if(landscape)change(h,w)},shape=SegmentedButtonDefaults.itemShape(0,2),enabled=enabled){Text(stringResource(R.string.output_portrait))}
+            SegmentedButton(selected=landscape,onClick={if(!landscape)change(h,w)},shape=SegmentedButtonDefaults.itemShape(1,2),enabled=enabled){Text(stringResource(R.string.output_landscape))}
+        }
     }
+    if(compact){
+        BoxWithConstraints(Modifier.fillMaxWidth()){
+            if(maxWidth>=320.dp && LocalDensity.current.fontScale<=1.15f){
+                Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(8.dp)){
+                    Box(Modifier.weight(.38f)){selector()}
+                    Box(Modifier.weight(.62f)){direction()}
+                }
+            }else Column{selector();direction()}
+        }
+    }else{selector();direction()}
     if(custom&&allowCustom)Row(horizontalArrangement=Arrangement.spacedBy(8.dp)){
         NumberField(w,{change(it,h)},stringResource(R.string.output_width),Modifier.weight(1f).testTag("paper-custom-width"),enabled=enabled)
         NumberField(h,{change(w,it)},stringResource(R.string.output_height),Modifier.weight(1f).testTag("paper-custom-height"),enabled=enabled)
+    }
+}
+
+private fun Margins.uniform()=left==right && left==top && left==bottom
+
+@Composable
+private fun PrintSwitch(label:String,checked:Boolean,enabled:Boolean,tag:String,change:(Boolean)->Unit){
+    Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){
+        Text(label,Modifier.weight(1f))
+        Switch(checked=checked,onCheckedChange=change,enabled=enabled,modifier=Modifier.testTag(tag))
+    }
+}
+
+@Composable
+private fun Disclosure(label:String,expanded:Boolean,enabled:Boolean,tag:String,summary:String?=null,toggle:()->Unit){
+    Row(Modifier.fillMaxWidth().heightIn(min=48.dp).testTag(tag)
+        .clickable(enabled=enabled,role=Role.Button,onClick=toggle).padding(vertical=6.dp),
+        horizontalArrangement=Arrangement.spacedBy(8.dp),verticalAlignment=Alignment.CenterVertically){
+        Text(label,Modifier.weight(1f),style=MaterialTheme.typography.titleSmall)
+        if(summary!=null)Text(summary,Modifier.weight(1f),style=MaterialTheme.typography.bodySmall,
+            color=MaterialTheme.colorScheme.onSurfaceVariant)
+        Text(if(expanded)"−" else "+",style=MaterialTheme.typography.titleLarge)
+    }
+}
+
+@Composable
+private fun PrintModes(selected:PrintMode,enabled:Boolean,choose:(PrintMode)->Unit){
+    val modes=listOf(PrintMode.FIT,PrintMode.FILL,PrintMode.ORIGINAL_SIZE,PrintMode.CUSTOM_SIZE)
+    BoxWithConstraints(Modifier.fillMaxWidth()){
+        val scale=LocalDensity.current.fontScale
+        val columns=when {
+            maxWidth>=320.dp*scale -> 4
+            maxWidth>=210.dp*scale -> 2
+            else -> 1
+        }
+        Column(Modifier.fillMaxWidth().selectableGroup(),verticalArrangement=Arrangement.spacedBy(4.dp)){
+            modes.chunked(columns).forEach{group->
+                Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(4.dp)){
+                    group.forEach{mode->
+                        val active=selected==mode
+                        Surface(modifier=Modifier.weight(1f),shape=MaterialTheme.shapes.medium,
+                            color=if(active)MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.surfaceContainer,
+                            border=if(active)androidx.compose.foundation.BorderStroke(1.dp,MaterialTheme.colorScheme.primary) else null){
+                            Box(Modifier.fillMaxWidth().heightIn(min=48.dp).testTag("output-mode-${mode.name}")
+                                .selectable(selected=active,enabled=enabled,role=Role.RadioButton,onClick={choose(mode)})
+                                .padding(4.dp),contentAlignment=Alignment.Center){
+                                Text(stringResource(modeLabel(mode)),style=MaterialTheme.typography.labelLarge,
+                                    textAlign=androidx.compose.ui.text.style.TextAlign.Center)
+                            }
+                        }
+                    }
+                }
+            }
+        }
     }
 }

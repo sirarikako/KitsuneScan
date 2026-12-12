@@ -109,6 +109,12 @@
     <string name="output_left">左边距（mm）</string>
     <string name="output_load_edit">加载后修改</string>
     <string name="output_make_default">设为默认</string>
+    <string name="output_more">更多设置</string>
+    <string name="output_uniform">四边边距（mm）</string>
+    <string name="output_individual">分别调整四边</string>
+    <string name="output_manual">手动定位</string>
+    <string name="output_manage_sizes">批量与文档原件尺寸</string>
+    <string name="output_fill_crop">填满纸张可能裁掉部分内容。</string>
     <string name="output_margins">安全边距</string>
     <string name="output_measured_x">横向 100 mm 实测值（mm）</string>
     <string name="output_measured_y">纵向 100 mm 实测值（mm）</string>
