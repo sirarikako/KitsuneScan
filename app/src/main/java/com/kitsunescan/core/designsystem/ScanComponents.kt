@@ -14,6 +14,9 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.dp
@@ -93,7 +96,8 @@ fun ScanTopBar(title: @Composable () -> Unit, navigationIcon: @Composable () -> 
 /** Shared equal-width icon/label tool, with explicit selection semantics for editor modes. */
 @Composable
 fun ScanTool(icon: ScanIcon, label: String, onClick: () -> Unit, modifier: Modifier = Modifier,
-    enabled: Boolean = true, selected: Boolean? = null, emphasized: Boolean = false) {
+    enabled: Boolean = true, selected: Boolean? = null, emphasized: Boolean = false,
+    compactLabel: String? = null) {
     val action = if (selected == null) Modifier.clickable(enabled = enabled, role = Role.Button, onClick = onClick)
         else Modifier.selectable(selected = selected, enabled = enabled, role = Role.Tab, onClick = onClick)
     val highlighted = selected == true || emphasized
@@ -102,11 +106,28 @@ fun ScanTool(icon: ScanIcon, label: String, onClick: () -> Unit, modifier: Modif
         color = if (highlighted) MaterialTheme.colorScheme.primaryContainer else Color.Transparent,
         contentColor = if (!enabled) MaterialTheme.colorScheme.onSurface.copy(alpha = .38f)
             else if (highlighted) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant) {
-        Column(Modifier.fillMaxWidth().padding(horizontal = 2.dp, vertical = 8.dp),
+        val verticalPadding = if (compactLabel == null) 8.dp else 4.dp
+        Column(Modifier.fillMaxWidth().padding(horizontal = 2.dp, vertical = verticalPadding),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterVertically)) {
             ScanGlyph(icon)
-            Text(label, style = MaterialTheme.typography.labelMedium, textAlign = TextAlign.Center)
+            val style = MaterialTheme.typography.labelMedium
+            if (compactLabel == null) {
+                Text(label, style = style, textAlign = TextAlign.Center)
+            } else {
+                // Measure after the icon and padding have taken their space.
+                BoxWithConstraints(Modifier.fillMaxWidth()) {
+                    val full = rememberTextMeasurer().measure(label, style, constraints = constraints)
+                    val compact = full.lineCount > 1 || full.hasVisualOverflow
+                    Text(
+                        if (compact) compactLabel else label,
+                        modifier = Modifier.fillMaxWidth().semantics {
+                            if (compact) contentDescription = label
+                        },
+                        style = style, textAlign = TextAlign.Center
+                    )
+                }
+            }
         }
     }
 }

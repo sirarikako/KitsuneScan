@@ -423,8 +423,15 @@ class ShareOutputTest {
         label.performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.GetTextLayoutResult) { getLayout ->
             val layouts = mutableListOf<androidx.compose.ui.text.TextLayoutResult>()
             assertTrue(getLayout(layouts))
-            assertFalse(layouts.single().hasVisualOverflow)
-            assertEquals(1, layouts.single().lineCount)
+            val layout = layouts.single()
+            val text = layout.layoutInput.text.text
+            val detail = "Label '$text', size ${layout.size}, lines ${layout.lineCount}, " +
+                "width overflow=${layout.didOverflowWidth}, height overflow=${layout.didOverflowHeight}"
+            assertEquals(detail, 1, layout.lineCount)
+            assertEquals(detail, text.length, layout.getLineEnd(0, visibleEnd = true))
+            assertFalse(detail, layout.isLineEllipsized(0))
+            assertTrue(detail, layout.getLineLeft(0) >= -1f && layout.getLineRight(0) <= layout.size.width + 1f)
+            assertTrue(detail, layout.getLineBottom(0) <= layout.size.height + 1f)
         }
         if (ui.onAllNodesWithText(compact).fetchSemanticsNodes().isNotEmpty()) {
             ui.onNodeWithTag("document-add").assertContentDescriptionEquals(full)

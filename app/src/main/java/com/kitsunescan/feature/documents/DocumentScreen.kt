@@ -26,7 +26,6 @@ import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.semantics.*
-import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextOverflow
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.flowOf
@@ -481,7 +480,12 @@ fun DocumentScreen(
         if (document == null) homeControls.setSelecting(false)
         chosen = null
     }
-    fun toggle(id: String) = updateSelection(if (id in active) active - id else active + id)
+    // A lazy item can retain its click handler across selection changes. Read
+    // the current saved selection on every tap, including consecutive taps.
+    val toggle: (String) -> Unit = { id ->
+        val current = chosen.orEmpty()
+        updateSelection(if (id in current) current - id else current + id)
+    }
 
     fun openShare(documentIds: List<String>, pageIds: Set<String> = emptySet()) {
         vm.share.reset()
@@ -710,17 +714,10 @@ fun DocumentScreen(
                         ScanTool(ScanIcon.DELETE, stringResource(R.string.delete), { askDelete(active, false) },
                             Modifier.weight(1f).testTag("selection-delete"), canOutput)
                     } else {
-                        BoxWithConstraints(Modifier.weight(1f)) {
-                            val full = stringResource(R.string.document_add_pages)
-                            val width = rememberTextMeasurer().measure(full, MaterialTheme.typography.labelMedium).size.width
-                            // ScanTool reserves 2 dp on each side of the label.
-                            val compact = width > constraints.maxWidth - with(androidx.compose.ui.platform.LocalDensity.current) { 4.dp.roundToPx() }
-                            val label = if (compact) stringResource(R.string.document_add_compact) else full
-                            ScanTool(ScanIcon.ADD, label, { requestTarget = document.id; showAdd = true },
-                                Modifier.testTag("document-add").semantics {
-                                    if (label != full) contentDescription = full
-                                }, !blocked, emphasized = true)
-                        }
+                        ScanTool(ScanIcon.ADD, stringResource(R.string.document_add_pages),
+                            { requestTarget = document.id; showAdd = true },
+                            Modifier.weight(1f).testTag("document-add"), !blocked, emphasized = true,
+                            compactLabel = stringResource(R.string.document_add_compact))
                     }
                 }
             } else {
@@ -851,7 +848,7 @@ fun DocumentScreen(
                     }
                 }
                 DocumentList(source, visibleDocuments, blocked, search, grid, contentPadding, selecting, active, menuId, { menuId = it },
-                    select = { if (selecting) toggle(it) else vm.select(it) }, toggle = ::toggle,
+                    select = { if (selecting) toggle(it) else vm.select(it) }, toggle = toggle,
                     rename = ::beginRename, share = { openShare(listOf(it.id)) }, delete = { askDelete(setOf(it.id), true) })
             } else {
                 val sizes = pageInfo.filterNotNull().map { it.geometry.physicalWidthMm to it.geometry.physicalHeightMm }.distinct()
@@ -880,7 +877,7 @@ fun DocumentScreen(
                         Text(stringResource(R.string.document_saved), style = MaterialTheme.typography.bodySmall)
                     }
                 }
-                PageList(source, document, pages, pageInfo, blocked, selecting, active, vm, ::toggle) { pageId ->
+                PageList(source, document, pages, pageInfo, blocked, selecting, active, vm, toggle) { pageId ->
                     editorInitialAi = false
                     editorSession = UUID.randomUUID().toString(); editorPage = pageId
                 }
