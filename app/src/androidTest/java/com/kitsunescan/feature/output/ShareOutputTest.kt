@@ -99,7 +99,11 @@ class ShareOutputTest {
     }
 
     private fun await(tag: String) {
-        ui.waitUntil(20_000) { ui.onAllNodesWithTag(tag).fetchSemanticsNodes().isNotEmpty() }
+        try {
+            ui.waitUntil(20_000) { ui.onAllNodesWithTag(tag).fetchSemanticsNodes().isNotEmpty() }
+        } catch (error: ComposeTimeoutException) {
+            throw AssertionError("Timed out waiting for $tag\n" + ui.onAllNodes(isRoot()).printToString(), error)
+        }
     }
 
     private fun click(tag: String) {
@@ -107,7 +111,7 @@ class ShareOutputTest {
             ui.waitUntil(20_000) { ui.onAllNodes(hasTestTag(tag) and isEnabled()).fetchSemanticsNodes().isNotEmpty() }
             val node = ui.onNodeWithTag(tag)
             if (tag in listOf("share-pdf", "share-images", "share-gallery", "share-files")) node.performScrollTo()
-            node.performClick()
+            node.performSemanticsAction(SemanticsActions.OnClick) { it() }
         } catch (error: ComposeTimeoutException) {
             throw AssertionError("Timed out waiting for $tag\n" + ui.onAllNodes(isRoot()).printToString(), error)
         }

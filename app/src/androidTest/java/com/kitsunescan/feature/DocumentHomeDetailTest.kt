@@ -162,8 +162,9 @@ class DocumentHomeDetailTest {
             ui.onNodeWithTag("home-fabs").assertDoesNotExist()
             ui.onNodeWithTag("home-selection-toolbar").assertExists()
             val intermediate = ui.onNodeWithTag("home-selection-toolbar").fetchSemanticsNode().boundsInRoot.height
-            ui.onNodeWithTag("selection-close").performClick()
+            ui.onNodeWithTag("selection-close").performSemanticsAction(SemanticsActions.OnClick) { it() }
             clock.advanceTimeBy(64)
+            ui.onNodeWithTag("selection-close").assertDoesNotExist()
             val reversed = ui.onNodeWithTag("home-selection-toolbar").fetchSemanticsNode().boundsInRoot.height
             assertTrue("Toolbar reversed from $intermediate to $reversed", reversed < intermediate)
             ui.onNodeWithTag("home-fabs").assertDoesNotExist()
@@ -176,7 +177,7 @@ class DocumentHomeDetailTest {
             ui.onNodeWithTag("home-selection-share").assertExists()
             ui.onNodeWithTag("selection-delete").assertExists()
             ui.onNodeWithTag("home-fabs").assertDoesNotExist()
-            ui.onNodeWithTag("selection-close").performClick()
+            ui.onNodeWithTag("selection-close").performSemanticsAction(SemanticsActions.OnClick) { it() }
             clock.advanceTimeBy(160)
             ui.onNodeWithTag("home-selection-toolbar").assertExists()
             ui.onNodeWithTag("home-fabs").assertDoesNotExist()
@@ -189,7 +190,7 @@ class DocumentHomeDetailTest {
             clock.advanceTimeBy(80)
             ui.onNodeWithTag("home-selection-toolbar").assertExists()
             ui.onNodeWithTag("home-fabs").assertDoesNotExist()
-            ui.onNodeWithTag("selection-close").performClick()
+            ui.onNodeWithTag("selection-close").performSemanticsAction(SemanticsActions.OnClick) { it() }
             clock.advanceTimeBy(80)
             ui.onNodeWithTag("home-selection-toolbar").assertDoesNotExist()
             ui.onNodeWithTag("home-fabs").assertExists()
