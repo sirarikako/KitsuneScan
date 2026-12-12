@@ -31,9 +31,10 @@ internal data class EditorWorkspace private constructor(
         }
     }
 
-    fun startProcessing() = copy(overlay = WorkspaceOverlay.PROCESSING, returnTo = this)
+    fun startProcessing() = if (overlay == WorkspaceOverlay.HANDWRITING)
+        copy(overlay = WorkspaceOverlay.PROCESSING, returnTo = this) else this
 
-    fun showCandidate(id: String) = EditorWorkspace(
+    fun showCandidate(id: String) = if (overlay != WorkspaceOverlay.PROCESSING || id.isBlank()) this else EditorWorkspace(
         WorkspaceMode.COMPARE,
         WorkspaceObject.Candidate(id)
     )

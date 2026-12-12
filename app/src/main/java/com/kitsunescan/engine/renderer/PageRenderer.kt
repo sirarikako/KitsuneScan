@@ -33,6 +33,7 @@ data class RenderSpec(val maxEdge: Int? = null, val maxPixels: Long = 16_000_000
 /** Identical layer ordering and coordinates for all output sizes. Caller owns returned bitmap. */
 class PageRenderer internal constructor(private val store: AssetStore) {
     private val gate = Mutex()
+    @Volatile internal var onLayerRender: ((RenderSpec) -> Unit)? = null
 
     /** Preserve cancellation while reclaiming a result dropped at the dispatcher boundary. */
     private suspend fun renderOwned(block: suspend () -> Bitmap): Bitmap {
@@ -78,6 +79,7 @@ class PageRenderer internal constructor(private val store: AssetStore) {
 
     private suspend fun renderLayers(snapshot: RenderSnapshot, spec: RenderSpec, applyAdjustment: Boolean, restorationOverride: Bitmap? = null): Bitmap = renderOwned {
         gate.withLock {
+            onLayerRender?.invoke(spec)
             val g = snapshot.geometry
             val (w,h) = spec.size(g.width,g.height)
             val quad = Quad.parse(g.transformJson)
@@ -159,14 +161,25 @@ class PageRenderer internal constructor(private val store: AssetStore) {
         val reference: BinaryReference?,
         val white: Int?,
         val adjustment: Adjustment
-    )
+    ) {
+        val canRestore get() = reference != null
+        val canErase get() = white != null
+    }
 
     internal suspend fun prepareBrushPreview(snapshot: RenderSnapshot, maxEdge: Int?): BrushPreview {
-        val reference = loadReference(snapshot)
         val base = renderLayers(snapshot, RenderSpec(maxEdge = maxEdge), false)
-        return BrushPreview(base, reference, snapshot.restoration?.whiteBackground?.takeIf { it in 0..255 },
-            Adjustment.parse(snapshot.adjustment?.parametersJson))
+        return try {
+            brushInputs(snapshot, base)
+        } catch (failure: Throwable) {
+            base.recycle()
+            throw failure
+        }
     }
+
+    /** Borrows an immutable L3 raster. Reference and erase data are independent of display adjustment. */
+    internal suspend fun brushInputs(snapshot: RenderSnapshot, base: Bitmap) =
+        BrushPreview(base, loadReference(snapshot), snapshot.restoration?.whiteBackground?.takeIf { it in 0..255 },
+            Adjustment.parse(snapshot.adjustment?.parametersJson))
 
     internal suspend fun brushPreviewPatch(
         preview: BrushPreview,

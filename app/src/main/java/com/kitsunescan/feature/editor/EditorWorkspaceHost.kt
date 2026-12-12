@@ -8,6 +8,9 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Snackbar
+import androidx.compose.material3.SnackbarDuration
+import androidx.compose.material3.SnackbarVisuals
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.runtime.*
@@ -24,6 +27,7 @@ import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.onVisibilityChanged
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.testTag
@@ -36,6 +40,21 @@ import com.kitsunescan.engine.ai.ComparisonBitmapLease
 import kotlinx.coroutines.flow.first
 import kotlin.math.roundToInt
 
+internal class EditorSnackbar(override val message: String, val onShown: () -> Unit) : SnackbarVisuals {
+    override val actionLabel: String? = null
+    override val withDismissAction = false
+    override val duration = SnackbarDuration.Short
+}
+
+@Composable
+internal fun EditorSnackbarHost(state: SnackbarHostState, modifier: Modifier = Modifier) {
+    SnackbarHost(state, modifier) { data ->
+        Snackbar(data, Modifier.onVisibilityChanged(minFractionVisible = 0.5f) { visible ->
+            if (visible) (data.visuals as? EditorSnackbar)?.onShown?.invoke()
+        })
+    }
+}
+
 internal enum class WorkspaceVisualMode { EDITOR, CROP, COMPARE, BRUSH }
 
 internal class WorkspaceSlots(
@@ -43,7 +62,6 @@ internal class WorkspaceSlots(
     val top: @Composable (Boolean) -> Unit,
     val canvas: @Composable BoxScope.(WorkspaceVisit) -> Unit,
     val bottom: @Composable BoxWithConstraintsScope.(Boolean) -> Unit,
-    val snackbar: SnackbarHostState? = null,
     val canShowWithoutFrame: Boolean = false,
     val keepSource: Boolean = false,
     val readyToTransition: Boolean = true,
@@ -321,9 +339,9 @@ internal val LocalWorkspaceVisit = staticCompositionLocalOf<WorkspaceVisit> {
 }
 
 /** The scaffold and the three layout lanes keep their composition as callers change modes. */
-internal class EditorWorkspaceHost {
+internal class EditorWorkspaceHost(snackbar: SnackbarHostState) {
     private val scene = WorkspaceScene()
-    private val content = movableContentOf { slots: WorkspaceSlots -> WorkspaceShell(scene, slots) }
+    private val content = movableContentOf { slots: WorkspaceSlots -> WorkspaceShell(scene, slots, snackbar) }
 
     @Composable
     operator fun invoke(slots: WorkspaceSlots) = content(slots)
@@ -334,14 +352,14 @@ internal class EditorWorkspaceHost {
 }
 
 @Composable
-internal fun rememberEditorWorkspaceHost(): EditorWorkspaceHost {
-    val host = remember { EditorWorkspaceHost() }
+internal fun rememberEditorWorkspaceHost(snackbar: SnackbarHostState): EditorWorkspaceHost {
+    val host = remember(snackbar) { EditorWorkspaceHost(snackbar) }
     DisposableEffect(host) { onDispose { host.dispose() } }
     return host
 }
 
 @Composable
-private fun WorkspaceShell(scene: WorkspaceScene, slots: WorkspaceSlots) {
+private fun WorkspaceShell(scene: WorkspaceScene, slots: WorkspaceSlots, snackbar: SnackbarHostState) {
     val visit = remember(slots.mode) { scene.begin(slots) }
     val startTop = remember(visit) { scene.top }
     val startBottom = remember(visit) { scene.bottom }
@@ -412,10 +430,8 @@ private fun WorkspaceShell(scene: WorkspaceScene, slots: WorkspaceSlots) {
                     layer.bottom(area, enabled)
                 }
             }
-            slots.snackbar?.let {
-                SnackbarHost(it, Modifier.align(Alignment.BottomCenter).offset { IntOffset(0, -scene.bottom) }
-                    .testTag("workspace-snackbar"))
-            }
+            EditorSnackbarHost(snackbar, Modifier.align(Alignment.BottomCenter).offset { IntOffset(0, -scene.bottom) }
+                .testTag("workspace-snackbar"))
         }
     }
 }

@@ -59,7 +59,6 @@ internal fun BrushEditorScreen(
     session: BrushSession,
     busy: Boolean,
     vm: EditorViewModel,
-    snack: SnackbarHostState,
     viewportState: MutableState<BrushViewport>,
     host: EditorWorkspaceHost,
     fallback: Bitmap?,
@@ -202,8 +201,8 @@ internal fun BrushEditorScreen(
                     } else {
                         val tone = LocalCanvasTone.current.color
                         val magnifying = stringResource(R.string.brush_lens)
-                        val canRestore = prepared.reference != null
-                        val canErase = prepared.white != null
+                        val canRestore = prepared.canRestore
+                        val canErase = prepared.canErase
                         BoxWithConstraints(Modifier.fillMaxSize().onSizeChanged { canvasSize = it }
                             .testTag("brush-canvas").semantics {
                             if (active != null) stateDescription = magnifying
@@ -400,7 +399,7 @@ internal fun BrushEditorScreen(
                     Row(horizontalArrangement = Arrangement.spacedBy(ScanSpacing.grid)) {
                         BrushTool.entries.forEach { option ->
                             val restore = option == BrushTool.RESTORE
-                            val available = if (restore) preview?.reference != null else preview?.white != null
+                            val available = if (restore) preview?.canRestore == true else preview?.canErase == true
                             val label = stringResource(if (restore) R.string.brush_restore else R.string.brush_erase)
                             val accessible = stringResource(if (restore) R.string.brush_restore_label else R.string.brush_erase_label)
                             Column(Modifier.weight(1f)) {
@@ -429,7 +428,6 @@ internal fun BrushEditorScreen(
                     }
                 }
             },
-            snackbar = snack,
             canShowWithoutFrame = true,
             keepSource = displayed == null,
             identity = visualIdentity

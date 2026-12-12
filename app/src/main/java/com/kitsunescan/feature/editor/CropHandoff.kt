@@ -14,7 +14,7 @@ internal class GeometryEdit(
     val preview: Bitmap,
     val session: GeometrySession,
     val entryAnchor: CanvasAnchor
-) {
+) : EditorTool {
     private val entryViewport = session.preview()
     private val entryMatrix = Matrix(entryViewport.matrix)
     private val formalSelection = axisAlignedSelection(session.points)

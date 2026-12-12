@@ -42,10 +42,9 @@ class BrushSnackbarLayoutTest {
                 LaunchedEffect(snack) { snack.showSnackbar(message, duration = SnackbarDuration.Indefinite) }
                 Box(Modifier.width(current.width).height(current.height).testTag("brush-body")
                     .windowInsetsPadding(WindowInsets(right = current.sideInset, bottom = current.bottomInset))) {
-                    val host = rememberEditorWorkspaceHost()
+                    val host = rememberEditorWorkspaceHost(snack)
                     host(WorkspaceSlots(
                         mode = WorkspaceVisualMode.BRUSH,
-                        snackbar = snack,
                         top = { Spacer(Modifier.fillMaxWidth().height(48.dp)) },
                         canvas = {},
                         bottom = {

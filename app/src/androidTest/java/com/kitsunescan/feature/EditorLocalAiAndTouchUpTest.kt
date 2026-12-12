@@ -51,6 +51,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -69,6 +70,72 @@ import kotlin.math.roundToInt
  */
 @RunWith(AndroidJUnit4::class)
 class EditorLocalAiAndTouchUpTest {
+    @Test
+    fun unchangedBrushAndCropReenterWithoutRenderingAndPhysicalSizeReusesDisplay() {
+        val page = seedAlignedRestoration()
+        openEditor(page)
+        val editor = editorViewModel()
+        val first = checkNotNull(editor.state.value.bitmap)
+        val renderer = data().renderer
+        val count = java.util.concurrent.atomic.AtomicInteger()
+        renderer.onLayerRender = { count.incrementAndGet() }
+        try {
+            repeat(2) {
+                click("editor-tab-4")
+                awaitEnabled("brush-tool-erase")
+                assertSame(first, editor.brushPresentation?.displayed?.images?.preview?.base)
+                click("brush-back")
+                awaitEnabled("editor-tab-0")
+                assertEquals(1, count.get())
+            }
+            repeat(2) {
+                click("editor-tab-0")
+                awaitEnabled("geometry-apply")
+                click("geometry-cancel")
+                awaitEnabled("editor-done")
+                assertEquals(2, count.get())
+            }
+            ui.runOnIdle { editor.physicalSize(com.kitsunescan.engine.output.MmSize(210.0, 297.0)) }
+            awaitEnabled("editor-done")
+            assertSame(first, editor.state.value.bitmap)
+            assertTrue(editor.state.value.dirty)
+            assertEquals(2, count.get())
+        } finally {
+            renderer.onLayerRender = null
+        }
+    }
+
+    @Test
+    fun candidateWriteFailureShowsMessageAboveComparisonControlsAndCanRetryOnce() {
+        importSyntheticModel()
+        val page = seedPage()
+        openEditor(page)
+        click("editor-tab-3")
+        click("ai-run")
+        awaitEnabled("mock-apply", 45_000)
+        val editor = editorViewModel()
+        val candidate = checkNotNull(editor.state.value.candidate)
+        editor.beforeWrite = { throw java.io.IOException("Injected candidate write failure") }
+        click("mock-apply")
+        awaitEnabled("mock-apply")
+        val message = ui.onNodeWithText(context.getString(R.string.editor_error))
+        message.assertIsDisplayed()
+        val bottom = ui.onNodeWithTag("workspace-bottom").fetchSemanticsNode().boundsInRoot
+        assertTrue(message.fetchSemanticsNode().boundsInRoot.bottom <= bottom.top + 1f)
+        assertSame(candidate, editor.state.value.candidate)
+        assertEquals(candidate.draft, runBlocking { data().documents.beginDraft(page) })
+        editor.beforeWrite = {}
+        ui.runOnIdle {
+            editor.applyCandidate()
+            editor.applyCandidate()
+        }
+        awaitEnabled("editor-done")
+        assertNull(editor.state.value.candidate)
+        assertEquals(candidate.draft.generation + 1, editor.state.value.draft?.generation)
+        assertEquals(candidate.row.id, editor.state.value.snapshot?.restoration?.id)
+        message.assertDoesNotExist()
+    }
+
     private val motion = object : MotionDurationScale {
         override var scaleFactor = Settings.Global.getFloat(
             InstrumentationRegistry.getInstrumentation().targetContext.contentResolver,
@@ -1272,6 +1339,71 @@ class EditorLocalAiAndTouchUpTest {
     }
 
     @Test
+    fun editorPreviewRoundTrips() {
+        if (InstrumentationRegistry.getArguments().getString("comparisonScreenshots") != "true") return
+        importSyntheticModel()
+        val page = seedAlignedRestoration()
+        val renderer = data().renderer
+        val layers = java.util.concurrent.atomic.AtomicInteger()
+        val hd = java.util.concurrent.atomic.AtomicInteger()
+        val samples = mutableListOf("step,elapsed_ms,pss_kib,layer_renders,native_renders")
+        val nanos = mutableListOf<Long>()
+        val listener = Window.OnFrameMetricsAvailableListener { _, metrics, _ ->
+            val duration = metrics.getMetric(FrameMetrics.TOTAL_DURATION)
+            if (duration > 0) nanos += duration
+        }
+        fun measure(step: String, action: () -> Unit) {
+            val start = SystemClock.elapsedRealtime()
+            action()
+            val elapsed = SystemClock.elapsedRealtime() - start
+            val pss = Debug.MemoryInfo().also(Debug::getMemoryInfo).totalPss
+            samples += "$step,$elapsed,$pss,${layers.getAndSet(0)},${hd.getAndSet(0)}"
+        }
+        fun visit(label: String, entry: String, ready: String, back: String) {
+            repeat(3) { cycle ->
+                measure("$label-in-$cycle") { click(entry); awaitEnabled(ready) }
+                measure("$label-out-$cycle") { click(back); awaitEnabled(entry) }
+            }
+        }
+        click("document-" + checkNotNull(documentId))
+        ui.runOnIdle { ui.activity.window.addOnFrameMetricsAvailableListener(listener, Handler(Looper.getMainLooper())) }
+        renderer.onLayerRender = { spec ->
+            layers.incrementAndGet()
+            if (spec.maxEdge == null) hd.incrementAndGet()
+        }
+        try {
+            measure("open") { click("page-$page"); awaitEnabled("editor-done") }
+            visit("crop", "editor-tab-0", "geometry-apply", "geometry-cancel")
+            visit("draft", "editor-tab-4", "brush-tool-erase", "brush-back")
+            repeat(2) { cycle ->
+                measure("zoom-$cycle") {
+                    ui.onNodeWithTag("editor-canvas").performTouchInput { doubleClick() }
+                    awaitTag("editor-native-1536x896")
+                }
+                measure("fit-$cycle") {
+                    ui.onNodeWithTag("editor-canvas").performTouchInput { doubleClick() }
+                    ui.waitUntil { ui.onAllNodesWithTag("editor-native-1536x896").fetchSemanticsNodes().isEmpty() }
+                }
+            }
+            measure("process") {
+                click("editor-tab-3")
+                click("ai-run")
+                awaitEnabled("compare-local-brush", timeoutMs = 45_000)
+            }
+            visit("candidate", "compare-local-brush", "brush-tool-erase", "brush-back")
+        } finally {
+            renderer.onLayerRender = null
+            val durations = ui.runOnIdle {
+                ui.activity.window.removeOnFrameMetricsAvailableListener(listener)
+                nanos.toList()
+            }
+            val directory = File(context.cacheDir, "comparison-screenshots").apply { mkdirs() }
+            File(directory, "editor-reuse.csv").writeText(samples.joinToString("\n", postfix = "\n"))
+            File(directory, "editor-reuse-nanos.txt").writeText(durations.joinToString("\n", postfix = "\n"))
+        }
+    }
+
+    @Test
     fun draftBrushWaitsForTheVisibleStrokesAcrossRotationAndAllowsApplyDuringHdLoad() {
         val page = seedAlignedRestoration()
         openEditor(page)
@@ -1383,6 +1515,10 @@ class EditorLocalAiAndTouchUpTest {
         }
         awaitEnabled("mock-apply")
         assertEquals(candidateId, editor.state.value.candidate?.row?.id)
+        val edited = checkNotNull(editor.state.value.candidateSession)
+        assertEquals(2, edited.strokes.size)
+        assertEquals(1L, edited.revision)
+        assertFalse(editor.state.value.canUndo)
         assertEquals(starting, runBlocking { data().documents.beginDraft(page) })
         click("mock-apply")
         awaitEnabled("editor-undo")

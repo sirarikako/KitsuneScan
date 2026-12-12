@@ -141,7 +141,11 @@ class ExternalShareTest {
 
     private fun awaitTag(tag: String) {
         try {
-            ui.waitUntil(30_000) { ui.onAllNodesWithTag(tag).fetchSemanticsNodes().isNotEmpty() }
+            // singleTop delivery can temporarily detach all roots. Only a real matching node
+            // completes this positive wait, even while MainActivity is being resumed.
+            ui.waitUntil(30_000) {
+                ui.onAllNodesWithTag(tag).fetchSemanticsNodes(atLeastOneRootRequired = false).isNotEmpty()
+            }
         } catch (e: ComposeTimeoutException) {
             throw AssertionError("Timed out waiting for $tag. Waiting requests: ${vm.externalImports.waiting.value}, " +
                 "receipt error: ${vm.externalImports.notice.value}, selected: ${vm.selected.value}", e)
@@ -149,7 +153,9 @@ class ExternalShareTest {
     }
 
     private fun press(tag: String) {
-        ui.waitUntil(30_000) { ui.onAllNodes(hasTestTag(tag) and isEnabled()).fetchSemanticsNodes().isNotEmpty() }
+        ui.waitUntil(30_000) {
+            ui.onAllNodes(hasTestTag(tag) and isEnabled()).fetchSemanticsNodes(atLeastOneRootRequired = false).isNotEmpty()
+        }
         ui.onNodeWithTag(tag).performSemanticsAction(SemanticsActions.OnClick) { it() }
     }
 

@@ -14,6 +14,8 @@ import com.kitsunescan.engine.renderer.*
 import com.kitsunescan.feature.importing.ImportCoordinator
 import com.kitsunescan.feature.editor.CropRatio
 import com.kitsunescan.feature.editor.GeometrySession
+import com.kitsunescan.feature.editor.PreviewPixels
+import com.kitsunescan.feature.editor.WorkspacePreviewCache
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import org.junit.After
@@ -40,6 +42,37 @@ class EditorRendererTest {
         store=AssetStore(db,root); repo=DocumentRepository(db); renderer=PageRenderer(store)
     }
     @After fun cleanup(){db.close();root.deleteRecursively()}
+
+    @Test fun cacheEvictionPreservesBorrowedFramesAndDisposesOnlyUnpublishedWork() = runBlocking {
+        val snapshot = repo.renderSnapshot(page().id)
+        val cache = WorkspacePreviewCache(budget = 80L * 120 * 4)
+        val key = PreviewPixels.of("first", snapshot, RenderSpec())
+        suspend fun load(session: String) = cache.borrow(key.copy(session = session), { true }) {
+            renderer.render(snapshot, RenderSpec())
+        }
+        val first = load("first")
+        assertSame(first, load("first"))
+        repeat(6) { load("visit-$it") }
+        assertNotSame(first, load("first"))
+        assertFalse(first.isRecycled)
+        assertEquals(Color.RED, first.getPixel(10, 10))
+        val borrowed = load("first")
+        cache.onTrimMemory(80)
+        assertNotSame(borrowed, load("first"))
+        assertFalse(borrowed.isRecycled)
+        cache.clear()
+        var valid = true
+        val unpublished = renderer.render(snapshot, RenderSpec())
+        val failure = runCatching {
+            cache.borrow(key, { valid }) {
+                valid = false
+                unpublished
+            }
+        }.exceptionOrNull()
+        assertTrue(failure is kotlinx.coroutines.CancellationException)
+        assertTrue(unpublished.isRecycled)
+        assertNotSame(unpublished, load("first"))
+    }
 
     private fun png(width:Int=80,height:Int=120,fill:Int?=null, format: Bitmap.CompressFormat = Bitmap.CompressFormat.PNG):ByteArray {
         val bitmap=Bitmap.createBitmap(width,height,Bitmap.Config.ARGB_8888)

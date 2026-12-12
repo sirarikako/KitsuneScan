@@ -94,10 +94,7 @@ internal fun WorkspaceMainTools(snapshot: RenderSnapshot, vm: EditorViewModel, e
             ScanTool(
                 ScanIcon.ADJUST,
                 stringResource(R.string.editor_adjust),
-                {
-                    vm.beginAdjustmentPanel()
-                    vm.setPanel(EditorPanel.ADJUST)
-                },
+                { vm.setPanel(EditorPanel.ADJUST) },
                 Modifier.weight(1f).testTag("editor-tab-1"),
                 canUseTools
             )

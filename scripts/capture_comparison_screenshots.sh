@@ -52,6 +52,7 @@ capture_portrait() {
   capture "$label" "$test_suite#brushesInheritComparisonAndOnlyConfirmWithNewStrokes" \
     s11-handwriting.png s13-more.png s13-slide.png s13-discard.png s36-result.png s36-erase.png s36-magnifier.png
   capture_workspace "$label"
+  capture "$label/reuse" "$test_suite#editorPreviewRoundTrips" editor-reuse.csv editor-reuse-nanos.txt
   capture_share "$label"
 }
 
