@@ -12,7 +12,12 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.conflate
 import kotlinx.coroutines.withContext
 
-internal class BrushImages(val preview: PageRenderer.BrushPreview, val original: Bitmap, val result: Bitmap)
+internal class BrushImages(
+    val preview: PageRenderer.BrushPreview,
+    val original: Bitmap,
+    val result: Bitmap,
+    val input: Bitmap? = null
+)
 
 internal data class BrushPatch(val area: PixelRect, val bitmap: Bitmap)
 internal data class BrushFrame(val added: List<BrushStroke>, val active: BrushStroke?) {

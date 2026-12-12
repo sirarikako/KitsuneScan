@@ -57,7 +57,7 @@ internal fun CompareScreen(
     apply: () -> Unit
 ) {
     val isMock = candidate.row.actualBackend == "MOCK"
-    var sliding by rememberSaveable(candidate.row.id) { mutableStateOf(true) }
+    var sliding by rememberSaveable(candidate.row.id) { mutableStateOf(false) }
     val originalPreview = remember(candidate.row.id) { OriginalPreviewState() }
     var viewport by viewportState
     var canvasOwnsTouch by remember(candidate.row.id) { mutableStateOf(false) }

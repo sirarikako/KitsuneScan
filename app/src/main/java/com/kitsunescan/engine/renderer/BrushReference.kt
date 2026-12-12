@@ -21,7 +21,7 @@ internal val RestorationRow.rgbErase get() = referenceSource == ReferenceSource.
 internal sealed interface BrushReference {
     fun sample(x: Int, y: Int, width: Int, height: Int): Int
 
-    class Packed(private val data: BinaryReference) : BrushReference {
+    class Packed(val data: BinaryReference) : BrushReference {
         override fun sample(x: Int, y: Int, width: Int, height: Int): Int {
             val rx = (((2L * x + 1) * data.width) / (2L * width)).toInt()
             val ry = (((2L * y + 1) * data.height) / (2L * height)).toInt()

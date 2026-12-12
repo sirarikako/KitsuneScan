@@ -436,7 +436,8 @@
     <string name="compare_reprocess_message">重新处理将放弃本次处理结果及局部修整内容。</string>
     <string name="compare_mock_discard_title">放弃模拟处理结果？</string>
     <string name="compare_mock_discard_message">模拟处理结果及局部修整内容将被丢弃。</string>
-    <string name="brush_lens">笔刷放大镜</string>
+    <string name="brush_no_input">无输入参照</string>
+    <string name="brush_lens">笔刷放大镜，左侧为 AI 输入，右侧为结果</string>
     <string name="quality_settings_title">去手写模式预设参数</string>
     <string name="quality_mode_title">处理模式</string>
     <string name="quality_preserve">优先保留内容</string>

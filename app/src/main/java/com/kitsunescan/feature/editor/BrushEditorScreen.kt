@@ -70,8 +70,8 @@ internal fun BrushEditorScreen(
     var viewport by viewportState
     SideEffect { onViewportChanged(viewport.anchor) }
     var sliding by rememberSaveable(snapshot) { mutableStateOf(session.initialSliding) }
-    var tool by remember(snapshot) { mutableStateOf<BrushTool?>(null) }
-    var width by remember(snapshot) { mutableFloatStateOf(.025f) }
+    var chosenTool by remember(snapshot) { mutableStateOf<BrushTool?>(null) }
+    var width by remember(snapshot) { mutableFloatStateOf(.05f) }
     var cursor by remember(snapshot) { mutableStateOf<BrushPoint?>(null) }
     val activeStroke = remember(snapshot) { mutableStateOf<BrushStroke?>(null) }
     var active by activeStroke
@@ -99,6 +99,11 @@ internal fun BrushEditorScreen(
     }
     val applyEnabled = vm.canApplyBrush(presentation)
     val preview = displayed?.images?.preview
+    val tool by rememberUpdatedState(chosenTool ?: when {
+        preview?.canErase == true -> BrushTool.ERASE
+        preview?.canRestore == true -> BrushTool.RESTORE
+        else -> null
+    })
     val original = displayed?.images?.original
     val result = displayed?.images?.result
     val comparisonEnabled = !busy && !failed && active == null && !askExit
@@ -409,7 +414,7 @@ internal fun BrushEditorScreen(
                                     icon = if (restore) ScanIcon.UNDO else ScanIcon.ERASER,
                                     label = label,
                                     onClick = {
-                                        tool = option
+                                        chosenTool = option
                                         cursor = null
                                     },
                                     modifier = Modifier.fillMaxWidth().semantics { contentDescription = accessible }
@@ -440,9 +445,15 @@ internal fun BrushEditorScreen(
             val canvasBounds = Rect(0f, 0f, canvasSize.width.toFloat(), canvasSize.height.toFloat())
             val layout = BrushLayout(canvasBounds, snapshot.geometry.width, snapshot.geometry.height,
                 viewport, showSplit, showingOriginal, fitMargin)
+            val target = layout.position(point)
+            val visible = layout.resultPage.intersect(canvasBounds)
+            val radius = stroke.width * layout.resultPage.size.minDimension / 2
+            // Allow room for the lens below the toolbar, even with a zoomed-in brush.
+            val clearance = with(LocalDensity.current) { 80.dp.toPx() }
+            val switchAt = maxOf(visible.top + visible.height * .2f, clearance + radius)
             BrushMagnifier(
-                result, displayed.patches.values, layout.resultPage, layout.position(point),
-                stroke.width * layout.resultPage.size.minDimension / 2
+                displayed.images.input, result, displayed.patches.values, layout.resultPage, target, radius,
+                atBottom = target.y < minOf(switchAt, visible.center.y)
             )
         }
     }
@@ -452,41 +463,66 @@ private const val BrushMagnification = 1.5f
 
 @Composable
 private fun BrushMagnifier(
+    input: Bitmap?,
     result: Bitmap,
+    patches: Collection<BrushPatch>,
+    page: Rect,
+    target: Offset,
+    brushRadius: Float,
+    atBottom: Boolean
+) {
+    BoxWithConstraints(
+        Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing),
+        contentAlignment = if (atBottom) Alignment.BottomCenter else Alignment.TopCenter
+    ) {
+        val gap = 4.dp
+        val scale = minOf(1f, maxWidth / (320.dp + gap), maxHeight / 240.dp)
+        val lens = Modifier.size(160.dp * scale, 120.dp * scale)
+        Row(Modifier.testTag("brush-magnifier"), horizontalArrangement = Arrangement.spacedBy(gap * scale)) {
+            BrushLens(lens.testTag("brush-input-lens"), input, emptyList(), page, target, brushRadius)
+            BrushLens(lens.testTag("brush-result-lens"), result, patches, page, target, brushRadius)
+        }
+    }
+}
+
+@Composable
+private fun BrushLens(
+    modifier: Modifier,
+    bitmap: Bitmap?,
     patches: Collection<BrushPatch>,
     page: Rect,
     target: Offset,
     brushRadius: Float
 ) {
     val tone = LocalCanvasTone.current.color
-    BoxWithConstraints(
-        Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing),
-        contentAlignment = Alignment.TopCenter
-    ) {
-        val sizeScale = remember {
-            minOf(1f, maxWidth / 160.dp, maxHeight / 120.dp)
-        }
-        val lens = remember { Path() }
-        Canvas(Modifier.size(160.dp * sizeScale, 120.dp * sizeScale).testTag("brush-magnifier")) {
+    val lens = remember { Path() }
+    Box(modifier, contentAlignment = Alignment.Center) {
+        Canvas(Modifier.fillMaxSize()) {
             val rim = minOf(1.5.dp.toPx(), size.minDimension / 4)
-            val corner = CornerRadius(minOf(16.dp.toPx(), size.minDimension / 2))
-            val lensBounds = Rect(Offset.Zero, size).deflate(rim)
+            val corner = CornerRadius(minOf(16.dp.toPx(), size.minDimension / 2) - rim)
+            val bounds = Rect(Offset.Zero, size).deflate(rim)
             lens.rewind()
-            lens.addRoundRect(RoundRect(lensBounds, CornerRadius(corner.x - rim)))
+            lens.addRoundRect(RoundRect(bounds, corner))
             clipPath(lens) {
                 drawRect(tone)
-                withTransform({
-                    translate(center.x - target.x, center.y - target.y)
-                    scale(BrushMagnification, BrushMagnification, pivot = target)
-                }) {
-                    drawBrushPage(result, page, page, patches)
+                if (bitmap != null) {
+                    withTransform({
+                        translate(center.x - target.x, center.y - target.y)
+                        scale(BrushMagnification, BrushMagnification, pivot = target)
+                    }) {
+                        drawBrushPage(bitmap, page, page, patches)
+                    }
+                    drawBrushOutline(center, brushRadius * BrushMagnification)
                 }
-                drawBrushOutline(center, brushRadius * BrushMagnification)
             }
-            drawRoundRect(Color.Black, lensBounds.topLeft, lensBounds.size,
-                CornerRadius(corner.x - rim), style = Stroke(2 * rim))
-            drawRoundRect(Color.White, lensBounds.topLeft, lensBounds.size,
-                CornerRadius(corner.x - rim), style = Stroke(rim * .55f))
+            drawRoundRect(Color.Black, bounds.topLeft, bounds.size, corner, style = Stroke(2 * rim))
+            drawRoundRect(Color.White, bounds.topLeft, bounds.size, corner, style = Stroke(rim * .55f))
+        }
+        if (bitmap == null) {
+            Surface(shape = MaterialTheme.shapes.small) {
+                Text(stringResource(R.string.brush_no_input), Modifier.padding(4.dp),
+                    style = MaterialTheme.typography.labelSmall)
+            }
         }
     }
 }

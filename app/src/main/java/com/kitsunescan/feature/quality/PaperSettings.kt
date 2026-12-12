@@ -60,7 +60,7 @@ internal fun PaperSettings(preferences: LocalAiPreferences) {
         TextButton(onClick = { preferences.setChoice(ProcessingChoice(PaperMode.AUTO, true, false)) }) {
             Text(stringResource(R.string.paper_reset))
         }
-        PaperGroup(R.string.paper_enhance, "settings-enhance", { enhance(ColorEnhancementOptions()) }) {
+        PaperGroup(R.string.paper_enhance, "settings-enhance", { enhance(PaperConfig.defaults.enhancement) }) {
             QualityInt(stringResource(R.string.paper_background), e.backgroundEdge, 160..640,
                 { enhance(e.copy(backgroundEdge = it)) }, "paper-background")
             QualityInt(stringResource(R.string.paper_close), e.closingKernel, 3..41,
