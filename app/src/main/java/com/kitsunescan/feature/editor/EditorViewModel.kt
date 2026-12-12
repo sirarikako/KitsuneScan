@@ -37,7 +37,7 @@ internal data class BrushSession(
     val key: Any = Any()
 )
 
-internal enum class EditorPreviewStage { SNAPSHOT, BITMAP, BRUSH_LOW, BRUSH_HIGH, BRUSH_PATCH }
+internal enum class EditorPreviewStage { SNAPSHOT, BITMAP, GEOMETRY, BRUSH_LOW, BRUSH_HIGH, BRUSH_PATCH }
 
 internal data class EditorState(
     val busy: Boolean = true,
@@ -168,8 +168,10 @@ class EditorViewModel(app: Application, private val savedState: SavedStateHandle
     suspend fun renderNative(snapshot: RenderSnapshot): Bitmap =
         checkNotNull(data).renderer.render(snapshot, RenderSpec(maxEdge = null))
 
-    internal suspend fun prepareGeometryPreview(snapshot: RenderSnapshot, maxEdge: Int): Bitmap =
-        checkNotNull(data).renderer.renderSourcePreview(snapshot, maxEdge)
+    internal suspend fun prepareGeometryPreview(snapshot: RenderSnapshot, maxEdge: Int): Bitmap {
+        beforePreview(EditorPreviewStage.GEOMETRY)
+        return checkNotNull(data).renderer.renderSourcePreview(snapshot, maxEdge)
+    }
 
     internal fun openGeometry(anchor: CanvasAnchor) {
         val current = _state.value
@@ -223,7 +225,10 @@ class EditorViewModel(app: Application, private val savedState: SavedStateHandle
     internal fun closeGeometry() {
         val current = _state.value
         if (current.busy) return
-        _state.value = current.copy(workspace = EditorWorkspace.main, geometryEdit = null)
+        val edit = current.geometryEdit ?: return
+        val revision = edit.snapshot.revision.id
+        _state.value = current.copy(workspace = EditorWorkspace.main, geometryEdit = null,
+            cropReturn = CropReturn(revision, revision, edit.entryAnchor, CropReturnKind.CANCEL))
     }
 
     internal fun consumeCropReturn(value: CropReturn) {
@@ -613,7 +618,7 @@ class EditorViewModel(app: Application, private val savedState: SavedStateHandle
         if (persistGeometry(source, active, transform(original)) != null) refresh()
     }
 
-    internal fun applyWorkspaceGeometry(edit: GeometryEdit, changed: GeometryRow, selection: Rect?) {
+    internal fun applyWorkspaceGeometry(edit: GeometryEdit, changed: GeometryRow) {
         if (_state.value.geometryEdit !== edit) return
         if (changed.hasEquivalentCropGeometry(edit.snapshot.geometry)) {
             closeGeometry()
@@ -627,9 +632,8 @@ class EditorViewModel(app: Application, private val savedState: SavedStateHandle
                 val cropReturn = next?.takeIf {
                     _state.value.bitmap != null && _state.value.snapshot?.revision?.id == it.workingRevisionId
                 }?.let {
-                    CropReturn(it.workingRevisionId, selection, cropReturnAnchor(
-                        edit.snapshot.geometry, changed, edit.entryAnchor
-                    ))
+                    CropReturn(edit.snapshot.revision.id, it.workingRevisionId,
+                        cropReturnAnchor(edit.snapshot.geometry, changed, edit.entryAnchor), CropReturnKind.APPLY)
                 }
                 _state.value = _state.value.copy(
                     workspace = EditorWorkspace.main, geometryEdit = null, cropReturn = cropReturn

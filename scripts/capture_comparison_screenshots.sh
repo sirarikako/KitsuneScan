@@ -63,6 +63,14 @@ capture w7-brush "$test_suite#bothBrushEntriesHoldTheirVisibleImageThroughLoadFa
   w7-brush-waiting-from-editor.png w7-brush-waiting-from-editor-ready.png \
   w7-brush-waiting-from-compare.png w7-brush-waiting-from-compare-ready.png \
   w7-brush-roundtrips.csv w7-brush-frame-nanos.txt
+capture w8-crop-hint 'com.kitsunescan.feature.editor.EditorWorkspaceVisualTest#cropHintAppearsOnlyForSlowPreparationAndStopsOnCancelOrFailure' \
+  w8-crop-slow-hint.png
+capture w8-crop-cancel 'com.kitsunescan.feature.editor.EditorWorkspaceVisualTest#cropCancelUsesTheSavedRangeWhileApplyUsesTheNewRange' \
+  w8-crop-full-cancel-middle.png w8-crop-saved-cancel-middle.png w8-crop-transform-cancel-middle.png
+capture w8-brush "$test_suite#brushModesDrawOneRegisteredImageAtIntermediateFrames" \
+  w8-editor-brush-entry-{0,1,2,3,4}.png w8-editor-brush-ready.png w8-editor-brush-return-{0,1,2,3,4}.png \
+  w8-compare-brush-entry-mid.png w8-compare-brush-entry-late.png w8-compare-brush-ready.png \
+  w8-compare-brush-return-{0,1,2,3,4}.png
 adb shell settings put system font_scale 2.0
 capture portrait-font-200 "$test_suite#comparisonActionsAndPanelsRemainReachable" s13-adaptive-layout.png s36-adaptive-layout.png
 capture_workspace portrait-font-200

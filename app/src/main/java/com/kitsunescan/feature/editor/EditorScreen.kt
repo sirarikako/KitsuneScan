@@ -21,7 +21,6 @@ import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
-import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onGloballyPositioned
@@ -277,8 +276,8 @@ fun EditorScreen(
             }
         )
     } else if (workspace.mode == WorkspaceMode.GEOMETRY && geometryEdit != null) {
-        GeometryScreen(geometryEdit, state.busy, snack, vm::closeGeometry, workspaceHost, visualIdentity) { geometry, selection ->
-            vm.applyWorkspaceGeometry(geometryEdit, geometry, selection)
+        GeometryScreen(geometryEdit, state.busy, snack, vm::closeGeometry, workspaceHost, visualIdentity) { geometry ->
+            vm.applyWorkspaceGeometry(geometryEdit, geometry)
         }
     } else {
         val index = state.pageIds.indexOf(pageId)
@@ -355,9 +354,7 @@ fun EditorScreen(
                             Canvas(Modifier.matchParentSize()) {
                                 val viewport = visit.viewport ?: return@Canvas
                                 val destination = held.image.translate(viewport.center - held.viewport.center)
-                                translate(-viewport.left, -viewport.top) { held.draw(this, destination, 1f, viewport) }
-                                visit.targetImage = destination
-                                visit.recordPlaceholder(held.reposition(destination, viewport))
+                                visit.present(this, held.reposition(destination, viewport), ready = false)
                             }
                         }
                         if (state.busy && held == null) CircularProgressIndicator()
@@ -1049,25 +1046,15 @@ private fun CompareScreen(
                 var origin by remember { mutableStateOf<Offset?>(null) }
                 Canvas(Modifier.fillMaxSize().onGloballyPositioned { origin = it.positionInRoot() }) {
                     val root = origin
-                    val hold = visit.source.takeIf { after == null && visit.fromMode == WorkspaceVisualMode.BRUSH }
-                    if (root != null && hold != null) {
-                        translate(-root.x, -root.y) {
-                            hold.draw(this, layout.resultPage.translate(root), 1f, Rect(root, size))
-                        }
-                    }
-                    drawBrushPage(before, layout.resultPage, layout.originalArea)
-                    after?.let { drawBrushPage(it, layout.resultPage, layout.resultArea) }
-                    if (showSplit) {
-                        drawComparisonDivider(layout.divider, layout.slideTop, layout.slideBottom)
-                    }
                     if (root != null && !layout.resultPage.isEmpty) {
+                        val hold = visit.source.takeIf { after == null && visit.fromMode == WorkspaceVisualMode.BRUSH }
                         val leases = if (native.images == null) listOfNotNull(
                             candidate.beforeLease, candidate.afterLease.takeIf { after != null }
                         ) else emptyList()
-                        visit.targetImage = layout.resultPage.translate(root)
-                        if (hold == null) visit.record(workspaceComparisonFrame(layout, root, size, viewport.anchor,
-                            before, after, showSplit, showingOriginal, leases = leases))
-                        else visit.recordPlaceholder(hold.reposition(layout.resultPage.translate(root), Rect(root, size)))
+                        val frame = hold?.reposition(layout.resultPage.translate(root), Rect(root, size))
+                            ?: workspaceComparisonFrame(layout, root, size, viewport.anchor, before, after,
+                                showSplit, showingOriginal, leases = leases)
+                        visit.present(this, frame, ready = hold == null)
                     }
                 }
                 if (showSplit) {
@@ -1131,7 +1118,7 @@ private fun CompareScreen(
                             }
                         }
                     }
-                } else if (zoomed && native.images == null && editsEnabled) {
+                } else if (zoomed && native.images == null && editsEnabled && !visit.prefersSourceDetail) {
                     Surface(Modifier.align(Alignment.BottomCenter).padding(8.dp)) {
                         Text(
                             stringResource(if (native.failed) R.string.editor_hd_unavailable else R.string.editor_compare_hd_pending),

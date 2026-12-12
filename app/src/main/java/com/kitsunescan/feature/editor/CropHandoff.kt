@@ -1,6 +1,7 @@
 package com.kitsunescan.feature.editor
 
 import android.graphics.Bitmap
+import android.graphics.Matrix
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
@@ -13,9 +14,38 @@ internal class GeometryEdit(
     val preview: Bitmap,
     val session: GeometrySession,
     val entryAnchor: CanvasAnchor
-)
+) {
+    private val entryViewport = session.preview()
+    private val entryMatrix = Matrix(entryViewport.matrix)
+    private val formalSelection = axisAlignedSelection(session.points)
+        .takeIf { isCropRectangle(entryViewport.sourceBoundary) }
 
-internal data class CropReturn(val revision: String, val from: Rect?, val anchor: CanvasAnchor)
+    fun returnMapping(viewport: GeometryViewport, points: List<Float>) = CropFrameMapping(
+        snapshot.revision.id,
+        formalSelection.takeIf { entryMatrix == viewport.matrix },
+        axisAlignedSelection(points).takeIf { isCropRectangle(viewport.sourceBoundary) }
+    )
+}
+
+/** Rectangles are normalized in the L0 display used by this particular draw. */
+internal data class CropFrameMapping(val sourceRevision: String, val formal: Rect?, val proposed: Rect?)
+
+internal enum class CropReturnKind { CANCEL, APPLY }
+
+internal data class CropReturn(
+    val sourceRevision: String,
+    val revision: String,
+    val anchor: CanvasAnchor,
+    val kind: CropReturnKind
+) {
+    fun selection(mapping: CropFrameMapping?): Rect? {
+        if (mapping?.sourceRevision != sourceRevision) return null
+        return when (kind) {
+            CropReturnKind.CANCEL -> mapping.formal
+            CropReturnKind.APPLY -> mapping.proposed
+        }
+    }
+}
 
 internal fun axisAlignedSelection(points: List<Float>): Rect? {
     if (points.size != 8 || !points.all { it.isFinite() } || !isCropRectangle(points)) return null

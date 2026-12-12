@@ -6,7 +6,6 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.semantics
@@ -26,7 +25,7 @@ internal fun GeometryScreen(
     onClose: () -> Unit,
     host: EditorWorkspaceHost,
     visualIdentity: PreviewIdentity?,
-    onApply: (GeometryRow, Rect?) -> Unit
+    onApply: (GeometryRow) -> Unit
 ) {
     val snapshot = edit.snapshot
     val original = snapshot.geometry
@@ -34,7 +33,6 @@ internal fun GeometryScreen(
     var panel by remember(session) { mutableStateOf<GeometryPanel?>(null) }
     var awaitingConfirmation by remember(session) { mutableStateOf<GeometryRow?>(null) }
     var restoreConfirmation by remember(session) { mutableStateOf(false) }
-    var selectionInRoot by remember(session) { mutableStateOf<Rect?>(null) }
     val viewport = remember(session.base, session.angle) { session.preview() }
     BackHandler {
         if (!busy) {
@@ -46,7 +44,7 @@ internal fun GeometryScreen(
             title = { Text(stringResource(R.string.editor_geometry)) },
             text = { Text(stringResource(R.string.editor_geometry_invalidates_ai)) },
             confirmButton = {
-                ScanDialogAction(ScanDialogActionRole.Destructive, onClick = { awaitingConfirmation = null; onApply(next, selectionInRoot) },
+                ScanDialogAction(ScanDialogActionRole.Destructive, onClick = { awaitingConfirmation = null; onApply(next) },
                     modifier = Modifier.testTag("geometry-confirm-invalidate")) {
                     Text(stringResource(R.string.editor_apply))
                 }
@@ -90,14 +88,14 @@ internal fun GeometryScreen(
                         if (canApply) runCatching { session.result() }.getOrNull()?.let { next ->
                             if (next.hasEquivalentCropGeometry(original)) onClose()
                             else if (snapshot.restoration != null || snapshot.mask != null) awaitingConfirmation = next
-                            else onApply(next, selectionInRoot)
+                            else onApply(next)
                         }
                     }, Modifier.testTag("geometry-apply"), canApply && !session.isEditingGesture)
                 })
         },
         canvas = { visit ->
-            GeometryCanvas(edit.preview, viewport, session, panel == GeometryPanel.STRAIGHTEN,
-                session.canApply, visit.interactive && !busy, { selectionInRoot = it })
+            GeometryCanvas(edit, viewport, panel == GeometryPanel.STRAIGHTEN,
+                session.canApply, visit.interactive && !busy)
             if (busy) CircularProgressIndicator(Modifier.align(Alignment.Center))
         },
         bottom = { visualReady ->

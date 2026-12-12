@@ -24,13 +24,13 @@ import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.RoundRect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.drawscope.clipRect
-import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
@@ -44,6 +44,7 @@ import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
@@ -189,13 +190,12 @@ internal fun BrushEditorScreen(
                                 Size(snapshot.geometry.width.toFloat(), snapshot.geometry.height.toFloat()), fitMargin)
                             val rect = fit.display(viewport.anchor).image.translate(root)
                             val visible = Rect(root, size)
-                            translate(-root.x, -root.y) {
-                                if (inherited != null) inherited.draw(this, rect, 1f, visible)
-                                else fallback?.let { drawBrushPage(it, rect, visible) }
+                            val frame = inherited?.reposition(rect, visible) ?: fallback?.let { bitmap ->
+                                WorkspaceFrame(rect, visible, viewport.anchor) { bounds, alpha ->
+                                    drawBrushPage(bitmap, bounds, bounds, alpha = alpha)
+                                }
                             }
-                            visit.targetImage = rect
-                            if (inherited != null) visit.recordPlaceholder(inherited.reposition(rect, visible))
-                            else visit.paintedImage = rect.takeIf { fallback != null }
+                            frame?.let { visit.present(this, it, ready = false) }
                         }
                     } else {
                         val tone = LocalCanvasTone.current.color
@@ -316,16 +316,12 @@ internal fun BrushEditorScreen(
                             val area = layout.resultArea
                             var origin by remember { mutableStateOf<Offset?>(null) }
                             Canvas(Modifier.fillMaxSize().onGloballyPositioned { origin = it.positionInRoot() }) {
-                                drawBrushPage(before, layout.resultPage, layout.originalArea)
-                                drawBrushPage(after, layout.resultPage, area, displayed.patches.values)
-                                if (showSplit) {
-                                    drawComparisonDivider(layout.divider, layout.slideTop, layout.slideBottom)
-                                }
                                 val root = origin
                                 if (root != null && !layout.resultPage.isEmpty) {
-                                    visit.targetImage = layout.resultPage.translate(root)
-                                    visit.record(workspaceComparisonFrame(layout, root, size, viewport.anchor,
-                                        before, after, showSplit, showingOriginal, displayed.patches.values))
+                                    val frame = workspaceComparisonFrame(layout, root, size, viewport.anchor,
+                                        before, after, showSplit, showingOriginal, displayed.patches.values,
+                                        edited = active != null || added.isNotEmpty() || displayed.frame.strokes.isNotEmpty())
+                                    visit.present(this, frame)
                                 }
                                 if (tool != null && !area.isEmpty) {
                                     clipRect(area.left, area.top, area.right, area.bottom) {
@@ -343,7 +339,8 @@ internal fun BrushEditorScreen(
                                     canStartDrag = { !canvasOwnsTouch }
                                 )
                             }
-                            if (zoomed && (after.width < snapshot.geometry.width || after.height < snapshot.geometry.height)) {
+                            if (zoomed && !visit.prefersSourceDetail &&
+                                (after.width < snapshot.geometry.width || after.height < snapshot.geometry.height)) {
                                 Surface(Modifier.align(Alignment.BottomCenter).padding(ScanSpacing.small).testTag("brush-hd-pending")) {
                                     Text(stringResource(R.string.editor_compare_hd_pending), Modifier.padding(ScanSpacing.small),
                                         style = MaterialTheme.typography.labelSmall)
@@ -500,9 +497,12 @@ internal fun DrawScope.drawBrushPage(bitmap: Bitmap, page: Rect, area: Rect,
             translate(page.left, page.top)
             scale(page.width / bitmap.width, page.height / bitmap.height, pivot = Offset.Zero)
         }) {
-            drawImage(bitmap.asImageBitmap(), alpha = alpha)
+            drawImage(bitmap.asImageBitmap(), dstSize = IntSize(bitmap.width, bitmap.height),
+                filterQuality = FilterQuality.Medium, alpha = alpha)
             for (patch in patches) {
-                drawImage(patch.bitmap.asImageBitmap(), Offset(patch.area.left.toFloat(), patch.area.top.toFloat()), alpha = alpha)
+                drawImage(patch.bitmap.asImageBitmap(), dstOffset = IntOffset(patch.area.left, patch.area.top),
+                    dstSize = IntSize(patch.bitmap.width, patch.bitmap.height),
+                    filterQuality = FilterQuality.Medium, alpha = alpha)
             }
         }
     }
@@ -566,7 +566,8 @@ internal class BrushLayout(
 ) {
     private val mapping = WorkspaceCanvasLayout(viewport.size, Size(width.toFloat(), height.toFloat()), margin)
     val resultPage: Rect = mapping.display(state.anchor).image.translate(viewport.topLeft)
-    val divider = resultPage.left + resultPage.width * state.split
+    val splitFraction = state.split
+    val divider = resultPage.left + resultPage.width * splitFraction
     private val splitX = divider.coerceIn(viewport.left, viewport.right)
     val resultArea = when {
         showingOriginal -> Rect.Zero

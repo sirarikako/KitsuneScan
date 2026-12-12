@@ -9,8 +9,10 @@ import android.os.Handler
 import android.os.Looper
 import android.os.ParcelFileDescriptor
 import android.os.SystemClock
+import android.provider.Settings
 import android.view.FrameMetrics
 import android.view.Window
+import androidx.compose.ui.MotionDurationScale
 import androidx.compose.ui.geometry.Offset
 import com.kitsunescan.engine.renderer.Adjustment
 import com.kitsunescan.core.data.AdjustmentRow
@@ -35,7 +37,9 @@ import com.kitsunescan.core.data.RestorationRow
 import com.kitsunescan.core.designsystem.CanvasTone
 import com.kitsunescan.feature.editor.EditorPreviewStage
 import com.kitsunescan.feature.editor.EditorViewModel
+import com.kitsunescan.feature.editor.WorkspaceVisualBounds
 import com.kitsunescan.feature.editor.WorkspaceVisualBoundsKey
+import com.kitsunescan.feature.editor.WorkspaceVisualMode
 import com.kitsunescan.engine.renderer.BrushStrokes
 import com.kitsunescan.engine.renderer.BrushTool
 import com.kitsunescan.engine.renderer.MaskRegions
@@ -57,6 +61,7 @@ import java.io.ByteArrayOutputStream
 import java.io.File
 import java.nio.ByteBuffer
 import java.util.UUID
+import kotlin.math.roundToInt
 
 /**
  * End-to-end API 36 instrumentation tests for Phase 03-3:
@@ -65,7 +70,13 @@ import java.util.UUID
  */
 @RunWith(AndroidJUnit4::class)
 class EditorLocalAiAndRegionRestoreTest {
-    @get:Rule val ui = createAndroidComposeRule<MainActivity>()
+    private val motion = object : MotionDurationScale {
+        override var scaleFactor = Settings.Global.getFloat(
+            InstrumentationRegistry.getInstrumentation().targetContext.contentResolver,
+            Settings.Global.ANIMATOR_DURATION_SCALE, 1f
+        )
+    }
+    @get:Rule val ui = createAndroidComposeRule<MainActivity>(effectContext = motion)
 
     private val inst get() = InstrumentationRegistry.getInstrumentation()
     private val context get() = inst.targetContext
@@ -73,7 +84,7 @@ class EditorLocalAiAndRegionRestoreTest {
 
     private fun data() = runBlocking { ScanData.get(context) }
 
-    private fun seedPage(width: Int = 96, height: Int = 128): String = runBlocking {
+    private fun seedPage(width: Int = 96, height: Int = 128, markers: Boolean = false): String = runBlocking {
         val data = data()
         val doc = data.documents.createDocument("AI-CI-" + UUID.randomUUID())
         documentId = doc.id
@@ -82,9 +93,36 @@ class EditorLocalAiAndRegionRestoreTest {
         canvas.drawColor(Color.WHITE)
         val paint = Paint().apply { color = Color.rgb(30, 80, 200) }
         canvas.drawRect(12f, 12f, width - 12f, height - 12f, paint)
+        if (markers) drawRegistrationPage(canvas)
         val bytes = bitmap.pngBytes()
         data.importer.import(doc.id, "IMAGE") { ByteArrayInputStream(bytes) }
         data.documents.observePages(doc.id).first().first().id
+    }
+
+    private fun drawRegistrationPage(canvas: Canvas) {
+        canvas.drawColor(Color.WHITE)
+        canvas.save()
+        canvas.scale(canvas.width.toFloat(), canvas.height.toFloat())
+        val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+        paint.color = Color.DKGRAY
+        paint.strokeWidth = .002f
+        for (column in 1..7) {
+            val x = column / 8f
+            canvas.drawLine(x, .05f, x, .95f, paint)
+        }
+        for (row in 1..7) {
+            val y = row / 8f
+            canvas.drawLine(.05f, y, .95f, y, paint)
+        }
+        paint.color = Color.MAGENTA
+        canvas.drawRect(.206f, .28f, .224f, .65f, paint)
+        canvas.drawRect(.10f, .352f, .43f, .376f, paint)
+        paint.color = Color.rgb(30, 80, 200)
+        canvas.drawRect(.66f, .22f, .87f, .43f, paint)
+        paint.color = Color.BLACK
+        paint.textSize = .028f
+        canvas.drawText("W8 | 123 · L1", .085f, .79f, paint)
+        canvas.restore()
     }
 
     private fun Bitmap.pngBytes(): ByteArray = ByteArrayOutputStream().use {
@@ -93,14 +131,17 @@ class EditorLocalAiAndRegionRestoreTest {
         it.toByteArray()
     }
 
-    private fun seedAlignedRestoration(hasReference: Boolean = true, white: Int? = 241): String {
-        val pageId = seedPage(width = 1536, height = 896)
+    private fun seedAlignedRestoration(hasReference: Boolean = true, white: Int? = 241,
+        markers: Boolean = false): String {
+        val pageId = seedPage(width = 1536, height = 896, markers = markers)
         runBlocking {
             val source = data()
             val snapshot = source.documents.renderSnapshot(pageId)
             val geometry = snapshot.geometry
             val result = Bitmap.createBitmap(geometry.width, geometry.height, Bitmap.Config.ARGB_8888)
-                .apply { eraseColor(Color.GREEN) }.pngBytes()
+                .apply {
+                    if (markers) drawRegistrationPage(Canvas(this)) else eraseColor(Color.GREEN)
+                }.pngBytes()
             val output = source.assets.ingest("RESTORATION") { ByteArrayInputStream(result) }
             val pixels = ByteArray((geometry.width * geometry.height + 7) / 8) { 0xff.toByte() }
             val packed = ByteBuffer.allocate(12 + pixels.size)
@@ -931,8 +972,14 @@ class EditorLocalAiAndRegionRestoreTest {
         openEditor(pageId)
         ui.onNodeWithTag("editor-canvas").performTouchInput { doubleClick() }
         awaitTag("editor-native-1536x896")
-        click("editor-tab-4")
+        val editor = editorViewModel()
+        val release = pausePreview(editor, EditorPreviewStage.BRUSH_HIGH) { click("editor-tab-4") }
         awaitTag("brush-canvas")
+        ui.waitUntil(20_000) {
+            val read = ui.onNodeWithTag("workspace-visual-canvas").fetchSemanticsNode().config[WorkspaceVisualBoundsKey]
+            ui.runOnIdle { read().detail == 1536 }
+        }
+        release()
         ui.onNodeWithTag("brush-slide-toggle").assertIsOff()
         ui.onNodeWithTag("brush-apply").assertIsNotEnabled()
         click("brush-back")
@@ -995,6 +1042,135 @@ class EditorLocalAiAndRegionRestoreTest {
 
     private fun brushApplyAction(): () -> Boolean =
         checkNotNull(ui.onNodeWithTag("brush-apply").fetchSemanticsNode().config[SemanticsActions.OnClick].action)
+
+    @Test
+    fun brushModesDrawOneRegisteredImageAtIntermediateFrames() {
+        importSyntheticModel()
+        val page = seedAlignedRestoration(markers = true)
+        openEditor(page)
+        val editor = editorViewModel()
+        val canvas = ui.onNodeWithTag("workspace-visual-canvas")
+        fun frame(): WorkspaceVisualBounds {
+            val read = canvas.fetchSemanticsNode().config[WorkspaceVisualBoundsKey]
+            return ui.runOnIdle { read() }
+        }
+        fun advanceTo(mode: WorkspaceVisualMode, progress: Float): WorkspaceVisualBounds {
+            repeat(45) {
+                val state = frame()
+                if (state.mode == mode && state.image != null && state.progress >= progress) return state
+                ui.mainClock.advanceTimeByFrame()
+            }
+            error("Expected $mode at $progress, got ${frame()}")
+        }
+        fun assertMarker(state: WorkspaceVisualBounds) {
+            assertEquals("One L1 paint in $state", 1, state.layers)
+            val pixels = canvas.captureToImage().toPixelMap()
+            val image = checkNotNull(state.image).translate(-checkNotNull(state.viewport).topLeft)
+            // A displaced or translucent second page leaves purple pixels outside the marker.
+            val x = (image.left + image.width * .32f).roundToInt().coerceIn(0, pixels.width - 1)
+            fun magenta(y: Int): Boolean {
+                val pixel = pixels[x, y]
+                return pixel.red > .60f && pixel.blue > .60f && pixel.green < .52f
+            }
+            val first = (image.top + image.height * .22f).roundToInt().coerceAtLeast(0)
+            val last = (image.top + image.height * .54f).roundToInt().coerceAtMost(pixels.height - 1)
+            val hits = (first..last).filter(::magenta)
+            assertTrue("Missing marker in $state", hits.isNotEmpty())
+            assertEquals("Split or duplicated marker in $state", hits.last() - hits.first() + 1, hits.size)
+            assertEquals(image.top + image.height * .352f, hits.first().toFloat(), 2.5f)
+            assertEquals(image.top + image.height * .376f, hits.last().toFloat(), 2.5f)
+            val ink = pixels[x, hits[hits.size / 2]]
+            assertTrue("Marker became translucent in $state", ink.red > .90f && ink.blue > .90f && ink.green < .12f)
+            assertEquals(1536f / 896f, image.width / image.height, .005f)
+        }
+        fun sampleMotion(mode: WorkspaceVisualMode, name: String, layoutBottom: Float) {
+            var previous = -1f
+            listOf(0f, .22f, .49f, .73f, 1f).forEachIndexed { index, expected ->
+                val state = advanceTo(mode, expected)
+                assertTrue(state.progress > previous)
+                if (index in 1..3) assertTrue("Missing intermediate frame at $expected", state.progress < 1f)
+                previous = state.progress
+                assertEquals(layoutBottom, checkNotNull(state.viewport).bottom + state.bottomHeight, 2f)
+                assertMarker(state)
+                screenshot("$name-$index", captureComposeFrame = true)
+            }
+        }
+        fun transition(entry: String, returnMode: WorkspaceVisualMode, label: String, releaseDuring: Boolean) {
+            val initial = frame()
+            assertMarker(initial)
+            val bottom = checkNotNull(initial.viewport).bottom + initial.bottomHeight
+            val entered = CompletableDeferred<Unit>()
+            val release = CompletableDeferred<Unit>()
+            editor.beforePreview = { stage ->
+                if (stage == EditorPreviewStage.BRUSH_LOW) {
+                    entered.complete(Unit)
+                    release.await()
+                }
+            }
+            ui.mainClock.autoAdvance = false
+            ui.onNodeWithTag(entry).assertIsEnabled().performClick()
+            advanceTo(WorkspaceVisualMode.BRUSH, 0f)
+            ui.waitUntil(20_000) { entered.isCompleted }
+            if (releaseDuring) {
+                val mid = advanceTo(WorkspaceVisualMode.BRUSH, .48f)
+                assertTrue(mid.progress < 1f)
+                assertMarker(mid)
+                screenshot("$label-entry-mid", captureComposeFrame = true)
+                release.complete(Unit)
+                val later = advanceTo(WorkspaceVisualMode.BRUSH, .73f)
+                assertMarker(later)
+                screenshot("$label-entry-late", captureComposeFrame = true)
+                assertMarker(advanceTo(WorkspaceVisualMode.BRUSH, 1f))
+            } else {
+                sampleMotion(WorkspaceVisualMode.BRUSH, "$label-entry", bottom)
+                ui.onNodeWithTag("brush-tool-erase").assertIsNotEnabled()
+                ui.onNodeWithTag("brush-apply").assertIsNotEnabled()
+                release.complete(Unit)
+            }
+            ui.mainClock.autoAdvance = true
+            awaitEnabled("brush-tool-erase")
+            assertMarker(frame())
+            screenshot("$label-ready", captureComposeFrame = true)
+            ui.mainClock.autoAdvance = false
+            ui.onNodeWithTag("brush-back").performClick()
+            sampleMotion(returnMode, "$label-return", bottom)
+            editor.beforePreview = {}
+            ui.mainClock.autoAdvance = true
+        }
+
+        val systemMotion = motion.scaleFactor
+        try {
+            ui.runOnIdle { motion.scaleFactor = 1f }
+            transition("editor-tab-4", WorkspaceVisualMode.EDITOR, "w8-editor-brush", releaseDuring = false)
+            // Reversal during the load starts from the visible image, even while tools are disabled.
+            val canceled = CompletableDeferred<Unit>()
+            editor.beforePreview = { stage -> if (stage == EditorPreviewStage.BRUSH_LOW) canceled.await() }
+            ui.mainClock.autoAdvance = false
+            ui.onNodeWithTag("editor-tab-4").performClick()
+            val interrupted = advanceTo(WorkspaceVisualMode.BRUSH, .49f)
+            assertMarker(interrupted)
+            inst.sendKeyDownUpSync(android.view.KeyEvent.KEYCODE_BACK)
+            val reversed = advanceTo(WorkspaceVisualMode.EDITOR, 0f)
+            assertEquals(0f, reversed.progress, .001f)
+            assertEquals(interrupted.image, reversed.image)
+            assertMarker(reversed)
+            canceled.complete(Unit)
+            assertMarker(advanceTo(WorkspaceVisualMode.EDITOR, 1f))
+            editor.beforePreview = {}
+            ui.mainClock.autoAdvance = true
+
+            click("editor-tab-3")
+            click("ai-run")
+            awaitEnabled("compare-local-brush", timeoutMs = 45_000)
+            ui.onNodeWithTag("compare-slide-toggle").assertIsOn()
+            transition("compare-local-brush", WorkspaceVisualMode.COMPARE, "w8-compare-brush", releaseDuring = true)
+            ui.onNodeWithTag("compare-slide-toggle").assertIsOn()
+        } finally {
+            editor.beforePreview = {}
+            ui.mainClock.autoAdvance = true
+            ui.runOnIdle { motion.scaleFactor = systemMotion }
+        }
+    }
 
     @Test
     fun bothBrushEntriesHoldTheirVisibleImageThroughLoadFailureRetryAndReturn() {

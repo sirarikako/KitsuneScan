@@ -252,10 +252,6 @@ private class ComparisonHandleLayout(
     }
 }
 
-internal fun DrawScope.drawComparisonDivider(x: Float, top: Float, bottom: Float) {
-    if (bottom > top) drawLine(Color.White, Offset(x, top), Offset(x, bottom), 2.dp.toPx())
-}
-
 @Composable
 internal fun ComparisonActionLabel(icon: ScanIcon, text: String) {
     Row(verticalAlignment = Alignment.CenterVertically,
@@ -275,11 +271,19 @@ internal fun workspaceComparisonFrame(
     split: Boolean,
     original: Boolean,
     patches: Collection<BrushPatch> = emptyList(),
-    leases: List<com.kitsunescan.engine.ai.ComparisonBitmapLease> = emptyList()
+    leases: List<com.kitsunescan.engine.ai.ComparisonBitmapLease> = emptyList(),
+    edited: Boolean = false
 ): WorkspaceFrame {
     val page = layout.resultPage
-    val fraction = ((layout.divider - page.left) / page.width).coerceIn(0f, 1f)
-    return WorkspaceFrame(page.translate(origin), Rect(origin, canvasSize), anchor, leases = leases) { rect, alpha ->
+    val fraction = layout.splitFraction
+    val content = WorkspaceContent(split = fraction.takeIf { split }, original = original, edited = edited)
+    val detail = when {
+        original -> before.width
+        split -> minOf(before.width, after?.width ?: 0)
+        else -> after?.width ?: 0
+    }
+    return WorkspaceFrame(page.translate(origin), Rect(origin, canvasSize), anchor,
+        leases = leases, content = content, detail = detail) { rect, alpha ->
         val x = rect.left + fraction * rect.width
         if (original || split) {
             val area = if (original) rect else Rect(rect.left, rect.top, x, rect.bottom)

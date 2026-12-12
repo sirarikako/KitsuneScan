@@ -16,7 +16,6 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -85,9 +84,10 @@ internal fun geometryCornerAt(position: Offset, image: Rect, points: List<Float>
 }
 
 @Composable
-internal fun GeometryCanvas(bitmap: Bitmap, viewport: GeometryViewport, session: GeometrySession,
-    denseGrid: Boolean, valid: Boolean, interactive: Boolean,
-    onSelectionInRoot: (Rect?) -> Unit, modifier: Modifier = Modifier) {
+internal fun GeometryCanvas(edit: GeometryEdit, viewport: GeometryViewport,
+    denseGrid: Boolean, valid: Boolean, interactive: Boolean, modifier: Modifier = Modifier) {
+    val bitmap = edit.preview
+    val session = edit.session
     val tone = LocalCanvasTone.current.color
     val currentAspect by rememberUpdatedState(viewport.aspect)
     val errorColor = MaterialTheme.colorScheme.error
@@ -102,7 +102,10 @@ internal fun GeometryCanvas(bitmap: Bitmap, viewport: GeometryViewport, session:
     val margin = with(LocalDensity.current) { 24.dp.toPx() }
     val normalizedSelection = axisAlignedSelection(session.points)
         .takeIf { isCropRectangle(viewport.sourceBoundary) }
-    val entry = visit.source.takeIf { visit.fromMode == WorkspaceVisualMode.EDITOR }
+    val entry = visit.source?.takeIf {
+        visit.fromMode == WorkspaceVisualMode.EDITOR && it.layers.size == 1 &&
+            it.identity?.geometry == edit.snapshot.geometry.id && it.crop == null
+    }
     var enteredWithScale by remember(session) { mutableStateOf(false) }
     val expandedInRoot = entry?.let { source -> normalizedSelection?.let { expandCropBounds(source.image, it) } }
         ?.let { CanvasDisplay.fit(it, viewport.aspect, 1f).image }
@@ -126,7 +129,6 @@ internal fun GeometryCanvas(bitmap: Bitmap, viewport: GeometryViewport, session:
         enteredWithScale = true
     }
     val latestInteractive by rememberUpdatedState(interactive && (!hasEntryScale || enteredWithScale))
-    SideEffect { visit.cropPaintsSource = expandedInRoot != null }
     val description = stringResource(R.string.preview)
     val magnifying = stringResource(R.string.geometry_corner_magnifying)
     Canvas(modifier.fillMaxSize().clipToBounds().background(tone).testTag("geometry-canvas")
@@ -193,87 +195,84 @@ internal fun GeometryCanvas(bitmap: Bitmap, viewport: GeometryViewport, session:
         try {
             val inherited = inheritedViewport(size)
             val target = geometryImageRect(size, viewport.aspect, margin, inherited?.first ?: zoom, inherited?.second ?: pan)
-            val root = origin
-            val expanded = root?.let { expandedInRoot?.translate(-it) }
+            val root = origin ?: return@Canvas
+            val expanded = expandedInRoot?.translate(-root)
             val image = if (expanded != null && progress < 1f) rectBetween(expanded, target, progress) else target
             if (image.isEmpty) return@Canvas
-            val corners = List(4) { image.project(session.points, it) }
-            val lineColor = (if (valid) Color(0xFF78E3B0) else errorColor).copy(alpha = progress)
-            val path = drawCache.frame
-            path.setPolygon(corners)
-            drawGeometryBitmap(bitmap, viewport.matrix, image, drawCache)
-            drawCache.source.setPolygon(List(4) { image.project(viewport.sourceBoundary, it) })
-            clipPath(drawCache.source) {
-                clipPath(path, clipOp = ClipOp.Difference) { drawRect(Color.Black.copy(alpha = .55f * progress)) }
-            }
-            val imageDisplay = CanvasDisplay(image)
-            val chosen = normalizedSelection?.let {
-                Rect(imageDisplay.screen(it.topLeft), imageDisplay.screen(it.bottomRight))
-            }
-            if (entry != null && root != null && expanded != null && chosen != null && progress < 1f) {
-                translate(-root.x, -root.y) {
-                    entry.draw(this, chosen.translate(root), 1f - progress, Rect(root, size))
+            val bounds = image.translate(root)
+            val visible = Rect(root, size)
+            val framePoints = session.points.toList()
+            val lineColor = if (valid) Color(0xFF78E3B0) else errorColor
+            val touch = active
+            val mapping = edit.returnMapping(viewport, framePoints)
+            val frame = WorkspaceFrame(bounds, visible, CanvasAnchor(), crop = mapping) { rect, alpha ->
+                drawCache.paint.alpha = (255f * alpha).toInt()
+                try {
+                    drawGeometryBitmap(bitmap, viewport.matrix, rect, drawCache)
+                } finally {
+                    drawCache.paint.alpha = 255
                 }
             }
-            if (root != null) {
-                val selected = chosen?.translate(root)
-                visit.targetImage = target.translate(root)
-                onSelectionInRoot(selected)
-                val framePoints = session.points.toList()
-                val sourceBoundary = viewport.sourceBoundary.toList()
-                val frameProgress = progress
-                val entryLayer = entry.takeIf { expanded != null && normalizedSelection != null && frameProgress < 1f }
-                visit.record(WorkspaceFrame(image.translate(root), Rect(root, size), CanvasAnchor(), selected,
-                    leases = entryLayer?.leases.orEmpty()) { rect, alpha ->
-                    drawCache.paint.alpha = (255 * alpha).toInt()
-                    try {
-                        drawGeometryBitmap(bitmap, viewport.matrix, rect, drawCache)
-                    } finally {
-                        drawCache.paint.alpha = 255
-                    }
-                    drawCache.source.setPolygon(List(4) { rect.project(sourceBoundary, it) })
-                    drawCache.frame.setPolygon(List(4) { rect.project(framePoints, it) })
-                    clipPath(drawCache.source) {
-                        clipPath(drawCache.frame, clipOp = ClipOp.Difference) {
-                            drawRect(Color.Black.copy(alpha = .55f * alpha * frameProgress))
-                        }
-                    }
-                    if (entryLayer != null && normalizedSelection != null) {
-                        val display = CanvasDisplay(rect)
-                        val aligned = Rect(display.screen(normalizedSelection.topLeft),
-                            display.screen(normalizedSelection.bottomRight))
-                        entryLayer.draw(this, aligned, alpha * (1f - frameProgress), rect)
-                    }
-                    drawPath(drawCache.frame, lineColor.copy(alpha = alpha * frameProgress), style = Stroke(1.5.dp.toPx()))
-                })
-            }
-            drawPath(path, lineColor, style = Stroke(1.5.dp.toPx()))
-            val divisions = if (denseGrid) 8 else 3
-            for (i in 1 until divisions) {
-                val fraction = i.toFloat() / divisions
-                fun between(a: Int, b: Int) = corners[a] + (corners[b] - corners[a]) * fraction
-                val grid = Color.White.copy(alpha = (if (denseGrid) .6f else .8f) * progress)
-                drawLine(grid, between(0, 1), between(3, 2), 1.dp.toPx())
-                drawLine(grid, between(0, 3), between(1, 2), 1.dp.toPx())
-            }
-            corners.forEachIndexed { i, point ->
-                for (neighbor in listOf(corners[(i + 3) % 4], corners[(i + 1) % 4])) {
-                    val edge = neighbor - point
-                    val length = edge.getDistance()
-                    if (length > 0f) {
-                        val end = point + edge * (minOf(length / 2, 16.dp.toPx()) / length)
-                        drawLine(lineColor, point, end, 3.dp.toPx(), StrokeCap.Round)
+            val guides = WorkspaceFrame(bounds, visible, CanvasAnchor()) { rect, alpha ->
+                val corners = List(4) { rect.project(framePoints, it) }
+                val opacity = progress * alpha
+                drawCropGuides(rect, corners, viewport.sourceBoundary, denseGrid, touch,
+                    drawCache, lineColor, opacity)
+                touch?.let {
+                    translate(rect.left - image.left, rect.top - image.top) {
+                        drawCornerMagnifier(bitmap, viewport.matrix, image, List(4) { i -> image.project(framePoints, i) },
+                            it, drawCache, tone, lineColor.copy(alpha = opacity))
                     }
                 }
-                if (active?.corner == i) drawCircle(lineColor.copy(alpha = .25f), 10.dp.toPx(), point)
-                drawCircle(lineColor, if (active?.corner == i) 4.dp.toPx() else 3.dp.toPx(), point)
             }
-            active?.let { touch ->
-                drawCornerMagnifier(bitmap, viewport.matrix, image, corners, touch, drawCache, tone, lineColor)
+            val chosen = normalizedSelection?.takeIf { expanded != null }?.let {
+                Rect(CanvasDisplay(bounds).screen(it.topLeft), CanvasDisplay(bounds).screen(it.bottomRight))
             }
+            visit.present(this, frame, entrySelection = chosen, guides = guides)
         } finally {
             Trace.endSection()
         }
+    }
+}
+
+private fun DrawScope.drawCropGuides(
+    image: Rect,
+    corners: List<Offset>,
+    sourceBoundary: List<Float>,
+    denseGrid: Boolean,
+    active: CornerTouch?,
+    cache: GeometryDrawCache,
+    color: Color,
+    opacity: Float
+) {
+    if (opacity <= 0f) return
+    val lineColor = color.copy(alpha = opacity)
+    val path = cache.frame
+    path.setPolygon(corners)
+    cache.source.setPolygon(List(4) { image.project(sourceBoundary, it) })
+    clipPath(cache.source) {
+        clipPath(path, clipOp = ClipOp.Difference) { drawRect(Color.Black.copy(alpha = .55f * opacity)) }
+    }
+    drawPath(path, lineColor, style = Stroke(1.5.dp.toPx()))
+    val divisions = if (denseGrid) 8 else 3
+    for (i in 1 until divisions) {
+        val fraction = i.toFloat() / divisions
+        fun between(a: Int, b: Int) = corners[a] + (corners[b] - corners[a]) * fraction
+        val grid = Color.White.copy(alpha = (if (denseGrid) .6f else .8f) * opacity)
+        drawLine(grid, between(0, 1), between(3, 2), 1.dp.toPx())
+        drawLine(grid, between(0, 3), between(1, 2), 1.dp.toPx())
+    }
+    corners.forEachIndexed { i, point ->
+        for (neighbor in listOf(corners[(i + 3) % 4], corners[(i + 1) % 4])) {
+            val edge = neighbor - point
+            val length = edge.getDistance()
+            if (length > 0f) {
+                val end = point + edge * (minOf(length / 2, 16.dp.toPx()) / length)
+                drawLine(lineColor, point, end, 3.dp.toPx(), StrokeCap.Round)
+            }
+        }
+        if (active?.corner == i) drawCircle(lineColor.copy(alpha = .25f * opacity), 10.dp.toPx(), point)
+        drawCircle(lineColor, if (active?.corner == i) 4.dp.toPx() else 3.dp.toPx(), point)
     }
 }
 

@@ -13,6 +13,8 @@ import androidx.compose.ui.MotionDurationScale
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.asAndroidBitmap
+import androidx.compose.ui.graphics.PixelMap
+import androidx.compose.ui.graphics.toPixelMap
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.lifecycle.SavedStateHandle
@@ -20,6 +22,8 @@ import androidx.lifecycle.viewModelScope
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import com.kitsunescan.core.data.ScanData
+import com.kitsunescan.engine.renderer.GeometryEdits
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.*
@@ -70,6 +74,26 @@ class EditorWorkspaceVisualTest {
         assertEquals(before.bottom, after.bottom, 2f)
     }
 
+    private fun seedPage(source: ScanData, documentId: String): String = runBlocking {
+        val bitmap = Bitmap.createBitmap(1800, 2400, Bitmap.Config.ARGB_8888)
+        val canvas = android.graphics.Canvas(bitmap)
+        canvas.drawColor(Color.WHITE)
+        val paint = Paint().apply { color = Color.rgb(32, 93, 184) }
+        canvas.drawRect(100f, 270f, 970f, 1600f, paint)
+        paint.color = Color.rgb(233, 173, 75)
+        canvas.drawRect(1080f, 520f, 1680f, 2250f, paint)
+        val image = ByteArrayOutputStream().use { bytes ->
+            try {
+                check(bitmap.compress(Bitmap.CompressFormat.PNG, 100, bytes))
+                bytes.toByteArray()
+            } finally {
+                bitmap.recycle()
+            }
+        }
+        source.importer.import(documentId, "IMAGE") { ByteArrayInputStream(image) }
+        source.documents.pages(documentId).single().id
+    }
+
     @Test
     fun realEditorKeepsItsImageAndCoordinatesWhileCropChromeMovesBothWays() {
         val app = inst.targetContext.applicationContext as Application
@@ -77,25 +101,7 @@ class EditorWorkspaceVisualTest {
         val document = runBlocking { source.documents.createDocument("Workspace visual motion") }
         val editor = EditorViewModel(app, SavedStateHandle())
         val layoutReady = mutableStateOf(true)
-        val page = runBlocking {
-            val bitmap = Bitmap.createBitmap(1800, 2400, Bitmap.Config.ARGB_8888)
-            val canvas = android.graphics.Canvas(bitmap)
-            canvas.drawColor(Color.WHITE)
-            val paint = Paint().apply { color = Color.rgb(32, 93, 184) }
-            canvas.drawRect(100f, 270f, 970f, 1600f, paint)
-            paint.color = Color.rgb(233, 173, 75)
-            canvas.drawRect(1080f, 520f, 1680f, 2250f, paint)
-            val image = ByteArrayOutputStream().use { bytes ->
-                try {
-                    check(bitmap.compress(Bitmap.CompressFormat.PNG, 100, bytes))
-                    bytes.toByteArray()
-                } finally {
-                    bitmap.recycle()
-                }
-            }
-            source.importer.import(document.id, "IMAGE") { ByteArrayInputStream(image) }
-            source.documents.pages(document.id).single().id
-        }
+        val page = seedPage(source, document.id)
         ui.setContent {
             MaterialTheme {
                 CompositionLocalProvider(LocalWorkspaceLayoutReady provides { layoutReady.value }) {
@@ -209,11 +215,13 @@ class EditorWorkspaceVisualTest {
             advance(96)
             val interrupted = frame()
             assertTrue(interrupted.progress in 0.01f..0.99f)
+            val interruptedPixels = canvasPixels()
             ui.runOnIdle { layoutReady.value = false }
             inst.sendKeyDownUpSync(KeyEvent.KEYCODE_BACK)
             advance(64)
             assertEquals(WorkspaceVisualMode.EDITOR, frame().mode)
             assertSameImagePosition(interrupted.image, frame().image)
+            assertFramePixels(interruptedPixels, canvasPixels())
             releaseLayout()
             settleMotion(WorkspaceVisualMode.EDITOR)
             assertSameImagePosition(ordinary.image, frame().image)
@@ -270,6 +278,198 @@ class EditorWorkspaceVisualTest {
             ui.mainClock.autoAdvance = true
             ui.runOnIdle { editor.viewModelScope.cancel() }
             runBlocking { source.documents.deleteDocuments(setOf(document.id)) }
+        }
+    }
+
+    @Test
+    fun cropCancelUsesTheSavedRangeWhileApplyUsesTheNewRange() {
+        val app = inst.targetContext.applicationContext as Application
+        val source = runBlocking { ScanData.get(app) }
+        val document = runBlocking { source.documents.createDocument("Crop return mapping") }
+        val page = seedPage(source, document.id)
+        val editor = EditorViewModel(app, SavedStateHandle())
+        val layoutReady = mutableStateOf(true)
+        ui.setContent {
+            MaterialTheme {
+                CompositionLocalProvider(LocalWorkspaceLayoutReady provides { layoutReady.value }) {
+                    EditorScreen(pageId = page, session = "crop-return", close = {}, vm = editor)
+                }
+            }
+        }
+        fun awaitAction(tag: String) = ui.waitUntil(20_000) {
+            ui.onAllNodes(hasTestTag(tag) and isEnabled()).fetchSemanticsNodes().isNotEmpty()
+        }
+        fun enterCrop() {
+            ui.mainClock.autoAdvance = true
+            awaitAction("editor-tab-0")
+            ui.onNodeWithTag("editor-tab-0").performClick()
+            awaitAction("geometry-apply")
+        }
+        fun resize(x: Float, y: Float, right: Float, bottom: Float) = ui.runOnIdle {
+            val session = checkNotNull(editor.state.value.geometryEdit).session
+            val aspect = session.preview().aspect
+            session.chooseRatio(CropRatio.FREE, aspect)
+            session.drag(0, x, y, aspect)
+            session.drag(2, right, bottom, aspect)
+            assertTrue(session.canApply)
+        }
+        fun cancelAndVerify(saved: WorkspaceVisualBounds, checkAligned: Boolean) {
+            val before = editor.state.value
+            ui.mainClock.autoAdvance = false
+            ui.runOnIdle { layoutReady.value = false }
+            ui.onNodeWithTag("geometry-cancel").performClick()
+            ui.mainClock.advanceTimeBy(64)
+            assertEquals(WorkspaceVisualMode.EDITOR, frame().mode)
+            assertEquals(0f, frame().progress, .001f)
+            ui.runOnIdle { layoutReady.value = true }
+            ui.mainClock.advanceTimeBy(96)
+            val middle = frame()
+            assertTrue(middle.progress in 0.01f..0.99f)
+            if (checkAligned) {
+                val image = checkNotNull(middle.image)
+                assertTrue("Temporary rectangle displaced ${middle.image}", image.width > checkNotNull(saved.image).width * .82f)
+                val viewport = checkNotNull(middle.viewport)
+                val pixels = canvasPixels()
+                val color = pixels[(image.left + image.width * .33f - viewport.left).toInt(),
+                    (image.top + image.height * .39f - viewport.top).toInt()]
+                assertTrue("Registered blue feature was displaced: $color", color.blue > .45f && color.red < .4f)
+            }
+            capture(when {
+                !checkAligned -> "w8-crop-transform-cancel-middle"
+                before.dirty -> "w8-crop-saved-cancel-middle"
+                else -> "w8-crop-full-cancel-middle"
+            })
+            ui.mainClock.autoAdvance = true
+            awaitAction("editor-tab-0")
+            val after = editor.state.value
+            assertEquals(before.draft?.workingRevisionId, after.draft?.workingRevisionId)
+            assertEquals(before.canUndo, after.canUndo)
+            assertSameImagePosition(saved.image, frame().image)
+        }
+        try {
+            awaitAction("editor-tab-0")
+            val full = frame()
+            enterCrop()
+            resize(.27f, .31f, .76f, .81f)
+            cancelAndVerify(full, checkAligned = true)
+
+            enterCrop()
+            resize(.15f, .18f, .84f, .82f)
+            ui.onNodeWithTag("geometry-apply").assertIsEnabled().performClick()
+            awaitAction("editor-tab-0")
+            assertTrue(editor.state.value.dirty)
+            assertTrue(editor.state.value.canUndo)
+            val saved = frame()
+            val savedWidth = checkNotNull(editor.state.value.snapshot).geometry.width
+            assertTrue(savedWidth < 1800)
+            enterCrop()
+            resize(.32f, .33f, .70f, .71f)
+            cancelAndVerify(saved, checkAligned = true)
+
+            enterCrop()
+            ui.runOnIdle {
+                val edit = checkNotNull(editor.state.value.geometryEdit)
+                edit.session.transform { GeometryEdits.flip(it, true) }
+                edit.session.straighten(5f)
+                edit.session.choosePerspective()
+                edit.session.drag(0, .31f, .30f, edit.session.preview().aspect)
+            }
+            cancelAndVerify(saved, checkAligned = false)
+            assertEquals(savedWidth, checkNotNull(editor.state.value.snapshot).geometry.width)
+        } finally {
+            ui.mainClock.autoAdvance = true
+            ui.runOnIdle { editor.viewModelScope.cancel() }
+            runBlocking { source.documents.deleteDocuments(setOf(document.id)) }
+        }
+    }
+
+    @Test
+    fun cropHintAppearsOnlyForSlowPreparationAndStopsOnCancelOrFailure() {
+        val app = inst.targetContext.applicationContext as Application
+        val source = runBlocking { ScanData.get(app) }
+        val document = runBlocking { source.documents.createDocument("Crop preparation hint") }
+        val page = seedPage(source, document.id)
+        val editor = EditorViewModel(app, SavedStateHandle())
+        ui.setContent { MaterialTheme { EditorScreen(pageId = page, session = "crop-preparation", close = {}, vm = editor) } }
+        val hint = ui.onNodeWithTag("editor-crop-preparing")
+        val spinner = ui.onNodeWithTag("editor-preview-progress")
+        fun start(fail: Boolean = false): CompletableDeferred<Unit> {
+            val entered = CompletableDeferred<Unit>()
+            val release = CompletableDeferred<Unit>()
+            editor.beforePreview = { stage ->
+                if (stage == EditorPreviewStage.GEOMETRY) {
+                    entered.complete(Unit)
+                    release.await()
+                    if (fail) error("Injected geometry preview failure")
+                }
+            }
+            ui.onNodeWithTag("editor-tab-0").assertIsEnabled().performClick()
+            ui.waitUntil(20_000) { entered.isCompleted }
+            ui.mainClock.advanceTimeByFrame()
+            return release
+        }
+        try {
+            ui.waitUntil(20_000) { ui.onAllNodes(hasTestTag("editor-tab-0") and isEnabled()).fetchSemanticsNodes().isNotEmpty() }
+            val baseline = frame()
+            ui.mainClock.autoAdvance = false
+            start().complete(Unit)
+            ui.waitUntil(20_000) { editor.state.value.geometryEdit != null }
+            ui.mainClock.advanceTimeBy(64)
+            hint.assertDoesNotExist()
+            spinner.assertDoesNotExist()
+            assertEquals(WorkspaceVisualMode.CROP, frame().mode)
+            ui.mainClock.autoAdvance = true
+            ui.onNodeWithTag("geometry-cancel").assertIsEnabled().performClick()
+            ui.onNodeWithTag("editor-tab-0").assertIsEnabled()
+
+            ui.mainClock.autoAdvance = false
+            val canceled = start()
+            ui.mainClock.advanceTimeBy(144)
+            hint.assertDoesNotExist()
+            spinner.assertDoesNotExist()
+            assertSameImagePosition(baseline.image, frame().image)
+            ui.mainClock.advanceTimeBy(96)
+            hint.assertIsDisplayed()
+            spinner.assertDoesNotExist()
+            assertSameImagePosition(baseline.image, frame().image)
+            capture("w8-crop-slow-hint")
+            inst.sendKeyDownUpSync(KeyEvent.KEYCODE_BACK)
+            ui.waitUntil(20_000) { !editor.state.value.geometryPreparing }
+            canceled.complete(Unit)
+            ui.mainClock.advanceTimeByFrame()
+            hint.assertDoesNotExist()
+            assertEquals(WorkspaceVisualMode.EDITOR, frame().mode)
+
+            val failed = start(fail = true)
+            ui.mainClock.advanceTimeBy(240)
+            hint.assertIsDisplayed()
+            failed.complete(Unit)
+            ui.waitUntil(20_000) { !editor.state.value.geometryPreparing && editor.state.value.error }
+            ui.mainClock.advanceTimeByFrame()
+            hint.assertDoesNotExist()
+            spinner.assertDoesNotExist()
+            assertSameImagePosition(baseline.image, frame().image)
+            ui.onNodeWithTag("editor-tab-0").assertIsEnabled()
+        } finally {
+            ui.mainClock.autoAdvance = true
+            ui.runOnIdle { editor.viewModelScope.cancel() }
+            runBlocking { source.documents.deleteDocuments(setOf(document.id)) }
+        }
+    }
+
+    private fun canvasPixels() = ui.onNodeWithTag("workspace-visual-canvas").captureToImage().toPixelMap()
+
+    private fun assertFramePixels(before: PixelMap, after: PixelMap) {
+        assertEquals(before.width, after.width)
+        assertEquals(before.height, after.height)
+        for (y in (before.height / 12) until (before.height * 11 / 12) step 11) {
+            for (x in (before.width / 12) until (before.width * 11 / 12) step 11) {
+                val expected = before[x, y]
+                val actual = after[x, y]
+                assertEquals("red at $x,$y", expected.red, actual.red, .035f)
+                assertEquals("green at $x,$y", expected.green, actual.green, .035f)
+                assertEquals("blue at $x,$y", expected.blue, actual.blue, .035f)
+            }
         }
     }
 

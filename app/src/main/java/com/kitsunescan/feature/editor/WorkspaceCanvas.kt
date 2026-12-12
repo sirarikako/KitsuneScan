@@ -29,8 +29,6 @@ import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.graphics.FilterQuality
-import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInRoot
@@ -39,7 +37,6 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import com.kitsunescan.R
@@ -47,8 +44,8 @@ import com.kitsunescan.core.data.GeometryRow
 import com.kitsunescan.core.designsystem.LocalCanvasTone
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
-import kotlin.math.roundToInt
 
 internal data class CanvasAnchor(val center: Offset = Offset(.5f, .5f), val scale: Float = 0f)
 
@@ -104,6 +101,8 @@ internal fun rememberWorkspaceAnchor(page: String, geometry: GeometryRow?): Muta
         mutableStateOf(CanvasAnchor())
     }
 
+internal const val CROP_PREPARATION_HINT_DELAY_MS = 200L
+
 private data class WorkspaceDetail(val revision: String? = null, val bitmap: Bitmap? = null, val failed: Boolean = false)
 
 @Composable
@@ -127,6 +126,13 @@ internal fun WorkspaceCanvas(
     val visit = LocalWorkspaceVisit.current
     val cropReturnMotion = remember(visit, revision) { cropReturn?.takeIf { it.revision == revision } }
     var origin by remember { mutableStateOf<Offset?>(null) }
+    var showCropHint by remember(preparingCrop) { mutableStateOf(false) }
+    LaunchedEffect(preparingCrop) {
+        if (preparingCrop) {
+            delay(CROP_PREPARATION_HINT_DELAY_MS)
+            showCropHint = true
+        }
+    }
     LaunchedEffect(cropReturnMotion) {
         if (cropReturnMotion != null) {
             anchor.value = cropReturnMotion.anchor
@@ -144,8 +150,12 @@ internal fun WorkspaceCanvas(
         }
         val latestLayout by rememberUpdatedState(layout)
         val display = layout.display(anchor.value)
-        val handoff = if (visit.fromMode == WorkspaceVisualMode.CROP)
-            cropReturnMotion?.from ?: visit.source?.selection else null
+        val source = visit.source
+        val handoff = source?.let { outgoing ->
+            cropReturnMotion?.selection(outgoing.crop)?.let {
+                Rect(outgoing.display.screen(it.topLeft), outgoing.display.screen(it.bottomRight))
+            }
+        }
         val from = origin?.let { root -> handoff?.translate(-root) }
             ?.let { CanvasDisplay.fit(it, pixels.width.toFloat(), pixels.height.toFloat()).image }
         val drawn = if (from != null && !visit.interactive)
@@ -169,14 +179,13 @@ internal fun WorkspaceCanvas(
         }
         val native = detail.bitmap.takeIf { detail.revision == revision && enlarged && !transient }
         val bitmap = native ?: preview
-        val image = remember(bitmap) { bitmap?.asImageBitmap() }
         Canvas(
             Modifier.fillMaxSize()
                 .onGloballyPositioned { origin = it.positionInRoot() }
                 .semantics { contentDescription = description }
                 .testTag(when {
                     native != null -> "editor-native-${native.width}x${native.height}"
-                    image != null -> "editor-preview"
+                    bitmap != null -> "editor-preview"
                     else -> "editor-preview-empty"
                 })
                 .pointerInput(anchor) {
@@ -193,35 +202,27 @@ internal fun WorkspaceCanvas(
                     })
                 }
         ) {
-            val bounds = drawn
-            if (image != null && !bounds.isEmpty) {
-                drawImage(
-                    image,
-                    dstOffset = IntOffset(bounds.left.roundToInt(), bounds.top.roundToInt()),
-                    dstSize = IntSize(bounds.width.roundToInt().coerceAtLeast(1), bounds.height.roundToInt().coerceAtLeast(1)),
-                    filterQuality = FilterQuality.Medium
-                )
-                val root = origin
-                if (root != null && bitmap != null) {
-                    val actual = Rect(
-                        Offset(bounds.left.roundToInt().toFloat(), bounds.top.roundToInt().toFloat()),
-                        Size(bounds.width.roundToInt().coerceAtLeast(1).toFloat(),
-                            bounds.height.roundToInt().coerceAtLeast(1).toFloat())
-                    )
-                    visit.targetImage = display.image.translate(root)
-                    visit.record(WorkspaceFrame(actual.translate(root), Rect(root, size), anchor.value) { rect, alpha ->
-                        drawBrushPage(bitmap, rect, rect, alpha = alpha)
-                    })
+            val root = origin ?: return@Canvas
+            val visible = Rect(root, size)
+            if (bitmap != null && !drawn.isEmpty) {
+                val frame = WorkspaceFrame(drawn.translate(root), visible, anchor.value,
+                    content = WorkspaceContent(edited = transient), detail = bitmap.width) { rect, alpha ->
+                    drawBrushPage(bitmap, rect, rect, alpha = alpha)
                 }
+                visit.present(this, frame, cropReturn = cropReturnMotion)
+            } else if (source != null) {
+                visit.present(this, source.reposition(display.image.translate(root), visible), ready = false)
             }
         }
-        if (busy || preparingCrop) CircularProgressIndicator()
-        else if (image == null) Surface { Text(stringResource(R.string.preview_failed), Modifier.padding(8.dp)) }
-        if (preparingCrop || nativeRequested && native == null) {
-            Surface(Modifier.align(Alignment.BottomCenter).padding(8.dp), shape = MaterialTheme.shapes.small) {
+        if (busy) CircularProgressIndicator(Modifier.testTag("editor-preview-progress"))
+        else if (bitmap == null) Surface { Text(stringResource(R.string.preview_failed), Modifier.padding(8.dp)) }
+        if (showCropHint || !preparingCrop && nativeRequested && native == null && !visit.prefersSourceDetail) {
+            Surface(Modifier.align(Alignment.BottomCenter).padding(8.dp)
+                .then(if (showCropHint) Modifier.testTag("editor-crop-preparing") else Modifier),
+                shape = MaterialTheme.shapes.small) {
                 Text(
                     stringResource(when {
-                        preparingCrop -> R.string.editor_geometry_preview
+                        showCropHint -> R.string.editor_geometry_preview
                         detail.failed -> R.string.editor_hd_unavailable
                         else -> R.string.editor_hd_loading
                     }),
