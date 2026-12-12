@@ -312,6 +312,18 @@ class DocumentRepository internal constructor(private val db: ScanDatabase, priv
                 row.id, mask?.id, prior.adjustmentId)
         }
 
+    /** Publish S13 and reopen on the new head atomically, so a failed save leaves the candidate retryable. */
+    suspend fun commitRestorationCandidate(
+        draft: EditDraftRow,
+        expectedRevisionId: String,
+        row: RestorationRow,
+        mask: MaskRow?
+    ): EditDraftRow = db.withTransaction {
+        val next = applyRestorationCandidate(draft, expectedRevisionId, row, mask)
+        commitDraft(next.pageId, next.token, next.generation)
+        beginDraft(next.pageId)
+    }
+
     /** Persist or clear an L3 recovery mask against the active draft's aligned restoration. */
     suspend fun saveMaskChange(
         draft: EditDraftRow,

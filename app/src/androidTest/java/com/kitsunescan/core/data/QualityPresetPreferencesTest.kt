@@ -31,12 +31,16 @@ class QualityPresetPreferencesTest {
         assertEquals(defaults, first.presets.value)
         assertEquals(defaults.getValue(QualityPreset.BALANCED), first.current.effectiveQuality)
         assertEquals(com.kitsunescan.restoration.PaperMode.AUTO, first.current.paper.mode)
+        assertEquals(.40, first.current.paper.enhancement.blackClip, 0.0)
+        first.updatePaper { it.copy(enhancement = it.enhancement.copy(blackClip = .16)) }
+        assertEquals(.16, LocalAiPreferences(context).current.paper.enhancement.blackClip, 0.0)
         assertTrue(first.current.paper.cleanEdges)
         assertFalse(first.current.paper.ink.enabled)
         assertTrue(prefs.getBoolean("migrated_balanced_defaults_v2", false))
         first.setBinarizationEnabled(false)
         assertFalse(LocalAiPreferences(context).current.binarizationEnabled)
         first.resetDefaults()
+        assertEquals(.40, LocalAiPreferences(context).current.paper.enhancement.blackClip, 0.0)
         assertEquals(com.kitsunescan.restoration.PaperMode.AUTO, LocalAiPreferences(context).current.paper.mode)
         assertEquals(defaults, LocalAiPreferences(context).presets.value)
     }

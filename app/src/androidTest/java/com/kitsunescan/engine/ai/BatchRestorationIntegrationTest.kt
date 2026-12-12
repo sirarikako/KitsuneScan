@@ -89,7 +89,10 @@ class BatchRestorationIntegrationTest {
 
         val job = data.batch.createJob(docId)
         jobIds.add(job.id)
-        data.batch.runJob(job.id)
+        val progress = mutableListOf<BatchLiveProgress>()
+        data.batch.runJob(job.id) { progress.add(it) }
+        assertTrue(progress.zipWithNext().all { (a, b) -> a.overallFraction <= b.overallFraction })
+        assertEquals(1f, progress.last().overallFraction, 0f)
 
         val afterFirstRun = checkNotNull(data.batch.getJob(job.id))
         assertEquals(BatchJobStatus.PARTIAL_FAILED, afterFirstRun.status)
@@ -116,7 +119,10 @@ class BatchRestorationIntegrationTest {
         // Discard draft on page 2 and retry failed items only.
         data.documents.discardDraft(pages[1], dirtyDraft.token, dirtyDraft.generation)
         assertTrue(data.batch.prepareRetryFailed(job.id))
-        data.batch.runJob(job.id)
+        progress.clear()
+        data.batch.runJob(job.id) { progress.add(it) }
+        assertEquals(2f / 3, progress.first().overallFraction, 0f)
+        assertEquals(1f, progress.last().overallFraction, 0f)
 
         val afterRetry = checkNotNull(data.batch.getJob(job.id))
         assertEquals(BatchJobStatus.COMPLETED, afterRetry.status)

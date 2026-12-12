@@ -26,6 +26,8 @@ internal fun LocalRestorationParameters.withChoice(choice: ProcessingChoice) = w
 
 /** Persist a complete request separately from the AI presets, including disabled sub-options. */
 internal object PaperConfig {
+    val defaults = PreprocessingOptions(enhancement = ColorEnhancementOptions(blackClip = 0.40))
+
     fun fields(p: PreprocessingOptions): Map<String, Any> = buildMap {
         put("paperMode", p.mode)
         put("edgesEnabled", p.edgesEnabled)

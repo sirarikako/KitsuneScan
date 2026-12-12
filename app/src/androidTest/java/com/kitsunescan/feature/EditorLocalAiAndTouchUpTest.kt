@@ -131,7 +131,9 @@ class EditorLocalAiAndTouchUpTest {
         }
         awaitEnabled("editor-done")
         assertNull(editor.state.value.candidate)
-        assertEquals(candidate.draft.generation + 1, editor.state.value.draft?.generation)
+        assertEquals(candidate.draft.baseGeneration + 1, editor.state.value.draft?.baseGeneration)
+        assertFalse(editor.state.value.dirty)
+        assertEquals(candidate.row.id, runBlocking { data().documents.renderSnapshot(page).restoration?.id })
         assertEquals(candidate.row.id, editor.state.value.snapshot?.restoration?.id)
         message.assertDoesNotExist()
     }
@@ -491,6 +493,8 @@ class EditorLocalAiAndTouchUpTest {
         // Real AI comparison screen (no Mock warning banner).
         awaitEnabled("mock-apply", timeoutMs = 45_000)
         ui.onNodeWithTag("compare-mock-banner").assertDoesNotExist()
+        ui.onNodeWithTag("compare-handle").assertDoesNotExist()
+        click("compare-slide-toggle")
         ui.onNodeWithTag("compare-handle").assertExists()
 
         click("compare-back")
@@ -552,8 +556,9 @@ class EditorLocalAiAndTouchUpTest {
         click("mock-apply")
         awaitEnabled("editor-undo")
         assertEquals(finalQuality.row.outputAssetId, editor.state.value.snapshot?.restoration?.outputAssetId)
-        // Still uncommitted until Done is clicked.
-        assertNull(runBlocking { data().documents.renderSnapshot(pageId).restoration })
+        val applied = runBlocking { data().documents.renderSnapshot(pageId) }
+        assertEquals(finalQuality.row.id, applied.restoration?.id)
+        assertFalse(editor.state.value.dirty)
 
         click("editor-tab-3")
         awaitTag("ai-local-card")
@@ -565,6 +570,7 @@ class EditorLocalAiAndTouchUpTest {
         awaitEnabled("page-$pageId")
 
         val committed = runBlocking { data().documents.renderSnapshot(pageId) }
+        assertEquals(applied.revision.id, committed.revision.id)
         assertEquals(96, committed.geometry.width)
         assertEquals(96, committed.geometry.height)
         val restoration = committed.restoration
@@ -703,7 +709,9 @@ class EditorLocalAiAndTouchUpTest {
         ui.onNodeWithTag("ai-run").performScrollTo().assertIsDisplayed()
             .performSemanticsAction(SemanticsActions.OnClick)
         awaitEnabled("compare-slide-toggle", timeoutMs = 45_000)
-        val slide = ui.onNodeWithTag("compare-slide-toggle").assertIsOn()
+        val slide = ui.onNodeWithTag("compare-slide-toggle").assertIsOff()
+        ui.onNodeWithTag("compare-handle").assertDoesNotExist()
+        slide.performClick().assertIsOn()
         val original = ui.onNodeWithTag("compare-hold-original")
         val handle = ui.onNodeWithTag("compare-handle").assertIsDisplayed()
         val compareCanvas = ui.onNodeWithTag("compare-canvas").fetchSemanticsNode().boundsInRoot
@@ -818,6 +826,9 @@ class EditorLocalAiAndTouchUpTest {
         screenshot("s11-handwriting")
         click("ai-run")
         awaitEnabled("compare-local-brush", timeoutMs = 45_000)
+        ui.onNodeWithTag("compare-slide-toggle").assertIsOff()
+        screenshot("s13-result", captureComposeFrame = true)
+        click("compare-slide-toggle")
         ui.onNodeWithTag("compare-handle").assertIsDisplayed()
         screenshot("s13-slide", captureComposeFrame = true)
         click("compare-back")
@@ -843,6 +854,8 @@ class EditorLocalAiAndTouchUpTest {
         // PixelCopy synchronizes with the active Compose frame. The system capture
         // can still return the previous display frame when this pointer stays down.
         screenshot("s36-magnifier", captureComposeFrame = true)
+        brushCanvas.performTouchInput { moveTo(percentOffset(.5f, .05f)) }
+        screenshot("s36-magnifier-bottom", captureComposeFrame = true)
         brushCanvas.performTouchInput { down(1, center + Offset(40f, 30f)); move() }
         brushCanvas.assert(!isMagnifying)
         brushCanvas.performTouchInput { up(1); up() }
@@ -896,6 +909,7 @@ class EditorLocalAiAndTouchUpTest {
         click("editor-tab-3")
         click("ai-run")
         awaitEnabled("mock-apply", timeoutMs = 45_000)
+        click("compare-slide-toggle")
         val canvas = ui.onNodeWithTag("compare-canvas")
         val handle = ui.onNodeWithTag("compare-handle")
         fun bounds() = canvas.fetchSemanticsNode().boundsInRoot
@@ -1242,6 +1256,7 @@ class EditorLocalAiAndTouchUpTest {
             click("editor-tab-3")
             click("ai-run")
             awaitEnabled("compare-local-brush", timeoutMs = 45_000)
+            click("compare-slide-toggle")
             ui.onNodeWithTag("compare-slide-toggle").assertIsOn()
             transition("compare-local-brush", WorkspaceVisualMode.COMPARE, "w8-compare-brush", releaseDuring = true)
             ui.onNodeWithTag("compare-slide-toggle").assertIsOn()
@@ -1488,8 +1503,9 @@ class EditorLocalAiAndTouchUpTest {
         val starting = checkNotNull(editor.state.value.draft)
         val candidateId = checkNotNull(editor.state.value.candidate).row.id
         click("compare-local-brush")
-        click("brush-slide-toggle")
-        click("brush-tool-erase")
+        awaitEnabled("brush-tool-erase")
+        ui.onNodeWithTag("brush-slide-toggle").assertIsOff()
+        ui.onNodeWithTag("brush-tool-erase").assertIsSelected()
         val canvas = ui.onNodeWithTag("brush-canvas")
         canvas.performTouchInput { click(center) }
         awaitEnabled("brush-apply")
@@ -1530,7 +1546,8 @@ class EditorLocalAiAndTouchUpTest {
         assertEquals(starting, runBlocking { data().documents.beginDraft(page) })
         click("mock-apply")
         awaitEnabled("editor-undo")
-        assertEquals(starting.generation + 1, editor.state.value.draft?.generation)
+        assertEquals(starting.baseGeneration + 1, editor.state.value.draft?.baseGeneration)
+        assertFalse(editor.state.value.dirty)
         assertEquals(2, BrushStrokes.parse(editor.state.value.snapshot?.mask?.strokesJson).size)
     }
 
@@ -1648,10 +1665,14 @@ class EditorLocalAiAndTouchUpTest {
         val pageId = seedAlignedRestoration()
         openEditor(pageId)
         click("editor-tab-4")
-        click("brush-tool-erase")
+        awaitEnabled("brush-tool-erase")
+        ui.onNodeWithTag("brush-tool-erase").assertIsSelected()
         val canvas = ui.onNodeWithTag("brush-canvas")
         val lens = ui.onNodeWithTag("brush-magnifier")
+        val inputLens = ui.onNodeWithTag("brush-input-lens")
+        val resultLens = ui.onNodeWithTag("brush-result-lens")
         val size = ui.onNodeWithTag("brush-size")
+        assertEquals(.05f, size.fetchSemanticsNode().config[SemanticsProperties.ProgressBarRangeInfo].current, .0001f)
         size.performSemanticsAction(SemanticsActions.SetProgress) { it(.08f) }
         val previousSize = size.fetchSemanticsNode().config[SemanticsProperties.ProgressBarRangeInfo].current
         val canvasBounds = canvas.fetchSemanticsNode().boundsInRoot
@@ -1665,8 +1686,15 @@ class EditorLocalAiAndTouchUpTest {
         assertEquals(root.top + safeInsets.top, firstLens.top, 1f)
         assertEquals((root.left + safeInsets.left + root.right - safeInsets.right) / 2, firstLens.center.x, 1f)
         val density = context.resources.displayMetrics.density
-        assertEquals(160 * density, firstLens.width, 1f)
-        assertEquals(120 * density, firstLens.height, 1f)
+        val left = inputLens.assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+        val right = resultLens.assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+        assertTrue(left.right < right.left)
+        assertEquals(left.size, right.size)
+        assertEquals(minOf(160 * density, firstLens.width * 160 / 324), left.width, 1f)
+        assertEquals(left.width * .75f, left.height, 1f)
+        val input = inputLens.captureToImage().toPixelMap()
+        val sample = input[input.width / 2, input.height / 2]
+        assertTrue(sample.red < .02f && sample.green < .02f && sample.blue < .02f)
         val title = ui.onNodeWithTag("brush-title").fetchSemanticsNode().boundsInRoot
         assertTrue(firstLens.overlaps(title))
         assertTrue(firstLens.top < canvasBounds.top)
@@ -1675,7 +1703,7 @@ class EditorLocalAiAndTouchUpTest {
         val fittedShortEdge = minOf(canvasBounds.width * 896 / 1536, canvasBounds.height)
         val magnifiedRadius = previousSize * fittedShortEdge * 1.5f / 2
         ui.waitUntil(10_000) {
-            val pixels = lens.captureToImage().toPixelMap()
+            val pixels = resultLens.captureToImage().toPixelMap()
             val x = pixels.width / 2
             val y = pixels.height / 2
             val inside = pixels[x + (magnifiedRadius * .8f).toInt(), y]
@@ -1683,7 +1711,9 @@ class EditorLocalAiAndTouchUpTest {
             inside.red in .93f..0.96f && inside.green in .93f..0.96f && inside.blue in .93f..0.96f &&
                 outside.green > .98f && outside.red < .02f && outside.blue < .02f
         }
-        canvas.performTouchInput { moveTo(percentOffset(.70f, .37f)) }
+        canvas.performTouchInput { moveTo(Offset(center.x, center.y - fittedShortEdge * .4f)) }
+        assertEquals(root.bottom - safeInsets.bottom, lens.fetchSemanticsNode().boundsInRoot.bottom, 1f)
+        canvas.performTouchInput { moveTo(percentOffset(.70f, .5f)) }
         assertEquals(firstLens, lens.fetchSemanticsNode().boundsInRoot)
         canvas.performTouchInput { cancel() }
         lens.assertDoesNotExist()

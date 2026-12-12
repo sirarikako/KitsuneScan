@@ -99,7 +99,13 @@ internal class EditorPreviewController(private val editor: EditorSession) {
         if (editor.current.brushSession?.key !== brush.key || editor.current.candidateSession !== candidate) {
             throw CancellationException("Brush changed")
         }
-        return BrushImages(preview, original, result)
+        // The comparison eye always uses L1. The input lens uses the actual restoration reference.
+        val input = when (val reference = preview.reference) {
+            is BrushReference.Raster -> reference.bitmap
+            is BrushReference.Packed -> renderer.renderBinaryPreview(reference.data, maxEdge ?: 2048)
+            null -> null
+        }
+        return BrushImages(preview, original, result, input)
     }
 
     suspend fun refresh() {
