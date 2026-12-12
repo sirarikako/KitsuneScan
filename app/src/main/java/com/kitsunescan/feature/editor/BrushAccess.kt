@@ -22,7 +22,8 @@ internal fun RenderSnapshot.brushCapability(): BrushAccess {
     if (!hasAlignedBrushResult()) return BrushAccess.NO_ALIGNED_RESULT
     val result = checkNotNull(restoration)
     if (result.whiteBackground?.let { it in 0..255 } == true) return BrushAccess.AVAILABLE
-    return if (result.binaryReferenceAssetId != null) BrushAccess.CHECKING else BrushAccess.UNAVAILABLE
+    return if (result.binaryReferenceAssetId != null || result.rgbReferenceAssetId != null) BrushAccess.CHECKING
+        else BrushAccess.AVAILABLE
 }
 
 @Composable

@@ -400,6 +400,10 @@ class DocumentRepository internal constructor(private val db: ScanDatabase, priv
         require(requireReady(row.outputAssetId).kind == "RESTORATION")
         require(row.width > 0 && row.height > 0)
         require(!row.aligned || (row.width == geometry.width && row.height == geometry.height))
+        row.rgbReferenceAssetId?.let {
+            require(row.binaryReferenceAssetId == null && row.whiteBackground == null)
+            require(row.aligned && requireReady(it).kind == "RGB_REFERENCE")
+        }
         row.binaryReferenceAssetId?.let {
             require(row.aligned && requireReady(it).kind == "BINARY_REFERENCE")
         }

@@ -1,5 +1,7 @@
 package com.kitsunescan.feature.editor
 
+import com.kitsunescan.engine.ai.choice
+import com.kitsunescan.engine.ai.ProcessingChoice
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.material3.*
@@ -34,7 +36,7 @@ internal fun AiMethodSheet(
     hasActiveBatchJob: Boolean,
     onDismiss: () -> Unit,
     onStartLocalAi: (LocalRestorationParameters) -> Unit,
-    onBinarizationChanged: (Boolean) -> Unit,
+    onChoiceChanged: (ProcessingChoice) -> Unit,
     onOpenModels: () -> Unit,
     onOpenLocalAiSettings: () -> Unit,
     onStartMock: (Boolean) -> Unit
@@ -125,7 +127,7 @@ internal fun AiMethodSheet(
             }
 
             val taskParams = QualitySheetControls(state.aiParams,
-                state.autoBinarizationChoice ?: state.aiParams.binarizationEnabled, onBinarizationChanged,
+                state.importChoice ?: state.aiParams.choice, onChoiceChanged,
                 snapshot.geometry.width, snapshot.geometry.height, enabled)
             val scaleValid = runCatching {
                 RestorationScalePlanner.plan(snapshot.geometry.width, snapshot.geometry.height, taskParams.effectiveQuality.scaleMode)

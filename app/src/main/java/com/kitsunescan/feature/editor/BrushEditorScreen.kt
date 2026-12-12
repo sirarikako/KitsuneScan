@@ -232,7 +232,8 @@ internal fun BrushEditorScreen(
                                 var pressed = true
                                 fun publishStroke() {
                                     if (paths.isNotEmpty()) {
-                                        active = BrushStroke(checkNotNull(selected), strokeWidth, checkNotNull(crop), paths.map { it.toList() })
+                                        active = BrushStroke(checkNotNull(selected), strokeWidth, checkNotNull(crop), paths.map { it.toList() },
+                                            fill = if (selected == BrushTool.ERASE) prepared.fill else EraseFill.RECORDED)
                                     }
                                 }
                                 if (drawing) {

@@ -49,8 +49,9 @@ data class GeometryRow(
     ForeignKey(entity = GeometryRow::class, parentColumns = ["id"], childColumns = ["geometryId"]),
     ForeignKey(entity = AssetRow::class, parentColumns = ["id"], childColumns = ["outputAssetId"]),
     ForeignKey(entity = AssetRow::class, parentColumns = ["id"], childColumns = ["inputAssetId"]),
-    ForeignKey(entity = AssetRow::class, parentColumns = ["id"], childColumns = ["binaryReferenceAssetId"])
-], indices = [Index("geometryId"), Index("outputAssetId"), Index("inputAssetId"), Index("binaryReferenceAssetId")])
+    ForeignKey(entity = AssetRow::class, parentColumns = ["id"], childColumns = ["binaryReferenceAssetId"]),
+    ForeignKey(entity = AssetRow::class, parentColumns = ["id"], childColumns = ["rgbReferenceAssetId"])
+], indices = [Index("geometryId"), Index("outputAssetId"), Index("inputAssetId"), Index("binaryReferenceAssetId"), Index("rgbReferenceAssetId")])
 data class RestorationRow(
     @PrimaryKey val id: String, val geometryId: String,
     val inputAssetId: String, val outputAssetId: String,
@@ -58,7 +59,8 @@ data class RestorationRow(
     val configJson: String, val actualBackend: String,
     val width: Int, val height: Int, val aligned: Boolean,
     val binaryReferenceAssetId: String? = null,
-    val whiteBackground: Int? = null
+    val whiteBackground: Int? = null,
+    val rgbReferenceAssetId: String? = null
 )
 
 @Entity(tableName = "masks", foreignKeys = [

@@ -27,7 +27,7 @@ Kotlin + Jetpack Compose Material 3、ViewModel/StateFlow、Coroutines、Room、
 - 后端与许可（Lab.Android 维护、主仓最终审核）：`standard`（CPU ORT）用于接口/业务联调及模拟器 CI，不代表 HTP 已交付或性能通过。个人使用目标仍为已验证 QNN HTP 优先、自动明确 CPU 回退、手动 NPU 不静默回退。后端选择以实际构建、设备、模型兼容性、执行验证和用户选择为依据，不依据文档内容、类型或实际用途。审查实际制品、官方获取渠道、个人使用范围、适用许可及 NOTICE，不将 ORT MIT 或通用工具定位视为许可豁免；POM 与包内许可冲突及实际使用疑问独立记录。无公开分发需求，不以公众发行及下游许可审批阻塞许可允许的开发和基准验证。QNN 个人构建须符合适用许可、仅本人可访问；禁止未经授权的公开产物。CPU/QNN ORT 不得重复解析或同时打包冲突实现；`standard` 默认构建与模拟器门禁保持不变，`qnn` 个人构建走私有 Release 交付，真机 HTP 性能与画质仍须独立实测验收。
 - 兼容基线及 Native 门禁（双边）：Lab 构建工具链对齐主仓（Gradle 9.9.2、AGP 9.5.3 内置 Kotlin、Kotlin 2.4.21、compileSdk 37.1、JVM target 17、CI JDK 21，以实际 Gradle 配置为准；`:engine-android` `minSdk` 保持 33 以兼顾实验设备并满足主仓 `minSdk 36` 合并要求；子模块不硬编码插件版本）。`:engine-android` 提供必要 `consumer-rules.pro`；由 Lab Release/R8 测试与主仓真实集成构建（Debug/Release）直接验证 JNI/反射、真实合成推理以及全部宿主 ELF 的 16 KiB `PT_LOAD` 对齐、适用 ZIP 16 KiB 对齐、Native 加载和依赖冲突。不以 `pickFirst` 掩盖未知 `libc++_shared.so` 冲突，不以未开启混淆的 `assembleRelease` 声称 R8 运行验证通过。QNN 特有 Native 路径/打包方式须经实际变体和设备验证；不为解决库缺陷擅自放宽主仓门禁。
 - API（双边）：阶段 03 使用薄 LocalRestorationAdapter 把 App 的 RestorationEngine Flow 映射到 `:engine-android` 的公开 API；阻塞推理在后台串行 worker 执行，进度回调不得重入或释放引擎。库负责单页阶段/分块进度、安全取消检查点、Session 复用/释放及实际执行元数据；主 App 负责任务/批量页进度、取消信号、停止后续页面、逐页持久化和中断恢复。取消不能承诺立即打断在途 Native/ORT 调用，安全结束后不得发布已取消的结果；不得从回调中关闭 Session。库正式结果须通过 `OutputGrid.restoreToInput` 无条件回到 L1 原尺寸及坐标（内部推理尺寸仅通过 `@ExperimentalRestorationApi` 诊断接口提供），App 只校验、绑定几何版本及提交，不重复实现算法。库返回实际 backend/EP、整次回退与部分算子 CPU 混合执行、采样范围/不确定性、engineId/engineVersion/pipelineVersion/pipelineVariant、profileId/profileVersion 和 effectiveConfig；App 不把请求配置当作实际结果。阶段 03 改造 Coordinator 的逐次 release 行为并传递后台/内存压力等生命周期信号，120 秒空闲释放由库管理。
-- 整页推理跨仓 API 同时提供对齐的单通道无损二值化参照和显式白底值，见 [局部修整流水线](IMAGE_PIPELINE.md#核心功能补完局部修整)。
+- 整页推理使用正式 PreprocessingOptions，Lab 维护分析和所有算子。一次性 restore 按实际结果输出 KBR1、无损 RGB 参照或仅使用几何 L1。见[局部修整流水线](IMAGE_PIPELINE.md#核心功能补完局部修整)。
 - 交付验收可使用主 App 或 Lab App 的真实 Android 设备结果。根据影响范围选择画质、延迟、PSS、连续使用、取消和历史数据等项目，在档案中注明设备、后端、App 版本、适用范围、实际结果和未覆盖项。性能专项确有比较需求时再安排十轮量化。功能协作先用签名候选验收，再由所有者确认以 Merge commit 合并 Lab 功能 PR 并冻结 tag，最后由主 App PR 更新正式 gitlink 并重新验证。[Lab 引擎交付契约](https://github.com/sirarikako/KitsuneScan.Lab.Android/blob/main/docs/ENGINE_DELIVERY.md#跨仓开发与验收)
 
 
@@ -70,4 +70,8 @@ S31 已废止。S14 历史版本独立打开。工作区用 S11/S12 覆盖层处
 
 系统文档只接受具备读取授权的外部 content URI。无界面的接收 Activity 保持临时读取授权并唤回已有 App 任务。它与 MainActivity 共用进程级接收队列。MainActivity 保持 singleTop，在已恢复前台且可安全导航时串行执行现有 ImportCoordinator。已有编辑会话负责保存、放弃和草稿恢复。导航空闲时先处理明确点击的批处理通知，再消费队首可运行的分享。异常请求暂停并让出队首，用户重试时排到可运行队尾。后台批处理继续受现有 AI 并发约束。
 
-导入返回本次新增的页面 ID，所有正常入口共享单页和批量 S11 路由。导入来源决定自动弹窗的二值化初始值，编辑会话或批量面板持有本次选择，手动打开 S11 才能写入全局记忆。推理继续由用户确认启动。
+导入返回本次新增的页面 ID，所有正常入口共享单页和批量 S11 路由。所有导入来源均以设置中的 ProcessingChoice 初始化自动弹窗，编辑会话或批量面板持有本次选择，手动打开 S11 才能写入全局记忆。推理继续由用户确认启动。
+
+## 预处理与通用局部修整
+
+预览像素身份含几何来源、两类参照 ID、白底及含填色的笔迹。发布仍校验会话和工作版本。编辑器借用原图对照作为 L1，正式渲染在覆盖前读取 L1，禁止在渲染锁内重入。S13 确认前只改候选，S36 普通应用沿用单次草稿事务。

@@ -1,5 +1,6 @@
 package com.kitsunescan.feature.documents
 
+import com.kitsunescan.engine.ai.ProcessingChoice
 import android.app.Activity
 import android.content.Intent
 import android.graphics.Bitmap
@@ -148,7 +149,7 @@ fun DocumentScreen(
         cameraPath = null
         if (ok && file != null && file.isFile && file.length() > 0) {
             val uri = FileProvider.getUriForFile(activity, activity.packageName + ".camera", file)
-            vm.import(requestTarget, listOf(uri), "IMAGE", cameraFile = file, binarizeInitially = true)
+            vm.import(requestTarget, listOf(uri), "IMAGE", cameraFile = file)
         } else {
             file?.delete()
         }
@@ -159,7 +160,7 @@ fun DocumentScreen(
             val uris = GmsDocumentScanningResult.fromActivityResultIntent(result.data)
                 ?.pages?.map { it.imageUri }.orEmpty()
             if (uris.isEmpty()) scannerFailed = true
-            else vm.import(requestTarget, uris, "IMAGE", binarizeInitially = true)
+            else vm.import(requestTarget, uris, "IMAGE")
         } else if (result.data?.hasExtra(ActivityResultContracts.StartIntentSenderForResult.EXTRA_SEND_INTENT_EXCEPTION) == true) {
             scannerFailed = true
         }
@@ -265,11 +266,10 @@ fun DocumentScreen(
     val failedCount = pending.count { it.error != null }
     var editorPage by rememberSaveable { mutableStateOf<String?>(null) }
     var editorSession by rememberSaveable { mutableStateOf("") }
-    var editorInitialAi by rememberSaveable { mutableStateOf(false) }
-    var editorInitialBinarization by rememberSaveable { mutableStateOf(true) }
+    var editorImportChoice by rememberSaveable { mutableStateOf<ProcessingChoice?>(null) }
     var showRecovery by rememberSaveable { mutableStateOf(false) }
     var batchSheetOpen by rememberSaveable { mutableStateOf(false) }
-    var batchAutoBinarizationChoice by rememberSaveable { mutableStateOf<Boolean?>(null) }
+    var batchImportChoice by rememberSaveable { mutableStateOf<ProcessingChoice?>(null) }
     var batchSheetSelection by rememberSaveable { mutableStateOf(arrayListOf<String>()) }
     var activeBatchJobId by rememberSaveable { mutableStateOf<String?>(null) }
     val recoverable by remember(source) { source.documents.observeRecoverableDrafts() }.collectAsStateWithLifecycle(emptyList())
@@ -362,12 +362,12 @@ fun DocumentScreen(
             EditorScreen(
                 pageId = editing,
                 session = activeSession,
-                initialAutoBinarization = editorInitialBinarization.takeIf { editorInitialAi },
-                onInitialHandwritingConsumed = { editorInitialAi = false },
+                initialImportChoice = editorImportChoice,
+                onInitialHandwritingConsumed = { editorImportChoice = null },
                 hasActiveBatchJob = runningBatchJob != null,
                 close = { target ->
                     editorInterface.removeState(activeSession)
-                    editorInitialAi = false
+                    editorImportChoice = null
                     if (target != null) editorSession = UUID.randomUUID().toString()
                     editorPage = target
                 },
@@ -390,7 +390,7 @@ fun DocumentScreen(
             onOpenDraft = { item ->
                 vm.select(item.documentId)
                 showRecovery = false
-                editorInitialAi = false
+                editorImportChoice = null
                 editorSession = UUID.randomUUID().toString()
                 editorPage = item.pageId
             },
@@ -447,14 +447,13 @@ fun DocumentScreen(
         }
         if (!vm.consumePostScanHandoff(handoff)) return@LaunchedEffect
         if (handoff.pageIds.size == 1) {
-            editorInitialBinarization = handoff.initialBinarization
-            editorInitialAi = true
+            editorImportChoice = handoff.choice
             editorSession = UUID.randomUUID().toString()
             editorPage = handoff.pageIds.single()
         } else {
             chosen = ArrayList(handoff.pageIds)
             batchSheetSelection = ArrayList(handoff.pageIds)
-            batchAutoBinarizationChoice = handoff.initialBinarization
+            batchImportChoice = handoff.choice
             batchSheetOpen = true
         }
     }
@@ -700,7 +699,7 @@ fun DocumentScreen(
                         stringResource(R.string.editor_tool_ai),
                         {
                             batchSheetSelection = ArrayList(active)
-                            batchAutoBinarizationChoice = null
+                            batchImportChoice = null
                             batchSheetOpen = true
                         },
                         Modifier.weight(1f).testTag("document-ai"),
@@ -878,7 +877,7 @@ fun DocumentScreen(
                     }
                 }
                 PageList(source, document, pages, pageInfo, blocked, selecting, active, vm, toggle) { pageId ->
-                    editorInitialAi = false
+                    editorImportChoice = null
                     editorSession = UUID.randomUUID().toString(); editorPage = pageId
                 }
             }
@@ -899,16 +898,16 @@ fun DocumentScreen(
             isSelectionScope = selectedIds.isNotEmpty(),
             draftCountInScope = draftCountInScope,
             hasActiveBatchJob = runningBatchJob != null,
-            autoBinarizationChoice = batchAutoBinarizationChoice,
-            onBinarizationChanged = { enabled ->
-                if (batchAutoBinarizationChoice != null) batchAutoBinarizationChoice = enabled
-                else source.aiPreferences.setBinarizationEnabled(enabled)
+            importChoice = batchImportChoice,
+            onChoiceChanged = { choice ->
+                if (batchImportChoice != null) batchImportChoice = choice
+                else source.aiPreferences.setChoice(choice)
             },
-            onDismiss = { batchSheetOpen = false; batchAutoBinarizationChoice = null },
+            onDismiss = { batchSheetOpen = false; batchImportChoice = null },
             onOpenSettings = { start -> settingsStart = start.name },
             onStartBatch = { params ->
                 batchSheetOpen = false
-                batchAutoBinarizationChoice = null
+                batchImportChoice = null
                 exitSelection()
                 scope.launch {
                     try {

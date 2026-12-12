@@ -57,7 +57,7 @@ class EditorViewModel(app: Application, private val savedState: SavedStateHandle
         if (panel != EditorPanel.AI) editor.saveAutoChoice(editor.id, null)
         editor.current = current.copy(workspace = current.workspace.openPanel(panel), tool = tool,
             message = current.message?.takeUnless { it.inSheet },
-            autoBinarizationChoice = current.autoBinarizationChoice.takeIf { panel == EditorPanel.AI })
+            importChoice = current.importChoice.takeIf { panel == EditorPanel.AI })
     }
 
     internal fun requestExit(session: String): DraftExit {
@@ -210,7 +210,7 @@ class EditorViewModel(app: Application, private val savedState: SavedStateHandle
         editor.current = current.copy(
             workspace = workspace,
             tool = BrushSession(input, active, candidate?.row?.id, sliding),
-            autoBinarizationChoice = null
+            importChoice = null
         )
     }
 
@@ -293,7 +293,7 @@ class EditorViewModel(app: Application, private val savedState: SavedStateHandle
     suspend fun renderComparison(snapshot: RenderSnapshot, candidate: RestorationCandidate) =
         previews.comparison(snapshot, candidate)
 
-    fun open(id: String, session: String, initialAutoBinarization: Boolean? = null) {
+    fun open(id: String, session: String, initialImportChoice: ProcessingChoice? = null) {
         if (editor.id == session && editor.current.pageId == id) return
         brushOpenJob?.cancel()
         cancelGeometryPreparation()
@@ -301,11 +301,11 @@ class EditorViewModel(app: Application, private val savedState: SavedStateHandle
         restoration.stopObservers()
         previews.clear()
         transactions.clear()
-        val restoredChoice = savedState.get<Boolean>("autoBinarizationChoice")
+        val restoredChoice = savedState.get<ProcessingChoice>("importChoice")
             .takeIf { savedState.get<String>("autoAiSession") == session }
-        val automaticChoice = restoredChoice ?: initialAutoBinarization
+        val automaticChoice = restoredChoice ?: initialImportChoice
         editor.saveAutoChoice(session, automaticChoice)
-        editor.reset(EditorState(sessionId = session, pageId = id, pendingAutoBinarization = automaticChoice))
+        editor.reset(EditorState(sessionId = session, pageId = id, pendingImportChoice = automaticChoice))
         val scope = editor.scope
         scope.launch {
             try {
@@ -340,7 +340,7 @@ class EditorViewModel(app: Application, private val savedState: SavedStateHandle
     }
 
     val mockAvailable get() = restoration.mockAvailable
-    fun setSheetBinarization(enabled: Boolean) = restoration.setSheetBinarization(enabled)
+    fun setSheetChoice(choice: ProcessingChoice) = restoration.setSheetChoice(choice)
     fun startLocalAi(overrideParameters: LocalRestorationParameters? = null) = restoration.startLocalAi(overrideParameters)
     fun startMock(fail: Boolean = false) = restoration.startMock(fail)
 

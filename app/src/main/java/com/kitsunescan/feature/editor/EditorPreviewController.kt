@@ -90,10 +90,14 @@ internal class EditorPreviewController(private val editor: EditorSession) {
         val spec = RenderSpec(maxEdge)
         // L3 is the computation base. Only an unadjusted L4 can stand in for that base.
         val base = pixels(snapshot.copy(adjustment = null), spec, candidate)
-        val preview = renderer.brushInputs(snapshot, base)
         val original = pixels(snapshot.original(), spec)
+        val preview = renderer.brushInputs(snapshot, base, original)
         val result = if (preview.adjustment == Adjustment()) base else pixels(snapshot, spec, candidate) {
             renderer.brushPreviewPatch(preview, emptyList(), android.graphics.Rect(0, 0, base.width, base.height))
+        }
+        currentCoroutineContext().ensureActive()
+        if (editor.current.brushSession?.key !== brush.key || editor.current.candidateSession !== candidate) {
+            throw CancellationException("Brush changed")
         }
         return BrushImages(preview, original, result)
     }
@@ -130,14 +134,14 @@ internal class EditorPreviewController(private val editor: EditorSession) {
             }
             stableBitmap = rendered
             // Initial load and retry share this publication point. A failed preview
-            // must leave the automatic sheet request (including false) pending.
+            // must leave the automatic sheet request (including NONE) pending.
             val ready = editor.current.copy(bitmap = rendered, previewFailed = false, error = false)
-            val choice = ready.pendingAutoBinarization
+            val choice = ready.pendingImportChoice
             editor.current = if (choice == null) ready else ready.copy(
                 workspace = ready.workspace.openPanel(EditorPanel.AI),
-                pendingAutoBinarization = null,
+                pendingImportChoice = null,
                 initialHandwritingHandledSession = session,
-                autoBinarizationChoice = choice
+                importChoice = choice
             )
         } catch (e: CancellationException) {
             throw e

@@ -28,7 +28,7 @@ internal data class PreviewPixels private constructor(
     val candidateRevision: Long?
 ) {
     data class Grid(val width: Int, val height: Int, val transform: String)
-    data class Result(val asset: String, val width: Int, val height: Int, val reference: String?, val white: Int?)
+    data class Result(val asset: String, val width: Int, val height: Int, val reference: String?, val rgbReference: String?, val white: Int?)
 
     companion object {
         fun of(session: String, input: RenderSnapshot, spec: RenderSpec, sourceOnly: Boolean = false,
@@ -42,7 +42,7 @@ internal data class PreviewPixels private constructor(
             return PreviewPixels(session, input.page.id, input.page.sourceAssetId, input.page.pdfPageIndex,
                 input.sourceWidth, input.sourceHeight, spec,
                 if (sourceOnly) null else Grid(geometry.width, geometry.height, geometry.transformJson),
-                result?.let { Result(it.outputAssetId, it.width, it.height, it.binaryReferenceAssetId, it.whiteBackground) },
+                result?.let { Result(it.outputAssetId, it.width, it.height, it.binaryReferenceAssetId, it.rgbReferenceAssetId, it.whiteBackground) },
                 mask?.regionsJson, mask?.strokesJson, input.adjustment?.parametersJson.takeUnless { sourceOnly },
                 candidate?.id, candidate?.revision)
         }

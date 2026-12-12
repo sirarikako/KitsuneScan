@@ -34,6 +34,7 @@ class PreviewPixelsTest {
             input.copy(geometry = input.geometry.copy(transformJson = "rotated")),
             input.copy(restoration = output.copy(outputAssetId = "other")),
             input.copy(restoration = output.copy(binaryReferenceAssetId = "other")),
+            input.copy(restoration = output.copy(binaryReferenceAssetId = null, rgbReferenceAssetId = "rgb")),
             input.copy(restoration = output.copy(whiteBackground = 255)),
             input.copy(mask = mask.copy(regionsJson = "legacy")),
             input.copy(mask = mask.copy(strokesJson = "changed")),

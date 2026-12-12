@@ -75,6 +75,9 @@ internal fun LocalAiSettingsContent(
         summary = defaultModel?.displayName ?: stringResource(R.string.ai_no_model_installed)
     )
 
+    SettingsGroup(stringResource(R.string.paper_detail))
+    com.kitsunescan.feature.quality.PaperSettings(data.aiPreferences)
+
     SettingsGroup(stringResource(R.string.ai_backend_section))
     Column(Modifier.selectableGroup()) {
         BackendOptionRow(

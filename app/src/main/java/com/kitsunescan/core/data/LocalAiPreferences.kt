@@ -1,6 +1,14 @@
 package com.kitsunescan.core.data
 
 import android.content.Context
+import com.kitsunescan.engine.ai.PaperConfig
+import com.kitsunescan.engine.ai.ProcessingChoice
+import com.kitsunescan.engine.ai.choice
+import com.kitsunescan.engine.ai.legacyMode
+import com.kitsunescan.engine.ai.paper
+import com.kitsunescan.engine.ai.withChoice
+import com.kitsunescan.engine.ai.withPaper
+import com.kitsunescan.restoration.PreprocessingOptions
 import com.kitsunescan.engine.ai.LocalBackendChoice
 import com.kitsunescan.engine.ai.LocalRestorationParameters
 import com.kitsunescan.engine.ai.QualityConfigCodec
@@ -23,12 +31,17 @@ class LocalAiPreferences(context: Context) {
     init {
         // Persist migration once so changing a different preset never inherits later legacy values.
         if (needsBalancedMigration || prefs.all[KEY_SELECTED] != QualityPreset.BALANCED.name ||
-            !prefs.contains(KEY_BINARIZATION) || QualityPreset.entries.any { !prefs.contains(key(it)) }) {
+            !prefs.contains(KEY_PAPER) || QualityPreset.entries.any { !prefs.contains(key(it)) }) {
             persist(current, _presets.value)
         }
     }
 
-    fun setBinarizationEnabled(enabled: Boolean) = update { it.copy(binarizationEnabled = enabled) }
+    fun setChoice(choice: ProcessingChoice) = update { it.withChoice(choice) }
+
+    fun setBinarizationEnabled(enabled: Boolean) = setChoice(current.choice.copy(mode = legacyMode(enabled)))
+
+    fun updatePaper(change: (PreprocessingOptions) -> PreprocessingOptions) =
+        update { it.withPaper(change(it.paper)) }
 
     fun updatePreset(preset: QualityPreset, transform: (QualityPresetConfig) -> QualityPresetConfig) {
         val updated = _presets.value + (preset to transform(_presets.value.getValue(preset)))
@@ -53,7 +66,7 @@ class LocalAiPreferences(context: Context) {
 
     fun resetDefaults() {
         val defaults = QualityPreset.entries.associateWith(QualityPresetConfig::factory)
-        val next = LocalRestorationParameters().withPreset(QualityPreset.BALANCED, defaults.getValue(QualityPreset.BALANCED))
+        val next = LocalRestorationParameters().withPaper(PreprocessingOptions()).withPreset(QualityPreset.BALANCED, defaults.getValue(QualityPreset.BALANCED))
         persist(next, defaults)
         _presets.value = defaults
         _state.value = next
@@ -82,12 +95,16 @@ class LocalAiPreferences(context: Context) {
         }.getOrDefault(LocalBackendChoice.AUTO)
         val selected = QualityPreset.BALANCED
         val threads = runCatching { prefs.getInt(KEY_THREADS, 4) }.getOrDefault(4).takeIf { it in 1..16 } ?: 4
+        val paper = runCatching {
+            prefs.getString(KEY_PAPER, null)?.let { PaperConfig.decode(QualityConfigCodec.parse(it)) }
+        }.getOrNull() ?: (prefs.all[KEY_BINARIZATION] as? Boolean)?.let {
+            PreprocessingOptions(mode = legacyMode(it))
+        } ?: PreprocessingOptions()
         return LocalRestorationParameters(
             backend = backend, threads = threads,
             strict = runCatching { prefs.getBoolean(KEY_STRICT, false) }.getOrDefault(false),
-            reuseSession = runCatching { prefs.getBoolean(KEY_REUSE_SESSION, true) }.getOrDefault(true),
-            binarizationEnabled = runCatching { prefs.getBoolean(KEY_BINARIZATION, true) }.getOrDefault(true)
-        ).withPreset(selected, _presets.value.getValue(selected))
+            reuseSession = runCatching { prefs.getBoolean(KEY_REUSE_SESSION, true) }.getOrDefault(true)
+        ).withPaper(paper).withPreset(selected, _presets.value.getValue(selected))
     }
 
     private fun persist(params: LocalRestorationParameters, presets: Map<QualityPreset, QualityPresetConfig>) {
@@ -100,6 +117,7 @@ class LocalAiPreferences(context: Context) {
             .putBoolean(KEY_REUSE_SESSION, params.reuseSession)
             .putString(KEY_SELECTED, QualityPreset.BALANCED.name)
             .putBoolean(KEY_BINARIZATION, params.binarizationEnabled)
+            .putString(KEY_PAPER, QualityConfigCodec.encode(PaperConfig.fields(params.paper)))
             .putBoolean(KEY_BALANCED_MIGRATION, true)
         presets.forEach { (preset, config) ->
             editor.putString(key(preset), QualityConfigCodec.encode(QualityConfigCodec.fields(config)))
@@ -123,6 +141,7 @@ class LocalAiPreferences(context: Context) {
         private const val KEY_OFFSET = "offset"
         private const val KEY_REUSE_SESSION = "reuse_session"
         private const val KEY_SELECTED = "selectedPreset"
+        private const val KEY_PAPER = "preprocessing_v1"
         private const val KEY_BINARIZATION = "binarizationEnabled"
         private const val KEY_BALANCED_MIGRATION = "migrated_balanced_defaults_v2"
         private const val KEY_MIGRATED_LEGACY_LOCAL_HTP = "migrated_legacy_local_import_htp"
