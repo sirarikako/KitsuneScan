@@ -972,13 +972,15 @@ class EditorLocalAiAndRegionRestoreTest {
         openEditor(pageId)
         ui.onNodeWithTag("editor-canvas").performTouchInput { doubleClick() }
         awaitTag("editor-native-1536x896")
-        val editor = editorViewModel()
-        val release = pausePreview(editor, EditorPreviewStage.BRUSH_HIGH) { click("editor-tab-4") }
-        awaitTag("brush-canvas")
-        ui.waitUntil(20_000) {
+        fun awaitNativeDraw() = ui.waitUntil(20_000) {
             val read = ui.onNodeWithTag("workspace-visual-canvas").fetchSemanticsNode().config[WorkspaceVisualBoundsKey]
             ui.runOnIdle { read().detail == 1536 }
         }
+        awaitNativeDraw()
+        val editor = editorViewModel()
+        val release = pausePreview(editor, EditorPreviewStage.BRUSH_HIGH) { click("editor-tab-4") }
+        awaitTag("brush-canvas")
+        awaitNativeDraw()
         release()
         ui.onNodeWithTag("brush-slide-toggle").assertIsOff()
         ui.onNodeWithTag("brush-apply").assertIsNotEnabled()
@@ -1083,7 +1085,7 @@ class EditorLocalAiAndRegionRestoreTest {
             assertTrue("Marker became translucent in $state", ink.red > .90f && ink.blue > .90f && ink.green < .12f)
             assertEquals(1536f / 896f, image.width / image.height, .005f)
         }
-        fun sampleMotion(mode: WorkspaceVisualMode, name: String, layoutBottom: Float) {
+        fun sampleMotion(mode: WorkspaceVisualMode, name: String, layoutBottom: Float, atMiddle: () -> Unit = {}) {
             var previous = -1f
             listOf(0f, .22f, .49f, .73f, 1f).forEachIndexed { index, expected ->
                 val state = advanceTo(mode, expected)
@@ -1093,6 +1095,7 @@ class EditorLocalAiAndRegionRestoreTest {
                 assertEquals(layoutBottom, checkNotNull(state.viewport).bottom + state.bottomHeight, 2f)
                 assertMarker(state)
                 screenshot("$name-$index", captureComposeFrame = true)
+                if (index == 2) atMiddle()
             }
         }
         fun transition(entry: String, returnMode: WorkspaceVisualMode, label: String, releaseDuring: Boolean) {
@@ -1111,18 +1114,10 @@ class EditorLocalAiAndRegionRestoreTest {
             ui.onNodeWithTag(entry).assertIsEnabled().performClick()
             advanceTo(WorkspaceVisualMode.BRUSH, 0f)
             ui.waitUntil(20_000) { entered.isCompleted }
-            if (releaseDuring) {
-                val mid = advanceTo(WorkspaceVisualMode.BRUSH, .48f)
-                assertTrue(mid.progress < 1f)
-                assertMarker(mid)
-                screenshot("$label-entry-mid", captureComposeFrame = true)
-                release.complete(Unit)
-                val later = advanceTo(WorkspaceVisualMode.BRUSH, .73f)
-                assertMarker(later)
-                screenshot("$label-entry-late", captureComposeFrame = true)
-                assertMarker(advanceTo(WorkspaceVisualMode.BRUSH, 1f))
-            } else {
-                sampleMotion(WorkspaceVisualMode.BRUSH, "$label-entry", bottom)
+            sampleMotion(WorkspaceVisualMode.BRUSH, "$label-entry", bottom) {
+                if (releaseDuring) release.complete(Unit)
+            }
+            if (!releaseDuring) {
                 ui.onNodeWithTag("brush-tool-erase").assertIsNotEnabled()
                 ui.onNodeWithTag("brush-apply").assertIsNotEnabled()
                 release.complete(Unit)

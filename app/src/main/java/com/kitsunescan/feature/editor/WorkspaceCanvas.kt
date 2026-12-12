@@ -65,8 +65,8 @@ internal class WorkspaceCanvasLayout(
     val fitScale = fit.image.width / pixels.width
 
     fun display(anchor: CanvasAnchor): CanvasDisplay {
-        if (anchor.scale <= fitScale || fitScale <= 0f) return fit
-        val scale = anchor.scale.coerceAtMost(fitScale * maxZoom)
+        if (anchor.scale <= 0f || fitScale <= 0f) return fit
+        val scale = anchor.scale
         val width = pixels.width * scale
         val height = pixels.height * scale
         val x = (width - viewport.width).coerceAtLeast(0f) / 2f
@@ -78,8 +78,9 @@ internal class WorkspaceCanvasLayout(
 
     fun transform(anchor: CanvasAnchor, focal: Offset, pan: Offset, zoom: Float): CanvasAnchor {
         val before = display(anchor)
-        val scale = (before.image.width / pixels.width * zoom).coerceIn(fitScale, fitScale * maxZoom)
-        if (scale <= fitScale) return CanvasAnchor()
+        val currentScale = before.image.width / pixels.width
+        val scale = (currentScale * zoom).coerceIn(minOf(fitScale, currentScale), maxOf(fitScale * maxZoom, currentScale))
+        if (scale == fitScale) return CanvasAnchor()
         val point = before.normalized(focal)
         val offset = center - focal - pan
         val desired = CanvasAnchor(
@@ -160,7 +161,7 @@ internal fun WorkspaceCanvas(
             ?.let { CanvasDisplay.fit(it, pixels.width.toFloat(), pixels.height.toFloat()).image }
         val drawn = if (from != null && !visit.interactive)
             rectBetween(from, display.image, visit.progress.value) else display.image
-        val enlarged = display.image.width / pixels.width > layout.fitScale
+        val enlarged = anchor.value.scale > 0f
         val nativeRequested = enlarged && preview != null && !transient && !busy
         // Keep a matching native layer during loading/committing and prefer the current fast preview while dragging.
         val detail by produceState(WorkspaceDetail(), revision, enlarged, nativeRequested) {
@@ -197,7 +198,7 @@ internal fun WorkspaceCanvas(
                     detectTapGestures(onDoubleTap = {
                         if (!interactive) return@detectTapGestures
                         val current = latestLayout
-                        anchor.value = if (anchor.value.scale > current.fitScale) CanvasAnchor()
+                        anchor.value = if (anchor.value.scale > 0f) CanvasAnchor()
                         else CanvasAnchor(scale = current.fitScale * 2.5f)
                     })
                 }

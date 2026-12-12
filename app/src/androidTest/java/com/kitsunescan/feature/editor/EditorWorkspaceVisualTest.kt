@@ -12,6 +12,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.MotionDurationScale
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.graphics.PixelMap
 import androidx.compose.ui.graphics.toPixelMap
@@ -21,8 +22,10 @@ import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.viewModelScope
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import com.kitsunescan.core.data.RestorationRow
 import com.kitsunescan.core.data.ScanData
 import com.kitsunescan.engine.renderer.GeometryEdits
+import com.kitsunescan.engine.renderer.RenderSpec
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.runBlocking
@@ -299,11 +302,14 @@ class EditorWorkspaceVisualTest {
         fun awaitAction(tag: String) = ui.waitUntil(20_000) {
             ui.onAllNodes(hasTestTag(tag) and isEnabled()).fetchSemanticsNodes().isNotEmpty()
         }
-        fun enterCrop() {
+        fun enterCrop(): Rect? {
             ui.mainClock.autoAdvance = true
             awaitAction("editor-tab-0")
             ui.onNodeWithTag("editor-tab-0").performClick()
             awaitAction("geometry-apply")
+            return ui.runOnIdle {
+                axisAlignedSelection(checkNotNull(editor.state.value.geometryEdit).session.points)
+            }
         }
         fun resize(x: Float, y: Float, right: Float, bottom: Float) = ui.runOnIdle {
             val session = checkNotNull(editor.state.value.geometryEdit).session
@@ -313,8 +319,9 @@ class EditorWorkspaceVisualTest {
             session.drag(2, right, bottom, aspect)
             assertTrue(session.canApply)
         }
-        fun cancelAndVerify(saved: WorkspaceVisualBounds, checkAligned: Boolean) {
+        fun cancelAndVerify(saved: WorkspaceVisualBounds, formal: Rect?) {
             val before = editor.state.value
+            val cropDisplay = CanvasDisplay(checkNotNull(frame().image))
             ui.mainClock.autoAdvance = false
             ui.runOnIdle { layoutReady.value = false }
             ui.onNodeWithTag("geometry-cancel").performClick()
@@ -325,17 +332,23 @@ class EditorWorkspaceVisualTest {
             ui.mainClock.advanceTimeBy(96)
             val middle = frame()
             assertTrue(middle.progress in 0.01f..0.99f)
-            if (checkAligned) {
-                val image = checkNotNull(middle.image)
-                assertTrue("Temporary rectangle displaced ${middle.image}", image.width > checkNotNull(saved.image).width * .82f)
+            if (formal != null) {
                 val viewport = checkNotNull(middle.viewport)
+                val geometry = checkNotNull(before.snapshot).geometry
+                val formalInRoot = Rect(cropDisplay.screen(formal.topLeft), cropDisplay.screen(formal.bottomRight))
+                val from = CanvasDisplay.fit(formalInRoot, geometry.width.toFloat(), geometry.height.toFloat()).image
+                val margin = 8f * inst.targetContext.resources.displayMetrics.density
+                val to = WorkspaceCanvasLayout(viewport.size, Size(geometry.width.toFloat(), geometry.height.toFloat()), margin)
+                    .display(CanvasAnchor()).image.translate(viewport.topLeft)
+                val image = checkNotNull(middle.image)
+                assertSameImagePosition(rectBetween(from, to, middle.progress), image)
                 val pixels = canvasPixels()
                 val color = pixels[(image.left + image.width * .33f - viewport.left).toInt(),
                     (image.top + image.height * .39f - viewport.top).toInt()]
                 assertTrue("Registered blue feature was displaced: $color", color.blue > .45f && color.red < .4f)
             }
             capture(when {
-                !checkAligned -> "w8-crop-transform-cancel-middle"
+                formal == null -> "w8-crop-transform-cancel-middle"
                 before.dirty -> "w8-crop-saved-cancel-middle"
                 else -> "w8-crop-full-cancel-middle"
             })
@@ -349,9 +362,9 @@ class EditorWorkspaceVisualTest {
         try {
             awaitAction("editor-tab-0")
             val full = frame()
-            enterCrop()
+            val fullRange = checkNotNull(enterCrop())
             resize(.27f, .31f, .76f, .81f)
-            cancelAndVerify(full, checkAligned = true)
+            cancelAndVerify(full, fullRange)
 
             enterCrop()
             resize(.15f, .18f, .84f, .82f)
@@ -362,9 +375,9 @@ class EditorWorkspaceVisualTest {
             val saved = frame()
             val savedWidth = checkNotNull(editor.state.value.snapshot).geometry.width
             assertTrue(savedWidth < 1800)
-            enterCrop()
+            val savedRange = checkNotNull(enterCrop())
             resize(.32f, .33f, .70f, .71f)
-            cancelAndVerify(saved, checkAligned = true)
+            cancelAndVerify(saved, savedRange)
 
             enterCrop()
             ui.runOnIdle {
@@ -374,8 +387,69 @@ class EditorWorkspaceVisualTest {
                 edit.session.choosePerspective()
                 edit.session.drag(0, .31f, .30f, edit.session.preview().aspect)
             }
-            cancelAndVerify(saved, checkAligned = false)
+            cancelAndVerify(saved, formal = null)
             assertEquals(savedWidth, checkNotNull(editor.state.value.snapshot).geometry.width)
+        } finally {
+            ui.mainClock.autoAdvance = true
+            ui.runOnIdle { editor.viewModelScope.cancel() }
+            runBlocking { source.documents.deleteDocuments(setOf(document.id)) }
+        }
+    }
+
+    @Test
+    fun readyBrushRasterKeepsOneImageWhenTheAnimationHasNotStarted() {
+        val app = inst.targetContext.applicationContext as Application
+        val source = runBlocking { ScanData.get(app) }
+        val document = runBlocking { source.documents.createDocument("Brush raster ready before motion") }
+        val page = seedPage(source, document.id)
+        runBlocking {
+            val snapshot = source.documents.renderSnapshot(page)
+            val result = source.renderer.render(snapshot, RenderSpec(maxEdge = null))
+            val bytes = ByteArrayOutputStream().use {
+                try {
+                    check(result.compress(Bitmap.CompressFormat.PNG, 100, it))
+                    it.toByteArray()
+                } finally {
+                    result.recycle()
+                }
+            }
+            val output = source.assets.ingest("RESTORATION") { ByteArrayInputStream(bytes) }
+            val g = snapshot.geometry
+            val draft = source.documents.beginDraft(page)
+            val row = RestorationRow("workspace-early-brush-$page", g.id, snapshot.page.sourceAssetId, output.id,
+                "ci-synthetic", "1", "hash", "{}", "CPU", g.width, g.height, true, null, 241)
+            val changed = source.documents.applyRestorationCandidate(draft, draft.workingRevisionId, row)
+            source.documents.commitDraft(page, changed.token, changed.generation)
+        }
+        val editor = EditorViewModel(app, SavedStateHandle())
+        val layoutReady = mutableStateOf(false)
+        ui.setContent {
+            MaterialTheme {
+                CompositionLocalProvider(LocalWorkspaceLayoutReady provides { layoutReady.value }) {
+                    EditorScreen(pageId = page, session = "brush-ready-before-motion", close = {}, vm = editor)
+                }
+            }
+        }
+        try {
+            ui.waitUntil(20_000) { ui.onAllNodes(hasTestTag("editor-tab-4") and isEnabled()).fetchSemanticsNodes().isNotEmpty() }
+            val baseline = canvasPixels()
+            ui.onNodeWithTag("editor-tab-4").performClick()
+            ui.waitUntil(20_000) { ui.onAllNodesWithTag("brush-canvas").fetchSemanticsNodes().isNotEmpty() }
+            val waiting = frame()
+            assertEquals(WorkspaceVisualMode.BRUSH, waiting.mode)
+            assertEquals(0f, waiting.progress, .001f)
+            assertEquals(1, waiting.layers)
+            assertFramePixels(baseline, canvasPixels())
+            ui.onNodeWithTag("brush-tool-erase").assertIsNotEnabled()
+            capture("w8-brush-ready-before-motion")
+            ui.mainClock.autoAdvance = false
+            ui.runOnIdle { layoutReady.value = true }
+            ui.mainClock.advanceTimeBy(96)
+            val middle = frame()
+            assertTrue(middle.progress in 0.01f..0.99f)
+            assertEquals(1, middle.layers)
+            ui.mainClock.autoAdvance = true
+            ui.onNodeWithTag("brush-tool-erase").assertIsEnabled()
         } finally {
             ui.mainClock.autoAdvance = true
             ui.runOnIdle { editor.viewModelScope.cancel() }

@@ -207,7 +207,8 @@ fun EditorScreen(
         val ordinary = brushSession.candidateId == null
         val shared = if (ordinary) ordinaryBrushViewport else comparisonViewport
         val fallback = if (ordinary) editorBitmap else candidate?.after
-        BrushEditorScreen(brushSession, state.busy, vm, snack, shared, workspaceHost, fallback, visualIdentity) { anchor ->
+        val fallbackLease = if (ordinary) null else candidate?.afterLease
+        BrushEditorScreen(brushSession, state.busy, vm, snack, shared, workspaceHost, fallback, fallbackLease, visualIdentity) { anchor ->
             if (ordinary) ordinaryAnchor.value = anchor
         }
     } else if (workspace.target is WorkspaceObject.Candidate && candidate != null && snapshot != null) {
@@ -1051,9 +1052,16 @@ private fun CompareScreen(
                         val leases = if (native.images == null) listOfNotNull(
                             candidate.beforeLease, candidate.afterLease.takeIf { after != null }
                         ) else emptyList()
-                        val frame = hold?.reposition(layout.resultPage.translate(root), Rect(root, size))
-                            ?: workspaceComparisonFrame(layout, root, size, viewport.anchor, before, after,
-                                showSplit, showingOriginal, leases = leases)
+                        val raster = hold?.result
+                        val frame = if (hold != null && raster == null) {
+                            hold.reposition(layout.resultPage.translate(root), Rect(root, size))
+                        } else {
+                            workspaceComparisonFrame(layout, root, size, viewport.anchor, before,
+                                raster?.bitmap ?: after, showSplit, showingOriginal, raster?.patches.orEmpty(),
+                                leases = (leases + hold?.leases.orEmpty()).distinct(),
+                                edited = hold?.content?.edited == true)
+                                .let { if (hold == null) it else it.copy(identity = hold.identity) }
+                        }
                         visit.present(this, frame, ready = hold == null)
                     }
                 }

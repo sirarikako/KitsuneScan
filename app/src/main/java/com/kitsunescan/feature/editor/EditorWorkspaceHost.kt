@@ -1,5 +1,6 @@
 package com.kitsunescan.feature.editor
 
+import android.graphics.Bitmap
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.tween
@@ -64,6 +65,9 @@ internal data class WorkspaceContent(
     val edited: Boolean = false
 )
 
+/** Read-only result raster for recomposing a comparison while its replacement loads. */
+internal data class WorkspaceResultRaster(val bitmap: Bitmap, val patches: Collection<BrushPatch>)
+
 internal data class WorkspaceFrame(
     val image: Rect,
     val viewport: Rect,
@@ -72,7 +76,8 @@ internal data class WorkspaceFrame(
     val identity: PreviewIdentity? = null,
     val content: WorkspaceContent = WorkspaceContent(),
     val detail: Int = 0,
-    val crop: CropFrameMapping? = null
+    val crop: CropFrameMapping? = null,
+    val result: WorkspaceResultRaster? = null
 ) {
     constructor(
         image: Rect,
@@ -82,9 +87,10 @@ internal data class WorkspaceFrame(
         content: WorkspaceContent = WorkspaceContent(),
         detail: Int = 0,
         crop: CropFrameMapping? = null,
+        result: WorkspaceResultRaster? = null,
         paint: DrawScope.(Rect, Float) -> Unit
     ) : this(image, viewport, anchor, listOf(WorkspaceLayer(image, viewport, 1f, leases, paint)),
-        content = content, detail = detail, crop = crop)
+        content = content, detail = detail, crop = crop, result = result)
 
     val leases get() = layers.flatMap { it.leases }.distinct()
     val display get() = CanvasDisplay(image)
@@ -131,8 +137,9 @@ internal class WorkspaceVisit(
     var bottomMeasured by mutableStateOf(false)
     var imageReady by mutableStateOf(false)
     val interactive get() = progress.value == 1f
-    var prefersSourceDetail by mutableStateOf(false)
-        private set
+    private var sourceUse by mutableStateOf(SourceUse.WAITING)
+    val prefersSourceDetail get() = sourceUse == SourceUse.DETAIL
+    val canReleaseSource get() = sourceUse == SourceUse.FINISHED
     var paintedImage: Rect? = null
     var paintedDetail = 0
     var paintedLayers = 0
@@ -155,11 +162,11 @@ internal class WorkspaceVisit(
         val outgoing = source
         val strategy = outgoing?.let { handoff(it, target) }
         val progress = progress.value
-        prefersSourceDetail = ready && outgoing != null && strategy == CanvasHandoff.CONTINUOUS && !target.content.edited &&
+        val preserveDetail = ready && outgoing != null && strategy == CanvasHandoff.CONTINUOUS && !target.content.edited &&
             target.anchor.scale > 0f && outgoing.detail > target.detail
         val visible = when {
             outgoing != null && progress == 0f -> outgoing
-            outgoing != null && prefersSourceDetail ->
+            outgoing != null && preserveDetail ->
                 outgoing.reposition(target.image, target.viewport).copy(anchor = target.anchor)
             ready && outgoing != null && strategy == CanvasHandoff.GEOMETRY && progress < 1f -> {
                 val mappedCrop = cropReturn?.selection(outgoing.crop)?.let { expandCropBounds(target.image, it) }
@@ -169,7 +176,8 @@ internal class WorkspaceVisit(
                 val leaving = outgoing.reposition(bounds, target.viewport, 1f - progress)
                 target.copy(layers = target.layers + leaving.layers + guides?.layers.orEmpty())
             }
-            else -> target.copy(layers = target.layers + guides?.layers.orEmpty())
+            guides != null -> target.copy(layers = target.layers + guides.layers)
+            else -> target
         }
         with(scope) {
             translate(-frame.viewport.left, -frame.viewport.top) { visible.draw(this) }
@@ -178,11 +186,17 @@ internal class WorkspaceVisit(
         paintedDetail = visible.detail
         paintedLayers = visible.layers.size
         recordVisible(visible)
+        sourceUse = when {
+            preserveDetail -> SourceUse.DETAIL
+            ready && progress == 1f -> SourceUse.FINISHED
+            else -> SourceUse.WAITING
+        }
         if (ready) imageReady = true
     }
 }
 
 private enum class CanvasHandoff { CONTINUOUS, REPLACE, GEOMETRY }
+private enum class SourceUse { WAITING, DETAIL, FINISHED }
 
 private fun PreviewIdentity?.sharesGridWith(other: PreviewIdentity?) =
     this != null && other != null && session == other.session && page == other.page && geometry == other.geometry
@@ -353,8 +367,8 @@ private fun WorkspaceShell(scene: WorkspaceScene, slots: WorkspaceSlots) {
             visit.progress.animateTo(1f, tween(260, easing = FastOutSlowInEasing))
         }
     }
-    LaunchedEffect(visit, visit.interactive, slots.keepSource, visit.prefersSourceDetail) {
-        if (visit.interactive && !slots.keepSource && !visit.prefersSourceDetail) {
+    LaunchedEffect(visit, visit.canReleaseSource, slots.keepSource) {
+        if (visit.canReleaseSource && !slots.keepSource) {
             visit.source = null
             scene.settle()
         }

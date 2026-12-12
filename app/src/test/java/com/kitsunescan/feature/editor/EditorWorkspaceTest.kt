@@ -115,6 +115,9 @@ class EditorWorkspaceTest {
         assertEquals(ordinaryDisplay.image.width, adjustedDisplay.image.width, .001f)
         assertEquals(observation.center.x, adjustedDisplay.normalized(Offset(200f, 160f)).x, .001f)
         assertEquals(observation.center.y, adjustedDisplay.normalized(Offset(200f, 160f)).y, .001f)
+        val zoomOnShortCanvas = CanvasAnchor(scale = .34f)
+        assertEquals(340f, adjusted.display(zoomOnShortCanvas).image.width, .001f)
+        assertEquals(340f, ordinary.display(zoomOnShortCanvas).image.width, .001f)
     }
 
     @Test fun zoomKeepsTheTouchedImageCoordinateAndFitClearsPan() {

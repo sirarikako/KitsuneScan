@@ -50,6 +50,7 @@ import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
 import com.kitsunescan.R
 import com.kitsunescan.core.designsystem.*
+import com.kitsunescan.engine.ai.ComparisonBitmapLease
 import com.kitsunescan.engine.renderer.*
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -62,6 +63,7 @@ internal fun BrushEditorScreen(
     viewportState: MutableState<BrushViewport>,
     host: EditorWorkspaceHost,
     fallback: Bitmap?,
+    fallbackLease: ComparisonBitmapLease?,
     visualIdentity: PreviewIdentity?,
     onViewportChanged: (CanvasAnchor) -> Unit
 ) {
@@ -191,7 +193,7 @@ internal fun BrushEditorScreen(
                             val rect = fit.display(viewport.anchor).image.translate(root)
                             val visible = Rect(root, size)
                             val frame = inherited?.reposition(rect, visible) ?: fallback?.let { bitmap ->
-                                WorkspaceFrame(rect, visible, viewport.anchor) { bounds, alpha ->
+                                WorkspaceFrame(rect, visible, viewport.anchor, leases = listOfNotNull(fallbackLease)) { bounds, alpha ->
                                     drawBrushPage(bitmap, bounds, bounds, alpha = alpha)
                                 }
                             }
@@ -599,7 +601,7 @@ internal class BrushLayout(
         state.copy(anchor = mapping.transform(state.anchor, focal - viewport.topLeft, pan, zoom))
 
     fun toggleZoom(): BrushViewport =
-        state.copy(anchor = if (state.anchor.scale > mapping.fitScale) CanvasAnchor()
+        state.copy(anchor = if (state.anchor.scale > 0f) CanvasAnchor()
         else CanvasAnchor(scale = mapping.fitScale * 2.5f))
 }
 

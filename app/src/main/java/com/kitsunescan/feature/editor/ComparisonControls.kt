@@ -283,7 +283,8 @@ internal fun workspaceComparisonFrame(
         else -> after?.width ?: 0
     }
     return WorkspaceFrame(page.translate(origin), Rect(origin, canvasSize), anchor,
-        leases = leases, content = content, detail = detail) { rect, alpha ->
+        leases = leases, content = content, detail = detail,
+        result = after?.let { WorkspaceResultRaster(it, patches) }) { rect, alpha ->
         val x = rect.left + fraction * rect.width
         if (original || split) {
             val area = if (original) rect else Rect(rect.left, rect.top, x, rect.bottom)
