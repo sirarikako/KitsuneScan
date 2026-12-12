@@ -60,10 +60,17 @@ internal class EditorPreviewController(private val editor: EditorSession) {
         }
     }
 
+    @Volatile var beforeFilterRender: suspend (PageFilter) -> Unit = {}
+
     suspend fun filter(snapshot: RenderSnapshot, filter: PageFilter): Bitmap {
         val adjustment = Adjustment.parse(snapshot.adjustment?.parametersJson).copy(filter = filter)
-        return pixels(snapshot.copy(adjustment = AdjustmentRow("filter-preview", snapshot.page.id, adjustment.json())),
-            RenderSpec(160))
+        val input = snapshot.copy(adjustment = AdjustmentRow("filter-preview", snapshot.page.id, adjustment.json()))
+        val spec = RenderSpec(160)
+        return pixels(input, spec) {
+            beforeFilterRender(filter)
+            currentCoroutineContext().ensureActive()
+            renderer.render(input, spec)
+        }
     }
 
     private fun RenderSnapshot.original() = copy(restoration = null, mask = null, adjustment = null)

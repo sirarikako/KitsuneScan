@@ -34,6 +34,7 @@ class EditorViewModel(app: Application, private val savedState: SavedStateHandle
     private val transactions = EditorTransactionController(editor, previews)
     private val restoration = EditorRestorationController(app, editor, previews, transactions)
     internal var beforeWrite by transactions::beforeWrite
+    internal var beforeFilterRender by previews::beforeFilterRender
     private var geometryJob: Job? = null
     private var brushOpenJob: Job? = null
     private val geometryPreviews = PreviewRequests()

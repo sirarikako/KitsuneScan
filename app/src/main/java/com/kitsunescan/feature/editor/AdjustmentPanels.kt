@@ -101,16 +101,15 @@ internal fun FilterPanel(
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             PageFilter.entries.forEachIndexed { i, filter ->
-                val thumb by produceState<Bitmap?>(
-                    null,
-                    snapshot.geometry.id,
-                    snapshot.restoration?.id,
-                    snapshot.mask?.id,
-                    value.copy(filter = filter)
-                ) {
-                    try { this.value = vm.renderFilter(snapshot, filter) }
-                    catch (e: CancellationException) { throw e }
-                    catch (_: Exception) { this.value = null }
+                // Keep displayed pixels across filter-only writes. A new working revision still
+                // needs a fresh publication ticket for unfinished requests.
+                val thumb by key(snapshot.page.id, snapshot.geometry.id, snapshot.restoration?.id,
+                    snapshot.mask?.id, value.copy(filter = filter)) {
+                    produceState<Bitmap?>(null, snapshot.revision.id) {
+                        try { this.value = vm.renderFilter(snapshot, filter) }
+                        catch (e: CancellationException) { throw e }
+                        catch (_: Exception) { this.value = null }
+                    }
                 }
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
                     Box(
@@ -118,7 +117,10 @@ internal fun FilterPanel(
                             .background(LocalCanvasTone.current.color),
                         contentAlignment = Alignment.Center
                     ) {
-                        thumb?.let { Image(it.asImageBitmap(), null, Modifier.fillMaxSize(), contentScale = ContentScale.Fit) }
+                        thumb?.let {
+                            Image(it.asImageBitmap(), null, Modifier.fillMaxSize()
+                                .testTag("filter-thumbnail-${filter.name}"), contentScale = ContentScale.Fit)
+                        }
                     }
                     FilterChip(
                         selected = value.filter == filter,
