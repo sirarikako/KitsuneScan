@@ -51,6 +51,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -69,6 +70,37 @@ import kotlin.math.roundToInt
  */
 @RunWith(AndroidJUnit4::class)
 class EditorLocalAiAndTouchUpTest {
+    @Test
+    fun candidateWriteFailureShowsMessageAboveComparisonControlsAndCanRetryOnce() {
+        importSyntheticModel()
+        val page = seedPage()
+        openEditor(page)
+        click("editor-tab-3")
+        click("ai-run")
+        awaitEnabled("mock-apply", 45_000)
+        val editor = editorViewModel()
+        val candidate = checkNotNull(editor.state.value.candidate)
+        editor.beforeWrite = { throw java.io.IOException("Injected candidate write failure") }
+        click("mock-apply")
+        awaitEnabled("mock-apply")
+        val message = ui.onNodeWithText(context.getString(R.string.editor_error))
+        message.assertIsDisplayed()
+        val bottom = ui.onNodeWithTag("workspace-bottom").fetchSemanticsNode().boundsInRoot
+        assertTrue(message.fetchSemanticsNode().boundsInRoot.bottom <= bottom.top + 1f)
+        assertSame(candidate, editor.state.value.candidate)
+        assertEquals(candidate.draft, runBlocking { data().documents.beginDraft(page) })
+        editor.beforeWrite = {}
+        ui.runOnIdle {
+            editor.applyCandidate()
+            editor.applyCandidate()
+        }
+        awaitEnabled("editor-done")
+        assertNull(editor.state.value.candidate)
+        assertEquals(candidate.draft.generation + 1, editor.state.value.draft?.generation)
+        assertEquals(candidate.row.id, editor.state.value.snapshot?.restoration?.id)
+        message.assertDoesNotExist()
+    }
+
     private val motion = object : MotionDurationScale {
         override var scaleFactor = Settings.Global.getFloat(
             InstrumentationRegistry.getInstrumentation().targetContext.contentResolver,

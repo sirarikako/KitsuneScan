@@ -43,7 +43,6 @@ internal class WorkspaceSlots(
     val top: @Composable (Boolean) -> Unit,
     val canvas: @Composable BoxScope.(WorkspaceVisit) -> Unit,
     val bottom: @Composable BoxWithConstraintsScope.(Boolean) -> Unit,
-    val snackbar: SnackbarHostState? = null,
     val canShowWithoutFrame: Boolean = false,
     val keepSource: Boolean = false,
     val readyToTransition: Boolean = true,
@@ -321,9 +320,9 @@ internal val LocalWorkspaceVisit = staticCompositionLocalOf<WorkspaceVisit> {
 }
 
 /** The scaffold and the three layout lanes keep their composition as callers change modes. */
-internal class EditorWorkspaceHost {
+internal class EditorWorkspaceHost(snackbar: SnackbarHostState) {
     private val scene = WorkspaceScene()
-    private val content = movableContentOf { slots: WorkspaceSlots -> WorkspaceShell(scene, slots) }
+    private val content = movableContentOf { slots: WorkspaceSlots -> WorkspaceShell(scene, slots, snackbar) }
 
     @Composable
     operator fun invoke(slots: WorkspaceSlots) = content(slots)
@@ -334,14 +333,14 @@ internal class EditorWorkspaceHost {
 }
 
 @Composable
-internal fun rememberEditorWorkspaceHost(): EditorWorkspaceHost {
-    val host = remember { EditorWorkspaceHost() }
+internal fun rememberEditorWorkspaceHost(snackbar: SnackbarHostState): EditorWorkspaceHost {
+    val host = remember(snackbar) { EditorWorkspaceHost(snackbar) }
     DisposableEffect(host) { onDispose { host.dispose() } }
     return host
 }
 
 @Composable
-private fun WorkspaceShell(scene: WorkspaceScene, slots: WorkspaceSlots) {
+private fun WorkspaceShell(scene: WorkspaceScene, slots: WorkspaceSlots, snackbar: SnackbarHostState) {
     val visit = remember(slots.mode) { scene.begin(slots) }
     val startTop = remember(visit) { scene.top }
     val startBottom = remember(visit) { scene.bottom }
@@ -412,10 +411,8 @@ private fun WorkspaceShell(scene: WorkspaceScene, slots: WorkspaceSlots) {
                     layer.bottom(area, enabled)
                 }
             }
-            slots.snackbar?.let {
-                SnackbarHost(it, Modifier.align(Alignment.BottomCenter).offset { IntOffset(0, -scene.bottom) }
-                    .testTag("workspace-snackbar"))
-            }
+            SnackbarHost(snackbar, Modifier.align(Alignment.BottomCenter).offset { IntOffset(0, -scene.bottom) }
+                .testTag("workspace-snackbar"))
         }
     }
 }

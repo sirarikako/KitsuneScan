@@ -11,6 +11,8 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 
+internal enum class EditorMessage { ERROR, RECOVERED, CANCELLED }
+
 internal sealed interface EditorTool
 
 internal data class AdjustmentSession(val revision: String, val undo: List<String>, val redo: List<String>) : EditorTool
@@ -101,10 +103,29 @@ internal class EditorSession(private val parent: CoroutineScope, val savedState:
     var brushPresentation: BrushPresentation? = null
     @Volatile var beforePreview: suspend (EditorPreviewStage) -> Unit = {}
 
+    private val delivered = mutableMapOf<EditorMessage, Long>()
+
+    // Event cursors survive recomposition/rotation, but never migrate to a different page.
+    fun takeMessages(state: EditorState): List<EditorMessage> {
+        if (state.sessionId != id || state.workspace != current.workspace || current.closed) return emptyList()
+        return buildList {
+            fun consume(type: EditorMessage, nonce: Long) {
+                if (nonce > delivered.getOrDefault(type, 0L)) {
+                    delivered[type] = nonce
+                    add(type)
+                }
+            }
+            consume(EditorMessage.ERROR, state.errorNonce)
+            consume(EditorMessage.CANCELLED, state.cancelledNonce)
+            if (state.recovered) consume(EditorMessage.RECOVERED, 1L)
+        }
+    }
+
     private fun childScope() = CoroutineScope(parent.coroutineContext + SupervisorJob(parent.coroutineContext[Job]))
 
     fun reset(next: EditorState) {
         scope.coroutineContext[Job]?.cancel()
+        delivered.clear()
         current = next
         if (!next.closed) scope = childScope()
         brushPresentation = null

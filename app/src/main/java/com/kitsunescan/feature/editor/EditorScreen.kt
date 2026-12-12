@@ -91,28 +91,26 @@ fun EditorScreen(
     }
     val ordinaryAnchor = rememberWorkspaceAnchor(pageId, snapshot?.geometry)
     val separateFlow = workspace.mode == WorkspaceMode.HISTORY
-    val workspaceHost = key(pageId, session, separateFlow) { rememberEditorWorkspaceHost() }
+    val snack = remember(session) { SnackbarHostState() }
+    val workspaceHost = key(pageId, session, separateFlow) { rememberEditorWorkspaceHost(snack) }
     LaunchedEffect(workspaceHost, state.geometryPreparing, workspace.mode) {
         if (!state.geometryPreparing && workspace.mode != WorkspaceMode.GEOMETRY) workspaceHost.clearCropSource()
     }
     val canNavigateDraft = state.canNavigateDraft
     val enabled = state.toolsEnabled
-    val snack = remember { SnackbarHostState() }
     val genericError = stringResource(R.string.editor_error)
     val recovered = stringResource(R.string.editor_recovered)
     val mockCancelledText = stringResource(R.string.mock_cancelled)
     val aiCancelledText = stringResource(R.string.ai_cancelled)
     val retry = stringResource(R.string.retry)
     val specificErrorText = state.errorMessage?.let { stringResource(R.string.ai_failed_reason, it) }
-    LaunchedEffect(state.errorNonce) {
-        if (state.errorNonce > 0L) {
-            snack.showSnackbar(specificErrorText ?: genericError)
-        }
-    }
-    LaunchedEffect(state.recovered) { if (state.recovered) snack.showSnackbar(recovered) }
-    LaunchedEffect(state.cancelledNonce) {
-        if (state.cancelledNonce > 0L) {
-            snack.showSnackbar(if (state.cancelledIsMock) mockCancelledText else aiCancelledText)
+    LaunchedEffect(session, workspace, state.errorNonce, state.cancelledNonce, state.recovered) {
+        for (message in vm.takeMessages(state)) {
+            snack.showSnackbar(when (message) {
+                EditorMessage.ERROR -> specificErrorText ?: genericError
+                EditorMessage.RECOVERED -> recovered
+                EditorMessage.CANCELLED -> if (state.cancelledIsMock) mockCancelledText else aiCancelledText
+            })
         }
     }
 
@@ -208,7 +206,7 @@ fun EditorScreen(
             val shared = if (ordinary) ordinaryBrushViewport else comparisonViewport
             val fallback = if (ordinary) editorBitmap else candidate?.after
             val fallbackLease = if (ordinary) null else candidate?.afterLease
-            BrushEditorScreen(brushSession, state.busy, vm, snack, shared, workspaceHost, fallback, fallbackLease, visualIdentity) { anchor ->
+            BrushEditorScreen(brushSession, state.busy, vm, shared, workspaceHost, fallback, fallbackLease, visualIdentity) { anchor ->
                 if (ordinary) ordinaryAnchor.value = anchor
             }
         }
@@ -250,7 +248,7 @@ fun EditorScreen(
         }
         WorkspaceMode.GEOMETRY -> {
             checkNotNull(geometryEdit)
-            GeometryScreen(geometryEdit, state.busy, snack, vm::closeGeometry, workspaceHost, visualIdentity) { geometry ->
+            GeometryScreen(geometryEdit, state.busy, vm::closeGeometry, workspaceHost, visualIdentity) { geometry ->
                 vm.applyWorkspaceGeometry(geometryEdit, geometry)
             }
         }
@@ -427,7 +425,6 @@ fun EditorScreen(
                         }
                     }
                 },
-                snackbar = snack,
                 canShowWithoutFrame = state.previewFailed || (snapshot == null && !state.busy),
                 keepSource = state.previewFailed,
                 readyToTransition = !state.busy,

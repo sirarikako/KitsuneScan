@@ -59,7 +59,6 @@ internal fun BrushEditorScreen(
     session: BrushSession,
     busy: Boolean,
     vm: EditorViewModel,
-    snack: SnackbarHostState,
     viewportState: MutableState<BrushViewport>,
     host: EditorWorkspaceHost,
     fallback: Bitmap?,
@@ -429,7 +428,6 @@ internal fun BrushEditorScreen(
                     }
                 }
             },
-            snackbar = snack,
             canShowWithoutFrame = true,
             keepSource = displayed == null,
             identity = visualIdentity

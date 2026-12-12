@@ -39,6 +39,45 @@ import java.util.UUID
  */
 @RunWith(AndroidJUnit4::class)
 class VersionHistoryAndLifecycleTest {
+    @Test
+    fun adjustmentRollbackRetainsCheckpointOnFailureAndRetriesOnlyPreviewAfterCommit() {
+        val (page, editor) = openDraftForPreviewFailure()
+        val source = data()
+        val original = checkNotNull(editor.state.value.draft)
+        click("editor-tab-1")
+        awaitEnabled("adjust-cancel")
+        ui.runOnIdle { editor.adjustment(Adjustment(brightness = 10)) }
+        awaitEnabled("adjust-cancel")
+        val adjusted = checkNotNull(editor.state.value.draft)
+        assertNotEquals(original.workingRevisionId, adjusted.workingRevisionId)
+        val checkpoint = checkNotNull(editor.state.value.tool)
+        editor.beforeWrite = { throw IOException("Injected rollback failure") }
+        click("adjust-cancel")
+        awaitEnabled("adjust-cancel")
+        assertSame(checkpoint, editor.state.value.tool)
+        assertEquals(EditorTransactionResult.COMMIT_FAILED, editor.state.value.transactionResult)
+        assertEquals(adjusted, runBlocking { source.documents.beginDraft(page) })
+        editor.beforeWrite = {}
+        editor.beforePreview = { if (it == EditorPreviewStage.BITMAP) throw IOException("Preview after rollback") }
+        ui.runOnIdle {
+            editor.cancelAdjustmentPanel()
+            editor.cancelAdjustmentPanel()
+        }
+        awaitEnabled("editor-preview-retry")
+        val rolledBack = runBlocking { source.documents.beginDraft(page) }
+        assertNull(editor.state.value.tool)
+        assertEquals(original.workingRevisionId, rolledBack.workingRevisionId)
+        assertEquals(adjusted.generation + 1, rolledBack.generation)
+        assertEquals(EditorTransactionResult.COMMITTED_PREVIEW_FAILED, editor.state.value.transactionResult)
+        editor.beforePreview = {}
+        click("editor-preview-retry")
+        awaitEnabled("editor-done")
+        assertEquals(rolledBack, runBlocking { source.documents.beginDraft(page) })
+        assertFalse(editor.state.value.canUndo)
+        assertFalse(editor.state.value.canRedo)
+        assertEquals(EditorTransactionResult.COMMITTED, editor.state.value.transactionResult)
+    }
+
     @get:Rule val ui = createAndroidComposeRule<MainActivity>()
 
     private val inst get() = InstrumentationRegistry.getInstrumentation()
