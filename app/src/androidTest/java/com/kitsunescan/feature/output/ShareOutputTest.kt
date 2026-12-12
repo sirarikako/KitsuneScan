@@ -257,6 +257,8 @@ class ShareOutputTest {
         click("document-share")
         click("share-gallery")
         awaitSheetClosed()
+        val message = context.resources.getQuantityString(R.plurals.share_gallery_saved, 2, 2)
+        ui.waitUntil(10_000) { ui.onAllNodesWithText(message).fetchSemanticsNodes().isNotEmpty() }
         val records = albumEntries(name).sortedBy { it.name }
         assertEquals(listOf("${name}_001.png", "${name}_002.png"), records.map { it.name })
         records.forEach {

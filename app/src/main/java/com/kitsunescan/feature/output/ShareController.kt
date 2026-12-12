@@ -146,5 +146,7 @@ internal class ShareController(
         previous.handoff?.let { scope.launch(Dispatchers.IO) { it.folder.deleteRecursively() } }
     }
 
-    fun takeNotice(): GalleryNotice? = mutableNotice.value.also { mutableNotice.value = null }
+    fun acknowledgeNotice(notice: GalleryNotice) {
+        mutableNotice.compareAndSet(notice, null)
+    }
 }

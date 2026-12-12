@@ -129,8 +129,10 @@ fun DocumentScreen(
         else stringResource(R.string.share_gallery_partial, it.saved, it.total, it.error.text())
     }
     LaunchedEffect(galleryNotice, lifecycleState) {
-        if (galleryMessage != null && lifecycleState == Lifecycle.State.RESUMED && vm.share.takeNotice() != null) {
+        val notice = galleryNotice
+        if (notice != null && galleryMessage != null && lifecycleState == Lifecycle.State.RESUMED) {
             snack.showSnackbar(galleryMessage)
+            vm.share.acknowledgeNotice(notice)
         }
     }
     val errorText = message?.let { stringResource(it) }
