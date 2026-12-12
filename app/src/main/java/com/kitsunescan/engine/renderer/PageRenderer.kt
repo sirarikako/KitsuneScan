@@ -33,6 +33,7 @@ data class RenderSpec(val maxEdge: Int? = null, val maxPixels: Long = 16_000_000
 /** Identical layer ordering and coordinates for all output sizes. Caller owns returned bitmap. */
 class PageRenderer internal constructor(private val store: AssetStore) {
     private val gate = Mutex()
+    @Volatile internal var onLayerRender: ((RenderSpec) -> Unit)? = null
 
     /** Preserve cancellation while reclaiming a result dropped at the dispatcher boundary. */
     private suspend fun renderOwned(block: suspend () -> Bitmap): Bitmap {
@@ -78,6 +79,7 @@ class PageRenderer internal constructor(private val store: AssetStore) {
 
     private suspend fun renderLayers(snapshot: RenderSnapshot, spec: RenderSpec, applyAdjustment: Boolean, restorationOverride: Bitmap? = null): Bitmap = renderOwned {
         gate.withLock {
+            onLayerRender?.invoke(spec)
             val g = snapshot.geometry
             val (w,h) = spec.size(g.width,g.height)
             val quad = Quad.parse(g.transformJson)
