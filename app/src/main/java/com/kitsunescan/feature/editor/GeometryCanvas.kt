@@ -34,7 +34,6 @@ import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.drawscope.clipRect
-import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onGloballyPositioned
@@ -219,10 +218,9 @@ internal fun GeometryCanvas(edit: GeometryEdit, viewport: GeometryViewport,
                 drawCropGuides(rect, corners, viewport.sourceBoundary, denseGrid, touch,
                     drawCache, lineColor, opacity)
                 touch?.let {
-                    translate(rect.left - image.left, rect.top - image.top) {
-                        drawCornerMagnifier(bitmap, viewport.matrix, image, List(4) { i -> image.project(framePoints, i) },
-                            it, drawCache, tone, lineColor.copy(alpha = opacity))
-                    }
+                    val finger = CanvasDisplay(rect).screen(CanvasDisplay(bounds).normalized(it.finger + root))
+                    drawCornerMagnifier(bitmap, viewport.matrix, rect, visible, corners,
+                        it.copy(finger = finger), drawCache, tone, lineColor.copy(alpha = opacity))
                 }
             }
             val chosen = normalizedSelection?.takeIf { expanded != null }?.let {
@@ -251,7 +249,9 @@ private fun DrawScope.drawCropGuides(
     path.setPolygon(corners)
     cache.source.setPolygon(List(4) { image.project(sourceBoundary, it) })
     clipPath(cache.source) {
-        clipPath(path, clipOp = ClipOp.Difference) { drawRect(Color.Black.copy(alpha = .55f * opacity)) }
+        clipPath(path, clipOp = ClipOp.Difference) {
+            drawRect(Color.Black.copy(alpha = .55f * opacity), topLeft = image.topLeft, size = image.size)
+        }
     }
     drawPath(path, lineColor, style = Stroke(1.5.dp.toPx()))
     val divisions = if (denseGrid) 8 else 3
@@ -308,17 +308,22 @@ internal fun geometryLensCenter(canvas: Size, radius: Float, inset: Float, clear
         .firstOrNull { (it - corner).getDistance() >= distance && (it - finger).getDistance() >= distance }
 }
 
-private fun DrawScope.drawCornerMagnifier(bitmap: Bitmap, normalized: Matrix, image: Rect,
+private fun DrawScope.drawCornerMagnifier(bitmap: Bitmap, normalized: Matrix, image: Rect, viewport: Rect,
     corners: List<Offset>, touch: CornerTouch, cache: GeometryDrawCache, tone: Color, lineColor: Color) {
     val corner = corners[touch.corner]
     val inset = 8.dp.toPx()
     val clearance = 24.dp.toPx()
     val preferRight = touch.corner == 0 || touch.corner == 3
-    var radius = minOf(60.dp.toPx(), size.minDimension / 2 - inset)
-    var center = geometryLensCenter(size, radius, inset, clearance, corner, touch.finger, preferRight)
+    val cornerInViewport = corner - viewport.topLeft
+    val fingerInViewport = touch.finger - viewport.topLeft
+    fun findCenter(radius: Float) = geometryLensCenter(
+        viewport.size, radius, inset, clearance, cornerInViewport, fingerInViewport, preferRight
+    )?.plus(viewport.topLeft)
+    var radius = minOf(60.dp.toPx(), viewport.size.minDimension / 2 - inset)
+    var center = findCenter(radius)
     if (center == null) {
         radius = minOf(radius, 44.dp.toPx())
-        center = geometryLensCenter(size, radius, inset, clearance, corner, touch.finger, preferRight)
+        center = findCenter(radius)
     }
     if (radius <= 0f || center == null) return
     drawEditorMagnifier(center, radius, cache.lens, tone, lineColor) {

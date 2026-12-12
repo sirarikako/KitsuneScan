@@ -67,6 +67,8 @@ capture w8-crop-hint 'com.kitsunescan.feature.editor.EditorWorkspaceVisualTest#c
   w8-crop-slow-hint.png
 capture w8-crop-cancel 'com.kitsunescan.feature.editor.EditorWorkspaceVisualTest#cropCancelUsesTheSavedRangeWhileApplyUsesTheNewRange' \
   w8-crop-full-cancel-middle.png w8-crop-saved-cancel-middle.png w8-crop-transform-cancel-middle.png
+capture w8-crop-mask 'com.kitsunescan.feature.editor.EditorWorkspaceVisualTest#cropMaskCoversTheVisibleSourceInRootCoordinates' \
+  w8-mask-fit.png w8-mask-zoom-pan.png w8-mask-enter.png w8-mask-exit.png w8-mask-transformed.png
 capture w8-brush-early 'com.kitsunescan.feature.editor.EditorWorkspaceVisualTest#readyBrushRasterKeepsOneImageWhenTheAnimationHasNotStarted' \
   w8-brush-ready-before-motion.png
 capture w8-brush "$test_suite#brushModesDrawOneRegisteredImageAtIntermediateFrames" \

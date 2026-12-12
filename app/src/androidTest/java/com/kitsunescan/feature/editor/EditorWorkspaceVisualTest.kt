@@ -24,6 +24,7 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import com.kitsunescan.core.data.RestorationRow
 import com.kitsunescan.core.data.ScanData
+import com.kitsunescan.core.designsystem.CanvasTone
 import com.kitsunescan.engine.renderer.GeometryEdits
 import com.kitsunescan.engine.renderer.RenderSpec
 import kotlinx.coroutines.CompletableDeferred
@@ -36,6 +37,7 @@ import org.junit.runner.RunWith
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import java.io.File
+import kotlin.math.roundToInt
 
 @RunWith(AndroidJUnit4::class)
 class EditorWorkspaceVisualTest {
@@ -77,14 +79,16 @@ class EditorWorkspaceVisualTest {
         assertEquals(before.bottom, after.bottom, 2f)
     }
 
-    private fun seedPage(source: ScanData, documentId: String): String = runBlocking {
-        val bitmap = Bitmap.createBitmap(1800, 2400, Bitmap.Config.ARGB_8888)
+    private fun seedPage(source: ScanData, documentId: String, whitePortrait: Boolean = false): String = runBlocking {
+        val bitmap = Bitmap.createBitmap(1800, if (whitePortrait) 4200 else 2400, Bitmap.Config.ARGB_8888)
         val canvas = android.graphics.Canvas(bitmap)
         canvas.drawColor(Color.WHITE)
-        val paint = Paint().apply { color = Color.rgb(32, 93, 184) }
-        canvas.drawRect(100f, 270f, 970f, 1600f, paint)
-        paint.color = Color.rgb(233, 173, 75)
-        canvas.drawRect(1080f, 520f, 1680f, 2250f, paint)
+        if (!whitePortrait) {
+            val paint = Paint().apply { color = Color.rgb(32, 93, 184) }
+            canvas.drawRect(100f, 270f, 970f, 1600f, paint)
+            paint.color = Color.rgb(233, 173, 75)
+            canvas.drawRect(1080f, 520f, 1680f, 2250f, paint)
+        }
         val image = ByteArrayOutputStream().use { bytes ->
             try {
                 check(bitmap.compress(Bitmap.CompressFormat.PNG, 100, bytes))
@@ -529,6 +533,217 @@ class EditorWorkspaceVisualTest {
             ui.runOnIdle { editor.viewModelScope.cancel() }
             runBlocking { source.documents.deleteDocuments(setOf(document.id)) }
         }
+    }
+
+    @Test
+    fun cropMaskCoversTheVisibleSourceInRootCoordinates() {
+        val app = inst.targetContext.applicationContext as Application
+        val source = runBlocking { ScanData.get(app) }
+        val document = runBlocking { source.documents.createDocument("Crop mask pixels") }
+        val page = seedPage(source, document.id, whitePortrait = true)
+        val editor = EditorViewModel(app, SavedStateHandle())
+        val layoutReady = mutableStateOf(true)
+        ui.setContent {
+            MaterialTheme {
+                CompositionLocalProvider(LocalWorkspaceLayoutReady provides { layoutReady.value }) {
+                    EditorScreen(pageId = page, session = "crop-mask-pixels", close = {}, vm = editor)
+                }
+            }
+        }
+
+        fun awaitEnabled(tag: String) = ui.waitUntil(20_000) {
+            ui.onAllNodes(hasTestTag(tag) and isEnabled()).fetchSemanticsNodes().isNotEmpty()
+        }
+
+        fun enterCrop() {
+            awaitEnabled("editor-tab-0")
+            ui.onNodeWithTag("editor-tab-0").performClick()
+            awaitEnabled("geometry-apply")
+        }
+
+        fun sample(pixels: PixelMap, viewport: Rect, point: Offset, expected: Float, label: String) {
+            val local = point - viewport.topLeft
+            val color = pixels[local.x.roundToInt(), local.y.roundToInt()]
+            assertEquals("$label at $point (viewport $viewport)", expected, color.red, .035f)
+            assertEquals(label, expected, color.green, .035f)
+            assertEquals(label, expected, color.blue, .035f)
+        }
+
+        fun assertRectangularMask(state: WorkspaceVisualBounds, image: Rect, selection: Rect,
+            outside: Float, label: String) {
+            val viewport = checkNotNull(state.viewport)
+            val pixels = canvasPixels()
+            val visible = image.intersect(viewport)
+            val display = CanvasDisplay(image)
+            val inside = Rect(display.screen(selection.topLeft), display.screen(selection.bottomRight))
+            val pad = 8f
+            val center = inside.center
+            val bottom = Offset(center.x, visible.bottom - pad)
+            assertTrue("$label must sample below the old default rectangle", bottom.y > viewport.height + 2f)
+            assertTrue("$label bottom must be outside the crop", bottom.y > inside.bottom + pad)
+            val points = listOf(
+                "top" to Offset(center.x, (visible.top + inside.top) * .5f),
+                "bottom" to bottom,
+                "left" to Offset((visible.left + inside.left) * .5f, center.y),
+                "right" to Offset((visible.right + inside.right) * .5f, center.y)
+            )
+            points.forEach { (side, point) ->
+                assertTrue("$label $side must be visible and outside the crop",
+                    visible.contains(point) && !inside.contains(point))
+                sample(pixels, viewport, point, outside, "$label $side")
+            }
+            sample(pixels, viewport, center, 1f, "$label inside")
+        }
+
+        try {
+            enterCrop()
+            val fit = checkNotNull(frame().image)
+            ui.runOnIdle {
+                val session = checkNotNull(editor.state.value.geometryEdit).session
+                val aspect = session.preview().aspect
+                session.chooseRatio(CropRatio.FREE, aspect)
+                session.drag(0, .27f, .30f, aspect)
+                session.drag(2, .73f, .68f, aspect)
+            }
+            val selection = ui.runOnIdle {
+                checkNotNull(axisAlignedSelection(checkNotNull(editor.state.value.geometryEdit).session.points))
+            }
+            assertRectangularMask(frame(), fit, selection, .45f, "Fit")
+            capture("w8-mask-fit")
+
+            val canvas = ui.onNodeWithTag("geometry-canvas")
+            val lensViewport = checkNotNull(frame().viewport)
+            val localCorner = CanvasDisplay(fit).screen(selection.topLeft) - lensViewport.topLeft
+            val density = inst.targetContext.resources.displayMetrics.density
+            val radius = 60f * density
+            val lens = checkNotNull(geometryLensCenter(lensViewport.size, radius, 8f * density, 24f * density,
+                localCorner, localCorner, preferRight = true))
+            val lensSample = lensViewport.topLeft + lens + Offset(radius * .32f, radius * .28f)
+            assertFalse("The lens sample must cross from the canvas background into the lens", fit.contains(lensSample))
+            sample(canvasPixels(), lensViewport, lensSample, CanvasTone.DARK_GRAY.color.red, "Before lens")
+            canvas.performTouchInput { down(localCorner) }
+            sample(canvasPixels(), lensViewport, lensSample, 1f, "Magnified source")
+            canvas.performTouchInput { up() }
+
+            canvas.performTouchInput {
+                val left = center - Offset(width * .09f, 0f)
+                val right = center + Offset(width * .09f, 0f)
+                pinch(left, left + Offset(-width * .015f, height * .045f),
+                    right, right + Offset(width * .085f, height * .045f))
+            }
+            ui.waitUntil(20_000) { checkNotNull(frame().image).width > fit.width * 1.15f }
+            val zoomed = frame()
+            val zoomedImage = checkNotNull(zoomed.image)
+            assertTrue("Two-finger navigation must also pan", zoomedImage.center.y > fit.center.y + 3f)
+            assertRectangularMask(zoomed, zoomedImage, selection, .45f, "Zoom and pan")
+            capture("w8-mask-zoom-pan")
+
+            // Saving a rectangle lets the next entry fade the real L0 mask around the saved L1 image.
+            ui.onNodeWithTag("geometry-apply").assertIsEnabled().performClick()
+            awaitEnabled("editor-tab-0")
+            ui.mainClock.autoAdvance = false
+            ui.runOnIdle { layoutReady.value = false }
+            ui.onNodeWithTag("editor-tab-0").performClick()
+            ui.waitUntil(20_000) { editor.state.value.geometryEdit != null }
+            ui.mainClock.advanceTimeBy(64)
+            assertEquals(WorkspaceVisualMode.CROP, frame().mode)
+            assertEquals(0f, frame().progress, .001f)
+            val saved = ui.runOnIdle {
+                checkNotNull(axisAlignedSelection(checkNotNull(editor.state.value.geometryEdit).session.points))
+            }
+            ui.runOnIdle { layoutReady.value = true }
+            ui.mainClock.advanceTimeBy(144)
+            val entering = frame()
+            assertTrue(entering.progress in 0.1f..0.9f)
+            assertRectangularMask(entering, checkNotNull(entering.image), saved, 1f - .55f * entering.progress, "Enter")
+            capture("w8-mask-enter")
+            ui.mainClock.autoAdvance = true
+            awaitEnabled("geometry-cancel")
+
+            val l0 = checkNotNull(frame().image)
+            ui.mainClock.autoAdvance = false
+            ui.runOnIdle { layoutReady.value = false }
+            ui.onNodeWithTag("geometry-cancel").performClick()
+            ui.mainClock.advanceTimeBy(64)
+            assertEquals(WorkspaceVisualMode.EDITOR, frame().mode)
+            assertEquals(0f, frame().progress, .001f)
+            ui.runOnIdle { layoutReady.value = true }
+            ui.mainClock.advanceTimeBy(112)
+            val leaving = frame()
+            assertTrue(leaving.progress in 0.1f..0.9f)
+            val expanded = checkNotNull(expandCropBounds(checkNotNull(leaving.image), saved))
+            val outgoingImage = CanvasDisplay.fit(expanded, l0.width, l0.height).image
+            val opacity = 1f - leaving.progress
+            val bitmapAlpha = (255f * opacity).toInt() / 255f
+            val background = CanvasTone.DARK_GRAY.color.red
+            val expected = (bitmapAlpha + background * (1f - bitmapAlpha)) * (1f - .55f * opacity)
+            assertRectangularMask(leaving, outgoingImage, saved, expected, "Exit")
+            capture("w8-mask-exit")
+            ui.mainClock.autoAdvance = true
+            awaitEnabled("editor-tab-0")
+
+            enterCrop()
+            ui.runOnIdle {
+                val session = checkNotNull(editor.state.value.geometryEdit).session
+                session.transform(GeometryEdits::rotateRight)
+                session.transform { GeometryEdits.flip(it, true) }
+                session.straighten(13f)
+                session.choosePerspective()
+                session.drag(0, .38f, .34f, session.preview().aspect)
+            }
+            val transformed = frame()
+            val (boundary, corners) = ui.runOnIdle {
+                val session = checkNotNull(editor.state.value.geometryEdit).session
+                session.preview().sourceBoundary.toList() to session.points.toList()
+            }
+            assertTransformedCropMask(transformed, boundary, corners, ::sample)
+            capture("w8-mask-transformed")
+        } finally {
+            ui.mainClock.autoAdvance = true
+            ui.runOnIdle { editor.viewModelScope.cancel() }
+            runBlocking { source.documents.deleteDocuments(setOf(document.id)) }
+        }
+    }
+
+    private fun assertTransformedCropMask(
+        state: WorkspaceVisualBounds,
+        boundary: List<Float>,
+        corners: List<Float>,
+        sample: (PixelMap, Rect, Offset, Float, String) -> Unit
+    ) {
+        val image = checkNotNull(state.image)
+        val viewport = checkNotNull(state.viewport)
+        val visible = image.intersect(viewport).deflate(8f)
+        val display = CanvasDisplay(image)
+        val pixels = canvasPixels()
+        val observed = mutableSetOf<String>()
+        fun project(points: List<Float>) =
+            points.chunked(2).map { (x, y) -> display.screen(Offset(x, y)) }
+        val source = project(boundary)
+        val selection = project(corners)
+        fun inside(point: Offset, polygon: List<Offset>): Boolean? {
+            val distances = polygon.mapIndexed { index, start ->
+                val edge = polygon[(index + 1) % polygon.size] - start
+                val delta = point - start
+                (edge.x * delta.y - edge.y * delta.x) / edge.getDistance()
+            }
+            if (distances.any { kotlin.math.abs(it) < 6f }) return null
+            return distances.all { it > 0f } || distances.all { it < 0f }
+        }
+        for (x in 1..19) for (y in 1..19) {
+            val point = display.screen(Offset(x / 20f, y / 20f))
+            if (!visible.contains(point)) continue
+            val inSource = inside(point, source) ?: continue
+            val inSelection = inside(point, selection) ?: continue
+            val (label, expected) = when {
+                !inSource -> "outside source" to CanvasTone.DARK_GRAY.color.red
+                inSelection -> "inside selection" to 1f
+                else -> "darkened source" to .45f
+            }
+            sample(pixels, viewport, point, expected, label)
+            observed += label
+        }
+        assertEquals(setOf("outside source", "inside selection", "darkened source"), observed)
     }
 
     private fun canvasPixels() = ui.onNodeWithTag("workspace-visual-canvas").captureToImage().toPixelMap()
