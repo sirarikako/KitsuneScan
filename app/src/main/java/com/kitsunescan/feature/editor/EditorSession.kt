@@ -91,7 +91,11 @@ internal data class EditorState(
         require((workspace.mode == WorkspaceMode.ADJUST) == (tool is AdjustmentSession))
         require((workspace.mode == WorkspaceMode.BRUSH) == (tool is BrushSession))
         require((workspace.target as? WorkspaceObject.Candidate)?.id == candidate?.row?.id)
-        if (tool is BrushSession) require(tool.candidateId == candidate?.row?.id)
+        if (tool is BrushSession) {
+            require(tool.candidateId == candidate?.row?.id && tool.draft == draft)
+            require(tool.snapshot.revision.id == draft?.workingRevisionId)
+        }
+        require(!restorationRunning || busy)
         require(!geometryPreparing || workspace == EditorWorkspace.main)
         require(restorationRunning == (run != null))
         if (candidateSession != null) {
@@ -144,7 +148,7 @@ internal class EditorSession(private val parent: CoroutineScope, private val sav
         scope.coroutineContext[Job]?.cancel()
         delivered.clear()
         current = next
-        if (!next.closed) scope = childScope()
+        scope = childScope()
         brushPresentation = null
     }
 

@@ -45,6 +45,7 @@ class EditorViewModel(app: Application, private val savedState: SavedStateHandle
         if (current.closed || current.busy || current.geometryPreparing || current.tool != null ||
             current.candidate != null || panel == EditorPanel.GEOMETRY) return
         if (panel != EditorPanel.MAIN && (!current.toolsEnabled || current.workspace != EditorWorkspace.main)) return
+        brushOpenJob?.cancel()
         val tool = if (panel == EditorPanel.ADJUST) {
             transactions.checkpoint()
         } else null
@@ -110,6 +111,7 @@ class EditorViewModel(app: Application, private val savedState: SavedStateHandle
         if (current.bitmap == null) return
         val identity = editor.current.previewIdentity ?: return
         if (current.busy || current.geometryPreparing || current.workspace != EditorWorkspace.main) return
+        brushOpenJob?.cancel()
         val request = geometryPreviews.begin(identity)
         editor.current = current.copy(geometryPreparing = true)
         geometryJob = editor.scope.launch {
@@ -193,7 +195,7 @@ class EditorViewModel(app: Application, private val savedState: SavedStateHandle
         val snap = current.snapshot ?: return
         val active = editor.draft ?: return
         val candidate = current.candidate
-        if (current.busy || current.closed || current.candidatePreviewUpdating || current.candidatePreviewFailed) return
+        if (current.busy || current.closed || current.geometryPreparing || current.candidatePreviewUpdating || current.candidatePreviewFailed) return
         val input = current.candidateSession?.snapshot(snap) ?: snap
         if (!input.hasAlignedBrushResult()) return
         val workspace = current.workspace.openBrush()
@@ -298,7 +300,8 @@ class EditorViewModel(app: Application, private val savedState: SavedStateHandle
         val automaticChoice = restoredChoice ?: initialAutoBinarization
         editor.saveAutoChoice(session, automaticChoice)
         editor.reset(EditorState(sessionId = session, pageId = id, pendingAutoBinarization = automaticChoice))
-        editor.scope.launch {
+        val scope = editor.scope
+        scope.launch {
             try {
                 val source = ScanData.get(getApplication())
                 currentCoroutineContext().ensureActive()
@@ -307,17 +310,17 @@ class EditorViewModel(app: Application, private val savedState: SavedStateHandle
                 restoration.startAiObservers(source)
                 val working = source.documents.beginDraft(id)
                 currentCoroutineContext().ensureActive()
-                if (editor.id != session) return@launch
+                if (editor.scope !== scope) return@launch
                 transactions.restore(working)
                 previews.refresh()
             } catch (e: CancellationException) {
                 throw e
             } catch (_: Exception) {
-                if (editor.id == session) {
+                if (editor.scope === scope) {
                     editor.current = editor.current.copy(error = true, errorMessage = null, errorNonce = editor.current.errorNonce + 1)
                 }
             } finally {
-                if (editor.id == session) editor.current = editor.current.copy(busy = false)
+                if (editor.scope === scope) editor.current = editor.current.copy(busy = false)
             }
         }
     }

@@ -1515,6 +1515,10 @@ class EditorLocalAiAndTouchUpTest {
         }
         awaitEnabled("mock-apply")
         assertEquals(candidateId, editor.state.value.candidate?.row?.id)
+        val edited = checkNotNull(editor.state.value.candidateSession)
+        assertEquals(2, edited.strokes.size)
+        assertEquals(1L, edited.revision)
+        assertFalse(editor.state.value.canUndo)
         assertEquals(starting, runBlocking { data().documents.beginDraft(page) })
         click("mock-apply")
         awaitEnabled("editor-undo")

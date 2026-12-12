@@ -40,6 +40,51 @@ import java.util.UUID
 @RunWith(AndroidJUnit4::class)
 class VersionHistoryAndLifecycleTest {
     @Test
+    fun replacingPageCancelsPendingPreviewAndRejectsLateWrite() {
+        val (document, first) = seedPage(count = 2)
+        val second = runBlocking { data().documents.pages(document).last().id }
+        lateinit var editor: EditorViewModel
+        ui.activityRule.scenario.onActivity {
+            editor = ViewModelProvider(it)["page-switch-test", EditorViewModel::class.java]
+        }
+        val entered = kotlinx.coroutines.CompletableDeferred<Unit>()
+        val cancelled = kotlinx.coroutines.CompletableDeferred<Unit>()
+        editor.beforePreview = { stage ->
+            if (stage == EditorPreviewStage.BITMAP && editor.state.value.pageId == first) {
+                entered.complete(Unit)
+                try { kotlinx.coroutines.awaitCancellation() } finally { cancelled.complete(Unit) }
+            }
+        }
+        ui.runOnIdle { editor.open(first, "page-one") }
+        ui.waitUntil(20_000) { entered.isCompleted }
+        editor.beforePreview = {}
+        ui.runOnIdle { editor.open(second, "page-two") }
+        ui.waitUntil(20_000) { cancelled.isCompleted && !editor.state.value.busy }
+        assertEquals(second, editor.state.value.snapshot?.page?.id)
+        assertNotNull(editor.state.value.bitmap)
+        val before = checkNotNull(editor.state.value.draft)
+        val writing = kotlinx.coroutines.CompletableDeferred<Unit>()
+        val release = kotlinx.coroutines.CompletableDeferred<Unit>()
+        editor.beforeWrite = {
+            writing.complete(Unit)
+            kotlinx.coroutines.withContext(kotlinx.coroutines.NonCancellable) { release.await() }
+        }
+        try {
+            ui.runOnIdle { editor.adjustment(Adjustment(brightness = 10)) }
+            ui.waitUntil(20_000) { writing.isCompleted }
+            ui.runOnIdle { editor.open(first, "page-three") }
+            ui.waitUntil(20_000) { !editor.state.value.busy && editor.state.value.bitmap != null }
+        } finally {
+            release.complete(Unit)
+        }
+        ui.waitForIdle()
+        assertEquals(first, editor.state.value.snapshot?.page?.id)
+        assertEquals(before, runBlocking { data().documents.beginDraft(second) })
+        assertFalse(editor.state.value.canUndo)
+        assertNull(editor.state.value.transactionResult)
+    }
+
+    @Test
     fun adjustmentRollbackRetainsCheckpointOnFailureAndRetriesOnlyPreviewAfterCommit() {
         val (page, editor) = openDraftForPreviewFailure()
         val source = data()
@@ -53,6 +98,9 @@ class VersionHistoryAndLifecycleTest {
         val checkpoint = checkNotNull(editor.state.value.tool)
         editor.beforeWrite = { throw IOException("Injected rollback failure") }
         click("adjust-cancel")
+        awaitEnabled("adjust-cancel")
+        assertSame(checkpoint, editor.state.value.tool)
+        ui.activityRule.scenario.recreate()
         awaitEnabled("adjust-cancel")
         assertSame(checkpoint, editor.state.value.tool)
         assertEquals(EditorTransactionResult.COMMIT_FAILED, editor.state.value.transactionResult)

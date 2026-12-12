@@ -52,11 +52,11 @@ internal class EditorTransactionController(
                 )
             } catch (e: CancellationException) {
                 throw e
-            } catch (failure: Exception) {
+            } catch (_: Exception) {
                 if (scope === editor.scope) {
                     val latest = editor.current
-                    val changedDraft = editor.draft != active
-                    val committed = changedDraft && failure !is EditConflictException
+                    // Adopting a concurrent draft after a conflict is not a successful local write.
+                    val committed = latest.transactionResult == EditorTransactionResult.COMMITTED
                     editor.current = latest.copy(
                         error = true,
                         errorMessage = null,
@@ -82,7 +82,8 @@ internal class EditorTransactionController(
         if (active == next) return
         history()
         complete()
-        editor.current = editor.current.copy(draft = next, canUndo = undo.isNotEmpty(), canRedo = redo.isNotEmpty())
+        editor.current = editor.current.copy(draft = next, canUndo = undo.isNotEmpty(), canRedo = redo.isNotEmpty(),
+            transactionResult = EditorTransactionResult.COMMITTED)
         previews.refresh()
     }
 
@@ -97,7 +98,8 @@ internal class EditorTransactionController(
             redo.clear()
             redo.addAll(checkpoint.redo)
             editor.current = editor.current.copy(draft = next, workspace = EditorWorkspace.main, tool = null,
-                canUndo = undo.isNotEmpty(), canRedo = redo.isNotEmpty())
+                canUndo = undo.isNotEmpty(), canRedo = redo.isNotEmpty(),
+                transactionResult = EditorTransactionResult.afterOperation(changed, failed = false))
             if (changed) previews.refresh()
         }
     }

@@ -159,11 +159,12 @@ internal class EditorRestorationController(
             autoBinarizationChoice = null,
             run = RestorationRun(isMock, modelName)
         )
-        restorationJob = editor.scope.launch {
+        val scope = editor.scope
+        restorationJob = scope.launch {
             try {
                 val result = process { event ->
                     val run = editor.current.run
-                    if (run != null && editor.current.previewIdentity == identity) {
+                    if (run != null && editor.scope === scope && editor.current.previewIdentity == identity) {
                         editor.current = editor.current.copy(run = run.copy(progress = event))
                     }
                 }
@@ -178,18 +179,18 @@ internal class EditorRestorationController(
                     workspace = editor.current.workspace.showCandidate(result.row.id)
                 )
             } catch (e: CancellationException) {
-                if (editor.id == identity.session) editor.current = editor.current.copy(
+                if (editor.scope === scope) editor.current = editor.current.copy(
                     cancelledNonce = editor.current.cancelledNonce + 1, cancelledIsMock = isMock
                 )
                 throw e
             } catch (e: Exception) {
-                if (editor.id == identity.session) editor.current = editor.current.copy(
+                if (editor.scope === scope) editor.current = editor.current.copy(
                     error = true,
                     errorMessage = e.message?.takeIf { !isMock && it.isNotBlank() },
                     errorNonce = editor.current.errorNonce + 1
                 )
             } finally {
-                if (editor.id == identity.session) editor.current = editor.current.copy(
+                if (editor.scope === scope) editor.current = editor.current.copy(
                     busy = false,
                     workspace = editor.current.workspace.finishProcessing(),
                     run = null

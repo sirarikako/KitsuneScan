@@ -152,23 +152,23 @@ internal class EditorPreviewController(private val editor: EditorSession) {
     internal fun retryWorkspacePreview() {
         val current = editor.current
         if (current.busy || current.closed || !current.previewFailed || current.draft == null) return
-        val session = editor.id
+        val scope = editor.scope
         editor.current = current.copy(busy = true)
-        editor.scope.launch {
+        scope.launch {
             try {
                 refresh()
-                if (editor.id == session && current.transactionResult == EditorTransactionResult.COMMITTED_PREVIEW_FAILED) {
+                if (editor.scope === scope && current.transactionResult == EditorTransactionResult.COMMITTED_PREVIEW_FAILED) {
                     editor.current = editor.current.copy(transactionResult = EditorTransactionResult.COMMITTED)
                 }
             } catch (e: CancellationException) {
                 throw e
             } catch (_: Exception) {
-                if (editor.id == session) {
+                if (editor.scope === scope) {
                     val latest = editor.current
                     editor.current = latest.copy(error = true, errorMessage = null, errorNonce = latest.errorNonce + 1)
                 }
             } finally {
-                if (editor.id == session) editor.current = editor.current.copy(busy = false)
+                if (editor.scope === scope) editor.current = editor.current.copy(busy = false)
             }
         }
     }
