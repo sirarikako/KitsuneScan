@@ -49,7 +49,10 @@ internal class ShareController(
         savedState["shareRunning"] = false
         scope.launch {
             try {
-                withContext(Dispatchers.IO) { gallery.recover() }?.let {
+                withContext(Dispatchers.IO) {
+                    recoverShareExportsOnce(context.cacheDir)
+                    gallery.recover()
+                }?.let {
                     mutableNotice.value = GalleryNotice(it.saved, it.total, Error(R.string.output_cancelled))
                 }
             } catch (error: Exception) {
@@ -86,9 +89,15 @@ internal class ShareController(
                         }
                         null
                     } else {
+                        recoverShareExportsOnce(context.cacheDir)
                         val target = createExportFolder(context.cacheDir)
                         folder = target
-                        prepareSharedFiles(context, data, action, content, target, ::progress)
+                        val marker = File(target, SHARE_INCOMPLETE)
+                        check(marker.createNewFile())
+                        val prepared = prepareSharedFiles(context, data, action, content, target, ::progress)
+                        ensureActive()
+                        check(marker.delete())
+                        prepared
                     }
                 }
                 ensureActive()
@@ -117,8 +126,9 @@ internal class ShareController(
                 if (error is CancellationException) throw error
             } finally {
                 savedState["shareRunning"] = false
-                if (!keepFolder && folder != null) withContext(NonCancellable + Dispatchers.IO) {
-                    folder?.deleteRecursively()
+                val temporaryFolder = folder
+                if (!keepFolder && temporaryFolder != null) withContext(NonCancellable + Dispatchers.IO) {
+                    temporaryFolder.deleteRecursively()
                 }
             }
         }

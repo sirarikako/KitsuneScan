@@ -1,9 +1,15 @@
 package com.kitsunescan.feature.output
 
+import java.io.File
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Rule
 import org.junit.Test
+import org.junit.rules.TemporaryFolder
 
 class OutputFilesTest {
+    @get:Rule val cache = TemporaryFolder()
     @Test fun sanitizesUnicodeNamesAndPreservesAllowedPunctuation() {
         assertEquals("数学_١_A._-9", safeOutputName("数学/١ A._-9"))
         assertEquals("KitsuneScan", safeOutputName(""))
@@ -25,5 +31,18 @@ class OutputFilesTest {
                 "Language_notes_002.png", "Language_notes_003.png"),
             first + second
         )
+    }
+
+    @Test fun recoveryDeletesOnlyUnfinishedShares() {
+        val partial = createExportFolder(cache.root)
+        File(partial, SHARE_INCOMPLETE).createNewFile()
+        File(partial, "document.pdf").writeText("partial")
+        val complete = createExportFolder(cache.root)
+        val image = File(complete, "finished.png").apply { writeText("image") }
+
+        removeInterruptedShareExports(cache.root)
+
+        assertFalse(partial.exists())
+        assertTrue(image.isFile)
     }
 }

@@ -3,6 +3,8 @@ package com.kitsunescan.feature.output
 import java.io.File
 import java.util.UUID
 
+internal const val SHARE_INCOMPLETE = ".share-incomplete"
+
 private val unsafeOutputCharacters = Regex("[^\\p{L}\\p{N}._-]")
 
 internal fun safeOutputName(name: String): String =
@@ -21,4 +23,19 @@ internal fun createExportFolder(cache: File): File {
     exports.listFiles()?.filter { it.isDirectory && it.lastModified() < cutoff }
         ?.forEach { it.deleteRecursively() }
     return File(exports, UUID.randomUUID().toString()).also { check(it.mkdirs()) }
+}
+
+/** A process restart can leave an unfinished shared file; completed handoffs keep their TTL. */
+internal fun removeInterruptedShareExports(cache: File) {
+    File(cache, "exports").listFiles()?.filter { it.isDirectory && File(it, SHARE_INCOMPLETE).isFile }
+        ?.forEach { check(it.deleteRecursively()) }
+}
+
+private var recoveredShareExports = false
+
+@Synchronized
+internal fun recoverShareExportsOnce(cache: File) {
+    if (recoveredShareExports) return
+    removeInterruptedShareExports(cache)
+    recoveredShareExports = true
 }

@@ -51,6 +51,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.MotionDurationScale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.asImageBitmap
@@ -486,6 +487,10 @@ fun DocumentScreen(
     LaunchedEffect(document?.id, selecting) {
         if (document == null) {
             val target = if (selecting) 1f else -1f
+            if (coroutineContext[MotionDurationScale]?.scaleFactor == 0f) {
+                homeControls.snapTo(target)
+                return@LaunchedEffect
+            }
             if (homeControls.value * target < 0f) {
                 homeControls.animateTo(0f, ScanMotion.homeControls(
                     toolbar = homeControls.value > 0f, entering = false, distance = abs(homeControls.value)
