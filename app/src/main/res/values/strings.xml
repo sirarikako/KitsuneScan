@@ -121,6 +121,7 @@
     <string name="output_overwrite_preset">Replace existing preset?</string>
     <string name="output_paper">Output paper</string>
     <string name="output_paper_changed">Choose the same paper size in system print settings.</string>
+    <string name="output_print_paper_mismatch">Expected %1$.2f × %2$.2f mm. System selected %3$.2f × %4$.2f mm. Check paper size and orientation.</string>
     <string name="output_pdf">Save PDF</string>
     <string name="output_position">Image position within safe area</string>
     <string name="output_preset_name">Preset name</string>

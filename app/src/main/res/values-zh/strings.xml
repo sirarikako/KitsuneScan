@@ -121,6 +121,7 @@
     <string name="output_overwrite_preset">覆盖已有预设？</string>
     <string name="output_paper">输出纸张</string>
     <string name="output_paper_changed">请在系统打印设置中选择相同纸张尺寸。</string>
+    <string name="output_print_paper_mismatch">需要 %1$.2f × %2$.2f mm，系统当前为 %3$.2f × %4$.2f mm。请检查纸张和方向。</string>
     <string name="output_pdf">保存 PDF</string>
     <string name="output_position">安全区域内的图像位置</string>
     <string name="output_preset_name">预设名称</string>

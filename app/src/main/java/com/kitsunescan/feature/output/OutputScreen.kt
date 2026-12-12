@@ -231,7 +231,7 @@ fun OutputScreen(activity:Activity,data:ScanData,document:DocumentRow,selected:S
             val manager=activity.getSystemService(PrintManager::class.java)
             val name=if(calibration)"KitsuneScan calibration"else if(multiple)"KitsuneScan" else document.name
             manager.print(name,ScanPrintAdapter(activity,name,exporter,if(calibration)emptyList()else pages,
-                if(calibration)actual else null),ScanPrintAdapter.attributes(actual.paper))
+                if(calibration)actual else null,::problemLabel),ScanPrintAdapter.attributes(actual.paper))
         }catch(e:Exception){error=e.message?:failed}
     }
     fun back(){if(!working&&stagedPath==null){if(tab==1&&!printFirst)tab=0 else close()}}
