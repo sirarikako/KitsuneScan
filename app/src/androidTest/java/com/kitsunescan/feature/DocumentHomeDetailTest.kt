@@ -298,24 +298,75 @@ class DocumentHomeDetailTest {
     }
 
     @Test fun detailDragAndSelectionKeepCommittedPageOrder() {
-        val (doc, pages) = seed("Reorder-" + UUID.randomUUID(), 2)
+        val (doc, pages) = seed("Reorder-" + UUID.randomUUID(), 3)
         click("document-$doc")
-        await("drag-${pages[0]}")
-        await("drag-${pages[1]}")
-        val first = ui.onNodeWithTag("drag-${pages[0]}")
-        val second = ui.onNodeWithTag("drag-${pages[1]}")
-        val distance = second.fetchSemanticsNode().boundsInRoot.center - first.fetchSemanticsNode().boundsInRoot.center
-        first.performTouchInput { swipe(center, center + distance, durationMillis = 650) }
-        ui.waitUntil(20_000) {
-            runBlocking { data().documents.observePages(doc).first().map { it.id } } == pages.reversed()
+        pages.forEach { await("page-$it") }
+        fun page(i: Int) = ui.onNodeWithTag("page-" + pages[i])
+        fun order() = runBlocking { data().documents.observePages(doc).first().map { it.id } }
+        fun centerOf(i: Int) = page(i).fetchSemanticsNode().boundsInRoot.center
+        val distance = centerOf(1) - centerOf(0)
+        val firstHeight = page(0).fetchSemanticsNode().boundsInRoot.height
+        ui.onNodeWithTag("detail-summary").assertTextEquals(ui.activity.getString(R.string.page_count, 3))
+        ui.onNodeWithText(ui.activity.getString(R.string.document_saved)).assertDoesNotExist()
+        ui.onNodeWithTag("drag-" + pages[0]).assertDoesNotExist()
+
+        // Long press on the preview itself. Make room before release, without writing to Room.
+        page(0).performTouchInput {
+            down(center)
+            advanceEventTime(viewConfiguration.longPressTimeoutMillis + 100)
+            moveBy(distance * .8f)
         }
-        ui.onNodeWithTag("page-${pages[0]}").performTouchInput { longClick() }
         await("selection-delete")
-        ui.onNodeWithTag("document-add").assertDoesNotExist()
+        page(0).assertIsSelected()
+        assertTrue(centerOf(0).x > centerOf(1).x)
+        assertEquals(pages, order())
+        ui.onNodeWithTag("pages-grid").performTouchInput { up() }
+        val swapped = listOf(pages[1], pages[0], pages[2])
+        ui.waitUntil(20_000) { order() == swapped }
+        ui.waitForIdle()
+        assertEquals(firstHeight, page(0).fetchSemanticsNode().boundsInRoot.height, 1f)
+        page(0).assertIsSelected()
+        click("page-" + pages[2])
+
+        // Selection survives lift. Moving again without a fresh hold cannot reorder.
+        page(0).performTouchInput { swipe(center, center - distance, durationMillis = 160) }
+        assertEquals(swapped, order())
+        page(0).performTouchInput {
+            down(center)
+            advanceEventTime(viewConfiguration.longPressTimeoutMillis + 100)
+            moveBy(-distance)
+            cancel()
+        }
+        ui.waitForIdle()
+        assertEquals(swapped, order())
+        assertTrue(centerOf(0).x > centerOf(1).x)
+        page(0).performTouchInput {
+            down(center)
+            advanceEventTime(viewConfiguration.longPressTimeoutMillis + 100)
+            moveBy(-distance)
+            up()
+        }
+        ui.waitUntil(20_000) { order() == pages }
+        page(0).assertIsSelected()
+        page(2).assertIsSelected()
+        page(1).assertIsNotSelected()
         click("selection-close")
-        await("document-print")
         await("document-add")
-        assertEquals(pages.reversed(), runBlocking { data().documents.observePages(doc).first().map { it.id } })
+        assertEquals(pages, order())
+    }
+
+    @Test fun detailLongPressAloneSelectsAndSubsequentSwipeScrolls() {
+        val (doc, pages) = seed("Scroll-" + UUID.randomUUID(), 16)
+        click("document-$doc")
+        await("page-" + pages.first())
+        val first = ui.onNodeWithTag("page-" + pages.first())
+        first.performTouchInput { longClick() }
+        await("selection-delete")
+        first.assertIsSelected()
+        ui.onNodeWithTag("pages-grid").performTouchInput { swipeUp() }
+        ui.waitForIdle()
+        first.assertIsNotDisplayed()
+        assertEquals(pages, runBlocking { data().documents.observePages(doc).first().map { it.id } })
     }
 
     @Test fun homeMultiDocumentExportShowsOnlySelectedTotalPages() {

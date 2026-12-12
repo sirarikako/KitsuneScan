@@ -78,8 +78,8 @@ class DocumentsViewModel internal constructor(
     fun setSizes(request: SizeRequest, size: com.kitsunescan.engine.output.MmSize?) =
         operate { it.documents.setPhysicalSizes(request.documentId, request.expected, size, request.onlyUnknown) }
 
-    fun reorder(documentId: String, pageId: String, targetId: String, expected: List<String>) =
-        operate { it.documents.reorderPages(documentId, pageId, targetId, expected) }
+    fun reorder(documentId: String, pageId: String, targetId: String, expected: List<String>, onRejected: () -> Unit) =
+        operate(onRejected) { it.documents.reorderPages(documentId, pageId, targetId, expected) }
 
     private var pendingLocalImports = 0
 
@@ -228,14 +228,17 @@ class DocumentsViewModel internal constructor(
     fun deletePages(documentId: String, ids: Set<String>) =
         operate { it.documents.deletePages(documentId, ids) }
 
-    private fun operate(action: suspend (ScanData) -> Unit) {
-        val data = _data.value ?: return
-        if (_busy.value) return
+    private fun operate(onRejected: () -> Unit = {}, action: suspend (ScanData) -> Unit) {
+        val data = _data.value ?: return onRejected()
+        if (_busy.value) return onRejected()
         _busy.value = true
         viewModelScope.launch {
             try { action(data) }
             catch (e: CancellationException) { throw e }
-            catch (_: Exception) { _message.value = R.string.operation_failed }
+            catch (_: Exception) {
+                onRejected()
+                _message.value = R.string.operation_failed
+            }
             finally { _busy.value = false }
         }
     }

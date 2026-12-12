@@ -22,6 +22,11 @@ class KitsuneScanCiScopeTest(unittest.TestCase):
         self.assertFalse(is_doc_path(""))
         self.assertFalse(is_doc_path("../AGENTS.md"))
 
+    def test_document_detail_requests_layout_screenshots(self):
+        for name in ("DocumentScreen", "DocumentPageGrid"):
+            path = f"app/src/main/java/com/kitsunescan/feature/documents/{name}.kt"
+            self.assertTrue(classify_scope("pull_request", [path])["capture_screenshots"])
+
     def test_classify_scope_fail_closed_and_non_pr(self):
         self.assertTrue(classify_scope("push", ["AGENTS.md"])["run_android"])
         self.assertTrue(classify_scope("workflow_dispatch", ["AGENTS.md"])["run_android"])
