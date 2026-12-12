@@ -27,6 +27,7 @@ import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.onVisibilityChanged
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.testTag
@@ -48,7 +49,9 @@ internal class EditorSnackbar(override val message: String, val onShown: () -> U
 @Composable
 internal fun EditorSnackbarHost(state: SnackbarHostState, modifier: Modifier = Modifier) {
     SnackbarHost(state, modifier) { data ->
-        Snackbar(data, Modifier.onGloballyPositioned { (data.visuals as? EditorSnackbar)?.onShown?.invoke() })
+        Snackbar(data, Modifier.onVisibilityChanged(minFractionVisible = 0.5f) { visible ->
+            if (visible) (data.visuals as? EditorSnackbar)?.onShown?.invoke()
+        })
     }
 }
 

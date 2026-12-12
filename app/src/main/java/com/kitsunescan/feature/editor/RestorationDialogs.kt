@@ -6,7 +6,7 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.onVisibilityChanged
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
@@ -58,7 +58,7 @@ internal fun AiMethodSheet(
                 Text(
                     notice.reason?.let { stringResource(R.string.ai_failed_reason, it) } ?: stringResource(notice.text),
                     Modifier.testTag("ai-feedback").semantics { liveRegion = LiveRegionMode.Polite }
-                        .onGloballyPositioned { onShown(notice) },
+                        .onVisibilityChanged(minFractionVisible = 0.5f) { if (it) onShown(notice) },
                     color = if (state.error) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface
                 )
             }

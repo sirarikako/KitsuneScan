@@ -3,6 +3,8 @@ package com.kitsunescan.feature.editor
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
+import androidx.lifecycle.SavedStateHandle
+import kotlinx.coroutines.runBlocking
 import com.kitsunescan.core.imaging.PreviewLifetime
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -10,6 +12,29 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class EditorWorkspaceTest {
+    @Test fun onlyTheVisibleMessageCanAcknowledgeItsOwnOccurrence() = runBlocking {
+        val session = EditorSession(this, SavedStateHandle())
+        try {
+            val first = EditorMessage(inSheet = true)
+            val sheet = EditorState(sessionId = "one", workspace = EditorWorkspace.main.openPanel(EditorPanel.AI),
+                message = first)
+            session.current = sheet
+            repeat(2) { assertEquals(first, session.pendingMessage(sheet)) }
+            session.messageShown(first)
+            assertEquals(null, session.pendingMessage(sheet))
+            val retry = EditorMessage(inSheet = true)
+            session.current = sheet.copy(message = retry)
+            session.messageShown(first)
+            assertEquals(retry, session.pendingMessage(session.current))
+            session.reset(EditorState(sessionId = "two"))
+            assertEquals(null, session.pendingMessage(sheet))
+            session.messageShown(retry)
+            assertEquals(null, session.pendingMessage(session.current))
+        } finally {
+            session.scope.coroutineContext[kotlinx.coroutines.Job]?.cancel()
+        }
+    }
+
     @Test fun routesCannotSkipRequiredSessionPayloadsOrStartProcessingOutsideTheSheet() {
         val edit = EditorWorkspace.main
         assertEquals(edit, edit.startProcessing())
