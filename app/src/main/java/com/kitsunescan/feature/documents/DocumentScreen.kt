@@ -9,7 +9,6 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.IntentSenderRequest
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.animation.core.Animatable
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
@@ -51,7 +50,6 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.MotionDurationScale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.asImageBitmap
@@ -93,7 +91,6 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 import java.io.File
 import java.util.UUID
-import kotlin.math.abs
 import kotlin.math.roundToInt
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -475,33 +472,23 @@ fun DocumentScreen(
     val active = chosen.filter { id ->
         if (document == null) documents.any { it.id == id } else pages.any { it.id == id }
     }.toSet()
-    fun toggle(id: String) { chosen = ArrayList(if (id in active) active - id else active + id) }
     val selecting = active.isNotEmpty()
     val sortedDocuments = if (sortName) documents.sortedBy { it.name.lowercase() }
         else documents.sortedByDescending { it.modifiedAt }
     val visibleDocuments = sortedDocuments.filter { it.name.contains(search, ignoreCase = true) }
     val selectableIds = if (document == null) visibleDocuments.map { it.id } else pages.map { it.id }
     val allSelected = selectableIds.isNotEmpty() && active.containsAll(selectableIds)
-    val homeControls = remember(document?.id) { Animatable(if (selecting) 1f else -1f) }
-    // Negative progress belongs to the FABs, positive progress to the toolbar.
-    // Reversing an in-flight stage keeps its current value and never crosses an occupied slot.
+    val homeControls = remember(document?.id, scope) { HomeSelectionMotion(scope, selecting) }
+    DisposableEffect(homeControls) { onDispose(homeControls::cancel) }
     LaunchedEffect(document?.id, selecting) {
-        if (document == null) {
-            val target = if (selecting) 1f else -1f
-            if (coroutineContext[MotionDurationScale]?.scaleFactor == 0f) {
-                homeControls.snapTo(target)
-                return@LaunchedEffect
-            }
-            if (homeControls.value * target < 0f) {
-                homeControls.animateTo(0f, ScanMotion.homeControls(
-                    toolbar = homeControls.value > 0f, entering = false, distance = abs(homeControls.value)
-                ))
-            }
-            homeControls.animateTo(target, ScanMotion.homeControls(
-                toolbar = selecting, entering = true, distance = abs(homeControls.value - target)
-            ))
-        }
+        if (document == null) homeControls.setSelecting(selecting)
     }
+    fun updateSelection(ids: Collection<String>) {
+        if (document == null) homeControls.setSelecting(ids.isNotEmpty())
+        chosen = ArrayList(ids)
+    }
+    fun toggle(id: String) = updateSelection(if (id in active) active - id else active + id)
+
     fun openShare(documentIds: List<String>, pageIds: Set<String> = emptySet()) {
         vm.share.reset()
         focusManager.clearFocus()
@@ -589,7 +576,7 @@ fun DocumentScreen(
     fun beginRename(doc: DocumentRow) { renameText = doc.name; renameId = doc.id }
     BackHandler(enabled = active.isNotEmpty() || (document == null && searchOpen) || selected != null) {
         if (!blocked) when {
-            active.isNotEmpty() -> chosen = arrayListOf()
+            active.isNotEmpty() -> updateSelection(emptyList())
             document == null && searchOpen -> { searchOpen = false; search = "" }
             else -> vm.select(null)
         }
@@ -597,7 +584,8 @@ fun DocumentScreen(
     if (deleteIds.isNotEmpty()) DeleteConfirmation(deleteIds.size, { deleteIds = arrayListOf() }, {
         if (deleteDocument) vm.deleteDocuments(deleteIds.toSet())
         else document?.let { vm.deletePages(it.id, deleteIds.toSet()) }
-        chosen = arrayListOf(); deleteIds = arrayListOf()
+        updateSelection(emptyList())
+        deleteIds = arrayListOf()
     })
     if (sizeOpen && document != null && pageInfo.all { it != null }) {
         val expected = pageInfo.filterNotNull().filter { active.isEmpty() || it.page.id in active }
@@ -633,12 +621,12 @@ fun DocumentScreen(
                     },
                     navigationIcon = {
                         ScanIconButton(ScanIcon.CLOSE, stringResource(R.string.cancel),
-                            { chosen = arrayListOf() }, Modifier.testTag("selection-close"), !blocked)
+                            { updateSelection(emptyList()) }, Modifier.testTag("selection-close"), !blocked)
                     },
                     actions = {
                         TextButton(
                             onClick = {
-                                chosen = ArrayList(if (allSelected) active - selectableIds.toSet() else active + selectableIds)
+                                updateSelection(if (allSelected) active - selectableIds.toSet() else active + selectableIds)
                             },
                             modifier = Modifier.testTag("selection-all"),
                             enabled = !blocked && selectableIds.isNotEmpty()
