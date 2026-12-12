@@ -22,6 +22,7 @@ import kotlinx.coroutines.CancellationException
 @Composable
 internal fun AdjustmentPanel(
     value: Adjustment,
+    errorNonce: Long,
     enabled: Boolean,
     maxHeight: Dp,
     vm: EditorViewModel,
@@ -37,15 +38,15 @@ internal fun AdjustmentPanel(
                 }
             }
             AdjustmentSlider(
-                R.string.editor_brightness, value.brightness, -100..100, enabled,
+                R.string.editor_brightness, value.brightness, -100..100, enabled, errorNonce,
                 { vm.previewAdjustment(value.copy(brightness = it)) }
             ) { vm.adjustment(value.copy(brightness = it)) }
             AdjustmentSlider(
-                R.string.editor_contrast, value.contrast, -100..100, enabled,
+                R.string.editor_contrast, value.contrast, -100..100, enabled, errorNonce,
                 { vm.previewAdjustment(value.copy(contrast = it)) }
             ) { vm.adjustment(value.copy(contrast = it)) }
             AdjustmentSlider(
-                R.string.editor_sharpen, value.sharpen, 0..100, enabled,
+                R.string.editor_sharpen, value.sharpen, 0..100, enabled, errorNonce,
                 { vm.previewAdjustment(value.copy(sharpen = it)) }
             ) { vm.adjustment(value.copy(sharpen = it)) }
         }
@@ -66,10 +67,13 @@ private fun AdjustmentSlider(
     value: Int,
     range: IntRange,
     enabled: Boolean,
+    errorNonce: Long,
     preview: (Int) -> Unit,
     save: (Int) -> Unit
 ) {
-    var current by remember(value) { mutableFloatStateOf(value.toFloat()) }
+    // A rejected write leaves the saved value unchanged. Reset the gesture on that
+    // failure as well as on a new saved value, never on a transient preview frame.
+    var current by remember(value, errorNonce) { mutableFloatStateOf(value.toFloat()) }
     Text(stringResource(label) + "  " + current.toInt(), style = MaterialTheme.typography.labelMedium)
     Slider(
         current,

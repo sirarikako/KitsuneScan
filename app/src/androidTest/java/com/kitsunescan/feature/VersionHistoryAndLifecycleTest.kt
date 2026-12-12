@@ -3,6 +3,8 @@ package com.kitsunescan.feature
 import android.content.ComponentCallbacks2
 import android.graphics.Bitmap
 import android.graphics.Color
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.lifecycle.ViewModelProvider
@@ -87,6 +89,70 @@ class VersionHistoryAndLifecycleTest {
         assertEquals(before, runBlocking { data().documents.beginDraft(second) })
         assertFalse(editor.state.value.canUndo)
         assertNull(editor.state.value.transactionResult)
+    }
+
+    @Test
+    fun rejectedSliderWritesRestoreValuesAndCanvasWhilePreviewRetryKeepsCommittedAdjustments() {
+        val (page, editor) = openDraftForPreviewFailure()
+        val original = checkNotNull(editor.state.value.draft)
+        val bitmap = checkNotNull(editor.state.value.bitmap)
+        click("editor-tab-1")
+        awaitEnabled("adjust-cancel")
+        val checkpoint = checkNotNull(editor.state.value.tool)
+        fun drag(label: Int) {
+            val slider = ui.onNodeWithTag("adjust-slider-$label")
+            slider.performScrollTo().performTouchInput { swipe(center, Offset(width * .8f, center.y)) }
+        }
+        fun assertSlider(label: Int, expected: Int) {
+            val slider = ui.onNodeWithTag("adjust-slider-$label")
+            val progress = slider.fetchSemanticsNode().config[SemanticsProperties.ProgressBarRangeInfo]
+            assertEquals(expected, progress.current.toInt())
+            ui.onNodeWithText(context.getString(label) + "  " + expected).assertExists()
+        }
+        var writes = 0
+        editor.beforeWrite = {
+            writes++
+            throw IOException("Rejected slider write")
+        }
+        for (label in listOf(R.string.editor_brightness, R.string.editor_contrast, R.string.editor_sharpen)) {
+            val previous = editor.state.value.errorNonce
+            drag(label)
+            ui.waitUntil(20_000) { !editor.state.value.busy && editor.state.value.errorNonce > previous }
+            assertSlider(label, 0)
+            assertSame(checkpoint, editor.state.value.tool)
+            assertSame(bitmap, editor.state.value.bitmap)
+            assertFalse(editor.state.value.transientPreview)
+            assertEquals(EditorTransactionResult.COMMIT_FAILED, editor.state.value.transactionResult)
+            assertEquals(original, runBlocking { data().documents.beginDraft(page) })
+        }
+        assertEquals(3, writes)
+        editor.beforeWrite = { writes++ }
+        drag(R.string.editor_brightness)
+        awaitEnabled("adjust-cancel")
+        val brightness = Adjustment.parse(editor.state.value.snapshot?.adjustment?.parametersJson).brightness
+        assertTrue(brightness > 0)
+        assertSlider(R.string.editor_brightness, brightness)
+        editor.beforePreview = { if (it == EditorPreviewStage.BITMAP) throw IOException("Preview refresh") }
+        drag(R.string.editor_contrast)
+        awaitEnabled("editor-preview-retry")
+        val saved = runBlocking { data().documents.beginDraft(page) }
+        val adjustment = Adjustment.parse(editor.state.value.snapshot?.adjustment?.parametersJson)
+        assertEquals(original.generation + 2, saved.generation)
+        assertEquals(brightness, adjustment.brightness)
+        assertTrue(adjustment.contrast > 0)
+        assertEquals(EditorTransactionResult.COMMITTED_PREVIEW_FAILED, editor.state.value.transactionResult)
+        editor.beforePreview = {}
+        click("editor-preview-retry")
+        awaitEnabled("adjust-cancel")
+        assertSlider(R.string.editor_brightness, brightness)
+        assertSlider(R.string.editor_contrast, adjustment.contrast)
+        assertSame(checkpoint, editor.state.value.tool)
+        assertEquals(5, writes)
+        assertEquals(saved, runBlocking { data().documents.beginDraft(page) })
+        click("adjust-cancel")
+        awaitEnabled("editor-done")
+        assertEquals(original.workingRevisionId, editor.state.value.draft?.workingRevisionId)
+        assertFalse(editor.state.value.canUndo)
     }
 
     @Test

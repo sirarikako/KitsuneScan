@@ -133,6 +133,7 @@ internal fun DraftWorkspace(
                     when (displayed) {
                         EditorPanel.ADJUST -> if (snapshot != null) AdjustmentPanel(
                             Adjustment.parse(snapshot.adjustment?.parametersJson),
+                            state.errorNonce,
                             toolEnabled,
                             parameterHeight,
                             vm,
