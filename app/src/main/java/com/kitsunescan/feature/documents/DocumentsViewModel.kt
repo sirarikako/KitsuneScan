@@ -9,6 +9,7 @@ import com.kitsunescan.R
 import com.kitsunescan.core.data.ScanData
 import com.kitsunescan.feature.importing.ExternalImportQueue
 import com.kitsunescan.feature.importing.StagedImport
+import com.kitsunescan.feature.output.ShareController
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.NonCancellable
@@ -32,6 +33,8 @@ class DocumentsViewModel internal constructor(
 ) : AndroidViewModel(app) {
     constructor(app: Application, savedState: SavedStateHandle) :
         this(app, savedState, ExternalImportQueue.get(app))
+    internal val share = ShareController(app, viewModelScope, savedState)
+
     private val _data = MutableStateFlow<ScanData?>(null)
     val data = _data.asStateFlow()
     private val _busy = MutableStateFlow(false)

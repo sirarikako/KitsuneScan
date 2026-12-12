@@ -56,6 +56,7 @@ enum class ScanIcon(@DrawableRes val drawable: Int) {
     NEXT(R.drawable.ic_scan_next),
     PRINT(R.drawable.ic_scan_print),
     EXPORT(R.drawable.ic_scan_export),
+    SHARE(R.drawable.ic_scan_share),
     LANGUAGE(R.drawable.ic_scan_language),
     INFO(R.drawable.ic_scan_info),
     SORT(R.drawable.ic_scan_sort),
@@ -92,14 +93,15 @@ fun ScanTopBar(title: @Composable () -> Unit, navigationIcon: @Composable () -> 
 /** Shared equal-width icon/label tool, with explicit selection semantics for editor modes. */
 @Composable
 fun ScanTool(icon: ScanIcon, label: String, onClick: () -> Unit, modifier: Modifier = Modifier,
-    enabled: Boolean = true, selected: Boolean? = null) {
+    enabled: Boolean = true, selected: Boolean? = null, emphasized: Boolean = false) {
     val action = if (selected == null) Modifier.clickable(enabled = enabled, role = Role.Button, onClick = onClick)
         else Modifier.selectable(selected = selected, enabled = enabled, role = Role.Tab, onClick = onClick)
+    val highlighted = selected == true || emphasized
     Surface(modifier = modifier.heightIn(min = 72.dp).then(action),
         shape = MaterialTheme.shapes.medium,
-        color = if (selected == true) MaterialTheme.colorScheme.primaryContainer else Color.Transparent,
+        color = if (highlighted) MaterialTheme.colorScheme.primaryContainer else Color.Transparent,
         contentColor = if (!enabled) MaterialTheme.colorScheme.onSurface.copy(alpha = .38f)
-            else if (selected == true) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant) {
+            else if (highlighted) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant) {
         Column(Modifier.fillMaxWidth().padding(horizontal = 2.dp, vertical = 8.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterVertically)) {

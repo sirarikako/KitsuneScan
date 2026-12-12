@@ -1,0 +1,150 @@
+package com.kitsunescan.feature.output
+
+import android.content.Context
+import android.content.Intent
+import androidx.lifecycle.SavedStateHandle
+import com.kitsunescan.R
+import com.kitsunescan.core.data.ScanData
+import com.kitsunescan.engine.output.LayoutException
+import java.io.File
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+
+internal class ShareController(
+    private val context: Context,
+    private val scope: CoroutineScope,
+    private val savedState: SavedStateHandle
+) {
+    data class Progress(val completed: Int, val total: Int, val cancelling: Boolean = false)
+    data class Error(val label: Int, val detail: String? = null, val layout: Boolean = false)
+    data class GalleryNotice(val saved: Int, val total: Int, val error: Error? = null)
+    data class Handoff(val intent: Intent, val folder: File)
+    data class State(
+        val progress: Progress? = null,
+        val error: Error? = null,
+        val handoff: Handoff? = null,
+        val close: Boolean = false
+    )
+
+    private val gallery = GalleryWriter(context)
+    private val mutableState = MutableStateFlow(State(
+        error = if (savedState.get<Boolean>("shareRunning") == true) Error(R.string.output_cancelled) else null
+    ))
+    val state = mutableState.asStateFlow()
+    private val mutableNotice = MutableStateFlow<GalleryNotice?>(null)
+    val notice = mutableNotice.asStateFlow()
+    private var job: Job? = null
+
+    init {
+        savedState["shareRunning"] = false
+        scope.launch {
+            try {
+                withContext(Dispatchers.IO) { gallery.recover() }?.let {
+                    mutableNotice.value = GalleryNotice(it.saved, it.total, Error(R.string.output_cancelled))
+                }
+            } catch (error: Exception) {
+                if (error is CancellationException) throw error
+                mutableState.update { it.copy(error = Error(R.string.output_failed, error.localizedMessage)) }
+            }
+        }
+    }
+
+    fun start(data: ScanData, action: ShareAction, content: ShareContent) {
+        if (mutableState.value.progress != null || mutableState.value.handoff != null ||
+            mutableState.value.close || content.pages.isEmpty() || content.containsMock) return
+        val total = content.pages.size
+        mutableState.value = State(progress = Progress(0, total))
+        savedState["shareRunning"] = true
+        job = scope.launch(start = CoroutineStart.UNDISPATCHED) {
+            var completed = 0
+            var folder: File? = null
+            var keepFolder = false
+            fun progress(count: Int) {
+                completed = count
+                mutableState.update { it.copy(progress = it.progress?.copy(completed = count)) }
+            }
+            try {
+                val intent = withContext(Dispatchers.IO) {
+                    if (action == ShareAction.GALLERY) {
+                        gallery.save(total) { batch ->
+                            content.pages.forEachIndexed { index, page ->
+                                ensureActive()
+                                batch.publish(page.filename, onPublished = { progress(index + 1) }) {
+                                    writePagePng(data.renderer, page, it)
+                                }
+                            }
+                        }
+                        null
+                    } else {
+                        val target = createExportFolder(context.cacheDir)
+                        folder = target
+                        prepareSharedFiles(context, data, action, content, target, ::progress)
+                    }
+                }
+                ensureActive()
+                if (intent == null) {
+                    mutableNotice.value = GalleryNotice(completed, total)
+                    mutableState.value = State(close = true)
+                } else {
+                    mutableState.value = State(handoff = Handoff(intent, checkNotNull(folder)))
+                    keepFolder = true
+                }
+            } catch (error: Exception) {
+                val failure = when (error) {
+                    is CancellationException -> Error(R.string.output_cancelled)
+                    is LayoutException -> Error(problemLabel(error.problem), layout = true)
+                    is ShareFailure -> Error(error.label)
+                    else -> Error(R.string.output_failed, error.localizedMessage)
+                }
+                if (action == ShareAction.GALLERY) {
+                    mutableNotice.value = GalleryNotice(completed, total, failure)
+                }
+                mutableState.value = if (action == ShareAction.GALLERY || error is CancellationException) {
+                    State(close = true)
+                } else {
+                    State(error = failure)
+                }
+                if (error is CancellationException) throw error
+            } finally {
+                savedState["shareRunning"] = false
+                if (!keepFolder && folder != null) withContext(NonCancellable + Dispatchers.IO) {
+                    folder?.deleteRecursively()
+                }
+            }
+        }
+    }
+
+    fun cancel() {
+        mutableState.update { it.copy(progress = it.progress?.copy(cancelling = true)) }
+        job?.cancel()
+    }
+
+    fun takeHandoff(): Handoff? {
+        val handoff = mutableState.value.handoff ?: return null
+        mutableState.value = State()
+        return handoff
+    }
+
+    fun launchFailed(handoff: Handoff, error: Exception) {
+        mutableState.value = State(error = Error(R.string.output_failed, error.localizedMessage))
+        scope.launch(Dispatchers.IO) { handoff.folder.deleteRecursively() }
+    }
+
+    fun reset() {
+        val previous = mutableState.value
+        mutableState.value = State()
+        previous.handoff?.let { scope.launch(Dispatchers.IO) { it.folder.deleteRecursively() } }
+    }
+
+    fun takeNotice(): GalleryNotice? = mutableNotice.value.also { mutableNotice.value = null }
+}

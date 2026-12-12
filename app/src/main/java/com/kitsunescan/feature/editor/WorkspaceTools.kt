@@ -3,7 +3,7 @@ package com.kitsunescan.feature.editor
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.EnterExitState
 import androidx.compose.animation.SizeTransform
-import androidx.compose.animation.core.FastOutSlowInEasing
+import com.kitsunescan.core.designsystem.ScanMotion
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -45,7 +45,7 @@ internal fun <Panel> WorkspaceTools(panel: Panel, content: @Composable (Panel, B
         transitionSpec = {
             (fadeIn(tween(200)) + slideInVertically(tween(200)) { travel })
                 .togetherWith(fadeOut(tween(110)) + slideOutVertically(tween(110)) { travel })
-                .using(SizeTransform(clip = true) { _, _ -> tween(260, easing = FastOutSlowInEasing) })
+                .using(SizeTransform(clip = true) { _, _ -> tween(ScanMotion.workspaceMillis, easing = ScanMotion.workspaceEasing) })
         },
         label = "Editor tools"
     ) { displayed ->

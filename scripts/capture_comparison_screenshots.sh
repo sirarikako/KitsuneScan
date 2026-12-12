@@ -39,6 +39,11 @@ capture_workspace() {
     workspace-baseline.csv workspace-frame-nanos.txt
 }
 
+capture_share() {
+  capture "$1/share" 'com.kitsunescan.feature.output.ShareOutputTest#shareAndSelectionScreenshots' \
+    s01-home.png s01-selection.png s04-document.png s04-selection.png s37-share.png s37-progress.png s37-error.png
+}
+
 capture_portrait() {
   local width="$1" height="$2" night="$3" locale="$4" label="$5"
   adb shell wm size "${width}x${height}"
@@ -47,6 +52,7 @@ capture_portrait() {
   capture "$label" "$test_suite#brushesInheritComparisonAndOnlyConfirmWithNewStrokes" \
     s13-slide.png s13-discard.png s36-result.png s36-erase.png s36-magnifier.png
   capture_workspace "$label"
+  capture_share "$label"
 }
 
 capture_portrait 720 1560 no en-US light-360dp-en
@@ -78,6 +84,7 @@ capture w8-brush "$test_suite#brushModesDrawOneRegisteredImageAtIntermediateFram
 adb shell settings put system font_scale 2.0
 capture portrait-font-200 "$test_suite#comparisonActionsAndPanelsRemainReachable" s13-adaptive-layout.png s36-adaptive-layout.png
 capture_workspace portrait-font-200
+capture_share portrait-font-200
 adb shell wm size 824x1760
 adb shell wm user-rotation lock 1
 capture landscape-font-200 "$test_suite#comparisonActionsAndPanelsRemainReachable" s13-adaptive-layout.png s36-adaptive-layout.png

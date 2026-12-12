@@ -54,7 +54,7 @@ internal fun modeLabel(mode:PrintMode)=when(mode){
     PrintMode.FIT->R.string.output_mode_fit
     PrintMode.FILL->R.string.output_mode_fill
 }
-private fun problemLabel(problem:LayoutProblem)=when(problem){
+internal fun problemLabel(problem:LayoutProblem)=when(problem){
     LayoutProblem.MARGINS->R.string.output_bad_margins
     LayoutProblem.UNKNOWN_SIZE->R.string.output_unknown_error
     LayoutProblem.ASPECT_MISMATCH->R.string.output_aspect_warning
@@ -188,15 +188,9 @@ fun OutputScreen(activity:Activity,data:ScanData,document:DocumentRow,selected:S
             var file:File?=null
             var handedOff=false
             try{
-                val dir=File(activity.cacheDir,"exports")
-                val safeName=if(calibration)"KitsuneScan-calibration" else filename.replace(Regex("[^\\p{L}\\p{N}._-]"),"_").take(64).ifBlank{"KitsuneScan"}
+                val safeName=if(calibration)"KitsuneScan-calibration" else safeOutputName(filename)
                 file=withContext(Dispatchers.IO){
-                    check(dir.isDirectory||dir.mkdirs())
-                    // Retain shared outputs long enough for recipient apps; expire old cache folders only.
-                    dir.listFiles()?.filter{it.isDirectory&&System.currentTimeMillis()-it.lastModified()>24*60*60*1000L}?.forEach{it.deleteRecursively()}
-                    val folder=File(dir,java.util.UUID.randomUUID().toString())
-                    check(folder.mkdirs())
-                    File(folder,safeName+"."+type.extension)
+                    File(createExportFolder(activity.cacheDir),safeName+"."+type.extension)
                 }
                 val target=checkNotNull(file)
                 val updateProgress:(Int,Int)->Unit={a,b->scope.launch{progress=a.toFloat()/b}}
