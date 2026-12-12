@@ -32,6 +32,11 @@ jobs:
       capture_screenshots: ${{ steps.scope.outputs.capture_screenshots }}
       delivery_ref: ${{ steps.delivery.outputs.ref }}
       delivery_channel: ${{ steps.delivery.outputs.channel }}
+      # Limit the delivery experiment to the same-repository PR, including retries.
+      parallel_qnn: >-
+        ${{ github.event_name == 'pull_request' && github.repository == 'sirarikako/KitsuneScan' &&
+            github.event.pull_request.head.repo.full_name == github.repository &&
+            github.event.pull_request.number == 53 && 'true' || 'false' }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -513,7 +518,7 @@ jobs:
     # Fork PRs still run QNN build/test/lint/16 KiB checks when sign-and-verify is skipped, while private delivery stays disabled.
     needs: [detect-changes, verify, instrument-standard, sign-and-verify]
     if: >-
-      !cancelled() &&
+      !cancelled() && needs.detect-changes.outputs.parallel_qnn != 'true' &&
       needs.verify.result == 'success' &&
       needs.instrument-standard.result == 'success' &&
       (needs.sign-and-verify.result == 'success' ||
@@ -527,14 +532,14 @@ jobs:
     permissions:
       contents: read
       pull-requests: read
-    concurrency:
+    concurrency: &qnn-concurrency
       group: ${{ needs.detect-changes.outputs.delivery_channel != '' && format('private-release-app-qnn-{0}', needs.detect-changes.outputs.delivery_channel) || format('app-qnn-verify-{0}-{1}', github.ref, github.run_id) }}
       cancel-in-progress: false
     runs-on: ubuntu-latest
-    env:
+    env: &qnn-env
       BUILD_TOOLS: '37.0.0'
       SOURCE_SHA: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.sha || github.sha }}
-    steps:
+    steps: &qnn-steps
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
@@ -581,8 +586,17 @@ jobs:
           test -z "$(git ls-files --others --exclude-standard -- app/schemas)"
       - name: Run private release uploader unit tests
         run: PYTHONPATH=scripts python scripts/test_private_release.py
+      - name: Require all Standard shards and signed delivery before QNN signing
+        id: standard_ready
+        if: needs.detect-changes.outputs.parallel_qnn == 'true'
+        timeout-minutes: 35
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 scripts/wait_standard_verification.py --before-qnn-signing
       - name: Sign QNN APKs with fixed certificate and publish to private release
-        if: needs.detect-changes.outputs.delivery_ref != ''
+        if: >-
+          needs.detect-changes.outputs.delivery_ref != '' &&
+          (needs.detect-changes.outputs.parallel_qnn != 'true' || steps.standard_ready.outcome == 'success')
         env:
           DELIVERY_REF: ${{ needs.detect-changes.outputs.delivery_ref }}
           SOURCE_TOKEN: ${{ github.token }}
@@ -669,6 +683,22 @@ jobs:
             --require-delivery \
             --require-fixed-signing
 
+  # Only one QNN job runs. The APK stays on the same runner under the same channel lock.
+  qnn-parallel:
+    needs: [detect-changes, verify]
+    if: >-
+      needs.detect-changes.outputs.parallel_qnn == 'true' &&
+      needs.detect-changes.outputs.delivery_channel == 'pr-53' &&
+      needs.detect-changes.outputs.delivery_ref == 'refs/pull/53/merge'
+    permissions:
+      actions: read
+      contents: read
+      pull-requests: read
+    concurrency: *qnn-concurrency
+    runs-on: ubuntu-latest
+    env: *qnn-env
+    steps: *qnn-steps
+
   required-verification:
     name: Required verification
     needs:
@@ -678,6 +708,7 @@ jobs:
       - instrument-standard
       - sign-and-verify
       - qnn-verify-and-private-release
+      - qnn-parallel
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -700,68 +731,4 @@ jobs:
             --verify-result "${{ needs.verify.result }}" \
             --instrument-result "${{ needs.instrument-standard.result }}" \
             --sign-result "${{ needs.sign-and-verify.result }}" \
-            --qnn-result "${{ needs.qnn-verify-and-private-release.result }}" | tee -a "$GITHUB_STEP_SUMMARY"
-
-  # Temporary PR #53 timing control. No signing, publishing or release lock.
-  measure-parallel-qnn:
-    needs: verify
-    if: >-
-      github.event_name == 'pull_request' &&
-      github.repository == 'sirarikako/KitsuneScan' &&
-      github.event.pull_request.head.repo.full_name == github.repository &&
-      github.event.pull_request.number == 53 && github.event.pull_request.draft
-    permissions:
-      contents: read
-    timeout-minutes: 20
-    runs-on: ubuntu-latest
-    env:
-      SOURCE_SHA: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.sha || github.sha }}
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          persist-credentials: false
-          submodules: true
-      - uses: actions/setup-java@v4
-        with:
-          distribution: temurin
-          java-version: '21'
-      - uses: actions/setup-python@v5
-        with:
-          python-version: '3.11'
-      - uses: gradle/actions/setup-gradle@v4
-        with:
-          cache-read-only: true
-      - uses: android-actions/setup-android@v3
-        with:
-          packages: 'platform-tools platforms;android-37.1 build-tools;37.0.0 ndk;27.2.12479018 cmake;3.22.1'
-      - name: Verify the gated engine checkout
-        run: |
-          test -f external/engine/engine-android/build.gradle.kts
-          test "$(git -C external/engine rev-parse HEAD)" = "$(git rev-parse HEAD:external/engine)"
-      - name: Build, unit tests and lint (qnn flavor)
-        run: |
-          ./gradlew --build-cache \
-            -PciBuildNumber="${{ github.run_number }}" \
-            -PciBuildAttempt="${{ github.run_attempt }}" \
-            -PciGitSha="$SOURCE_SHA" \
-            :engine:testQnnExperimentalDebugUnitTest \
-            :engine:lintQnnExperimentalDebug \
-            :app:assembleQnnDebug \
-            :app:assembleQnnRelease \
-            :app:testQnnDebugUnitTest \
-            :app:lintQnnDebug
-      - name: Verify QNN ARM64 libraries, 16 KiB host ELF alignment and Room schema
-        run: |
-          debug_apk="app/build/outputs/apk/qnn/debug/app-qnn-debug.apk"
-          release_apk="app/build/outputs/apk/qnn/release/app-qnn-release-unsigned.apk"
-          for apk in "$debug_apk" "$release_apk"; do
-            unzip -Z1 "$apk" | grep '^lib/arm64-v8a/'
-            ! unzip -Z1 "$apk" | grep '^lib/x86_64/'
-            unzip -Z1 "$apk" | grep -Fx 'lib/arm64-v8a/librestoration_blend.so'
-            unzip -Z1 "$apk" | grep -E '^lib/arm64-v8a/libQnn(Gpu|Htp)[.]so$'
-          done
-          python external/engine/scripts/verify_native.py --experimental-qnn-dsp "$debug_apk" "$release_apk"
-          git diff --exit-code -- app/schemas
-          test -z "$(git ls-files --others --exclude-standard -- app/schemas)"
-      - name: Run private release uploader unit tests
-        run: PYTHONPATH=scripts python scripts/test_private_release.py
+            --qnn-result "${{ needs.detect-changes.outputs.parallel_qnn == 'true' && needs.qnn-parallel.result || needs.qnn-verify-and-private-release.result }}" | tee -a "$GITHUB_STEP_SUMMARY"

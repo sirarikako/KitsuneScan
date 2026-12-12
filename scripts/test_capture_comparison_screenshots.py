@@ -35,10 +35,18 @@ esac
 
     def test_split_keeps_all_outputs_and_display_setup(self):
         full, _ = self.capture()
-        layouts, _ = self.capture("layouts")
+        layouts, layout_commands = self.capture("layouts")
         motion, commands = self.capture("motion")
         self.assertFalse(layouts.keys() & motion.keys())
         self.assertEqual(full, {**layouts, **motion})
+        for label in ("light-360dp-en", "dark-412dp-zh"):
+            with self.subTest(label=label):
+                for name in ("s11-handwriting.png", "s13-more.png", "reuse/editor-reuse.csv",
+                             "reuse/editor-reuse-nanos.txt"):
+                    self.assertIn(f"{label}/{name}", layouts)
+        reuse_test = "EditorLocalAiAndTouchUpTest#editorPreviewRoundTrips"
+        self.assertEqual(sum(reuse_test in cmd for cmd in layout_commands), 2)
+        self.assertFalse(any(reuse_test in cmd for cmd in commands))
         self.assertIn("portrait-font-200/share/s37-share.png", layouts)
         self.assertIn("landscape-font-200/workspace/s05-workspace.png", layouts)
         self.assertIn("w7-crop/w7-crop-pss.csv", motion)
