@@ -16,7 +16,7 @@ Kotlin + Jetpack Compose Material 3、ViewModel/StateFlow、Coroutines、Room、
 - App 内 RestorationEngine 为业务适配契约；`:engine-android` 只接收原尺寸 L1 几何图像的输入/输出句柄及不可变配置，不依赖 Document/Page、Room、AssetStore 或 App 资产 ID。App 适配层负责解析资产、准备同坐标输入及 staging 输出、锁定几何版本、校验结果、提交事务和任务恢复。库返回结果、进度、取消/失败状态与实际执行元数据；保留现有 job/geometry/output 关联及防止过期覆盖的契约。阶段 03 扩展现有 Mock 请求/结果及协调器，不直接将 App 内部接口作为跨仓库 ABI。
 - Session 由 `:engine-android` 管理，按模型身份/哈希及影响 Session 的后端、计算精度、运行选项等兼容键复用；仅改变不影响 Session 的前后处理配置不必重建。取消后安全结束；空闲超时初始 120 秒、后台空闲、模型切换、资源压力或不兼容配置变化时释放，运行中不得释放。App 提供任务取消及生命周期信号，不沿用阶段 01 Mock 每次 process 后立即 release 的行为。
 - S18 保持自动/NPU/CPU；自动优先已验收 QNN HTP，允许明确报告 CPU 回退，手动 NPU 不静默回退。GPU 仅为未来 Lab 实验候选，不列入正式 Android 自动链路或 UI。记录实际 EP、整次回退与部分算子 CPU 执行情况（无法确认则标记未知），不误称混合执行为纯 NPU。
-- 阶段 03 接入已验收的基础引擎并完成业务适配、持久化任务、比较/矩形恢复等原范围。自动区域保护功能仍为 P2；内部质量优化按 Lab 验收逐步引入，不新增业务入口，不以未成熟保护算法阻塞阶段 03。
+- 阶段 03 接入已验收的基础引擎并完成业务适配、持久化任务、结果比较及历史版本。自动区域保护功能仍为 P2；内部质量优化按 Lab 验收逐步引入，不新增业务入口，不以未成熟保护算法阻塞阶段 03。
 
 ## 阶段 03 跨仓交付及主 App 集成契约
 
@@ -35,6 +35,12 @@ Kotlin + Jetpack Compose Material 3、ViewModel/StateFlow、Coroutines、Room、
 
 - KitsuneScan 的 `main` 应配置：禁止删除与非快进更新、要求通过 PR 合并（单人仓库无需额外审批人以免自锁）、要求合并分支基于最新 `main`、要求通过 GitHub Actions 的 `Formal engine for main`。带 Android 变更的 PR 还应核对完整 `Android` 流水线结果（现有 `android.yml` 按路径触发，纯文档 PR 由 `Formal engine for main` 覆盖）。
 - Lab 的 `main` 应配置：禁止删除与非快进更新、要求通过 PR 合并（单人仓库无需额外审批人）、要求合并分支基于最新 `main`、要求通过 `Android Lab P0` 全部 4 项检查（`android (standard, Standard)`、`android (qnnExperimental, QnnExperimental)`、`android-native-smoke`、`pr-merge-compat`）；同时为 `refs/tags/engine-v*` 配置禁止更新与删除的 tag 保护规则。新 tag 创建由所有者在实际验收后授权。实际是否已生效以仓库实时 Ruleset 状态为准。
+
+## 编辑器局部修整
+
+S31 已废止。S14 历史版本独立打开。工作区用 S11/S12 覆盖层处理整页 AI 请求，S13 持有候选对象，只有 S36 编辑 L3。S36 关闭时返回进入前的草稿或候选比较视口。草稿确认一次修整产生一个可撤销版本，保留原有矩形。新候选只累积本次笔迹，确认 S13 才随 AI 结果写入草稿。
+
+候选更新或失败期间禁止应用。重试用最新笔迹重绘，沿用会话、页面、几何、工作版本、候选 ID 和预览请求代次校验。丢弃时取消任务并释放过期结果，已显示的比较图等待最后一个绘制租约释放。
 
 ## 外部文档与普通导入
 

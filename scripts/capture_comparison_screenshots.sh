@@ -4,7 +4,7 @@ set -euo pipefail
 destination="$1"
 app=com.kitsunescan
 runner="$app.test/androidx.test.runner.AndroidJUnitRunner"
-test_suite=com.kitsunescan.feature.EditorLocalAiAndRegionRestoreTest
+test_suite=com.kitsunescan.feature.EditorLocalAiAndTouchUpTest
 
 restore_display() {
   adb shell wm size reset || true
@@ -50,7 +50,7 @@ capture_portrait() {
   adb shell cmd uimode night "$night"
   adb shell cmd locale set-app-locales "$app" --user 0 --locales "$locale"
   capture "$label" "$test_suite#brushesInheritComparisonAndOnlyConfirmWithNewStrokes" \
-    s13-slide.png s13-discard.png s36-result.png s36-erase.png s36-magnifier.png
+    s11-handwriting.png s13-more.png s13-slide.png s13-discard.png s36-result.png s36-erase.png s36-magnifier.png
   capture_workspace "$label"
   capture_share "$label"
 }

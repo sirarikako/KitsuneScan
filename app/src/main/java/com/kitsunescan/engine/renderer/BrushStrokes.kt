@@ -69,11 +69,11 @@ internal object BrushStrokes {
 
     fun mask(
         geometryId: String,
-        regions: List<MaskRect>,
         strokes: List<BrushStroke>,
+        legacyRegionsJson: String? = null,
         id: String = UUID.randomUUID().toString()
-    ): MaskRow? = if (regions.isEmpty() && strokes.isEmpty()) null else
-        MaskRow(id, geometryId, MaskRegions.toJson(regions), strokes.takeIf { it.isNotEmpty() }?.let(::encode))
+    ): MaskRow? = if (strokes.isEmpty() && legacyRegionsJson == null) null else
+        MaskRow(id, geometryId, legacyRegionsJson ?: "[]", strokes.takeIf { it.isNotEmpty() }?.let(::encode))
 
     fun bounds(stroke: BrushStroke, width: Int, height: Int): Rect {
         val points = stroke.paths.flatten()

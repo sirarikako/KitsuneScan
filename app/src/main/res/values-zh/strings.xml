@@ -312,19 +312,8 @@
     <string name="ai_compare_after">处理后</string>
     <string name="ai_compare_reprocess">重新处理</string>
     <string name="ai_compare_apply">应用结果</string>
-    <plurals name="ai_compare_regions_badge">
-        <item quantity="other">已恢复 %1$d 个区域</item>
-    </plurals>
     <string name="ai_compare_preview_updating">正在刷新比较预览…</string>
     <string name="ai_compare_preview_failed">比较预览刷新失败，请重试后再应用结果。</string>
-    <string name="region_restore_title">区域恢复</string>
-    <string name="region_restore_entry_summary">通过遮罩恢复框选区域的几何原图，不重新运行 AI。</string>
-    <string name="region_restore_entry_count">当前已恢复 %1$d 个区域，点击调整。</string>
-    <string name="region_restore_disabled_reason">当前页尚无对齐的 AI 复原结果，请先完成去手写。</string>
-    <string name="region_restore_count">已恢复 %1$d 个区域</string>
-    <string name="region_restore_empty_hint">点击“添加”框选需要从原图恢复的区域。</string>
-    <string name="region_restore_bw_notice">当前全局黑白滤镜可能改变恢复区域灰度，可随时在滤镜中调整。</string>
-    <string name="region_restore_add">添加</string>
     <string name="batch_notification_channel">批量去手写进度</string>
     <string name="batch_notification_channel_desc">多页本地 AI 去手写的前台服务进度通知</string>
     <string name="batch_notification_title">正在批量去手写…</string>
@@ -399,8 +388,6 @@
     <string name="brush_wait_for_edit">请等待当前编辑完成。</string>
     <string name="brush_checking_sources">正在检查笔刷来源…</string>
     <string name="brush_no_sources">没有可用的笔刷来源。请启用二值化后重新去手写。</string>
-    <string name="brush_region_summary">用矩形恢复原图内容</string>
-    <string name="brush_region_summary_count">用矩形恢复原图内容 · %1$d 个区域</string>
     <string name="brush_original">原图</string>
     <string name="brush_result">结果</string>
     <string name="brush_restore">恢复</string>
@@ -412,7 +399,7 @@
     <string name="brush_missing_reference">缺少可用的二值化参照，可重新整页去手写。</string>
     <string name="brush_missing_white">缺少白底记录，可重新整页去手写。</string>
     <string name="brush_adjustment_hint">页面调整会影响修整后的黑白和底色。</string>
-    <string name="brush_overlap">笔迹与区域恢复矩形重叠时，以笔迹为准。</string>
+    <string name="brush_overlap">笔迹与旧矩形遮罩重叠时，以笔迹为准。</string>
     <string name="brush_exit_title">有未应用的修整</string>
     <string name="brush_exit_message">返回前要应用本次笔迹吗？</string>
     <string name="brush_apply">应用修整</string>
@@ -531,7 +518,7 @@
     <string name="settings_mlkit_mode_hint">仅影响下次启动的 ML Kit 扫描器。返回的 JPEG 已经过 ML Kit 处理，无法获取处理前原始图。</string>
     <string name="quality_balanced_only">目前去手写仅使用「平衡」模式的参数，另外两种模式仅作保留。</string>
     <string name="quality_binarization">启用二值化</string>
-    <string name="quality_binarization_desc">关闭后直接使用 RGB 图像推理，不生成二值参照图及白底值。局部修整笔刷不可用，区域恢复仍可用。</string>
+    <string name="quality_binarization_desc">关闭后直接使用 RGB 图像推理，不生成二值参照图及白底值。局部修整笔刷不可用。</string>
     <string name="external_import_waiting">分享的文件已排队。退出当前操作后将继续导入。</string>
     <string name="external_import_failed">无法接收分享的文件。请分享受支持的图片或单个 PDF 后重试。</string>
     <string name="import_partial_failure">部分页面无法导入，已保留成功导入的页面。</string>
