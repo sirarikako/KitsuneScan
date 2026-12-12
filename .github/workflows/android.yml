@@ -180,6 +180,11 @@ jobs:
       fail-fast: false
       matrix:
         shard: [0, 1, 2, 3]
+        include:
+          - shard: 0
+            screenshots: layouts
+          - shard: 3
+            screenshots: motion
     runs-on: ubuntu-latest
     timeout-minutes: 25
     steps:
@@ -248,12 +253,13 @@ jobs:
           disable-animations: true
           script: |
             python3 scripts/run_instrument_shard.py --app-apk app/build/outputs/apk/standard/debug/app-standard-debug.apk --test-apk app/build/outputs/apk/androidTest/standard/debug/app-standard-debug-androidTest.apk --shard "${{ matrix.shard }}" --total-shards 4 --report-dir app/build/outputs/androidTest-results
-            if [ "${{ matrix.shard }}" = "0" ] && [ "${{ needs.detect-changes.outputs.capture_screenshots }}" = "true" ]; then bash scripts/capture_comparison_screenshots.sh app/build/comparison-screenshots; fi
+            if [ -n "${{ matrix.screenshots }}" ] && [ "${{ needs.detect-changes.outputs.capture_screenshots }}" = "true" ]; then bash scripts/capture_comparison_screenshots.sh app/build/comparison-screenshots "${{ matrix.screenshots }}"; fi
       - uses: actions/upload-artifact@v4
-        if: always() && matrix.shard == 0 && needs.detect-changes.outputs.capture_screenshots == 'true'
+        if: always() && matrix.screenshots && needs.detect-changes.outputs.capture_screenshots == 'true'
         with:
-          name: comparison-screenshots
+          name: comparison-screenshots-${{ matrix.screenshots }}
           path: app/build/comparison-screenshots/
+          if-no-files-found: error
       - uses: actions/upload-artifact@v4
         if: always()
         with:

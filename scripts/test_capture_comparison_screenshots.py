@@ -1,0 +1,56 @@
+"""Exercise the actual screenshot script without requiring an emulator."""
+import os
+from pathlib import Path
+import subprocess
+import tempfile
+import unittest
+
+
+SCRIPT = Path(__file__).with_name("capture_comparison_screenshots.sh")
+
+
+class ScreenshotGroupsTest(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+        adb = self.root / "adb"
+        adb.write_text("""#!/bin/sh
+echo "$*" >> "$ADB_LOG"
+case "$*" in
+    "shell am instrument "*) echo "OK (1 test)" ;;
+    "exec-out "*) echo "$*" ;;
+esac
+""")
+        adb.chmod(0o755)
+
+    def capture(self, *args):
+        name = args[0] if args else "default"
+        dest = self.root / name
+        log = self.root / f"{name}.log"
+        env = dict(os.environ, PATH=f"{self.root}:{os.environ['PATH']}", ADB_LOG=str(log))
+        subprocess.run(["bash", SCRIPT, dest, *args], check=True, env=env, capture_output=True)
+        files = {str(p.relative_to(dest)): p.read_bytes() for p in dest.rglob("*") if p.is_file()}
+        return files, log.read_text().splitlines()
+
+    def test_split_keeps_all_outputs_and_display_setup(self):
+        full, _ = self.capture()
+        layouts, _ = self.capture("layouts")
+        motion, commands = self.capture("motion")
+        self.assertFalse(layouts.keys() & motion.keys())
+        self.assertEqual(full, {**layouts, **motion})
+        self.assertIn("portrait-font-200/share/s37-share.png", layouts)
+        self.assertIn("landscape-font-200/workspace/s05-workspace.png", layouts)
+        self.assertIn("w7-crop/w7-crop-pss.csv", motion)
+        self.assertIn("w8-brush/w8-compare-brush-ready.png", motion)
+        first_test = next(i for i, cmd in enumerate(commands) if cmd.startswith("shell am instrument"))
+        self.assertIn("shell wm size 720x1560", commands[:first_test])
+        self.assertIn("shell cmd uimode night no", commands[:first_test])
+        self.assertIn("shell cmd locale set-app-locales com.kitsunescan --user 0 --locales en-US",
+                      commands[:first_test])
+        self.assertNotIn("shell settings put system font_scale 2.0", commands)
+
+    def test_bad_group_fails_before_adb(self):
+        with self.assertRaises(subprocess.CalledProcessError):
+            self.capture("unknown")
+        self.assertFalse((self.root / "unknown.log").exists())
