@@ -1,0 +1,169 @@
+package com.kitsunescan.feature.editor
+
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.geometry.Size
+import com.kitsunescan.core.imaging.PreviewLifetime
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class EditorWorkspaceTest {
+    @Test fun handwritingAndProcessingKeepTheDraftAsTheTarget() {
+        val edit = EditorWorkspace.main
+        val sheet = edit.openPanel(EditorPanel.AI)
+        assertEquals(WorkspaceMode.EDIT, sheet.mode)
+        assertEquals(WorkspaceObject.Draft, sheet.target)
+        assertEquals(WorkspaceOverlay.HANDWRITING, sheet.overlay)
+        val processing = sheet.startProcessing()
+        assertEquals(WorkspaceOverlay.PROCESSING, processing.overlay)
+        assertEquals(processing, processing.openPanel(EditorPanel.GEOMETRY))
+        assertEquals(sheet, processing.finishProcessing())
+        assertEquals(edit, sheet.openPanel(EditorPanel.MAIN))
+    }
+
+    @Test fun candidateToolsShareTheirCandidateAndHaveExplicitReturnTargets() {
+        val sheet = EditorWorkspace.main.openPanel(EditorPanel.AI)
+        val compare = sheet.startProcessing().showCandidate("candidate-1")
+        assertEquals(WorkspaceMode.COMPARE, compare.mode)
+        assertEquals(WorkspaceObject.Candidate("candidate-1"), compare.target)
+        assertEquals(compare, compare.openPanel(EditorPanel.GEOMETRY))
+        assertEquals(compare, compare.openPanel(EditorPanel.MAIN))
+
+        val region = compare.openPanel(EditorPanel.REGION_RESTORE)
+        assertEquals(WorkspaceMode.REGION_RESTORE, region.mode)
+        assertEquals(compare.target, region.target)
+        assertEquals(compare, region.openPanel(EditorPanel.AI))
+
+        val brush = compare.openBrush()
+        assertEquals(WorkspaceMode.BRUSH, brush.mode)
+        assertEquals(compare.target, brush.target)
+        assertEquals(compare, brush.closeBrush(applied = true))
+        assertEquals(compare, brush.closeBrush())
+        assertEquals(EditorWorkspace.main, compare.rejectCandidate(reprocess = false))
+        assertEquals(sheet, compare.rejectCandidate(reprocess = true))
+    }
+
+    @Test fun ordinaryBrushAlwaysReturnsToEditAndCanOnlyOpenFromTheToolbar() {
+        val sheet = EditorWorkspace.main.openPanel(EditorPanel.AI)
+        assertEquals(sheet, sheet.openBrush())
+        val brush = EditorWorkspace.main.openBrush()
+        assertEquals(WorkspaceObject.Draft, brush.target)
+        assertEquals(EditorWorkspace.main, brush.closeBrush())
+        assertEquals(EditorWorkspace.main, brush.closeBrush(applied = true))
+    }
+
+    @Test fun previewRequestsCannotPublishAfterReplacementOrInputChange() {
+        val requests = PreviewRequests()
+        val input = PreviewIdentity("editing", "page", "geometry", "revision", "candidate")
+        val first = requests.begin(input)
+        assertTrue(requests.accepts(first, input))
+        assertFalse(requests.accepts(first, input.copy(session = "new session")))
+        assertFalse(requests.accepts(first, input.copy(page = "new page")))
+        assertFalse(requests.accepts(first, input.copy(geometry = "new geometry")))
+        assertFalse(requests.accepts(first, input.copy(revision = "new draft")))
+        assertFalse(requests.accepts(first, input.copy(candidate = "new candidate")))
+        val second = requests.begin(input)
+        assertFalse(requests.accepts(first, input))
+        assertTrue(requests.accepts(second, input))
+        requests.invalidate()
+        assertFalse(requests.accepts(second, input))
+    }
+
+    @Test fun commitFailureAndRenderingFailureHaveDifferentResults() {
+        assertEquals(EditorTransactionResult.UNCHANGED, EditorTransactionResult.afterOperation(false, false))
+        assertEquals(EditorTransactionResult.COMMITTED, EditorTransactionResult.afterOperation(true, false))
+        assertEquals(EditorTransactionResult.COMMIT_FAILED, EditorTransactionResult.afterOperation(false, true))
+        assertEquals(EditorTransactionResult.COMMITTED_PREVIEW_FAILED, EditorTransactionResult.afterOperation(true, true))
+    }
+
+    @Test fun retiringAFrameDisposesItAfterTheLastDrawAndOnlyOnce() {
+        val events = mutableListOf<String>()
+        val frame = PreviewLifetime { events += "disposed" }
+        assertTrue(frame.acquire())
+        assertTrue(frame.acquire())
+        frame.retire()
+        assertFalse(frame.acquire())
+        frame.release()
+        assertTrue(events.isEmpty())
+        events += "draw finished"
+        frame.release()
+        frame.retire()
+        assertEquals(listOf("draw finished", "disposed"), events)
+    }
+
+    @Test fun fitAndHitTestShareImageBoundsIndependentlyOfBitmapResolution() {
+        val fit = CanvasDisplay.fit(Rect(12f, 20f, 412f, 220f), 2000f, 4000f)
+        assertEquals(Rect(162f, 20f, 262f, 220f), fit.image)
+        val point = Offset(.25f, .75f)
+        assertEquals(Offset(187f, 170f), fit.screen(point))
+        assertEquals(point, fit.normalized(fit.screen(point)))
+        assertEquals(fit, CanvasDisplay.fit(Rect(12f, 20f, 412f, 220f), 250f, 500f))
+    }
+
+    @Test fun maximumFitAndActualZoomSurviveAChangeInToolHeight() {
+        val pixels = Size(1000f, 1000f)
+        val ordinary = WorkspaceCanvasLayout(Size(400f, 500f), pixels, 8f)
+        val adjusted = WorkspaceCanvasLayout(Size(400f, 320f), pixels, 8f)
+        assertEquals(384f, ordinary.display(CanvasAnchor()).image.width, .001f)
+        assertEquals(304f, adjusted.display(CanvasAnchor()).image.width, .001f)
+        val observation = CanvasAnchor(Offset(.38f, .55f), 1.2f)
+        val ordinaryDisplay = ordinary.display(observation)
+        val adjustedDisplay = adjusted.display(observation)
+        assertEquals(1200f, ordinaryDisplay.image.width, .001f)
+        assertEquals(ordinaryDisplay.image.width, adjustedDisplay.image.width, .001f)
+        assertEquals(observation.center.x, adjustedDisplay.normalized(Offset(200f, 160f)).x, .001f)
+        assertEquals(observation.center.y, adjustedDisplay.normalized(Offset(200f, 160f)).y, .001f)
+        val zoomOnShortCanvas = CanvasAnchor(scale = .34f)
+        assertEquals(340f, adjusted.display(zoomOnShortCanvas).image.width, .001f)
+        assertEquals(340f, ordinary.display(zoomOnShortCanvas).image.width, .001f)
+    }
+
+    @Test fun appliedCropUsesTheNewFitAndZoomLimit() {
+        val canvas = Size(416f, 416f)
+        val small = WorkspaceCanvasLayout(canvas, Size(100f, 100f), 8f)
+        val full = WorkspaceCanvasLayout(canvas, Size(1000f, 1000f), 8f)
+        val inherited = CanvasAnchor(Offset(.45f, .55f), small.fitScale * 8f)
+        val limited = full.constrainCropReturn(inherited)
+        assertEquals(full.fitScale * 8f, limited.scale, .001f)
+        assertEquals(inherited.center.x, limited.center.x, .001f)
+        assertEquals(inherited.center.y, limited.center.y, .001f)
+        assertEquals(limited.scale, full.transform(limited, Offset(208f, 208f), Offset.Zero, 2f).scale, .001f)
+        assertEquals(CanvasAnchor(), small.constrainCropReturn(limited))
+        assertEquals(CanvasAnchor(), full.constrainCropReturn(CanvasAnchor()))
+        val compatible = CanvasAnchor(scale = full.fitScale * 2f)
+        assertEquals(compatible, full.constrainCropReturn(compatible))
+    }
+
+    @Test fun zoomKeepsTheTouchedImageCoordinateAndFitClearsPan() {
+        val layout = WorkspaceCanvasLayout(Size(400f, 400f), Size(1000f, 1000f), 8f)
+        val touch = Offset(145f, 125f)
+        val source = layout.display(CanvasAnchor()).normalized(touch)
+        val zoomed = layout.transform(CanvasAnchor(), touch, Offset.Zero, 3f)
+        val destination = layout.display(zoomed).normalized(touch)
+        assertEquals(source.x, destination.x, .001f)
+        assertEquals(source.y, destination.y, .001f)
+        assertEquals(CanvasAnchor(), layout.transform(zoomed, touch, Offset.Zero, .1f))
+    }
+
+    @Test fun expandingTheSourceKeepsSavedCropCornersOnTheRenderedPage() {
+        val l1 = Rect(42f, 64f, 242f, 304f)
+        val selection = Rect(.25f, .125f, .75f, .875f)
+        val expanded = checkNotNull(expandCropBounds(l1, selection))
+        val display = CanvasDisplay(expanded)
+        assertEquals(l1.topLeft, display.screen(selection.topLeft))
+        assertEquals(l1.bottomRight, display.screen(selection.bottomRight))
+        assertEquals(selection.topLeft, display.normalized(l1.topLeft))
+        val target = Rect(12f, 24f, 332f, 424f)
+        assertEquals(expanded, rectBetween(expanded, target, 0f))
+        assertEquals(target, rectBetween(expanded, target, 1f))
+    }
+
+    @Test fun fullFrameUsesTheSameBoundsWhileTrapezoidsRequireAVisualHandoff() {
+        val full = checkNotNull(axisAlignedSelection(listOf(0f, 0f, 1f, 0f, 1f, 1f, 0f, 1f)))
+        val frame = Rect(8f, 24f, 332f, 484f)
+        assertEquals(frame, expandCropBounds(frame, full))
+        assertEquals(null, axisAlignedSelection(listOf(.1f, 0f, .9f, 0f, 1f, 1f, 0f, 1f)))
+    }
+}

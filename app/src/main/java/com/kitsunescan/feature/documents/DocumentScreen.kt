@@ -46,6 +46,7 @@ import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
@@ -68,7 +69,6 @@ import com.kitsunescan.feature.batch.BatchProgressScreen
 import com.kitsunescan.feature.batch.RecoveryCenterDialog
 import com.kitsunescan.feature.settings.SettingsScreen
 import com.kitsunescan.feature.settings.SettingsStart
-import com.kitsunescan.feature.editor.EditorPanel
 import com.kitsunescan.feature.editor.EditorScreen
 import com.kitsunescan.feature.output.OutputScreen
 import com.kitsunescan.engine.renderer.RenderSpec
@@ -310,6 +310,7 @@ fun DocumentScreen(
     }
     val grid = prefs.settings.homeGrid
     val sortName = prefs.settings.homeSortByName
+    val editorInterface = rememberSaveableStateHolder()
     val activeSettingsStart = settingsStart?.let { SettingsStart.valueOf(it) }
     if (activeSettingsStart != null) {
         SettingsScreen(activity, start = activeSettingsStart) { settingsStart = null }
@@ -336,21 +337,24 @@ fun DocumentScreen(
     }
     val editing = editorPage
     if (editing != null) {
-        EditorScreen(
-            pageId = editing,
-            session = editorSession,
-            initialPanel = if (editorInitialAi) EditorPanel.AI else EditorPanel.MAIN,
-            initialBinarization = editorInitialBinarization,
-            onInitialPanelConsumed = { editorInitialAi = false },
-            hasActiveBatchJob = runningBatchJob != null,
-            close = { target ->
-                editorInitialAi = false
-                if (target != null) editorSession = UUID.randomUUID().toString()
-                editorPage = target
-            },
-            openSettings = { start -> settingsStart = start.name },
-            vm = viewModel(key = "page-editor")
-        )
+        val activeSession = editorSession
+        editorInterface.SaveableStateProvider(activeSession) {
+            EditorScreen(
+                pageId = editing,
+                session = activeSession,
+                initialAutoBinarization = editorInitialBinarization.takeIf { editorInitialAi },
+                onInitialHandwritingConsumed = { editorInitialAi = false },
+                hasActiveBatchJob = runningBatchJob != null,
+                close = { target ->
+                    editorInterface.removeState(activeSession)
+                    editorInitialAi = false
+                    if (target != null) editorSession = UUID.randomUUID().toString()
+                    editorPage = target
+                },
+                openSettings = { start -> settingsStart = start.name },
+                vm = viewModel(key = "page-editor")
+            )
+        }
         return
     }
     val recoverableScope = recoverable.filter { document == null || it.documentId == document.id }

@@ -395,7 +395,11 @@
     <string name="history_preview_failed_detail">无法渲染该历史版本的预览图，关联文件可能已丢失或损坏，已禁用切换到此版本。</string>
     <string name="history_load_failed">无法加载历史版本列表。</string>
     <string name="brush_title">局部修整</string>
-    <string name="brush_entry_summary">涂回二值化内容或擦成白底</string>
+    <string name="brush_toolbar_label">局部修整</string>
+    <string name="brush_requires_result">请先对本页去手写，再使用局部修整。</string>
+    <string name="brush_wait_for_edit">请等待当前编辑完成。</string>
+    <string name="brush_checking_sources">正在检查笔刷来源…</string>
+    <string name="brush_no_sources">没有可用的笔刷来源。请启用二值化后重新去手写。</string>
     <string name="brush_region_summary">用矩形恢复原图内容</string>
     <string name="brush_region_summary_count">用矩形恢复原图内容 · %1$d 个区域</string>
     <string name="brush_original">原图</string>

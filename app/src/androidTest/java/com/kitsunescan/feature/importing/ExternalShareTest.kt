@@ -250,6 +250,58 @@ class ExternalShareTest {
         assertEquals(setOf(original, second, third), runBlocking { documentIds() - oldDocuments })
     }
 
+    @Test fun editorSettingsAndFilterPreserveShareOrderUntilTheDraftIsSaved() {
+        val original = publish(image(75, Color.GRAY))
+        val second = publish(image(77, Color.RED))
+        val third = publish(image(79, Color.BLUE))
+        launch(share(original))
+        awaitTag("quality-binarization")
+        val firstId = checkNotNull(vm.selected.value)
+        val firstPage = runBlocking { source.documents.pages(firstId).single().id }
+        ui.onNodeWithTag("ai-open-settings").performScrollTo()
+        press("ai-open-settings")
+        awaitTag("settings-back")
+        deliver(share(second))
+        awaitStaged()
+        assertEquals(firstId, vm.selected.value)
+
+        press("settings-back")
+        awaitTag("quality-binarization")
+        dismissEditorHandwriting()
+        press("editor-tab-2")
+        press("filter-GRAYSCALE")
+        ui.waitUntil(30_000) {
+            ui.onAllNodes(hasTestTag("filter-GRAYSCALE") and isSelected()).fetchSemanticsNodes().isNotEmpty()
+        }
+        deliver(share(third))
+        ui.waitUntil(30_000) { vm.externalImports.ready.value.size == 2 }
+        revoke(second)
+        revoke(third)
+        assertEquals(firstId, vm.selected.value)
+        assertEquals(setOf(firstId), runBlocking { documentIds() - oldDocuments })
+
+        back()
+        press("editor-back")
+        awaitTag("editor-save")
+        assertEquals(firstId, vm.selected.value)
+        press("editor-save")
+        for (width in listOf(77, 79)) {
+            awaitTag("quality-binarization")
+            val importedId = checkNotNull(vm.selected.value)
+            assertNotEquals(firstId, importedId)
+            assertEquals(width, runBlocking {
+                val page = source.documents.pages(importedId).single()
+                source.documents.renderSnapshot(page.id).geometry.width
+            })
+            dismissEditorHandwriting()
+            press("editor-back")
+        }
+        assertEquals(3, runBlocking { (documentIds() - oldDocuments).size })
+        assertEquals(PageFilter.GRAYSCALE, runBlocking {
+            Adjustment.parse(source.documents.renderSnapshot(firstPage).adjustment?.parametersJson).filter
+        })
+    }
+
     @Test fun backgroundViewPdfWaitsForSettingsThenUsesRememberedDpi() {
         val bytes = pdf()
         val uri = publish(bytes, "application/pdf")

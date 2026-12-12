@@ -396,7 +396,11 @@
     <string name="history_preview_failed_detail">Unable to render a preview for this snapshot. Switching is disabled because its underlying file may be missing or corrupted.</string>
     <string name="history_load_failed">Unable to load version history.</string>
     <string name="brush_title">Local touch-up</string>
-    <string name="brush_entry_summary">Paint back binary details or erase to white</string>
+    <string name="brush_toolbar_label">Touch-up</string>
+    <string name="brush_requires_result">Run handwriting removal on this page to use touch-up.</string>
+    <string name="brush_wait_for_edit">Wait for the current edit to finish.</string>
+    <string name="brush_checking_sources">Checking brush sources…</string>
+    <string name="brush_no_sources">No brush sources. Reprocess with binarization enabled.</string>
     <string name="brush_region_summary">Use rectangles to restore original scan pixels</string>
     <string name="brush_region_summary_count">Use rectangles to restore original scan pixels · %1$d</string>
     <string name="brush_original">Original</string>

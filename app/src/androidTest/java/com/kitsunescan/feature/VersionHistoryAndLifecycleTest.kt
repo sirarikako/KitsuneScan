@@ -5,13 +5,18 @@ import android.graphics.Bitmap
 import android.graphics.Color
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
+import androidx.lifecycle.ViewModelProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import com.kitsunescan.KitsuneScanApplication
 import com.kitsunescan.MainActivity
 import com.kitsunescan.core.data.LocalAiPreferences
 import com.kitsunescan.core.data.ScanData
+import com.kitsunescan.feature.editor.EditorPreviewStage
+import com.kitsunescan.feature.editor.EditorTransactionResult
+import com.kitsunescan.feature.editor.EditorViewModel
 import com.kitsunescan.engine.output.MmSize
+import com.kitsunescan.engine.renderer.Adjustment
 import com.kitsunescan.engine.renderer.RenderSpec
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
@@ -23,6 +28,7 @@ import org.junit.runner.RunWith
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import java.io.File
+import java.io.IOException
 import java.util.UUID
 
 /**
@@ -41,7 +47,7 @@ class VersionHistoryAndLifecycleTest {
 
     private fun data() = runBlocking { ScanData.get(context) }
 
-    private fun seedPage(width: Int = 96, height: Int = 128): Pair<String, String> = runBlocking {
+    private fun seedPage(width: Int = 96, height: Int = 128, count: Int = 1): Pair<String, String> = runBlocking {
         val d = data()
         val doc = d.documents.createDocument("Hist-" + UUID.randomUUID())
         documentId = doc.id
@@ -52,7 +58,7 @@ class VersionHistoryAndLifecycleTest {
             bitmap.recycle()
             it.toByteArray()
         }
-        d.importer.import(doc.id, "IMAGE") { ByteArrayInputStream(bytes) }
+        repeat(count) { d.importer.import(doc.id, "IMAGE") { ByteArrayInputStream(bytes) } }
         val pageId = d.documents.observePages(doc.id).first().first().id
         doc.id to pageId
     }
@@ -333,6 +339,149 @@ class VersionHistoryAndLifecycleTest {
             d.localEngine.endBatch()
             assertTrue(d.localEngine.hasCachedSession())
         }
+    }
+
+    @Test
+    fun editorDistinguishesRejectedWritesFromCommittedChangesWithABrokenPreview() {
+        val (docId, pageId) = seedPage()
+        click("document-$docId")
+        click("page-$pageId")
+        awaitEnabled("editor-done")
+        lateinit var editor: EditorViewModel
+        ui.activityRule.scenario.onActivity { activity ->
+            editor = ViewModelProvider(activity)["page-editor", EditorViewModel::class.java]
+        }
+        val original = checkNotNull(editor.state.value.snapshot)
+        val source = data()
+        ui.runOnIdle {
+            editor.geometry { geometry ->
+                // The storage contract requires a nonblank string. An unknown encoding fails in the renderer.
+                geometry.copy(id = UUID.randomUUID().toString(), transformJson = """{"type":"test-unreadable"}""")
+            }
+        }
+        ui.waitUntil(30_000) { !editor.state.value.busy && editor.state.value.transactionResult != null }
+        val state = editor.state.value
+        assertEquals(EditorTransactionResult.COMMITTED_PREVIEW_FAILED, state.transactionResult)
+        val saved = runBlocking { source.documents.beginDraft(pageId) }
+        assertNotEquals(original.revision.id, saved.workingRevisionId)
+        assertEquals(saved.workingRevisionId, state.snapshot?.revision?.id)
+        assertTrue(state.canUndo)
+
+        ui.runOnIdle { editor.undo() }
+        ui.waitUntil(30_000) { !editor.state.value.busy && editor.state.value.bitmap != null }
+        assertEquals(original.revision.id, editor.state.value.snapshot?.revision?.id)
+
+        val concurrent = runBlocking {
+            source.documents.savePhysicalSize(source.documents.beginDraft(pageId), MmSize(210.0, 297.0))
+        }
+        ui.runOnIdle { editor.adjustment(Adjustment(brightness = 20)) }
+        ui.waitUntil(30_000) { !editor.state.value.busy && editor.state.value.transactionResult != null }
+        assertEquals(EditorTransactionResult.COMMIT_FAILED, editor.state.value.transactionResult)
+        assertEquals(original.revision.id, editor.state.value.snapshot?.revision?.id)
+        assertEquals(concurrent, runBlocking { source.documents.beginDraft(pageId) })
+
+        for (action in listOf("editor-done", "editor-back")) {
+            val previousError = editor.state.value.errorNonce
+            click(action)
+            ui.waitUntil(30_000) { !editor.state.value.busy && editor.state.value.errorNonce > previousError }
+            ui.onNodeWithTag("editor-back").assertIsDisplayed()
+            assertFalse(editor.state.value.closed)
+            assertNotNull(editor.state.value.draft)
+            assertEquals(concurrent, runBlocking { source.documents.beginDraft(pageId) })
+        }
+    }
+
+    private fun openDraftForPreviewFailure(): Pair<String, EditorViewModel> {
+        val (document, page) = seedPage(count = 2)
+        click("document-$document")
+        click("page-$page")
+        awaitEnabled("editor-done")
+        lateinit var editor: EditorViewModel
+        ui.activityRule.scenario.onActivity { editor = ViewModelProvider(it)["page-editor", EditorViewModel::class.java] }
+        return page to editor
+    }
+
+    @Test
+    fun snapshotReadFailureKeepsDirtyDraftForRetryAndSavingOnNextPage() {
+        val (page, editor) = openDraftForPreviewFailure()
+        val source = data()
+        val original = checkNotNull(editor.state.value.snapshot)
+        val starting = checkNotNull(editor.state.value.draft)
+        val next = editor.state.value.pageIds.last()
+        editor.beforePreview = { stage -> if (stage == EditorPreviewStage.SNAPSHOT) throw IOException("Injected snapshot read failure") }
+        ui.runOnIdle { editor.adjustment(Adjustment(brightness = 25)) }
+        awaitEnabled("editor-preview-retry")
+        val saved = checkNotNull(editor.state.value.draft)
+        assertTrue(editor.state.value.dirty)
+        assertTrue(editor.state.value.canUndo)
+        assertNull(editor.state.value.snapshot)
+        assertNull(editor.state.value.bitmap)
+        assertEquals(EditorTransactionResult.COMMITTED_PREVIEW_FAILED, editor.state.value.transactionResult)
+        assertEquals(starting.generation + 1, saved.generation)
+        assertEquals(saved, runBlocking { source.documents.observeDrafts().first().single { it.pageId == page } })
+        fun revisions() = runBlocking {
+            source.documents.pageRevisionHistory(page, saved.workingRevisionId, original.geometry.id).map { it.revision.id }
+        }
+        val written = revisions()
+        assertEquals(2, written.size)
+
+        click("editor-back")
+        click("editor-continue")
+        click("editor-preview-retry")
+        awaitEnabled("editor-preview-retry")
+        assertEquals(saved, editor.state.value.draft)
+        assertEquals(written, revisions())
+
+        editor.beforePreview = {}
+        click("editor-preview-retry")
+        awaitEnabled("editor-undo")
+        assertEquals(saved, editor.state.value.draft)
+        assertEquals(written, revisions())
+        assertEquals(25, Adjustment.parse(editor.state.value.snapshot?.adjustment?.parametersJson).brightness)
+
+        // Move to an existing revision and fail preview again. Saving while the snapshot is
+        // unavailable must still finish the draft before the next page opens.
+        click("editor-undo")
+        awaitEnabled("editor-redo")
+        editor.beforePreview = { stage -> if (stage == EditorPreviewStage.SNAPSHOT) throw IOException("Injected redo read failure") }
+        click("editor-redo")
+        awaitEnabled("editor-preview-retry")
+        val redone = checkNotNull(editor.state.value.draft)
+        assertEquals(saved.workingRevisionId, redone.workingRevisionId)
+        assertEquals(saved.generation + 2, redone.generation)
+        assertEquals(written, revisions())
+        editor.beforePreview = {}
+        click("editor-next")
+        click("editor-save")
+        ui.waitUntil(30_000) { !editor.state.value.busy && editor.state.value.snapshot?.page?.id == next }
+        assertEquals(saved.workingRevisionId, runBlocking { source.documents.current(page).id })
+        assertFalse(runBlocking { source.documents.hasActiveDraft(page) })
+        assertEquals(written, revisions())
+    }
+
+    @Test
+    fun bitmapFailureKeepsTheSnapshotAndAllowsDiscardWithoutChangingTheSavedPage() {
+        val (page, editor) = openDraftForPreviewFailure()
+        val source = data()
+        val starting = checkNotNull(editor.state.value.draft)
+        editor.beforePreview = { stage -> if (stage == EditorPreviewStage.BITMAP) throw IOException("Injected bitmap render failure") }
+        ui.runOnIdle { editor.adjustment(Adjustment(contrast = 20)) }
+        awaitEnabled("editor-preview-retry")
+        val saved = checkNotNull(editor.state.value.draft)
+        assertTrue(editor.state.value.dirty)
+        assertEquals(saved.workingRevisionId, editor.state.value.snapshot?.revision?.id)
+        assertNull(editor.state.value.bitmap)
+        assertEquals(EditorTransactionResult.COMMITTED_PREVIEW_FAILED, editor.state.value.transactionResult)
+        click("editor-next")
+        click("editor-continue")
+        assertEquals(saved, editor.state.value.draft)
+        assertEquals(saved, runBlocking { source.documents.observeDrafts().first().single { it.pageId == page } })
+
+        click("editor-back")
+        click("editor-discard")
+        awaitEnabled("page-$page")
+        assertFalse(runBlocking { source.documents.hasActiveDraft(page) })
+        assertEquals(starting.baseRevisionId, runBlocking { source.documents.current(page).id })
     }
 
     @Test

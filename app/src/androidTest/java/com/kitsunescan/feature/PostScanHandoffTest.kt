@@ -12,12 +12,14 @@ import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.lifecycle.ViewModelProvider
+import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import com.kitsunescan.MainActivity
 import com.kitsunescan.R
 import com.kitsunescan.core.data.ScanData
 import com.kitsunescan.feature.documents.DocumentsViewModel
+import com.kitsunescan.feature.editor.EditorPreviewStage
 import com.kitsunescan.feature.editor.EditorViewModel
 import kotlinx.coroutines.runBlocking
 import org.junit.After
@@ -164,6 +166,46 @@ class PostScanHandoffTest {
         ui.onNodeWithTag("quality-binarization").performScrollTo().assertIsOn()
     }
 
+    @Test fun singleImportWaitsForSuccessfulPreviewBeforeConsumingAutomaticSheet() {
+        noModels()
+        data().aiPreferences.setBinarizationEnabled(false)
+        lateinit var editor: EditorViewModel
+        ui.activityRule.scenario.onActivity { activity ->
+            editor = ViewModelProvider(activity)["page-editor", EditorViewModel::class.java]
+            editor.beforePreview = { if (it == EditorPreviewStage.SNAPSHOT) error("Snapshot unavailable") }
+        }
+        import(null, listOf(image()), scan = false)
+        awaitEnabled("editor-preview-retry")
+        assertNull(editor.state.value.initialHandwritingHandledSession)
+        ui.onNodeWithTag("quality-binarization").assertDoesNotExist()
+        // Changing manual memory while waiting must not replace the pending false.
+        data().aiPreferences.setBinarizationEnabled(true)
+        ui.activityRule.scenario.recreate()
+        awaitEnabled("editor-preview-retry")
+        editor.beforePreview = { if (it == EditorPreviewStage.BITMAP) error("Bitmap unavailable") }
+        ui.onNodeWithTag("editor-preview-retry").performClick()
+        ui.waitUntil(30_000) {
+            val state = editor.state.value
+            !state.busy && state.previewFailed && state.snapshot != null
+        }
+        assertNull(editor.state.value.initialHandwritingHandledSession)
+        editor.beforePreview = {}
+        awaitEnabled("editor-preview-retry")
+        ui.onNodeWithTag("editor-preview-retry").performClick()
+        awaitTag("quality-binarization")
+        ui.onNodeWithTag("quality-binarization").performScrollTo().assertIsOff()
+        assertNotNull(editor.state.value.initialHandwritingHandledSession)
+        assertTrue(data().aiPreferences.current.binarizationEnabled)
+        back()
+        awaitEnabled("editor-tab-3")
+        ui.activityRule.scenario.recreate()
+        awaitEnabled("editor-tab-3")
+        ui.onNodeWithTag("quality-binarization").assertDoesNotExist()
+        ui.onNodeWithTag("editor-tab-3").performClick()
+        awaitTag("quality-binarization")
+        ui.onNodeWithTag("quality-binarization").performScrollTo().assertIsOn()
+    }
+
     @Test fun singleNewAndAppendOpenAiOnlyOncePerEditorSession() {
         noModels()
         val doc = import(null, listOf(image()), true)
@@ -192,6 +234,37 @@ class PostScanHandoffTest {
         awaitEnabled("document-ai")
     }
 
+    @Test fun automaticSingleChoiceSurvivesSettingsAndModelManagement() {
+        noModels()
+        data().aiPreferences.setBinarizationEnabled(true)
+        val doc = import(null, listOf(image()), true)
+        val page = pages(doc).single()
+        awaitTag("quality-binarization")
+        ui.onNodeWithTag("quality-binarization").performScrollTo().assertIsOn().performClick()
+        ui.onNodeWithTag("quality-binarization").assertIsOff()
+
+        for (entry in listOf("ai-open-settings", "ai-import-model")) {
+            awaitEnabled(entry)
+            ui.onNodeWithTag(entry).performScrollTo().performClick()
+            awaitEnabled("settings-back")
+            ui.onNodeWithTag("settings-back").performClick()
+            awaitTag("quality-binarization")
+            ui.onNodeWithTag("quality-binarization").performScrollTo().assertIsOff()
+            assertTrue(data().aiPreferences.current.binarizationEnabled)
+            ui.activityRule.scenario.onActivity { activity ->
+                val editor = ViewModelProvider(activity)["page-editor", EditorViewModel::class.java]
+                assertEquals(page, editor.state.value.snapshot?.page?.id)
+            }
+        }
+
+        back()
+        awaitEnabled("editor-done")
+        ui.onNodeWithTag("quality-binarization").assertDoesNotExist()
+        ui.onNodeWithTag("editor-tab-3").performClick()
+        awaitTag("quality-binarization")
+        ui.onNodeWithTag("quality-binarization").performScrollTo().assertIsOn()
+    }
+
     @Test fun dismissedInitialPanelDoesNotReplayWithFreshViewModelAndRestoredActivityState() {
         noModels()
         val doc = import(null, listOf(image()), true)
@@ -205,30 +278,10 @@ class PostScanHandoffTest {
         // recreate() alone, this approximates the process-death navigation boundary.
         val scenario = ui.activityRule.scenario
         lateinit var before: EditorViewModel
-        lateinit var original: MainActivity
-        val discardRetainedViewModels = object : Application.ActivityLifecycleCallbacks {
-            override fun onActivityPostSaveInstanceState(activity: Activity, outState: Bundle) {
-                if (activity === original) original.viewModelStore.clear()
-            }
-
-            override fun onActivityCreated(activity: Activity, savedInstanceState: Bundle?) = Unit
-            override fun onActivityStarted(activity: Activity) = Unit
-            override fun onActivityResumed(activity: Activity) = Unit
-            override fun onActivityPaused(activity: Activity) = Unit
-            override fun onActivityStopped(activity: Activity) = Unit
-            override fun onActivitySaveInstanceState(activity: Activity, outState: Bundle) = Unit
-            override fun onActivityDestroyed(activity: Activity) = Unit
-        }
         scenario.onActivity { activity ->
-            original = activity
             before = ViewModelProvider(activity)["page-editor", EditorViewModel::class.java]
-            activity.application.registerActivityLifecycleCallbacks(discardRetainedViewModels)
         }
-        try {
-            scenario.recreate()
-        } finally {
-            original.application.unregisterActivityLifecycleCallbacks(discardRetainedViewModels)
-        }
+        scenario.recreateWithoutRetainedViewModels()
         awaitEnabled("editor-done")
         scenario.onActivity { activity ->
             val after = ViewModelProvider(activity)["page-editor", EditorViewModel::class.java]
@@ -272,6 +325,9 @@ class PostScanHandoffTest {
                 awaitEnabled("ai-run")
                 ui.onNodeWithText(conflict).assertDoesNotExist()
                 back()
+                ui.waitUntil(30_000) {
+                    ui.onAllNodesWithTag("quality-binarization").fetchSemanticsNodes().isEmpty()
+                }
                 awaitEnabled("editor-done")
                 back()
                 awaitEnabled("document-ai")
@@ -350,5 +406,32 @@ class PostScanHandoffTest {
         ui.onNodeWithTag("batch-scope-label").assertDoesNotExist()
         ui.onNodeWithTag("editor-done").assertDoesNotExist()
         assertNull(vm.postScanHandoff.value)
+    }
+}
+
+/** Preserves saved activity state while forcing a fresh ViewModel store. */
+internal fun ActivityScenario<MainActivity>.recreateWithoutRetainedViewModels() {
+    lateinit var original: MainActivity
+    val clearStore = object : Application.ActivityLifecycleCallbacks {
+        override fun onActivityPostSaveInstanceState(activity: Activity, state: Bundle) {
+            if (activity === original) original.viewModelStore.clear()
+        }
+
+        override fun onActivityCreated(activity: Activity, savedInstanceState: Bundle?) = Unit
+        override fun onActivityStarted(activity: Activity) = Unit
+        override fun onActivityResumed(activity: Activity) = Unit
+        override fun onActivityPaused(activity: Activity) = Unit
+        override fun onActivityStopped(activity: Activity) = Unit
+        override fun onActivitySaveInstanceState(activity: Activity, state: Bundle) = Unit
+        override fun onActivityDestroyed(activity: Activity) = Unit
+    }
+    onActivity { activity ->
+        original = activity
+        activity.application.registerActivityLifecycleCallbacks(clearStore)
+    }
+    try {
+        recreate()
+    } finally {
+        original.application.unregisterActivityLifecycleCallbacks(clearStore)
     }
 }

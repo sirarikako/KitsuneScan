@@ -24,13 +24,19 @@ capture() {
   local label="$1" testcase="$2"
   shift 2
   mkdir -p "$destination/$label"
-  adb shell am instrument -w -r -e class "$test_suite#$testcase" -e comparisonScreenshots true "$runner" \
+  adb shell am instrument -w -r -e class "$testcase" -e comparisonScreenshots true "$runner" \
     | tee "$destination/$label/instrumentation.txt"
   grep -F 'OK (1 test)' "$destination/$label/instrumentation.txt"
   for name in "$@"; do
-    adb exec-out run-as "$app" cat "cache/comparison-screenshots/$name.png" > "$destination/$label/$name.png"
-    test -s "$destination/$label/$name.png"
+    adb exec-out run-as "$app" cat "cache/comparison-screenshots/$name" > "$destination/$label/$name"
+    test -s "$destination/$label/$name"
   done
+}
+
+capture_workspace() {
+  capture "$1/workspace" 'com.kitsunescan.feature.PhaseOneFlowTest#workspaceControlsAndCanvasRemainReachable' \
+    s05-workspace.png s06-workspace.png s07-workspace.png s08-workspace.png s11-workspace.png \
+    workspace-baseline.csv workspace-frame-nanos.txt
 }
 
 capture_portrait() {
@@ -38,8 +44,9 @@ capture_portrait() {
   adb shell wm size "${width}x${height}"
   adb shell cmd uimode night "$night"
   adb shell cmd locale set-app-locales "$app" --user 0 --locales "$locale"
-  capture "$label" brushesInheritComparisonAndOnlyConfirmWithNewStrokes \
-    s13-slide s13-discard s36-result s36-erase s36-magnifier
+  capture "$label" "$test_suite#brushesInheritComparisonAndOnlyConfirmWithNewStrokes" \
+    s13-slide.png s13-discard.png s36-result.png s36-erase.png s36-magnifier.png
+  capture_workspace "$label"
 }
 
 capture_portrait 720 1560 no en-US light-360dp-en
@@ -48,8 +55,30 @@ capture_portrait 824 1760 yes zh-CN dark-412dp-zh
 adb shell wm size 720x1560
 adb shell cmd uimode night no
 adb shell cmd locale set-app-locales "$app" --user 0 --locales en-US
+capture w7-crop 'com.kitsunescan.feature.editor.EditorWorkspaceVisualTest#realEditorKeepsItsImageAndCoordinatesWhileCropChromeMovesBothWays' \
+  w7-crop-editor-start.png w7-crop-waiting-layout.png w7-crop-enter-middle.png w7-crop-enter-end.png \
+  w7-crop-return-start.png w7-crop-return-middle.png w7-crop-return-end.png \
+  w7-crop-zoom-first-frame.png w7-crop-zoom-cancelled.png w7-crop-pss.csv
+capture w7-brush "$test_suite#bothBrushEntriesHoldTheirVisibleImageThroughLoadFailureRetryAndReturn" \
+  w7-brush-waiting-from-editor.png w7-brush-waiting-from-editor-ready.png \
+  w7-brush-waiting-from-compare.png w7-brush-waiting-from-compare-ready.png \
+  w7-brush-roundtrips.csv w7-brush-frame-nanos.txt
+capture w8-crop-hint 'com.kitsunescan.feature.editor.EditorWorkspaceVisualTest#cropHintAppearsOnlyForSlowPreparationAndStopsOnCancelOrFailure' \
+  w8-crop-slow-hint.png
+capture w8-crop-cancel 'com.kitsunescan.feature.editor.EditorWorkspaceVisualTest#cropCancelUsesTheSavedRangeWhileApplyUsesTheNewRange' \
+  w8-crop-full-cancel-middle.png w8-crop-saved-cancel-middle.png w8-crop-transform-cancel-middle.png
+capture w8-crop-mask 'com.kitsunescan.feature.editor.EditorWorkspaceVisualTest#cropMaskCoversTheVisibleSourceInRootCoordinates' \
+  w8-mask-fit.png w8-mask-zoom-pan.png w8-mask-enter.png w8-mask-exit.png w8-mask-transformed.png
+capture w8-brush-early 'com.kitsunescan.feature.editor.EditorWorkspaceVisualTest#readyBrushRasterKeepsOneImageWhenTheAnimationHasNotStarted' \
+  w8-brush-ready-before-motion.png
+capture w8-brush "$test_suite#brushModesDrawOneRegisteredImageAtIntermediateFrames" \
+  w8-editor-brush-entry-{0,1,2,3,4}.png w8-editor-brush-ready.png w8-editor-brush-return-{0,1,2,3,4}.png \
+  w8-compare-brush-entry-{0,1,2,3,4}.png w8-compare-brush-ready.png \
+  w8-compare-brush-return-{0,1,2,3,4}.png
 adb shell settings put system font_scale 2.0
-capture portrait-font-200 comparisonActionsAndPanelsRemainReachable s13-adaptive-layout s36-adaptive-layout
+capture portrait-font-200 "$test_suite#comparisonActionsAndPanelsRemainReachable" s13-adaptive-layout.png s36-adaptive-layout.png
+capture_workspace portrait-font-200
 adb shell wm size 824x1760
 adb shell wm user-rotation lock 1
-capture landscape-font-200 comparisonActionsAndPanelsRemainReachable s13-adaptive-layout s36-adaptive-layout
+capture landscape-font-200 "$test_suite#comparisonActionsAndPanelsRemainReachable" s13-adaptive-layout.png s36-adaptive-layout.png
+capture_workspace landscape-font-200

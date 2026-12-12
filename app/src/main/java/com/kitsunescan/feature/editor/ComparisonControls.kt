@@ -136,8 +136,7 @@ internal fun ComparisonPanel(
         color = MaterialTheme.colorScheme.surfaceContainer
     ) {
         Column(
-            Modifier.windowInsetsPadding(WindowInsets.navigationBars.only(WindowInsetsSides.Bottom))
-                .verticalScroll(rememberScrollState())
+            Modifier.verticalScroll(rememberScrollState())
                 .padding(horizontal = ScanSpacing.grid, vertical = ScanSpacing.small),
             verticalArrangement = Arrangement.spacedBy(ScanSpacing.small),
             content = content
@@ -148,13 +147,15 @@ internal fun ComparisonPanel(
 internal data class BrushViewport(
     val split: Float = .5f,
     val handleY: Float = .75f,
-    val zoom: Float = 1f,
-    val pan: Offset = Offset.Zero
+    val anchor: CanvasAnchor = CanvasAnchor()
 )
 
 internal val BrushViewportSaver = listSaver<BrushViewport, Float>(
-    save = { listOf(it.split, it.handleY, it.zoom, it.pan.x, it.pan.y) },
-    restore = { BrushViewport(split = it[0], handleY = it[1], zoom = it[2], pan = Offset(it[3], it[4])) }
+    save = { listOf(1f, it.split, it.handleY, it.anchor.center.x, it.anchor.center.y, it.anchor.scale) },
+    restore = {
+        if (it.size == 6) BrushViewport(it[1], it[2], CanvasAnchor(Offset(it[3], it[4]), it[5]))
+        else BrushViewport(split = it[0], handleY = it[1])
+    }
 )
 
 @Composable
@@ -251,15 +252,48 @@ private class ComparisonHandleLayout(
     }
 }
 
-internal fun DrawScope.drawComparisonDivider(x: Float, top: Float, bottom: Float) {
-    if (bottom > top) drawLine(Color.White, Offset(x, top), Offset(x, bottom), 2.dp.toPx())
-}
-
 @Composable
 internal fun ComparisonActionLabel(icon: ScanIcon, text: String) {
     Row(verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(ScanSpacing.small, Alignment.CenterHorizontally)) {
         ScanGlyph(icon)
         Text(text, textAlign = TextAlign.Center)
+    }
+}
+
+internal fun workspaceComparisonFrame(
+    layout: BrushLayout,
+    origin: Offset,
+    canvasSize: androidx.compose.ui.geometry.Size,
+    anchor: CanvasAnchor,
+    before: android.graphics.Bitmap,
+    after: android.graphics.Bitmap?,
+    split: Boolean,
+    original: Boolean,
+    patches: Collection<BrushPatch> = emptyList(),
+    leases: List<com.kitsunescan.engine.ai.ComparisonBitmapLease> = emptyList(),
+    edited: Boolean = false
+): WorkspaceFrame {
+    val page = layout.resultPage
+    val fraction = layout.splitFraction
+    val content = WorkspaceContent(split = fraction.takeIf { split }, original = original, edited = edited)
+    val detail = when {
+        original -> before.width
+        split -> minOf(before.width, after?.width ?: 0)
+        else -> after?.width ?: 0
+    }
+    return WorkspaceFrame(page.translate(origin), Rect(origin, canvasSize), anchor,
+        leases = leases, content = content, detail = detail,
+        result = after?.let { WorkspaceResultRaster(it, patches) }) { rect, alpha ->
+        val x = rect.left + fraction * rect.width
+        if (original || split) {
+            val area = if (original) rect else Rect(rect.left, rect.top, x, rect.bottom)
+            drawBrushPage(before, rect, area, alpha = alpha)
+        }
+        if (!original && after != null) {
+            val area = if (split) Rect(x, rect.top, rect.right, rect.bottom) else rect
+            drawBrushPage(after, rect, area, patches, alpha)
+        }
+        if (split) drawLine(Color.White.copy(alpha = alpha), Offset(x, rect.top), Offset(x, rect.bottom), 2.dp.toPx())
     }
 }

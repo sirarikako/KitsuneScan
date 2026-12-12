@@ -2,6 +2,12 @@ package com.kitsunescan.feature
 
 import android.graphics.Bitmap
 import android.graphics.Color
+import android.os.Debug
+import android.os.Handler
+import android.os.Looper
+import android.os.SystemClock
+import android.view.FrameMetrics
+import android.view.Window
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -13,6 +19,7 @@ import com.kitsunescan.engine.renderer.PageFilter
 import com.kitsunescan.R
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.unit.dp
@@ -27,6 +34,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
+import java.io.File
 import java.util.UUID
 import kotlin.math.roundToInt
 
@@ -140,8 +148,10 @@ class PhaseOneFlowTest {
         click("compare-more")
         click("compare-reprocess")
         click("compare-confirm-discard")
-        awaitEnabled("mock-run")
+        awaitEnabled("editor-tab-3")
+        ui.onNodeWithTag("mock-run").assertDoesNotExist()
         assertNull(runBlocking { data().documents.renderSnapshot(page).restoration })
+        click("editor-tab-3")
         click("mock-run")
         click("mock-apply")
         awaitEnabled("editor-undo")
@@ -227,12 +237,140 @@ class PhaseOneFlowTest {
         assertEquals(Adjustment(filter = PageFilter.GRAYSCALE), a)
     }
 
+    @Test fun workspaceControlsAndCanvasRemainReachable() {
+        val page = seedPage(width = 1800, height = 2400)
+        val capture = InstrumentationRegistry.getArguments().getString("comparisonScreenshots") == "true"
+        val directory = File(ui.activity.cacheDir, "comparison-screenshots")
+        if (capture) directory.mkdirs()
+        val frameDurations = mutableListOf<Long>()
+        val listener = Window.OnFrameMetricsAvailableListener { _, metrics, _ ->
+            val nanos = metrics.getMetric(FrameMetrics.TOTAL_DURATION)
+            if (nanos > 0) frameDurations.add(nanos)
+        }
+        val samples = mutableListOf("screen,ready_ms,pss_kib")
+        fun observe(screen: String, readyFrom: Long) {
+            if (!capture) return
+            val memory = Debug.MemoryInfo().also(Debug::getMemoryInfo)
+            samples.add("$screen,${SystemClock.elapsedRealtime() - readyFrom},${memory.totalPss}")
+            val image = if (screen == "s11-workspace") {
+                checkNotNull(InstrumentationRegistry.getInstrumentation().uiAutomation.takeScreenshot())
+            } else {
+                ui.onRoot().captureToImage().asAndroidBitmap()
+            }
+            try {
+                File(directory, "$screen.png").outputStream().use {
+                    check(image.compress(Bitmap.CompressFormat.PNG, 100, it))
+                }
+            } finally {
+                image.recycle()
+            }
+        }
+        fun back() = ui.activityRule.scenario.onActivity { it.onBackPressedDispatcher.onBackPressed() }
+        if (capture) ui.runOnIdle {
+            ui.activity.window.addOnFrameMetricsAvailableListener(listener, Handler(Looper.getMainLooper()))
+        }
+        try {
+            var started = SystemClock.elapsedRealtime()
+            open(page)
+            awaitEnabled("editor-tab-0")
+            val tools = ui.onNodeWithTag("editor-main-tools", useUnmergedTree = true)
+            tools.assert(SemanticsMatcher.keyNotDefined(SemanticsProperties.HorizontalScrollAxisRange))
+            val toolbar = tools.fetchSemanticsNode().boundsInRoot
+            val targets = List(5) { index ->
+                ui.onNodeWithTag("editor-tab-$index").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+            }
+            val minimumTarget = with(ui.density) { 48.dp.toPx() } - 1
+            for (target in targets) {
+                assertTrue(target.width >= minimumTarget && target.height >= minimumTarget)
+                assertTrue(target.left >= toolbar.left && target.right <= toolbar.right)
+            }
+            targets.zipWithNext().forEach { (left, right) -> assertTrue(left.right <= right.left) }
+            ui.onNodeWithTag("editor-tab-4").assertIsNotEnabled().assert(
+                SemanticsMatcher.keyIsDefined(SemanticsProperties.StateDescription)
+            )
+            ui.onNodeWithTag("editor-brush-reason").assertIsDisplayed()
+            val canvas = ui.onNodeWithTag("editor-canvas")
+            val minimumCanvas = with(ui.density) { 96.dp.toPx() } - 1
+            fun assertCanvas() {
+                val bounds = canvas.assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+                assertTrue("Expected 96dp canvas in $bounds", bounds.height >= minimumCanvas && bounds.width >= minimumCanvas)
+            }
+            assertCanvas()
+            observe("s05-workspace", started)
+
+            started = SystemClock.elapsedRealtime()
+            enterGeometry()
+            ui.onNodeWithTag("geometry-cancel").assertIsDisplayed()
+            ui.onNodeWithTag("geometry-apply").assertIsDisplayed()
+            observe("s06-workspace", started)
+            click("geometry-cancel")
+
+            started = SystemClock.elapsedRealtime()
+            click("editor-tab-1")
+            awaitEnabled("adjust-done")
+            ui.onNodeWithTag("adjust-done").assertIsDisplayed()
+            assertCanvas()
+            observe("s07-workspace", started)
+            click("adjust-cancel")
+
+            started = SystemClock.elapsedRealtime()
+            click("editor-tab-2")
+            awaitEnabled("filter-GRAYSCALE")
+            assertCanvas()
+            observe("s08-workspace", started)
+            back()
+
+            started = SystemClock.elapsedRealtime()
+            click("editor-tab-3")
+            awaitEnabled("ai-open-settings")
+            observe("s11-workspace", started)
+            back()
+        } finally {
+            if (capture) {
+                val frames = ui.runOnIdle {
+                    ui.activity.window.removeOnFrameMetricsAvailableListener(listener)
+                    frameDurations.sorted()
+                }
+                File(directory, "workspace-baseline.csv").writeText(samples.joinToString("\n", postfix = "\n"))
+                File(directory, "workspace-frame-nanos.txt").writeText(frames.joinToString("\n", postfix = "\n"))
+            }
+        }
+        click("editor-done")
+        awaitEnabled("page-" + page)
+    }
+
     @Test fun zoomRequestsNativeResolution() {
         val page = seedPage(width = 1800, height = 2400)
         open(page)
+        ui.onNodeWithTag("editor-tab-4").assertIsDisplayed().assertIsNotEnabled()
+        ui.onNodeWithTag("editor-brush-reason").assertIsDisplayed()
         ui.waitUntil(20_000) { ui.onAllNodesWithTag("editor-preview", useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty() }
         ui.onNodeWithTag("editor-canvas").performTouchInput { doubleClick() }
-        ui.waitUntil(20_000) { ui.onAllNodesWithTag("editor-native-1800x2400", useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty() }
+        fun awaitNative() = ui.waitUntil(20_000) {
+            ui.onAllNodesWithTag("editor-native-1800x2400", useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty()
+        }
+        awaitNative()
+        click("editor-tab-3")
+        awaitEnabled("ai-open-settings")
+        ui.onNodeWithTag("ai-open-settings").performScrollTo().performClick()
+        click("settings-back")
+        awaitEnabled("ai-open-settings")
+        ui.activityRule.scenario.onActivity { it.onBackPressedDispatcher.onBackPressed() }
+        awaitEnabled("editor-tab-2")
+        awaitNative()
+        click("editor-tab-2")
+        awaitNative()
+        click("filter-GRAYSCALE")
+        awaitEnabled("filter-GRAYSCALE")
+        ui.onNodeWithTag("filter-GRAYSCALE").assertIsSelected()
+        awaitNative()
+        ui.activityRule.scenario.onActivity { it.onBackPressedDispatcher.onBackPressed() }
+        awaitEnabled("editor-tab-1")
+        click("editor-tab-1")
+        awaitEnabled("adjust-cancel")
+        awaitNative()
+        click("adjust-cancel")
+        awaitNative()
         click("editor-done")
         awaitEnabled("page-" + page)
     }
@@ -248,6 +386,58 @@ class PhaseOneFlowTest {
         click("editor-done")
         awaitEnabled("page-" + page)
         assertEquals(80, currentWidth(page))
+    }
+
+    @Test fun cropSessionAndUndoSurviveActivityRecreation() {
+        val page = seedPage()
+        open(page)
+        enterGeometry()
+        click("geometry-rotate")
+        click("editor-rotate")
+        awaitEnabled("geometry-undo")
+        assertEquals(80, currentWidth(page))
+
+        ui.activityRule.scenario.recreate()
+        awaitGeometry()
+        click("geometry-undo")
+        click("geometry-redo")
+        click("geometry-apply")
+        awaitEnabled("editor-undo")
+        click("editor-done")
+        awaitEnabled("page-" + page)
+        assertEquals(120, currentWidth(page))
+    }
+
+    @Test fun freshEditorRestoresSavedEditsAndDropsUnconfirmedCrop() {
+        val page = seedPage()
+        open(page)
+        click("editor-tab-2")
+        click("filter-GRAYSCALE")
+        ui.waitUntil(20_000) {
+            ui.onAllNodes(hasTestTag("filter-GRAYSCALE") and isSelected()).fetchSemanticsNodes().isNotEmpty()
+        }
+        ui.activityRule.scenario.onActivity { it.onBackPressedDispatcher.onBackPressed() }
+        enterGeometry()
+        click("geometry-rotate")
+        click("editor-rotate")
+        awaitEnabled("geometry-undo")
+
+        ui.activityRule.scenario.recreateWithoutRetainedViewModels()
+        awaitEnabled("editor-tab-0")
+        ui.onNodeWithTag("geometry-canvas").assertDoesNotExist()
+        val recovered = ui.activity.getString(R.string.editor_recovered)
+        val notice = ui.onNodeWithText(recovered).assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+        val tools = ui.onNodeWithTag("editor-main-tools", useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
+        assertTrue("Recovery notice must stay above the main tools", notice.bottom <= tools.top)
+        enterGeometry()
+        ui.onNodeWithTag("geometry-undo").assertIsNotEnabled()
+        click("geometry-cancel")
+        click("editor-done")
+        awaitEnabled("page-$page")
+        assertEquals(80, currentWidth(page))
+        assertEquals(PageFilter.GRAYSCALE, runBlocking {
+            Adjustment.parse(data().documents.renderSnapshot(page).adjustment?.parametersJson).filter
+        })
     }
 
     @Test fun geometryPanelsKeepToolbarFixedAndComposeEdits() {

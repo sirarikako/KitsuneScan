@@ -93,6 +93,20 @@ internal data class BrushPreviewState(val displayed: BrushPreviewFrame? = null, 
     }
 }
 
+/** Only a frame applied by the current screen can authorize a write. */
+internal class BrushPresentation(
+    val sessionKey: Any,
+    private val preview: State<BrushPreviewState>,
+    private val active: State<BrushStroke?>
+) {
+    var displayed by mutableStateOf<BrushPreviewFrame?>(null)
+
+    fun showsCompletedStrokes(added: List<BrushStroke>): Boolean {
+        val frame = displayed?.frame ?: return false
+        return !preview.value.failed && active.value == null && frame.active == null && frame.added == added
+    }
+}
+
 private fun BrushFrame.isEarlierPointOn(latest: BrushFrame): Boolean {
     val previous = active ?: return false
     val current = latest.active ?: return false
@@ -131,27 +145,35 @@ internal suspend fun renderBrushFrame(
 
 @Composable
 internal fun rememberBrushPreview(
-    snapshot: RenderSnapshot,
+    session: BrushSession,
     vm: EditorViewModel,
-    added: List<BrushStroke>,
     active: State<BrushStroke?>,
-    zoomed: Boolean
-): BrushPreviewState {
-    var state by remember(snapshot) { mutableStateOf(BrushPreviewState()) }
-    var low by remember(snapshot) { mutableStateOf<BrushImages?>(null) }
-    var high by remember(snapshot) { mutableStateOf<BrushImages?>(null) }
+    zoomed: Boolean,
+    retry: Int
+): State<BrushPreviewState> {
+    val snapshot = session.snapshot
+    val key = session.key
+    val previewState = remember(key) { mutableStateOf(BrushPreviewState()) }
+    var state by previewState
+    var low by remember(key) { mutableStateOf<BrushImages?>(null) }
+    var high by remember(key) { mutableStateOf<BrushImages?>(null) }
     val displayed = state.displayed?.images
     val wantsHigh by rememberUpdatedState(zoomed)
-    val latestAdded by rememberUpdatedState(added)
+    val latestAdded by rememberUpdatedState(session.added)
     fun frame(): BrushFrame {
         // Observe Compose state for undo/redo, and read through to the VM on lift so
         // clearing the in-flight stroke cannot momentarily remove the committed stroke.
         val observed = latestAdded
-        return BrushFrame(vm.brushSession.value?.added ?: observed, active.value)
+        return BrushFrame(vm.state.value.brushSession?.takeIf { it.key === key }?.added ?: observed, active.value)
     }
     fun preferred() = if (wantsHigh) high ?: low else low
+    suspend fun updateFrame(previous: BrushPreviewFrame, next: BrushFrame): BrushPreviewFrame {
+        if (previous.frame != next) vm.beforePreview(EditorPreviewStage.BRUSH_PATCH)
+        return renderBrushFrame(previous, next, vm::renderBrushPatch)
+    }
 
-    LaunchedEffect(snapshot) {
+    LaunchedEffect(key, retry) {
+        if (low != null) return@LaunchedEffect
         try {
             low = loadBrushImages(vm, snapshot, 1440)
         } catch (failure: CancellationException) {
@@ -162,7 +184,7 @@ internal fun rememberBrushPreview(
             state = state.copy(failed = true)
         }
     }
-    LaunchedEffect(snapshot, zoomed, low) {
+    LaunchedEffect(key, zoomed, low) {
         if (!zoomed || high != null) return@LaunchedEffect
         val base = low?.preview?.base ?: return@LaunchedEffect
         if (base.width == snapshot.geometry.width && base.height == snapshot.geometry.height) return@LaunchedEffect
@@ -177,7 +199,7 @@ internal fun rememberBrushPreview(
         }
     }
 
-    LaunchedEffect(snapshot, zoomed, displayed) {
+    LaunchedEffect(key, zoomed, displayed) {
         // Keep HD until low has replaced it so a quick zoom-in can reuse it.
         if (!zoomed && displayed === low) high = null
     }
@@ -189,12 +211,12 @@ internal fun rememberBrushPreview(
         }
     }
 
-    LaunchedEffect(snapshot, displayed) {
+    LaunchedEffect(key, displayed, retry) {
         val images = displayed ?: return@LaunchedEffect
         var rendered = state.displayed?.takeIf { it.images === images } ?: return@LaunchedEffect
         try {
             snapshotFlow { frame() }.conflate().collect { next ->
-                rendered = renderBrushFrame(rendered, next, vm::renderBrushPatch)
+                rendered = updateFrame(rendered, next)
                 state = state.publish(rendered, frame(), preferred(), updating = images)
             }
         } catch (failure: CancellationException) {
@@ -207,7 +229,7 @@ internal fun rememberBrushPreview(
     }
 
     val requested = preferred()
-    LaunchedEffect(snapshot, requested, displayed) {
+    LaunchedEffect(key, requested, displayed, retry) {
         val images = requested ?: return@LaunchedEffect
         if (images === displayed) return@LaunchedEffect
         var rendered = BrushPreviewFrame(images)
@@ -216,7 +238,7 @@ internal fun rememberBrushPreview(
                 // Let the visible renderer follow the ongoing stroke. Rebuild the
                 // other resolution when there is a stable set of committed strokes.
                 if (next.active == null) {
-                    rendered = renderBrushFrame(rendered, next, vm::renderBrushPatch)
+                    rendered = updateFrame(rendered, next)
                     val latest = frame()
                     if (latest.active == null) state = state.publish(rendered, latest, preferred(), updating = null)
                 }
@@ -229,5 +251,5 @@ internal fun rememberBrushPreview(
             handlePatchFailure(images)
         }
     }
-    return state
+    return previewState
 }

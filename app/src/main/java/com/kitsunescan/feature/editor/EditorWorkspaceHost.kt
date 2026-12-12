@@ -1,0 +1,478 @@
+package com.kitsunescan.feature.editor
+
+import android.graphics.Bitmap
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.*
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.graphics.drawscope.clipRect
+import androidx.compose.ui.graphics.drawscope.translate
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.layout.positionInRoot
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.hideFromAccessibility
+import androidx.compose.ui.semantics.SemanticsPropertyKey
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.unit.IntOffset
+import com.kitsunescan.core.designsystem.LocalCanvasTone
+import com.kitsunescan.engine.ai.ComparisonBitmapLease
+import kotlinx.coroutines.flow.first
+import kotlin.math.roundToInt
+
+internal enum class WorkspaceVisualMode { EDITOR, CROP, COMPARE, BRUSH }
+
+internal class WorkspaceSlots(
+    val mode: WorkspaceVisualMode,
+    val top: @Composable (Boolean) -> Unit,
+    val canvas: @Composable BoxScope.(WorkspaceVisit) -> Unit,
+    val bottom: @Composable BoxWithConstraintsScope.(Boolean) -> Unit,
+    val snackbar: SnackbarHostState? = null,
+    val canShowWithoutFrame: Boolean = false,
+    val keepSource: Boolean = false,
+    val readyToTransition: Boolean = true,
+    val identity: PreviewIdentity? = null
+)
+
+/** A borrowed visual can be replayed after its composing screen has gone away. */
+internal data class WorkspaceLayer(
+    val image: Rect,
+    val clip: Rect,
+    val alpha: Float,
+    val leases: List<ComparisonBitmapLease>,
+    val paint: DrawScope.(Rect, Float) -> Unit
+)
+
+internal data class WorkspaceContent(
+    val split: Float? = null,
+    val original: Boolean = false,
+    val edited: Boolean = false
+)
+
+/** Read-only result raster for recomposing a comparison while its replacement loads. */
+internal data class WorkspaceResultRaster(val bitmap: Bitmap, val patches: Collection<BrushPatch>)
+
+internal data class WorkspaceFrame(
+    val image: Rect,
+    val viewport: Rect,
+    val anchor: CanvasAnchor,
+    val layers: List<WorkspaceLayer>,
+    val identity: PreviewIdentity? = null,
+    val content: WorkspaceContent = WorkspaceContent(),
+    val detail: Int = 0,
+    val crop: CropFrameMapping? = null,
+    val result: WorkspaceResultRaster? = null
+) {
+    constructor(
+        image: Rect,
+        viewport: Rect,
+        anchor: CanvasAnchor,
+        leases: List<ComparisonBitmapLease> = emptyList(),
+        content: WorkspaceContent = WorkspaceContent(),
+        detail: Int = 0,
+        crop: CropFrameMapping? = null,
+        result: WorkspaceResultRaster? = null,
+        paint: DrawScope.(Rect, Float) -> Unit
+    ) : this(image, viewport, anchor, listOf(WorkspaceLayer(image, viewport, 1f, leases, paint)),
+        content = content, detail = detail, crop = crop, result = result)
+
+    val leases get() = layers.flatMap { it.leases }.distinct()
+    val display get() = CanvasDisplay(image)
+
+    fun reposition(bounds: Rect, visible: Rect, opacity: Float = 1f): WorkspaceFrame {
+        val destination = CanvasDisplay(bounds)
+        fun map(rect: Rect) = Rect(destination.screen(display.normalized(rect.topLeft)),
+            destination.screen(display.normalized(rect.bottomRight)))
+        return copy(image = bounds, viewport = visible, layers = layers.mapNotNull { layer ->
+            val alpha = layer.alpha * opacity
+            // Drop contributions below one channel step so repeated retargeting retires old layers.
+            if (alpha < 1f / 255f) null else layer.copy(
+                image = if (layer.image == image) bounds else map(layer.image),
+                clip = if (layer.clip == viewport) visible else map(layer.clip).intersect(visible),
+                alpha = alpha
+            )
+        })
+    }
+
+    fun draw(scope: DrawScope) = with(scope) {
+        for (layer in layers) {
+            val clip = layer.clip
+            if (!layer.image.isEmpty && !clip.isEmpty) {
+                clipRect(clip.left, clip.top, clip.right, clip.bottom) { layer.paint(this, layer.image, layer.alpha) }
+            }
+        }
+    }
+}
+
+private class BorrowedWorkspaceFrame(
+    var frame: WorkspaceFrame,
+    val borrowed: List<ComparisonBitmapLease>
+)
+
+internal class WorkspaceVisit(
+    val mode: WorkspaceVisualMode,
+    val fromMode: WorkspaceVisualMode?,
+    source: WorkspaceFrame?
+) {
+    var source by mutableStateOf(source)
+    val progress = Animatable(if (fromMode == null) 1f else 0f)
+    var canvasMeasured by mutableStateOf(false)
+    var topMeasured by mutableStateOf(false)
+    var bottomMeasured by mutableStateOf(false)
+    var imageReady by mutableStateOf(false)
+    val interactive get() = progress.value == 1f
+    private var sourceUse by mutableStateOf(SourceUse.WAITING)
+    val prefersSourceDetail get() = sourceUse == SourceUse.DETAIL
+    val canReleaseSource get() = sourceUse == SourceUse.FINISHED
+    var paintedImage: Rect? = null
+    var paintedDetail = 0
+    var paintedLayers = 0
+    var viewport: Rect? = null
+    var identity: PreviewIdentity? = null
+    var recordVisible: (WorkspaceFrame) -> Unit = {}
+
+    private fun handoff(outgoing: WorkspaceFrame, target: WorkspaceFrame): CanvasHandoff {
+        if (mode == WorkspaceVisualMode.CROP || fromMode == WorkspaceVisualMode.CROP ||
+            !outgoing.identity.sharesGridWith(target.identity)) return CanvasHandoff.GEOMETRY
+        return if (outgoing.identity == target.identity && outgoing.content == target.content)
+            CanvasHandoff.CONTINUOUS else CanvasHandoff.REPLACE
+    }
+
+    /** Draw and record the same layer list. Only geometry handoffs can present two pages. */
+    fun present(scope: DrawScope, frame: WorkspaceFrame, ready: Boolean = true,
+        cropReturn: CropReturn? = null, entrySelection: Rect? = null, guides: WorkspaceFrame? = null) {
+        if (frame.image.isEmpty || frame.viewport.isEmpty) return
+        val target = if (ready) frame.copy(identity = identity) else frame
+        val outgoing = source
+        val strategy = outgoing?.let { handoff(it, target) }
+        val progress = progress.value
+        val preserveDetail = ready && outgoing != null && strategy == CanvasHandoff.CONTINUOUS && !target.content.edited &&
+            target.anchor.scale > 0f && outgoing.detail > target.detail
+        val visible = when {
+            outgoing != null && progress == 0f -> outgoing
+            outgoing != null && preserveDetail ->
+                outgoing.reposition(target.image, target.viewport).copy(anchor = target.anchor)
+            ready && outgoing != null && strategy == CanvasHandoff.GEOMETRY && progress < 1f -> {
+                val mappedCrop = cropReturn?.selection(outgoing.crop)?.let { expandCropBounds(target.image, it) }
+                val bounds = entrySelection ?: mappedCrop?.let {
+                    CanvasDisplay.fit(it, outgoing.image.width, outgoing.image.height).image
+                } ?: outgoing.image
+                val leaving = outgoing.reposition(bounds, target.viewport, 1f - progress)
+                target.copy(layers = target.layers + leaving.layers + guides?.layers.orEmpty())
+            }
+            guides != null -> target.copy(layers = target.layers + guides.layers)
+            else -> target
+        }
+        with(scope) {
+            translate(-frame.viewport.left, -frame.viewport.top) { visible.draw(this) }
+        }
+        paintedImage = visible.image
+        paintedDetail = visible.detail
+        paintedLayers = visible.layers.size
+        recordVisible(visible)
+        sourceUse = when {
+            preserveDetail -> SourceUse.DETAIL
+            ready && progress == 1f -> SourceUse.FINISHED
+            else -> SourceUse.WAITING
+        }
+        if (ready) imageReady = true
+    }
+}
+
+private enum class CanvasHandoff { CONTINUOUS, REPLACE, GEOMETRY }
+private enum class SourceUse { WAITING, DETAIL, FINISHED }
+
+private fun PreviewIdentity?.sharesGridWith(other: PreviewIdentity?) =
+    this != null && other != null && session == other.session && page == other.page && geometry == other.geometry
+
+private data class Chrome(val slots: WorkspaceSlots, val alpha: Float)
+
+internal data class WorkspaceVisualBounds(
+    val mode: WorkspaceVisualMode,
+    val progress: Float,
+    val image: Rect?,
+    val viewport: Rect?,
+    val bottomHeight: Int,
+    val detail: Int,
+    val layers: Int
+)
+
+internal val WorkspaceVisualBoundsKey = SemanticsPropertyKey<() -> WorkspaceVisualBounds>("WorkspaceVisualBounds")
+internal val LocalWorkspaceLayoutReady = staticCompositionLocalOf<(WorkspaceVisualMode) -> Boolean> { { true } }
+
+private class WorkspaceScene {
+    private var front: BorrowedWorkspaceFrame? = null
+    private var outgoing: BorrowedWorkspaceFrame? = null
+    private var cropSource: BorrowedWorkspaceFrame? = null
+    private var current: WorkspaceVisit? = null
+    // Several recorded frames can refer to a lease after its producer retired it.
+    // Share the already acquired reader until the last recorded reference is gone.
+    private val readers = mutableMapOf<ComparisonBitmapLease, Int>()
+    var previousSlots: WorkspaceSlots? = null
+    var chrome: List<Chrome> = emptyList()
+    var top = 0
+    var bottom by mutableIntStateOf(0)
+
+    fun pinCropSource(): CanvasAnchor? {
+        clearCropSource()
+        val source = front ?: outgoing ?: return null
+        cropSource = borrow(source.frame)
+        return cropSource?.frame?.anchor
+    }
+
+    fun clearCropSource() {
+        release(cropSource)
+        cropSource = null
+    }
+
+    fun begin(slots: WorkspaceSlots): WorkspaceVisit {
+        if (front != null) {
+            release(outgoing)
+            outgoing = front
+            front = null
+        }
+        if (slots.mode == WorkspaceVisualMode.CROP) {
+            cropSource?.let { source ->
+                release(outgoing)
+                outgoing = source
+                cropSource = null
+            }
+        }
+        val stillSamePage = outgoing?.frame?.identity?.let { source ->
+            slots.identity?.let { source.session == it.session && source.page == it.page } ?: true
+        } ?: true
+        if (!stillSamePage) settle()
+        val visit = WorkspaceVisit(slots.mode, previousSlots?.mode, outgoing?.frame)
+        visit.identity = slots.identity
+        current = visit
+        visit.recordVisible = record@ { frame ->
+            if (current !== visit) return@record
+            val old = front
+            if (old != null && old.borrowed == frame.leases) {
+                old.frame = frame
+            } else {
+                borrow(frame)?.let {
+                    front = it
+                    release(old)
+                }
+            }
+        }
+        return visit
+    }
+
+    fun settle() {
+        release(outgoing)
+        outgoing = null
+    }
+
+    fun dispose() {
+        clearCropSource()
+        settle()
+        release(front)
+        front = null
+        current = null
+    }
+
+    private fun borrow(frame: WorkspaceFrame): BorrowedWorkspaceFrame? {
+        val borrowed = mutableListOf<ComparisonBitmapLease>()
+        for (lease in frame.leases) {
+            val count = readers[lease]
+            if (count == null && !lease.acquire()) {
+                borrowed.forEach(::releaseReader)
+                return null
+            }
+            readers[lease] = (count ?: 0) + 1
+            borrowed += lease
+        }
+        return BorrowedWorkspaceFrame(frame, borrowed)
+    }
+
+    private fun release(frame: BorrowedWorkspaceFrame?) {
+        frame?.borrowed?.forEach(::releaseReader)
+    }
+
+    private fun releaseReader(lease: ComparisonBitmapLease) {
+        val count = readers.getValue(lease)
+        if (count == 1) {
+            readers.remove(lease)
+            lease.release()
+        } else readers[lease] = count - 1
+    }
+}
+
+internal val LocalWorkspaceVisit = staticCompositionLocalOf<WorkspaceVisit> {
+    error("Editor canvas must be inside its workspace host")
+}
+
+/** The scaffold and the three layout lanes keep their composition as callers change modes. */
+internal class EditorWorkspaceHost {
+    private val scene = WorkspaceScene()
+    private val content = movableContentOf { slots: WorkspaceSlots -> WorkspaceShell(scene, slots) }
+
+    @Composable
+    operator fun invoke(slots: WorkspaceSlots) = content(slots)
+
+    fun pinCropSource() = scene.pinCropSource()
+    fun clearCropSource() = scene.clearCropSource()
+    fun dispose() = scene.dispose()
+}
+
+@Composable
+internal fun rememberEditorWorkspaceHost(): EditorWorkspaceHost {
+    val host = remember { EditorWorkspaceHost() }
+    DisposableEffect(host) { onDispose { host.dispose() } }
+    return host
+}
+
+@Composable
+private fun WorkspaceShell(scene: WorkspaceScene, slots: WorkspaceSlots) {
+    val visit = remember(slots.mode) { scene.begin(slots) }
+    val startTop = remember(visit) { scene.top }
+    val startBottom = remember(visit) { scene.bottom }
+    val old = remember(visit) { scene.chrome }
+    val progress = visit.progress.value
+    val layers = if (visit.interactive) listOf(Chrome(slots, 1f)) else
+        old.map { it.copy(alpha = it.alpha * (1f - progress)) } + Chrome(slots, progress)
+    SideEffect {
+        scene.previousSlots = slots
+        visit.identity = slots.identity
+        // Record the current mixture so retargeting starts from the last visible chrome.
+        scene.chrome = layers.filter { it.alpha > 0f }
+    }
+    val canShowWithoutFrame by rememberUpdatedState(slots.canShowWithoutFrame)
+    val readyToTransition by rememberUpdatedState(slots.readyToTransition)
+    val layoutReady = LocalWorkspaceLayoutReady.current
+    LaunchedEffect(visit) {
+        if (!visit.interactive) {
+            snapshotFlow {
+                visit.topMeasured && visit.bottomMeasured && visit.canvasMeasured && readyToTransition && layoutReady(visit.mode) &&
+                    (visit.imageReady || canShowWithoutFrame)
+            }.first { it }
+            visit.progress.animateTo(1f, tween(260, easing = FastOutSlowInEasing))
+        }
+    }
+    LaunchedEffect(visit, visit.canReleaseSource, slots.keepSource) {
+        if (visit.canReleaseSource && !slots.keepSource) {
+            visit.source = null
+            scene.settle()
+        }
+    }
+    val canvasTone = LocalCanvasTone.current.color
+    Scaffold(
+        contentWindowInsets = WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal),
+        topBar = {
+            WorkspaceChrome(layers, slots, startTop, progress, Alignment.TopStart,
+                onTargetMeasured = { visit.topMeasured = true }, onHeight = { scene.top = it }) { layer, enabled ->
+                layer.top(enabled)
+            }
+        }
+    ) { inset ->
+        BoxWithConstraints(Modifier.fillMaxSize().padding(inset).consumeWindowInsets(inset)
+            .windowInsetsPadding(WindowInsets.navigationBars.only(WindowInsetsSides.Bottom))) {
+            val area = this
+            Column(Modifier.fillMaxSize()) {
+                Box(Modifier.weight(1f).fillMaxWidth().clipToBounds().background(canvasTone)
+                    .testTag("workspace-visual-canvas")
+                    .semantics {
+                        this[WorkspaceVisualBoundsKey] = {
+                            WorkspaceVisualBounds(visit.mode, visit.progress.value, visit.paintedImage, visit.viewport,
+                                scene.bottom, visit.paintedDetail, visit.paintedLayers)
+                        }
+                    }
+                    .onGloballyPositioned {
+                        val origin = it.positionInRoot()
+                        visit.viewport = Rect(origin, Size(it.size.width.toFloat(), it.size.height.toFloat()))
+                        if (it.size.width > 0 && it.size.height > 0) visit.canvasMeasured = true
+                    }) {
+                    val canvasScope = this
+                    key(visit) {
+                        CompositionLocalProvider(LocalWorkspaceVisit provides visit) { slots.canvas(canvasScope, visit) }
+                    }
+
+                }
+                WorkspaceChrome(layers, slots, startBottom, progress, Alignment.BottomStart,
+                    onTargetMeasured = { visit.bottomMeasured = true }, onHeight = { scene.bottom = it },
+                    modifier = Modifier.testTag("workspace-bottom")) { layer, enabled ->
+                    layer.bottom(area, enabled)
+                }
+            }
+            slots.snackbar?.let {
+                SnackbarHost(it, Modifier.align(Alignment.BottomCenter).offset { IntOffset(0, -scene.bottom) }
+                    .testTag("workspace-snackbar"))
+            }
+        }
+    }
+}
+
+@Composable
+private fun WorkspaceChrome(
+    layers: List<Chrome>,
+    active: WorkspaceSlots,
+    from: Int,
+    progress: Float,
+    alignment: Alignment,
+    onTargetMeasured: () -> Unit,
+    onHeight: (Int) -> Unit,
+    modifier: Modifier = Modifier,
+    content: @Composable (WorkspaceSlots, Boolean) -> Unit
+) {
+    // Keep one instance of a mode when an interrupted animation reverses toward it.
+    val grouped = layers.groupBy { it.slots.mode }
+    val modes = grouped.keys.toList()
+    Layout(
+        modifier = modifier.fillMaxWidth().clipToBounds().background(MaterialTheme.colorScheme.surface)
+            .onSizeChanged { onHeight(it.height) },
+        content = {
+            modes.forEach { mode ->
+                val entries = grouped.getValue(mode)
+                val isTarget = mode == active.mode
+                val enabled = isTarget && progress == 1f
+                val alpha = entries.sumOf { it.alpha.toDouble() }.toFloat().coerceIn(0f, 1f)
+                key(mode) {
+                    Box(Modifier.fillMaxWidth().workspaceChromeInteraction(enabled)
+                        .workspaceChromeAlpha(alpha)) {
+                        content(if (isTarget) active else entries.last().slots, enabled)
+                    }
+                }
+            }
+        }
+    ) { children, constraints ->
+        val measured = children.map { it.measure(constraints.copy(minHeight = 0)) }
+        val goal = measured[modes.indexOf(active.mode)].height
+        if (constraints.maxWidth > 0) onTargetMeasured()
+        val height = if (progress == 1f) goal else
+            (from + (goal - from) * progress).roundToInt().coerceIn(0, constraints.maxHeight)
+        layout(constraints.maxWidth, height) {
+            measured.forEach {
+                val y = if (alignment == Alignment.BottomStart) height - it.height else 0
+                it.placeRelative(0, y)
+            }
+        }
+    }
+}
+
+private fun Modifier.workspaceChromeInteraction(enabled: Boolean): Modifier = if (enabled) this else
+    semantics { hideFromAccessibility() }.pointerInput(Unit) {
+        awaitPointerEventScope {
+            while (true) awaitPointerEvent(PointerEventPass.Initial).changes.forEach { it.consume() }
+        }
+    }
+
+private fun Modifier.workspaceChromeAlpha(alpha: Float): Modifier =
+    this.then(Modifier.graphicsLayer { this.alpha = alpha })

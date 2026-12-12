@@ -5,8 +5,9 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHostState
@@ -39,19 +40,20 @@ class BrushSnackbarLayoutTest {
             MaterialTheme {
                 val current = layout.value
                 LaunchedEffect(snack) { snack.showSnackbar(message, duration = SnackbarDuration.Indefinite) }
-                BrushEditorBody(
-                    Modifier.width(current.width).height(current.height).testTag("brush-body")
-                        .padding(end = current.sideInset),
-                    snack,
-                    content = {
-                        Spacer(Modifier.fillMaxWidth().height(48.dp))
-                        Box(Modifier.fillMaxWidth().weight(1f))
-                    }
-                ) {
-                    Column(Modifier.fillMaxWidth().testTag("brush-test-panel")) {
-                        Spacer(Modifier.height(current.tools))
-                        Spacer(Modifier.height(current.bottomInset))
-                    }
+                Box(Modifier.width(current.width).height(current.height).testTag("brush-body")
+                    .windowInsetsPadding(WindowInsets(right = current.sideInset, bottom = current.bottomInset))) {
+                    val host = rememberEditorWorkspaceHost()
+                    host(WorkspaceSlots(
+                        mode = WorkspaceVisualMode.BRUSH,
+                        snackbar = snack,
+                        top = { Spacer(Modifier.fillMaxWidth().height(48.dp)) },
+                        canvas = {},
+                        bottom = {
+                            Column(Modifier.fillMaxWidth().testTag("brush-test-panel")) {
+                                Spacer(Modifier.height(current.tools))
+                            }
+                        }
+                    ))
                 }
             }
         }
@@ -60,7 +62,7 @@ class BrushSnackbarLayoutTest {
             ui.onNodeWithText(message).assertIsDisplayed()
             val body = ui.onNodeWithTag("brush-body").fetchSemanticsNode().boundsInRoot
             val panel = ui.onNodeWithTag("brush-test-panel").fetchSemanticsNode().boundsInRoot
-            val host = ui.onNodeWithTag("brush-snackbar").fetchSemanticsNode().boundsInRoot
+            val host = ui.onNodeWithTag("workspace-snackbar").fetchSemanticsNode().boundsInRoot
             assertTrue(host.top >= body.top && host.bottom <= panel.top + 1f)
             assertTrue(host.height > 0 && host.right <= panel.right + 1f)
         }
