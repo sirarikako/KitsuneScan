@@ -8,6 +8,9 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Snackbar
+import androidx.compose.material3.SnackbarDuration
+import androidx.compose.material3.SnackbarVisuals
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.runtime.*
@@ -35,6 +38,19 @@ import com.kitsunescan.core.designsystem.LocalCanvasTone
 import com.kitsunescan.engine.ai.ComparisonBitmapLease
 import kotlinx.coroutines.flow.first
 import kotlin.math.roundToInt
+
+internal class EditorSnackbar(override val message: String, val onShown: () -> Unit) : SnackbarVisuals {
+    override val actionLabel: String? = null
+    override val withDismissAction = false
+    override val duration = SnackbarDuration.Short
+}
+
+@Composable
+internal fun EditorSnackbarHost(state: SnackbarHostState, modifier: Modifier = Modifier) {
+    SnackbarHost(state, modifier) { data ->
+        Snackbar(data, Modifier.onGloballyPositioned { (data.visuals as? EditorSnackbar)?.onShown?.invoke() })
+    }
+}
 
 internal enum class WorkspaceVisualMode { EDITOR, CROP, COMPARE, BRUSH }
 
@@ -411,7 +427,7 @@ private fun WorkspaceShell(scene: WorkspaceScene, slots: WorkspaceSlots, snackba
                     layer.bottom(area, enabled)
                 }
             }
-            SnackbarHost(snackbar, Modifier.align(Alignment.BottomCenter).offset { IntOffset(0, -scene.bottom) }
+            EditorSnackbarHost(snackbar, Modifier.align(Alignment.BottomCenter).offset { IntOffset(0, -scene.bottom) }
                 .testTag("workspace-snackbar"))
         }
     }

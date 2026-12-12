@@ -165,7 +165,7 @@ internal class EditorPreviewController(private val editor: EditorSession) {
             } catch (_: Exception) {
                 if (editor.scope === scope) {
                     val latest = editor.current
-                    editor.current = latest.copy(error = true, errorMessage = null, errorNonce = latest.errorNonce + 1)
+                    editor.current = latest.copy(error = true, message = EditorMessage(), errorNonce = latest.errorNonce + 1)
                 }
             } finally {
                 if (editor.scope === scope) editor.current = editor.current.copy(busy = false)

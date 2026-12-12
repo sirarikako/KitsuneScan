@@ -2,6 +2,7 @@ package com.kitsunescan.feature.editor
 
 import android.app.Application
 import android.graphics.Bitmap
+import com.kitsunescan.R
 import com.kitsunescan.core.data.*
 import com.kitsunescan.engine.ai.*
 import com.kitsunescan.engine.renderer.*
@@ -57,6 +58,7 @@ internal class EditorRestorationController(
         // A destroyed ViewModel cannot own cleanup of unpublished candidate assets.
         val candidateCleanupScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     }
+    @Volatile var beforeRestoration: suspend () -> Unit = {}
     private var restorationJob: Job? = null
     private var candidatePreviewJob: Job? = null
     private var modelsObserverJob: Job? = null
@@ -152,7 +154,7 @@ internal class EditorRestorationController(
         editor.current = current.copy(
             busy = true,
             error = false,
-            errorMessage = null,
+            message = null,
             bitmap = previews.stableBitmap,
             transientPreview = false,
             workspace = current.workspace.startProcessing(),
@@ -162,6 +164,7 @@ internal class EditorRestorationController(
         val scope = editor.scope
         restorationJob = scope.launch {
             try {
+                beforeRestoration()
                 val result = process { event ->
                     val run = editor.current.run
                     if (run != null && editor.scope === scope && editor.current.previewIdentity == identity) {
@@ -180,13 +183,13 @@ internal class EditorRestorationController(
                 )
             } catch (e: CancellationException) {
                 if (editor.scope === scope) editor.current = editor.current.copy(
-                    cancelledNonce = editor.current.cancelledNonce + 1, cancelledIsMock = isMock
+                    message = EditorMessage(if (isMock) R.string.mock_cancelled else R.string.ai_cancelled, inSheet = true)
                 )
                 throw e
             } catch (e: Exception) {
                 if (editor.scope === scope) editor.current = editor.current.copy(
                     error = true,
-                    errorMessage = e.message?.takeIf { !isMock && it.isNotBlank() },
+                    message = EditorMessage(reason = e.message?.takeIf { it.isNotBlank() }, inSheet = true),
                     errorNonce = editor.current.errorNonce + 1
                 )
             } finally {

@@ -6,6 +6,10 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
@@ -21,6 +25,8 @@ import com.kitsunescan.engine.renderer.*
 
 @Composable
 internal fun AiMethodSheet(
+    feedback: EditorMessage?,
+    onShown: (EditorMessage) -> Unit,
     state: EditorState,
     snapshot: RenderSnapshot,
     enabled: Boolean,
@@ -48,6 +54,14 @@ internal fun AiMethodSheet(
                 .padding(bottom = ScanSpacing.page),
             verticalArrangement = Arrangement.spacedBy(ScanSpacing.small)
         ) {
+            feedback?.let { notice ->
+                Text(
+                    notice.reason?.let { stringResource(R.string.ai_failed_reason, it) } ?: stringResource(notice.text),
+                    Modifier.testTag("ai-feedback").semantics { liveRegion = LiveRegionMode.Polite }
+                        .onGloballyPositioned { onShown(notice) },
+                    color = if (state.error) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface
+                )
+            }
             Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 Text(stringResource(R.string.ai_sheet_title), style = MaterialTheme.typography.titleLarge)
                 Text(

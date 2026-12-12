@@ -23,6 +23,9 @@ import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.ViewModelProvider
+import com.kitsunescan.feature.editor.EditorViewModel
+import kotlinx.coroutines.awaitCancellation
 import com.kitsunescan.feature.editor.CropRatio
 import com.kitsunescan.feature.editor.fittedGeometryImage
 import kotlinx.coroutines.flow.first
@@ -127,6 +130,49 @@ class PhaseOneFlowTest {
         click("editor-discard")
         awaitEnabled("page-"+page)
         assertEquals(120,currentWidth(page))
+    }
+
+    private fun editor(): EditorViewModel = ui.runOnIdle {
+        ViewModelProvider(ui.activity)["page-editor", EditorViewModel::class.java]
+    }
+
+    @Test fun mockFailureIsVisibleInSheetAndRetryClearsIt() {
+        open(seedPage())
+        click("editor-tab-3")
+        click("mock-fail")
+        awaitEnabled("mock-run")
+        ui.onNodeWithTag("ai-feedback").assertIsDisplayed()
+            .assertTextEquals(ui.activity.getString(R.string.ai_failed_reason, "Requested mock failure"))
+        click("mock-run")
+        awaitEnabled("mock-apply")
+        ui.onNodeWithTag("ai-feedback").assertDoesNotExist()
+        click("mock-apply")
+        awaitEnabled("editor-tab-3")
+        click("editor-tab-3")
+        awaitEnabled("mock-run")
+        ui.onNodeWithTag("ai-feedback").assertDoesNotExist()
+    }
+
+    @Test fun cancellationFeedbackIsShownOnceInSheetAcrossRecreationSettingsAndDismissal() {
+        open(seedPage())
+        val editor = editor()
+        editor.beforeRestoration = { awaitCancellation() }
+        click("editor-tab-3")
+        click("mock-run")
+        click("ai-cancel")
+        awaitEnabled("mock-run")
+        val notice = ui.activity.getString(R.string.mock_cancelled)
+        ui.onNodeWithTag("ai-feedback").assertIsDisplayed().assertTextEquals(notice)
+        ui.activityRule.scenario.recreate()
+        awaitEnabled("ai-open-settings")
+        ui.onNodeWithText(notice).assertDoesNotExist()
+        ui.onNodeWithTag("ai-open-settings").performScrollTo().performClick()
+        click("settings-back")
+        awaitEnabled("ai-open-settings")
+        ui.onNodeWithText(notice).assertDoesNotExist()
+        ui.activityRule.scenario.onActivity { it.onBackPressedDispatcher.onBackPressed() }
+        awaitEnabled("editor-tab-3")
+        ui.onNodeWithText(notice).assertDoesNotExist()
     }
 
     @Test fun mockRejectThenApplyAndCommit() {

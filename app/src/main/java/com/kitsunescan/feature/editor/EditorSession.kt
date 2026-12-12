@@ -1,6 +1,8 @@
 package com.kitsunescan.feature.editor
 
 import android.graphics.Bitmap
+import androidx.annotation.StringRes
+import com.kitsunescan.R
 import androidx.lifecycle.SavedStateHandle
 import com.kitsunescan.core.data.*
 import com.kitsunescan.engine.ai.*
@@ -13,7 +15,12 @@ import kotlinx.coroutines.flow.asStateFlow
 
 internal enum class DraftExit { BLOCKED, CLOSE, CONFIRM, DISCARD }
 
-internal enum class EditorMessage { ERROR, RECOVERED, CANCELLED }
+/** Each occurrence has its own identity, including two consecutive identical failures. */
+internal class EditorMessage(
+    @StringRes val text: Int = R.string.editor_error,
+    val reason: String? = null,
+    val inSheet: Boolean = false
+)
 
 internal sealed interface EditorTool
 
@@ -42,9 +49,8 @@ internal data class EditorState(
     val canRedo: Boolean = false,
     val draft: EditDraftRow? = null,
     val previewFailed: Boolean = false,
-    val recovered: Boolean = false,
     val error: Boolean = false,
-    val errorMessage: String? = null,
+    val message: EditorMessage? = null,
     val errorNonce: Long = 0L,
     val closed: Boolean = false,
     val pageIds: List<String> = emptyList(),
@@ -57,8 +63,6 @@ internal data class EditorState(
     val installedModelCount: Int = 0,
     val aiParams: LocalRestorationParameters = LocalRestorationParameters(),
     val run: RestorationRun? = null,
-    val cancelledNonce: Long = 0L,
-    val cancelledIsMock: Boolean = false,
     val candidateSession: CandidateSession? = null,
     val pendingAutoBinarization: Boolean? = null,
     val initialHandwritingHandledSession: String? = null,
@@ -124,29 +128,23 @@ internal class EditorSession(private val parent: CoroutineScope, private val sav
     var brushPresentation: BrushPresentation? = null
     @Volatile var beforePreview: suspend (EditorPreviewStage) -> Unit = {}
 
-    private val delivered = mutableMapOf<EditorMessage, Long>()
+    // Looking up a pending notice does not consume it. Only its actual host acknowledges it.
+    private var displayed: EditorMessage? = null
 
-    // Event cursors survive recomposition/rotation, but never migrate to a different page.
-    fun takeMessages(state: EditorState): List<EditorMessage> {
-        if (state.sessionId != id || state.workspace != current.workspace || current.closed) return emptyList()
-        return buildList {
-            fun consume(type: EditorMessage, nonce: Long) {
-                if (nonce > delivered.getOrDefault(type, 0L)) {
-                    delivered[type] = nonce
-                    add(type)
-                }
-            }
-            consume(EditorMessage.ERROR, state.errorNonce)
-            consume(EditorMessage.CANCELLED, state.cancelledNonce)
-            if (state.recovered) consume(EditorMessage.RECOVERED, 1L)
-        }
+    fun pendingMessage(state: EditorState): EditorMessage? = state.message?.takeIf {
+        state.sessionId == id && state.workspace == current.workspace && !current.closed &&
+            it === current.message && it !== displayed
+    }
+
+    fun messageShown(message: EditorMessage) {
+        if (current.message === message) displayed = message
     }
 
     private fun childScope() = CoroutineScope(parent.coroutineContext + SupervisorJob(parent.coroutineContext[Job]))
 
     fun reset(next: EditorState) {
         scope.coroutineContext[Job]?.cancel()
-        delivered.clear()
+        displayed = null
         current = next
         scope = childScope()
         brushPresentation = null

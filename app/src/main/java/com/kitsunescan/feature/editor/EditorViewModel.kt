@@ -38,7 +38,9 @@ class EditorViewModel(app: Application, private val savedState: SavedStateHandle
     private var brushOpenJob: Job? = null
     private val geometryPreviews = PreviewRequests()
 
-    internal fun takeMessages(state: EditorState) = editor.takeMessages(state)
+    internal fun pendingMessage(state: EditorState) = editor.pendingMessage(state)
+    internal fun messageShown(message: EditorMessage) = editor.messageShown(message)
+    internal var beforeRestoration by restoration::beforeRestoration
 
     fun setPanel(panel: EditorPanel) {
         val current = editor.current
@@ -51,6 +53,7 @@ class EditorViewModel(app: Application, private val savedState: SavedStateHandle
         } else null
         if (panel != EditorPanel.AI) editor.saveAutoChoice(editor.id, null)
         editor.current = current.copy(workspace = current.workspace.openPanel(panel), tool = tool,
+            message = current.message?.takeUnless { it.inSheet },
             autoBinarizationChoice = current.autoBinarizationChoice.takeIf { panel == EditorPanel.AI })
     }
 
@@ -134,7 +137,7 @@ class EditorViewModel(app: Application, private val savedState: SavedStateHandle
                 Log.e("GeometryScreen", "Unable to prepare geometry preview", e)
                 if (geometryPreviews.accepts(request, editor.current.previewIdentity)) {
                     val latest = editor.current
-                    editor.current = latest.copy(error = true, errorMessage = null, errorNonce = latest.errorNonce + 1)
+                    editor.current = latest.copy(error = true, message = EditorMessage(), errorNonce = latest.errorNonce + 1)
                 }
             } finally {
                 if (geometryPreviews.accepts(request, editor.current.previewIdentity)) {
@@ -317,7 +320,7 @@ class EditorViewModel(app: Application, private val savedState: SavedStateHandle
                 throw e
             } catch (_: Exception) {
                 if (editor.scope === scope) {
-                    editor.current = editor.current.copy(error = true, errorMessage = null, errorNonce = editor.current.errorNonce + 1)
+                    editor.current = editor.current.copy(error = true, message = EditorMessage(), errorNonce = editor.current.errorNonce + 1)
                 }
             } finally {
                 if (editor.scope === scope) editor.current = editor.current.copy(busy = false)

@@ -52,18 +52,13 @@ fun EditorScreen(
         if (!state.geometryPreparing && workspace.mode != WorkspaceMode.GEOMETRY) workspaceHost.clearCropSource()
     }
     val enabled = state.toolsEnabled
-    val genericError = stringResource(R.string.editor_error)
-    val recovered = stringResource(R.string.editor_recovered)
-    val mockCancelledText = stringResource(R.string.mock_cancelled)
-    val aiCancelledText = stringResource(R.string.ai_cancelled)
-    val specificErrorText = state.errorMessage?.let { stringResource(R.string.ai_failed_reason, it) }
-    LaunchedEffect(session, workspace, state.errorNonce, state.cancelledNonce, state.recovered) {
-        for (message in vm.takeMessages(state)) {
-            snack.showSnackbar(when (message) {
-                EditorMessage.ERROR -> specificErrorText ?: genericError
-                EditorMessage.RECOVERED -> recovered
-                EditorMessage.CANCELLED -> if (state.cancelledIsMock) mockCancelledText else aiCancelledText
-            })
+    val message = state.message
+    if (message != null && !message.inSheet && workspace.overlay == null) {
+        val text = stringResource(message.text)
+        LaunchedEffect(session, workspace, message) {
+            if (vm.pendingMessage(state) === message) {
+                snack.showSnackbar(EditorSnackbar(text) { vm.messageShown(message) })
+            }
         }
     }
 
@@ -209,7 +204,10 @@ fun EditorScreen(
                 onDone = { destination = null; vm.finish(true) },
                 onSize = { sizeOpen = true })
             if (workspace.overlay == WorkspaceOverlay.HANDWRITING && snapshot != null) {
+                val feedback = remember(session, message) { vm.pendingMessage(state)?.takeIf { it.inSheet } }
                 AiMethodSheet(
+                    feedback = feedback,
+                    onShown = vm::messageShown,
                     state = state,
                     snapshot = snapshot,
                     enabled = enabled,

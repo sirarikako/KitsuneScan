@@ -1,5 +1,6 @@
 package com.kitsunescan.feature.editor
 
+import com.kitsunescan.R
 import com.kitsunescan.core.data.*
 import com.kitsunescan.engine.ai.*
 import com.kitsunescan.engine.output.MmSize
@@ -26,7 +27,8 @@ internal class EditorTransactionController(
     fun restore(active: EditDraftRow) {
         clear()
         if (active.workingRevisionId != active.baseRevisionId) undo.addLast(active.baseRevisionId)
-        editor.current = editor.current.copy(draft = active, recovered = undo.isNotEmpty(), canUndo = undo.isNotEmpty())
+        editor.current = editor.current.copy(draft = active, canUndo = undo.isNotEmpty(),
+            message = if (undo.isNotEmpty()) EditorMessage(R.string.editor_recovered) else null)
     }
 
     fun checkpoint() = AdjustmentSession(checkNotNull(editor.draft).workingRevisionId, undo.toList(), redo.toList())
@@ -38,7 +40,7 @@ internal class EditorTransactionController(
         if (editor.current.busy || editor.current.closed || editor.current.geometryPreparing || editor.current.candidate?.row?.id != candidateId) return
         previews.cancelPreview()
         editor.current = editor.current.copy(
-            busy = true, error = false, errorMessage = null, bitmap = previews.stableBitmap,
+            busy = true, error = false, message = null, bitmap = previews.stableBitmap,
             transientPreview = false, transactionResult = null
         )
         scope.launch {
@@ -59,7 +61,7 @@ internal class EditorTransactionController(
                     val committed = latest.transactionResult == EditorTransactionResult.COMMITTED
                     editor.current = latest.copy(
                         error = true,
-                        errorMessage = null,
+                        message = EditorMessage(),
                         errorNonce = latest.errorNonce + 1,
                         transactionResult = EditorTransactionResult.afterOperation(committed, failed = true)
                     )
