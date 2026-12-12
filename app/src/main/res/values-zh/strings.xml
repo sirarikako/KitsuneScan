@@ -35,7 +35,6 @@
     <string name="close">关闭</string>
     <string name="preview">页面预览</string>
     <string name="preview_failed">无法预览</string>
-    <string name="selected_count">已选 %1$d 项</string>
     <string name="delete">删除</string>
     <string name="delete_confirm">删除选中的 %1$d 项及其编辑历史？操作无法在 App 中撤销，原始文件暂时保留。</string>
     <string name="editor_title">编辑页面</string>
@@ -538,4 +537,25 @@
     <string name="import_partial_failure">部分页面无法导入，已保留成功导入的页面。</string>
     <string name="external_import_paused">一笔分享已暂停。你可以重试，其他分享会继续处理。</string>
     <string name="external_import_retry_paused">重试已暂停的分享（%1$d）</string>
+
+    <string name="document_add_compact">添加</string>
+    <string name="document_add_pages">添加页</string>
+    <string name="selection_select_all">全选</string>
+    <string name="selection_clear_all">取消全选</string>
+    <plurals name="selected_documents"><item quantity="other">已选 %d 个</item></plurals>
+    <plurals name="selected_pages"><item quantity="other">已选 %d 页</item></plurals>
+    <string name="share_title">分享</string>
+    <string name="share_pdf">分享 PDF</string>
+    <string name="share_images">分享图片</string>
+    <string name="share_gallery">保存到相册</string>
+    <string name="share_files">保存到文件…</string>
+    <plurals name="share_page_count"><item quantity="other">共 %d 页</item></plurals>
+    <string name="share_scope_documents">%1$d 个文档 · %2$s</string>
+    <string name="share_progress">正在生成 %1$d/%2$d 页</string>
+    <string name="share_layout_help">可在「保存到文件…」或「打印」中调整版式。</string>
+    <string name="share_pixel_limit">有页面超过 PNG 的 1600 万像素上限。</string>
+    <plurals name="share_gallery_saved"><item quantity="other">已保存 %d 页到相册</item></plurals>
+    <string name="share_gallery_partial">已保存 %1$d/%2$d 页 · %3$s</string>
+    <string name="share_no_pages">没有可分享的页面。</string>
+    <string name="share_skipped_empty">已跳过空文档。</string>
 </resources>

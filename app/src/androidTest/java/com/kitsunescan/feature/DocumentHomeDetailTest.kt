@@ -2,7 +2,9 @@ package com.kitsunescan.feature
 
 import android.graphics.Bitmap
 import android.graphics.Color
+import androidx.compose.ui.MotionDurationScale
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.test.*
@@ -26,7 +28,10 @@ import java.util.UUID
 
 @RunWith(AndroidJUnit4::class)
 class DocumentHomeDetailTest {
-    @get:Rule val ui = createAndroidComposeRule<MainActivity>()
+    private val motion = object : MotionDurationScale {
+        override var scaleFactor = 1f
+    }
+    @get:Rule val ui = createAndroidComposeRule<MainActivity>(effectContext = motion)
     private val ids = mutableListOf<String>()
     private fun data() = runBlocking { ScanData.get(InstrumentationRegistry.getInstrumentation().targetContext) }
 
@@ -109,10 +114,187 @@ class DocumentHomeDetailTest {
         ui.onNodeWithTag("documents-grid").assertDoesNotExist()
         ui.onNodeWithTag("documents-list").performScrollToNode(hasTestTag("document-$a"))
         ui.onNodeWithTag("document-$a").performTouchInput { longClick() }
-        await("selection-export")
+        await("home-selection-share")
         ui.onNodeWithTag("import-sources").assertDoesNotExist()
-        click("selection-close")
+        InstrumentationRegistry.getInstrumentation().sendKeyDownUpSync(android.view.KeyEvent.KEYCODE_BACK)
         await("import-sources")
+        ui.onNodeWithTag("selection-close").assertDoesNotExist()
+        ui.onNodeWithTag("documents-list").assertIsDisplayed()
+    }
+
+    @Test fun filteredSelectAllAndCardShareMenu() {
+        val query = UUID.randomUUID().toString()
+        val (first, _) = seed("Alpha-$query", 1)
+        val (second, _) = seed("Beta-$query", 1)
+        val (excluded, _) = seed("Excluded-" + UUID.randomUUID(), 1)
+        await("document-$excluded")
+        click("search-open")
+        ui.onNodeWithTag("document-search-input").performTextInput(query)
+        ui.onNodeWithTag("document-search-input").performImeAction()
+        await("document-$first")
+        await("document-$second")
+        ui.onNodeWithTag("document-$excluded").assertDoesNotExist()
+        click("card-menu-$first")
+        ui.onNodeWithTag("card-share").assertIsDisplayed()
+        click("card-share")
+        ui.waitUntil(20_000) { ui.onNodeWithTag("share-pdf").isDisplayed() }
+        InstrumentationRegistry.getInstrumentation().sendKeyDownUpSync(android.view.KeyEvent.KEYCODE_BACK)
+        ui.waitUntil(10_000) { ui.onAllNodesWithTag("share-sheet").fetchSemanticsNodes().isEmpty() }
+        ui.onNodeWithTag("document-$first").performSemanticsAction(SemanticsActions.OnLongClick)
+        click("selection-all")
+        ui.onNodeWithTag("document-$first").assertIsSelected()
+        ui.onNodeWithTag("document-$second").assertIsSelected()
+        ui.onNodeWithTag("selection-all").assertTextEquals(ui.activity.getString(R.string.selection_clear_all))
+        click("selection-all")
+        await("home-selection-share")
+        ui.onNodeWithTag("selection-close").assertIsDisplayed()
+        ui.onNodeWithTag("selection-all").assertTextEquals(ui.activity.getString(R.string.selection_select_all))
+        ui.onNodeWithTag("document-$first").assertIsNotSelected()
+        ui.onNodeWithTag("document-$second").assertIsNotSelected()
+        ui.onNodeWithTag("home-selection-share").assertIsNotEnabled()
+        ui.onNodeWithTag("selection-delete").assertIsNotEnabled()
+        ui.onNodeWithTag("home-fabs").assertDoesNotExist()
+        click("document-$first")
+        ui.onNodeWithTag("home-selection-share").assertIsEnabled()
+        click("document-$first")
+        ui.onNodeWithTag("home-selection-share").assertIsNotEnabled()
+        InstrumentationRegistry.getInstrumentation().sendKeyDownUpSync(android.view.KeyEvent.KEYCODE_BACK)
+        await("document-search-input")
+        ui.onNodeWithTag("selection-close").assertDoesNotExist()
+        ui.onNodeWithTag("document-search-input").assertTextContains(query)
+        ui.onNodeWithTag("document-$excluded").assertDoesNotExist()
+    }
+
+    @Test fun homeLastRowStaysAboveTheBarThroughoutBothStages() {
+        repeat(24) { seed("Row $it", 1) }
+        val docs = runBlocking { data().documents.observeDocuments().first() }
+        val last = "document-" + docs.last().id
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        UiPreferences(context).update { it.copy(homeGrid = true, homeSortByName = false) }
+        ui.activityRule.scenario.recreate()
+        await("document-" + docs.first().id)
+        val clock = ui.mainClock
+        for (tag in listOf("documents-grid", "documents-list")) {
+            if (tag == "documents-list") click("layout-toggle")
+            await(tag)
+            ui.onNodeWithTag(tag).performScrollToIndex(docs.lastIndex)
+            await(last)
+            val card = ui.onNodeWithTag(last)
+            val original = card.fetchSemanticsNode().boundsInRoot
+            fun checkLastRow() {
+                val bounds = card.fetchSemanticsNode().boundsInRoot
+                assertEquals("Last row moved in $tag", original.bottom, bounds.bottom, 2f)
+                assertEquals("Last row clipped in $tag", original.height, bounds.height, 2f)
+                val bar = ui.onAllNodesWithTag("home-selection-toolbar").fetchSemanticsNodes().singleOrNull()
+                if (bar != null) assertTrue(bounds.bottom < bar.boundsInRoot.top)
+            }
+            clock.autoAdvance = false
+            try {
+                card.performSemanticsAction(SemanticsActions.OnLongClick)
+                repeat(16) { clock.advanceTimeBy(32); checkLastRow() }
+                ui.onNodeWithTag("home-selection-share").assertIsDisplayed()
+                ui.onNodeWithTag("selection-close").performSemanticsAction(SemanticsActions.OnClick) { it() }
+                repeat(16) { clock.advanceTimeBy(32); checkLastRow() }
+                ui.onNodeWithTag("home-fabs").assertIsDisplayed()
+            } finally {
+                clock.autoAdvance = true
+            }
+        }
+    }
+
+    @Test fun homeControlsRunInSequenceAndReverseMidStage() {
+        val (doc, _) = seed("Motion-" + UUID.randomUUID(), 1)
+        await("document-$doc")
+        val clock = ui.mainClock
+        clock.autoAdvance = false
+        try {
+            ui.onNodeWithTag("home-fabs").assertExists()
+            ui.onNodeWithTag("document-$doc").performSemanticsAction(SemanticsActions.OnLongClick)
+            clock.advanceTimeBy(96)
+            ui.onNodeWithTag("home-fabs").assertExists()
+            ui.onNodeWithTag("home-selection-toolbar").assertDoesNotExist()
+            clock.advanceTimeBy(160)
+            ui.onNodeWithTag("home-fabs").assertDoesNotExist()
+            ui.onNodeWithTag("home-selection-toolbar").assertExists()
+            val intermediate = ui.onNodeWithTag("home-selection-toolbar").fetchSemanticsNode().boundsInRoot.height
+            ui.onNodeWithTag("selection-close").performSemanticsAction(SemanticsActions.OnClick) { it() }
+            clock.advanceTimeBy(64)
+            ui.onNodeWithTag("selection-close").assertDoesNotExist()
+            val reversed = ui.onNodeWithTag("home-selection-toolbar").fetchSemanticsNode().boundsInRoot.height
+            assertTrue("Toolbar reversed from $intermediate to $reversed", reversed < intermediate)
+            ui.onNodeWithTag("home-fabs").assertDoesNotExist()
+            clock.advanceTimeBy(340)
+            ui.onNodeWithTag("home-selection-toolbar").assertDoesNotExist()
+            ui.onNodeWithTag("home-fabs").assertExists()
+
+            ui.onNodeWithTag("document-$doc").performSemanticsAction(SemanticsActions.OnLongClick)
+            clock.advanceTimeBy(500)
+            ui.onNodeWithTag("home-selection-share").assertExists()
+            ui.onNodeWithTag("selection-delete").assertExists()
+            ui.onNodeWithTag("home-fabs").assertDoesNotExist()
+            ui.onNodeWithTag("selection-close").performSemanticsAction(SemanticsActions.OnClick) { it() }
+            clock.advanceTimeBy(160)
+            ui.onNodeWithTag("home-selection-toolbar").assertExists()
+            ui.onNodeWithTag("home-fabs").assertDoesNotExist()
+            clock.advanceTimeBy(400)
+            ui.onNodeWithTag("home-selection-toolbar").assertDoesNotExist()
+            ui.onNodeWithTag("home-fabs").assertExists()
+
+            motion.scaleFactor = 0f
+            ui.onNodeWithTag("document-$doc").performSemanticsAction(SemanticsActions.OnLongClick)
+            clock.advanceTimeBy(80)
+            ui.onNodeWithTag("home-selection-toolbar").assertExists()
+            ui.onNodeWithTag("home-fabs").assertDoesNotExist()
+            ui.onNodeWithTag("selection-close").performSemanticsAction(SemanticsActions.OnClick) { it() }
+            clock.advanceTimeBy(80)
+            ui.onNodeWithTag("home-selection-toolbar").assertDoesNotExist()
+            ui.onNodeWithTag("home-fabs").assertExists()
+        } finally {
+            motion.scaleFactor = 1f
+            clock.autoAdvance = true
+        }
+    }
+
+    @Test fun detailToolbarKeepsFirstThreeSlotsAndTopBarOnlySelects() {
+        val (doc, pages) = seed("Selection-" + UUID.randomUUID(), 2)
+        click("document-$doc")
+        val tags = listOf("document-ai", "document-share", "document-print", "document-add")
+        fun bounds(tag: String) = ui.onNodeWithTag(tag).fetchSemanticsNode().boundsInRoot
+        tags.forEach(::await)
+        val normal = tags.map(::bounds)
+        assertTrue(normal.zipWithNext().all { (a, b) -> a.left < b.left && kotlin.math.abs(a.width - b.width) <= 1 })
+        ui.onNodeWithTag("page-${pages.first()}").performSemanticsAction(SemanticsActions.OnLongClick)
+        await("selection-delete")
+        assertEquals(normal, (tags.take(3) + "selection-delete").map(::bounds))
+        ui.onNodeWithTag("document-add").assertDoesNotExist()
+        ui.onNodeWithTag("document-back").assertDoesNotExist()
+        ui.onNodeWithTag("selection-close").assertIsDisplayed()
+        ui.onNodeWithTag("selection-all").assertTextEquals(ui.activity.getString(R.string.selection_select_all))
+        click("selection-all")
+        ui.onNodeWithTag("selection-all").assertTextEquals(ui.activity.getString(R.string.selection_clear_all))
+        click("selection-all")
+        val zero = ui.activity.resources.getQuantityString(R.plurals.selected_pages, 0, 0)
+        ui.onNodeWithText(zero).assertIsDisplayed()
+        ui.onNodeWithTag("selection-all").assertTextEquals(ui.activity.getString(R.string.selection_select_all))
+        ui.onNodeWithTag("document-add").assertDoesNotExist()
+        ui.onNodeWithTag("drag-${pages.first()}").assertDoesNotExist()
+        (tags.take(3) + "selection-delete").forEach { ui.onNodeWithTag(it).assertIsNotEnabled() }
+        ui.activityRule.scenario.recreate()
+        await("page-${pages.first()}")
+        ui.onNodeWithText(zero).assertIsDisplayed()
+        click("page-${pages.first()}")
+        ui.onNodeWithTag("document-share").assertIsEnabled()
+        click("page-${pages.first()}")
+        ui.onNodeWithTag("document-share").assertIsNotEnabled()
+        InstrumentationRegistry.getInstrumentation().sendKeyDownUpSync(android.view.KeyEvent.KEYCODE_BACK)
+        await("document-back")
+        ui.onNodeWithTag("document-share").assertIsEnabled()
+        ui.onNodeWithTag("page-${pages.first()}").performSemanticsAction(SemanticsActions.OnLongClick)
+        await("selection-delete")
+        InstrumentationRegistry.getInstrumentation().sendKeyDownUpSync(android.view.KeyEvent.KEYCODE_BACK)
+        await("document-add")
+        ui.onNodeWithTag("selection-close").assertDoesNotExist()
+        ui.onNodeWithTag("page-${pages.first()}").assertIsDisplayed()
     }
 
     @Test fun detailDragAndSelectionKeepCommittedPageOrder() {
@@ -128,11 +310,11 @@ class DocumentHomeDetailTest {
             runBlocking { data().documents.observePages(doc).first().map { it.id } } == pages.reversed()
         }
         ui.onNodeWithTag("page-${pages[0]}").performTouchInput { longClick() }
-        await("selection-print")
-        ui.onNodeWithTag("add-pages").assertDoesNotExist()
+        await("selection-delete")
+        ui.onNodeWithTag("document-add").assertDoesNotExist()
         click("selection-close")
         await("document-print")
-        await("add-pages")
+        await("document-add")
         assertEquals(pages.reversed(), runBlocking { data().documents.observePages(doc).first().map { it.id } })
     }
 
@@ -146,12 +328,13 @@ class DocumentHomeDetailTest {
         await("documents-list")
         ui.onNodeWithTag("documents-list").performScrollToNode(hasTestTag("document-$first"))
         ui.onNodeWithTag("document-$first").performTouchInput { longClick() }
-        await("selection-export")
+        await("home-selection-share")
         ui.onNodeWithTag("documents-list").performScrollToNode(hasTestTag("document-$second"))
         click("document-$second")
-        val selectedText = ui.activity.getString(R.string.selected_count, 2)
+        val selectedText = ui.activity.resources.getQuantityString(R.plurals.selected_documents, 2, 2)
         ui.onNodeWithText(selectedText).assertIsDisplayed()
-        click("selection-export")
+        click("home-selection-share")
+        click("share-files")
 
         val title = ui.activity.getString(R.string.output_export)
         val expected = ui.activity.getString(R.string.output_scope, 5)
@@ -171,7 +354,8 @@ class DocumentHomeDetailTest {
     @Test fun outputLayoutRoundTripAndStrictModeValidation() {
         val (doc, _) = seed("Output-"+UUID.randomUUID(), 1)
         click("document-$doc")
-        click("document-export")
+        click("document-share")
+        click("share-files")
         await("output-paper-layout")
         ui.onNodeWithTag("output-filename").performScrollTo().performTextReplacement("review-output")
         ui.onNodeWithTag("output-paper-layout").performScrollTo()

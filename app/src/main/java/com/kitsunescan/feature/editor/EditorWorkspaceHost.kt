@@ -2,7 +2,7 @@ package com.kitsunescan.feature.editor
 
 import android.graphics.Bitmap
 import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.FastOutSlowInEasing
+import com.kitsunescan.core.designsystem.ScanMotion
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
@@ -364,7 +364,7 @@ private fun WorkspaceShell(scene: WorkspaceScene, slots: WorkspaceSlots) {
                 visit.topMeasured && visit.bottomMeasured && visit.canvasMeasured && readyToTransition && layoutReady(visit.mode) &&
                     (visit.imageReady || canShowWithoutFrame)
             }.first { it }
-            visit.progress.animateTo(1f, tween(260, easing = FastOutSlowInEasing))
+            visit.progress.animateTo(1f, tween(ScanMotion.workspaceMillis, easing = ScanMotion.workspaceEasing))
         }
     }
     LaunchedEffect(visit, visit.canReleaseSource, slots.keepSource) {

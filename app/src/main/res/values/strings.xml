@@ -35,7 +35,6 @@
     <string name="close">Close</string>
     <string name="preview">Page preview</string>
     <string name="preview_failed">Preview unavailable</string>
-    <string name="selected_count">%1$d selected</string>
     <string name="delete">Delete</string>
     <string name="delete_confirm">Remove %1$d selected item(s) and their edit history? They cannot be restored in the app. Source files are retained for now.</string>
     <string name="editor_title">Edit page</string>
@@ -544,4 +543,25 @@
     <string name="import_partial_failure">Some pages could not be imported. Successfully imported pages were kept.</string>
     <string name="external_import_paused">A share is paused. You can retry it while other shares continue.</string>
     <string name="external_import_retry_paused">Retry a paused share (%1$d)</string>
+
+    <string name="document_add_compact">Add</string>
+    <string name="document_add_pages">Add pages</string>
+    <string name="selection_select_all">Select all</string>
+    <string name="selection_clear_all">Deselect all</string>
+    <plurals name="selected_documents"><item quantity="one">%d document selected</item><item quantity="other">%d documents selected</item></plurals>
+    <plurals name="selected_pages"><item quantity="one">%d page selected</item><item quantity="other">%d pages selected</item></plurals>
+    <string name="share_title">Share</string>
+    <string name="share_pdf">Share PDF</string>
+    <string name="share_images">Share images</string>
+    <string name="share_gallery">Save to gallery</string>
+    <string name="share_files">Save to files…</string>
+    <plurals name="share_page_count"><item quantity="one">%d page</item><item quantity="other">%d pages</item></plurals>
+    <string name="share_scope_documents">%1$d documents · %2$s</string>
+    <string name="share_progress">Preparing %1$d/%2$d pages</string>
+    <string name="share_layout_help">Use Save to files… or Print to adjust the layout.</string>
+    <string name="share_pixel_limit">A page exceeds the 16 megapixel PNG limit.</string>
+    <plurals name="share_gallery_saved"><item quantity="one">Saved %d page to the gallery</item><item quantity="other">Saved %d pages to the gallery</item></plurals>
+    <string name="share_gallery_partial">Saved %1$d/%2$d pages · %3$s</string>
+    <string name="share_no_pages">No pages to share.</string>
+    <string name="share_skipped_empty">Empty documents were skipped.</string>
 </resources>
