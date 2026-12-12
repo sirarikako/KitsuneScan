@@ -524,12 +524,17 @@ class DocumentRepository internal constructor(private val db: ScanDatabase, priv
      * Delete an unused historical revision metadata entry only.
      * Source assets, committed head, active draft base/working revisions, and active batch targets are never deleted.
      */
-    suspend fun deleteHistoricalRevision(pageId: String, revisionId: String) = db.withTransaction {
+    suspend fun deleteHistoricalRevision(
+        pageId: String,
+        revisionId: String,
+        expectedDraft: EditDraftRow? = null
+    ) = db.withTransaction {
         val rev = checkNotNull(dao.revision(revisionId)) { "Revision not found" }
         require(rev.pageId == pageId) { "Revision does not belong to page" }
         val head = dao.head(pageId)
         require(head?.revisionId != revisionId) { "Cannot delete currently committed version" }
         val draft = dao.draft(pageId)
+        if (expectedDraft != null && draft != expectedDraft) throw EditConflictException()
         require(draft == null || (draft.baseRevisionId != revisionId && draft.workingRevisionId != revisionId)) {
             "Cannot delete active draft version"
         }

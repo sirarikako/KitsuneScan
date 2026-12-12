@@ -10,6 +10,11 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import com.kitsunescan.KitsuneScanApplication
 import com.kitsunescan.MainActivity
+import com.kitsunescan.R
+import com.kitsunescan.feature.editor.EditorPanel
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.withContext
 import com.kitsunescan.core.data.LocalAiPreferences
 import com.kitsunescan.core.data.ScanData
 import com.kitsunescan.feature.editor.EditorPreviewStage
@@ -199,6 +204,133 @@ class VersionHistoryAndLifecycleTest {
         documentId?.let { id -> runCatching { d.documents.deleteDocuments(setOf(id)) } }
         clearModels()
         LocalAiPreferences(context).resetDefaults()
+    }
+
+    private fun changeBrightness(editor: EditorViewModel, brightness: Int): String {
+        ui.runOnIdle { editor.adjustment(Adjustment(brightness = brightness)) }
+        ui.waitUntil(20_000) { !editor.state.value.busy }
+        assertEquals(EditorTransactionResult.COMMITTED, editor.state.value.transactionResult)
+        return checkNotNull(editor.state.value.draft).workingRevisionId
+    }
+
+    private fun deleteInHistory(revision: String) {
+        click("editor-page-count")
+        click("editor-history")
+        click("history-delete-$revision")
+        click("history-delete-confirm")
+    }
+
+    @Test
+    fun committedDeleteSurvivesRecreationAndHistoryExitBeforeUndoPublication() {
+        val (page, editor) = openDraftForPreviewFailure()
+        val base = checkNotNull(editor.state.value.draft).workingRevisionId
+        val middle = changeBrightness(editor, 10)
+        val latest = changeBrightness(editor, 20)
+        val draft = editor.state.value.draft
+        val committed = CompletableDeferred<Unit>()
+        val release = CompletableDeferred<Unit>()
+        var writes = 0
+        editor.beforeWrite = { writes++ }
+        editor.afterHistoryDelete = {
+            committed.complete(Unit)
+            release.await()
+        }
+        try {
+            deleteInHistory(middle)
+            ui.waitUntil(20_000) { committed.isCompleted }
+            assertFalse(runBlocking { editor.loadRevisionHistory().any { it.revision.id == middle } })
+            ui.runOnIdle { editor.deleteHistoricalRevision(middle, 0) }
+            ui.activityRule.scenario.recreate()
+            click("history-back")
+            ui.runOnIdle {
+                editor.undo()
+                editor.switchToRevision(base)
+                editor.finish(false)
+                assertTrue(editor.state.value.busy)
+                assertEquals(1, writes)
+            }
+        } finally {
+            release.complete(Unit)
+        }
+        awaitEnabled("editor-undo")
+        assertEquals(1L, editor.state.value.historyGeneration)
+        assertEquals(EditorTransactionResult.COMMITTED, editor.state.value.transactionResult)
+        assertEquals(draft, runBlocking { data().documents.beginDraft(page) })
+        click("editor-undo")
+        awaitEnabled("editor-redo")
+        assertEquals(base, editor.state.value.draft?.workingRevisionId)
+        assertFalse(editor.state.value.canUndo)
+        click("editor-redo")
+        awaitEnabled("editor-undo")
+        assertEquals(latest, editor.state.value.draft?.workingRevisionId)
+    }
+
+    @Test
+    fun failedHistoryDeletePreservesRedoAndListUntilRetryCommits() {
+        val (page, editor) = openDraftForPreviewFailure()
+        val target = changeBrightness(editor, 10)
+        click("editor-undo")
+        awaitEnabled("editor-redo")
+        val draft = editor.state.value.draft
+        editor.beforeWrite = { throw IOException("Injected deletion failure") }
+        deleteInHistory(target)
+        ui.waitUntil(20_000) { !editor.state.value.busy && editor.state.value.error }
+        ui.onNodeWithText(context.getString(R.string.history_delete_failed)).assertIsDisplayed()
+        awaitEnabled("history-delete-$target")
+        assertTrue(editor.state.value.canRedo)
+        assertEquals(0L, editor.state.value.historyGeneration)
+        assertTrue(runBlocking { editor.loadRevisionHistory().any { it.revision.id == target } })
+        editor.beforeWrite = {}
+        click("history-delete-$target")
+        click("history-delete-confirm")
+        awaitTag("history-empty-notice")
+        ui.onNodeWithTag("history-item-$target").assertDoesNotExist()
+        assertFalse(editor.state.value.canRedo)
+        assertFalse(editor.state.value.canUndo)
+        assertEquals(draft, runBlocking { data().documents.beginDraft(page) })
+        click("history-back")
+        awaitEnabled("editor-done")
+        ui.onNodeWithTag("editor-redo").assertIsNotEnabled()
+    }
+
+    @Test
+    fun lateHistoryDeleteCannotPublishIntoReplacementSession() {
+        val (document, first) = seedPage(count = 2)
+        val second = runBlocking { data().documents.pages(document).last().id }
+        val editor = ui.runOnIdle {
+            ViewModelProvider(ui.activity)["history-switch-test", EditorViewModel::class.java]
+        }
+        ui.runOnIdle { editor.open(first, "first") }
+        ui.waitUntil(20_000) { !editor.state.value.busy }
+        val target = changeBrightness(editor, 10)
+        changeBrightness(editor, 20)
+        val committed = CompletableDeferred<Unit>()
+        val release = CompletableDeferred<Unit>()
+        val returned = CompletableDeferred<Unit>()
+        editor.afterHistoryDelete = {
+            committed.complete(Unit)
+            withContext(NonCancellable) { release.await() }
+            returned.complete(Unit)
+        }
+        try {
+            ui.runOnIdle {
+                editor.setPanel(EditorPanel.HISTORY)
+                editor.deleteHistoricalRevision(target, 0)
+            }
+            ui.waitUntil(20_000) { committed.isCompleted }
+            ui.runOnIdle { editor.open(second, "second") }
+            ui.waitUntil(20_000) { !editor.state.value.busy }
+        } finally {
+            release.complete(Unit)
+        }
+        ui.waitUntil(20_000) { returned.isCompleted }
+        ui.runOnIdle {
+            assertEquals(second, editor.state.value.draft?.pageId)
+            assertEquals(0L, editor.state.value.historyGeneration)
+            assertNull(editor.state.value.transactionResult)
+            assertFalse(editor.state.value.canUndo)
+            assertFalse(editor.state.value.canRedo)
+        }
     }
 
     @Test

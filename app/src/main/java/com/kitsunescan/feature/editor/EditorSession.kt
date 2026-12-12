@@ -47,6 +47,7 @@ internal data class EditorState(
     val transientPreview: Boolean = false,
     val canUndo: Boolean = false,
     val canRedo: Boolean = false,
+    val historyGeneration: Long = 0L,
     val draft: EditDraftRow? = null,
     val previewFailed: Boolean = false,
     val error: Boolean = false,

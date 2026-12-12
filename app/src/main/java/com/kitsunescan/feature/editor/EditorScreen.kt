@@ -184,6 +184,9 @@ fun EditorScreen(
             checkNotNull(snapshot)
             VersionHistoryScreen(
                 snapshot = snapshot,
+                busy = state.busy,
+                historyGeneration = state.historyGeneration,
+                snackbarHostState = snack,
                 vm = vm,
                 onClose = { vm.setPanel(EditorPanel.MAIN) },
                 onSwitchRevision = { revisionId ->

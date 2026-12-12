@@ -19,6 +19,8 @@ internal class EditorTransactionController(
     private val redo = ArrayDeque<String>()
     @Volatile var beforeWrite: suspend () -> Unit = {}
 
+    @Volatile var afterHistoryDelete: suspend () -> Unit = {}
+
     fun clear() {
         undo.clear()
         redo.clear()
@@ -33,7 +35,11 @@ internal class EditorTransactionController(
 
     fun checkpoint() = AdjustmentSession(checkNotNull(editor.draft).workingRevisionId, undo.toList(), redo.toList())
 
-    private fun operation(candidateId: String? = null, action: suspend (ScanData, EditDraftRow) -> Unit) {
+    private fun operation(
+        candidateId: String? = null,
+        @androidx.annotation.StringRes failureText: Int = R.string.editor_error,
+        action: suspend (ScanData, EditDraftRow) -> Unit
+    ) {
         val source = editor.data ?: return
         val active = editor.draft ?: return
         val scope = editor.scope
@@ -50,7 +56,8 @@ internal class EditorTransactionController(
                 if (editor.draft != active) throw EditConflictException()
                 action(source, active)
                 if (scope === editor.scope) editor.current = editor.current.copy(
-                    transactionResult = EditorTransactionResult.afterOperation(editor.draft != active, failed = false)
+                    transactionResult = editor.current.transactionResult
+                        ?: EditorTransactionResult.afterOperation(editor.draft != active, failed = false)
                 )
             } catch (e: CancellationException) {
                 throw e
@@ -61,7 +68,7 @@ internal class EditorTransactionController(
                     val committed = latest.transactionResult == EditorTransactionResult.COMMITTED
                     editor.current = latest.copy(
                         error = true,
-                        message = EditorMessage(),
+                        message = EditorMessage(failureText),
                         errorNonce = latest.errorNonce + 1,
                         transactionResult = EditorTransactionResult.afterOperation(committed, failed = true)
                     )
@@ -193,23 +200,22 @@ internal class EditorTransactionController(
         }
     }
 
-    suspend fun deleteHistoricalRevision(revisionId: String): Boolean {
-        val source = editor.data ?: return false
-        val active = editor.draft ?: return false
-        return try {
-            source.documents.deleteHistoricalRevision(active.pageId, revisionId)
-            if (editor.draft != active) return false
+    fun deleteHistoricalRevision(revisionId: String, generation: Long) {
+        val current = editor.current
+        if (current.workspace.mode != WorkspaceMode.HISTORY || current.historyGeneration != generation) return
+        operation(failureText = R.string.history_delete_failed) { source, active ->
+            source.documents.deleteHistoricalRevision(active.pageId, revisionId, expectedDraft = active)
+            afterHistoryDelete()
+            currentCoroutineContext().ensureActive()
+            // Leaving S14 does not end this session. Publish both stacks before unlocking writes.
             undo.removeAll { it == revisionId }
             redo.removeAll { it == revisionId }
             editor.current = editor.current.copy(
                 canUndo = undo.isNotEmpty(),
-                canRedo = redo.isNotEmpty()
+                canRedo = redo.isNotEmpty(),
+                historyGeneration = generation + 1,
+                transactionResult = EditorTransactionResult.COMMITTED
             )
-            true
-        } catch (e: CancellationException) {
-            throw e
-        } catch (_: Exception) {
-            false
         }
     }
 

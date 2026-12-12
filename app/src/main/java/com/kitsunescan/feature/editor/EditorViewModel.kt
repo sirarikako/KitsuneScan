@@ -34,6 +34,7 @@ class EditorViewModel(app: Application, private val savedState: SavedStateHandle
     private val transactions = EditorTransactionController(editor, previews)
     private val restoration = EditorRestorationController(app, editor, previews, transactions)
     internal var beforeWrite by transactions::beforeWrite
+    internal var afterHistoryDelete by transactions::afterHistoryDelete
     internal var beforeFilterRender by previews::beforeFilterRender
     private var geometryJob: Job? = null
     private var brushOpenJob: Job? = null
@@ -45,7 +46,8 @@ class EditorViewModel(app: Application, private val savedState: SavedStateHandle
 
     fun setPanel(panel: EditorPanel) {
         val current = editor.current
-        if (current.closed || current.busy || current.geometryPreparing || current.tool != null ||
+        val leavingHistory = panel == EditorPanel.MAIN && current.workspace.mode == WorkspaceMode.HISTORY
+        if (current.closed || (current.busy && !leavingHistory) || current.geometryPreparing || current.tool != null ||
             current.candidate != null || panel == EditorPanel.GEOMETRY) return
         if (panel != EditorPanel.MAIN && (!current.toolsEnabled || current.workspace != EditorWorkspace.main)) return
         brushOpenJob?.cancel()
@@ -370,7 +372,8 @@ class EditorViewModel(app: Application, private val savedState: SavedStateHandle
         if (editor.current.workspace == EditorWorkspace.main) transactions.switchToRevision(revisionId)
     }
 
-    suspend fun deleteHistoricalRevision(revisionId: String) = transactions.deleteHistoricalRevision(revisionId)
+    internal fun deleteHistoricalRevision(revisionId: String, generation: Long) =
+        transactions.deleteHistoricalRevision(revisionId, generation)
 
     fun physicalSize(size: MmSize?) {
         if (editor.current.workspace == EditorWorkspace.main) transactions.physicalSize(size)

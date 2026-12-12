@@ -26,7 +26,6 @@ import com.kitsunescan.engine.renderer.Adjustment
 import com.kitsunescan.engine.renderer.MaskRegions
 import com.kitsunescan.engine.renderer.PageFilter
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.launch
 import java.text.DateFormat
 import java.util.Date
 
@@ -38,20 +37,20 @@ import java.util.Date
 @Composable
 internal fun VersionHistoryScreen(
     snapshot: RenderSnapshot,
+    busy: Boolean,
+    historyGeneration: Long,
+    snackbarHostState: SnackbarHostState,
     vm: EditorViewModel,
     onClose: () -> Unit,
     onSwitchRevision: (String) -> Unit
 ) {
-    val scope = rememberCoroutineScope()
-    val snackbarHostState = remember { SnackbarHostState() }
-    val deleteFailedText = stringResource(R.string.history_delete_failed)
     var refreshNonce by remember(snapshot.revision.id) { mutableIntStateOf(0) }
-    var entries by remember(snapshot.revision.id) { mutableStateOf<List<PageRevisionEntry>?>(null) }
+    var entries by remember(snapshot.revision.id, historyGeneration) { mutableStateOf<List<PageRevisionEntry>?>(null) }
     var loadFailed by remember(snapshot.revision.id) { mutableStateOf(false) }
     var inspecting by remember(snapshot.revision.id) { mutableStateOf<PageRevisionEntry?>(null) }
     var confirmingDelete by remember(snapshot.revision.id) { mutableStateOf<PageRevisionEntry?>(null) }
 
-    LaunchedEffect(snapshot.revision.id, refreshNonce) {
+    LaunchedEffect(snapshot.revision.id, historyGeneration, refreshNonce) {
         loadFailed = false
         try {
             entries = vm.loadRevisionHistory()
@@ -189,7 +188,7 @@ internal fun VersionHistoryScreen(
                             inspecting = null
                             onSwitchRevision(targetId)
                         },
-                        enabled = previewState is HistoryPreviewState.Ready,
+                        enabled = !busy && previewState is HistoryPreviewState.Ready,
                         modifier = Modifier.testTag("history-switch-confirm")
                     ) {
                         Text(stringResource(R.string.history_switch_action))
@@ -229,15 +228,9 @@ internal fun VersionHistoryScreen(
                     onClick = {
                         val id = deleteTarget.revision.id
                         confirmingDelete = null
-                        scope.launch {
-                            val deleted = vm.deleteHistoricalRevision(id)
-                            if (deleted) {
-                                refreshNonce++
-                            } else {
-                                snackbarHostState.showSnackbar(deleteFailedText)
-                            }
-                        }
+                        vm.deleteHistoricalRevision(id, historyGeneration)
                     },
+                    enabled = !busy,
                     modifier = Modifier.testTag("history-delete-confirm")
                 ) {
                     Text(stringResource(R.string.delete))
@@ -252,7 +245,7 @@ internal fun VersionHistoryScreen(
     }
 
     Scaffold(
-        snackbarHost = { SnackbarHost(snackbarHostState) },
+        snackbarHost = { EditorSnackbarHost(snackbarHostState) },
         topBar = {
             ScanTopBar(
                 title = { Text(stringResource(R.string.history_title), maxLines = 1) },
@@ -341,7 +334,7 @@ internal fun VersionHistoryScreen(
                     colors = cardColors,
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clickable { inspecting = entry }
+                        .clickable(enabled = !busy) { inspecting = entry }
                         .testTag("history-item-$revId")
                 ) {
                     Row(
@@ -430,6 +423,7 @@ internal fun VersionHistoryScreen(
                             ScanIconButton(
                                 icon = ScanIcon.DELETE,
                                 description = stringResource(R.string.delete),
+                                enabled = !busy,
                                 onClick = { confirmingDelete = entry },
                                 modifier = Modifier.testTag("history-delete-$revId")
                             )
