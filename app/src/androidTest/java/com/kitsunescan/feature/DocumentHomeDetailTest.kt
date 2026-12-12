@@ -128,15 +128,16 @@ class DocumentHomeDetailTest {
         await("document-$excluded")
         click("search-open")
         ui.onNodeWithTag("document-search-input").performTextInput(query)
+        ui.onNodeWithTag("document-search-input").performImeAction()
         await("document-$first")
         await("document-$second")
         ui.onNodeWithTag("document-$excluded").assertDoesNotExist()
         click("card-menu-$first")
         ui.onNodeWithTag("card-share").assertIsDisplayed()
         click("card-share")
-        await("share-sheet")
+        ui.waitUntil(20_000) { ui.onNodeWithTag("share-pdf").isDisplayed() }
         InstrumentationRegistry.getInstrumentation().sendKeyDownUpSync(android.view.KeyEvent.KEYCODE_BACK)
-        ui.waitUntil(5_000) { ui.onAllNodesWithTag("share-sheet").fetchSemanticsNodes().isEmpty() }
+        ui.waitUntil(10_000) { ui.onAllNodesWithTag("share-sheet").fetchSemanticsNodes().isEmpty() }
         ui.onNodeWithTag("document-$first").performSemanticsAction(SemanticsActions.OnLongClick)
         click("selection-all")
         ui.onNodeWithTag("document-$first").assertIsSelected()
@@ -162,9 +163,9 @@ class DocumentHomeDetailTest {
             ui.onNodeWithTag("home-selection-toolbar").assertExists()
             val intermediate = ui.onNodeWithTag("home-selection-toolbar").fetchSemanticsNode().boundsInRoot.height
             ui.onNodeWithTag("selection-close").performClick()
-            clock.advanceTimeBy(32)
+            clock.advanceTimeBy(64)
             val reversed = ui.onNodeWithTag("home-selection-toolbar").fetchSemanticsNode().boundsInRoot.height
-            assertTrue(reversed <= intermediate)
+            assertTrue("Toolbar reversed from $intermediate to $reversed", reversed < intermediate)
             ui.onNodeWithTag("home-fabs").assertDoesNotExist()
             clock.advanceTimeBy(340)
             ui.onNodeWithTag("home-selection-toolbar").assertDoesNotExist()

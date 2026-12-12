@@ -80,6 +80,7 @@ import com.kitsunescan.feature.settings.SettingsStart
 import com.kitsunescan.feature.editor.EditorScreen
 import com.kitsunescan.feature.output.OutputScreen
 import com.kitsunescan.feature.output.ShareContent
+import com.kitsunescan.feature.output.ShareController
 import com.kitsunescan.feature.output.ShareSheet
 import com.kitsunescan.feature.output.loadShareContent
 import com.kitsunescan.feature.output.text
@@ -528,24 +529,26 @@ fun DocumentScreen(
     if (shareDocuments.isNotEmpty()) {
         val targets = shareDocuments.mapNotNull { id -> documents.firstOrNull { it.id == id } }
         var shareContent by remember(source, shareDocuments, shareSelection) { mutableStateOf<ShareContent?>(null) }
-        var loadFailed by remember(source, shareDocuments, shareSelection) { mutableStateOf(false) }
+        var loadError by remember(source, shareDocuments, shareSelection) {
+            mutableStateOf<ShareController.Error?>(null)
+        }
         LaunchedEffect(source, shareDocuments, shareSelection, targets, loadedDocuments != null) {
             if (targets.size != shareDocuments.size) {
-                loadFailed = loadedDocuments != null
+                if (loadedDocuments != null) loadError = ShareController.Error(R.string.output_failed)
                 return@LaunchedEffect
             }
             try {
                 shareContent = loadShareContent(source, targets, shareSelection.toSet().takeIf { it.isNotEmpty() })
-                loadFailed = false
+                loadError = null
             } catch (error: CancellationException) {
                 throw error
-            } catch (_: Exception) {
+            } catch (error: Exception) {
                 shareContent = null
-                loadFailed = true
+                loadError = ShareController.Error(R.string.output_failed, error.localizedMessage)
             }
         }
         ShareSheet(
-            content = shareContent, loadingFailed = loadFailed, state = shareState,
+            content = shareContent, loadError = loadError, state = shareState,
             onDismiss = {
                 if (vm.share.state.value.progress != null) vm.share.cancel() else closeShare()
             },
@@ -722,11 +725,11 @@ fun DocumentScreen(
                 )) {
                     if (toolbarProgress > 0f) {
                         BottomAppBar(
-                            modifier = Modifier.clipToBounds().layout { measurable, constraints ->
+                            modifier = Modifier.testTag("home-selection-toolbar").clipToBounds().layout { measurable, constraints ->
                                 val bar = measurable.measure(constraints)
                                 val height = (bar.height * toolbarProgress).roundToInt()
                                 layout(bar.width, height) { bar.placeRelative(0, 0) }
-                            }.testTag("home-selection-toolbar"),
+                            },
                             windowInsets = BottomAppBarDefaults.windowInsets.only(WindowInsetsSides.Horizontal)
                         ) {
                             ScanTool(ScanIcon.SHARE, stringResource(R.string.output_share),

@@ -103,8 +103,14 @@ class ShareOutputTest {
     }
 
     private fun click(tag: String) {
-        ui.waitUntil(20_000) { ui.onAllNodes(hasTestTag(tag) and isEnabled()).fetchSemanticsNodes().isNotEmpty() }
-        ui.onNodeWithTag(tag).performClick()
+        try {
+            ui.waitUntil(20_000) { ui.onAllNodes(hasTestTag(tag) and isEnabled()).fetchSemanticsNodes().isNotEmpty() }
+            val node = ui.onNodeWithTag(tag)
+            if (tag in listOf("share-pdf", "share-images", "share-gallery", "share-files")) node.performScrollTo()
+            node.performClick()
+        } catch (error: ComposeTimeoutException) {
+            throw AssertionError("Timed out waiting for $tag\n" + ui.onAllNodes(isRoot()).printToString(), error)
+        }
     }
 
     private fun awaitSheetClosed() {
@@ -253,9 +259,11 @@ class ShareOutputTest {
     @Test fun gallerySavesEveryPageAsPublishedPng() {
         val name = "Gallery-" + UUID.randomUUID().toString().take(8)
         albumNames += name
-        val (doc, _) = seed(name, 2)
+        val (doc, pages) = seed(name, 2)
         click("document-$doc")
+        await("page-${pages.last()}")
         click("document-share")
+        await("share-sheet")
         click("share-gallery")
         awaitSheetClosed()
         val message = context.resources.getQuantityString(R.plurals.share_gallery_saved, 2, 2)

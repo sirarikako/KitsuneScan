@@ -6,6 +6,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.pluralStringResource
@@ -21,7 +22,7 @@ import com.kitsunescan.core.designsystem.ScanSpacing
 @Composable
 internal fun ShareSheet(
     content: ShareContent?,
-    loadingFailed: Boolean,
+    loadError: ShareController.Error?,
     state: ShareController.State,
     onDismiss: () -> Unit,
     onAction: (ShareAction) -> Unit,
@@ -35,15 +36,17 @@ internal fun ShareSheet(
             .padding(horizontal = ScanSpacing.page).padding(bottom = ScanSpacing.page)
             .testTag("share-sheet")) {
             Text(stringResource(R.string.share_title), style = MaterialTheme.typography.headlineSmall)
-            if (content != null) {
-                val pages = pluralStringResource(R.plurals.share_page_count, content.pages.size, content.pages.size)
-                Text(
-                    if (content.documents.size > 1) stringResource(R.string.share_scope_documents, content.documents.size, pages)
-                    else pages,
-                    style = MaterialTheme.typography.bodyMedium
-                )
-            } else if (!loadingFailed) {
-                CircularProgressIndicator(Modifier.size(24.dp).testTag("share-loading"))
+            Box(Modifier.heightIn(min = 24.dp), contentAlignment = Alignment.CenterStart) {
+                if (content != null) {
+                    val pages = pluralStringResource(R.plurals.share_page_count, content.pages.size, content.pages.size)
+                    Text(
+                        if (content.documents.size > 1) stringResource(R.string.share_scope_documents, content.documents.size, pages)
+                        else pages,
+                        style = MaterialTheme.typography.bodyMedium
+                    )
+                } else if (loadError == null) {
+                    CircularProgressIndicator(Modifier.size(24.dp).testTag("share-loading"))
+                }
             }
             if (progress != null) {
                 Text(stringResource(R.string.share_progress, progress.completed, progress.total))
@@ -56,8 +59,7 @@ internal fun ShareSheet(
             }
             val error = when {
                 content?.containsMock == true -> ShareController.Error(R.string.output_mock_error)
-                loadingFailed -> ShareController.Error(R.string.output_failed)
-                else -> state.error
+                else -> loadError ?: state.error
             }
             if (error != null) {
                 Text(error.text(), color = MaterialTheme.colorScheme.error, modifier = Modifier.testTag("share-error"))

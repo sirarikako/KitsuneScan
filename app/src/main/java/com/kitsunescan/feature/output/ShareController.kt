@@ -27,7 +27,7 @@ internal class ShareController(
 ) {
     data class Progress(val completed: Int, val total: Int, val cancelling: Boolean = false)
     data class Error(val label: Int, val detail: String? = null, val layout: Boolean = false)
-    data class GalleryNotice(val saved: Int, val total: Int, val error: Error? = null)
+    class GalleryNotice(val saved: Int, val total: Int, val error: Error? = null)
     data class Handoff(val intent: Intent, val folder: File)
     data class State(
         val progress: Progress? = null,
