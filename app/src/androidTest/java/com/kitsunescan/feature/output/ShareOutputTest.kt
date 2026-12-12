@@ -8,7 +8,9 @@ import android.content.ContentValues
 import android.content.Intent
 import android.content.IntentFilter
 import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.graphics.Color
+import android.view.inspector.WindowInspector
 import android.net.Uri
 import android.os.Bundle
 import android.provider.MediaStore
@@ -16,6 +18,7 @@ import android.provider.MediaStore.Images.Media
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
+import androidx.lifecycle.SavedStateHandle
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import androidx.test.runner.intent.IntentCallback
@@ -32,6 +35,8 @@ import java.io.ByteArrayOutputStream
 import java.io.File
 import java.util.UUID
 import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.awaitCancellation
@@ -197,6 +202,33 @@ class ShareOutputTest {
         }
     }
 
+    @Test fun emptyDocumentsAreExcludedFromSharingAndSaveToFiles() {
+        val (empty, _) = seed("Empty", 0)
+        val (full, _) = seed("Included", 2)
+        click("card-menu-$empty")
+        ui.onNodeWithTag("card-share").assertIsNotEnabled()
+        instrumentation.sendKeyDownUpSync(android.view.KeyEvent.KEYCODE_BACK)
+        select("document-$empty")
+        click("home-selection-share")
+        await("share-empty-notice")
+        ui.onNodeWithTag("share-empty-notice").assertTextEquals(context.getString(R.string.share_no_pages))
+        for (tag in listOf("share-pdf", "share-images", "share-gallery", "share-files")) {
+            ui.onNodeWithTag(tag).assertIsNotEnabled()
+        }
+        instrumentation.sendKeyDownUpSync(android.view.KeyEvent.KEYCODE_BACK)
+        awaitSheetClosed()
+        click("document-$full")
+        click("home-selection-share")
+        await("share-empty-notice")
+        ui.onNodeWithTag("share-empty-notice").assertTextEquals(context.getString(R.string.share_skipped_empty))
+        click("share-files")
+        await("export-content")
+        ui.waitUntil(20_000) {
+            ui.onAllNodesWithText(context.getString(R.string.output_scope, 2)).fetchSemanticsNodes().isNotEmpty()
+        }
+        ui.onNodeWithTag("output-filename").assertTextContains("Included")
+    }
+
     @Test fun mockCommittedResultDisablesEveryOption() {
         val (doc, pages) = seed("Mock", 2)
         runBlocking {
@@ -321,39 +353,93 @@ class ShareOutputTest {
         }
     }
 
-    private fun capture(name: String) {
+    @Test fun recoveryClosesRestoredGallerySheetAndRetainsPartialCountUntilAcknowledged() = runBlocking {
+        val journal = context.getSharedPreferences("gallery_output", android.content.Context.MODE_PRIVATE)
+        check(journal.edit().putInt("total", 3).putInt("saved", 1).commit())
+        val handle = SavedStateHandle(mapOf("shareRunning" to true))
+        val controller = ShareController(context, this, handle)
+        val notice = withTimeout(10_000) { checkNotNull(controller.notice.first { it != null }) }
+        assertTrue(controller.state.value.close)
+        assertEquals(1, notice.saved)
+        assertEquals(3, notice.total)
+        assertEquals(R.string.output_cancelled, notice.error?.label)
+        controller.reset()
+        assertSame(notice, controller.notice.value)
+        controller.acknowledgeNotice(notice)
+        assertNull(controller.notice.value)
+    }
+
+    private var lastCapture: File? = null
+
+    private fun capture(name: String, visibleTag: String) {
         if (InstrumentationRegistry.getArguments().getString("comparisonScreenshots") != "true") return
+        ui.waitUntil(20_000) { ui.onNodeWithTag(visibleTag).isDisplayed() }
         ui.waitForIdle()
-        instrumentation.waitForIdleSync()
-        val bitmap = checkNotNull(instrumentation.uiAutomation.takeScreenshot())
+        // Compose semantics can precede the frame seen by UiAutomation. Include
+        // dialog windows so this also waits for the share sheet's own surface.
+        val committed = ui.runOnIdle {
+            val roots = WindowInspector.getGlobalWindowViews().filter { it.isShown && it.isHardwareAccelerated }
+            check(roots.isNotEmpty())
+            CountDownLatch(roots.size).also { latch ->
+                for (root in roots) {
+                    root.viewTreeObserver.registerFrameCommitCallback { latch.countDown() }
+                    root.invalidate()
+                }
+            }
+        }
+        check(committed.await(5, TimeUnit.SECONDS)) { "No committed frame for $name" }
+        val previous = lastCapture?.let { checkNotNull(BitmapFactory.decodeFile(it.path)) }
         try {
             val folder = File(context.cacheDir, "comparison-screenshots").apply { mkdirs() }
-            File(folder, "$name.png").outputStream().use { check(bitmap.compress(Bitmap.CompressFormat.PNG, 100, it)) }
-        } finally { bitmap.recycle() }
+            val file = File(folder, "$name.png")
+            ui.waitUntil(5_000) {
+                val bitmap = checkNotNull(instrumentation.uiAutomation.takeScreenshot())
+                try {
+                    if (previous != null && bitmap.sameAs(previous)) false else {
+                        file.outputStream().use { check(bitmap.compress(Bitmap.CompressFormat.PNG, 100, it)) }
+                        true
+                    }
+                } finally { bitmap.recycle() }
+            }
+            lastCapture = file
+        } finally { previous?.recycle() }
     }
 
     @Test fun shareAndSelectionScreenshots() = withInvalidDefault {
         val (doc, pages) = seed("Geometry notes", 3)
         seed("Field notes", 2)
         await("document-$doc")
-        capture("s01-home")
+        capture("s01-home", "document-$doc")
         select("document-$doc")
         await("home-selection-share")
-        capture("s01-selection")
+        capture("s01-selection", "home-selection-share")
         click("selection-close")
         click("document-$doc")
         await("page-${pages.first()}")
-        capture("s04-document")
+        val full = context.getString(R.string.document_add_pages)
+        val compact = context.getString(R.string.document_add_compact)
+        val label = ui.onNode((hasText(full) or hasText(compact)) and hasAnyAncestor(hasTestTag("document-add")),
+            useUnmergedTree = true)
+        label.performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.GetTextLayoutResult) { getLayout ->
+            val layouts = mutableListOf<androidx.compose.ui.text.TextLayoutResult>()
+            assertTrue(getLayout(layouts))
+            assertFalse(layouts.single().hasVisualOverflow)
+            assertEquals(1, layouts.single().lineCount)
+        }
+        if (ui.onAllNodesWithText(compact).fetchSemanticsNodes().isNotEmpty()) {
+            ui.onNodeWithTag("document-add").assertContentDescriptionEquals(full)
+        }
+        capture("s04-document", "document-add")
         select("page-${pages.first()}")
         await("selection-delete")
-        capture("s04-selection")
+        capture("s04-selection", "selection-delete")
         click("document-share")
         ui.waitUntil(20_000) { ui.onAllNodes(hasTestTag("share-pdf") and isEnabled()).fetchSemanticsNodes().isNotEmpty() }
-        capture("s37-share")
+        capture("s37-share", "share-pdf")
         click("share-pdf")
         await("share-error")
         ui.onNodeWithTag("share-error").performScrollTo()
-        capture("s37-error")
+        capture("s37-error", "share-error")
         runBlocking {
             val locked = CompletableDeferred<Unit>()
             val holder = launch(Dispatchers.IO) {
@@ -368,7 +454,7 @@ class ShareOutputTest {
                 click("share-gallery")
                 await("share-progress")
                 ui.onNodeWithTag("share-progress").performScrollTo()
-                capture("s37-progress")
+                capture("s37-progress", "share-progress")
                 ui.activityRule.scenario.recreate()
                 await("share-progress")
                 ui.onNodeWithTag("share-cancel").performScrollTo().performClick()

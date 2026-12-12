@@ -538,6 +538,7 @@
     <string name="external_import_paused">一笔分享已暂停。你可以重试，其他分享会继续处理。</string>
     <string name="external_import_retry_paused">重试已暂停的分享（%1$d）</string>
 
+    <string name="document_add_compact">添加</string>
     <string name="document_add_pages">添加页</string>
     <string name="selection_select_all">全选</string>
     <string name="selection_clear_all">取消全选</string>
@@ -555,4 +556,6 @@
     <string name="share_pixel_limit">有页面超过 PNG 的 1600 万像素上限。</string>
     <plurals name="share_gallery_saved"><item quantity="other">已保存 %d 页到相册</item></plurals>
     <string name="share_gallery_partial">已保存 %1$d/%2$d 页 · %3$s</string>
+    <string name="share_no_pages">没有可分享的页面。</string>
+    <string name="share_skipped_empty">已跳过空文档。</string>
 </resources>

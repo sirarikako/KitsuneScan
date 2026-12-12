@@ -233,7 +233,12 @@ class DocumentRepository internal constructor(private val db: ScanDatabase, priv
     /** Home multi-selection uses the same committed snapshots and document/page ordering. */
     suspend fun outputDocumentSnapshots(documentIds: List<String>): List<RenderSnapshot> = db.withTransaction {
         require(documentIds.isNotEmpty() && documentIds.distinct().size == documentIds.size)
-        documentIds.flatMap { outputSnapshots(it) }
+        // Empty documents may remain after deleting their last page. Missing documents
+        // and unreadable revisions still fail the transaction.
+        documentIds.flatMap { id ->
+            checkNotNull(dao.document(id))
+            dao.pages(id).map { renderSnapshot(it.id) }
+        }
     }
 
     /** Explicit batch confirmation, with optimistic checks and no overwrite of active drafts. */

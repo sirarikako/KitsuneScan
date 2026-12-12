@@ -544,6 +544,7 @@
     <string name="external_import_paused">A share is paused. You can retry it while other shares continue.</string>
     <string name="external_import_retry_paused">Retry a paused share (%1$d)</string>
 
+    <string name="document_add_compact">Add</string>
     <string name="document_add_pages">Add pages</string>
     <string name="selection_select_all">Select all</string>
     <string name="selection_clear_all">Deselect all</string>
@@ -561,4 +562,6 @@
     <string name="share_pixel_limit">A page exceeds the 16 megapixel PNG limit.</string>
     <plurals name="share_gallery_saved"><item quantity="one">Saved %d page to the gallery</item><item quantity="other">Saved %d pages to the gallery</item></plurals>
     <string name="share_gallery_partial">Saved %1$d/%2$d pages · %3$s</string>
+    <string name="share_no_pages">No pages to share.</string>
+    <string name="share_skipped_empty">Empty documents were skipped.</string>
 </resources>

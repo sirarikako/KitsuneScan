@@ -26,6 +26,7 @@ import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.semantics.*
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextOverflow
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.flowOf
@@ -122,18 +123,6 @@ fun DocumentScreen(
     var externalBusy by rememberSaveable { mutableStateOf(false) }
     val blocked = busy || externalBusy
     val snack = remember { SnackbarHostState() }
-    val galleryNotice by vm.share.notice.collectAsStateWithLifecycle()
-    val galleryMessage = galleryNotice?.let {
-        if (it.error == null) pluralStringResource(R.plurals.share_gallery_saved, it.saved, it.saved)
-        else stringResource(R.string.share_gallery_partial, it.saved, it.total, it.error.text())
-    }
-    LaunchedEffect(galleryNotice, lifecycleState) {
-        val notice = galleryNotice
-        if (notice != null && galleryMessage != null && lifecycleState == Lifecycle.State.RESUMED) {
-            snack.showSnackbar(galleryMessage)
-            vm.share.acknowledgeNotice(notice)
-        }
-    }
     val errorText = message?.let { stringResource(it) }
     LaunchedEffect(message) {
         if (errorText != null) {
@@ -304,7 +293,8 @@ fun DocumentScreen(
     var outputDocuments by rememberSaveable { mutableStateOf(arrayListOf<String>()) }
     var shareDocuments by rememberSaveable { mutableStateOf(arrayListOf<String>()) }
     var shareSelection by rememberSaveable { mutableStateOf(arrayListOf<String>()) }
-    var chosen by rememberSaveable(selected) { mutableStateOf(arrayListOf<String>()) }
+    // null is browse mode. An empty list keeps selection mode active with zero targets.
+    var chosen by rememberSaveable(selected) { mutableStateOf<ArrayList<String>?>(null) }
     var searchOpen by rememberSaveable { mutableStateOf(false) }
     var search by rememberSaveable { mutableStateOf("") }
     var renameId by rememberSaveable { mutableStateOf<String?>(null) }
@@ -469,10 +459,10 @@ fun DocumentScreen(
             batchSheetOpen = true
         }
     }
-    val active = chosen.filter { id ->
+    val active = chosen.orEmpty().filter { id ->
         if (document == null) documents.any { it.id == id } else pages.any { it.id == id }
     }.toSet()
-    val selecting = active.isNotEmpty()
+    val selecting = chosen != null
     val sortedDocuments = if (sortName) documents.sortedBy { it.name.lowercase() }
         else documents.sortedByDescending { it.modifiedAt }
     val visibleDocuments = sortedDocuments.filter { it.name.contains(search, ignoreCase = true) }
@@ -484,8 +474,12 @@ fun DocumentScreen(
         if (document == null) homeControls.setSelecting(selecting)
     }
     fun updateSelection(ids: Collection<String>) {
-        if (document == null) homeControls.setSelecting(ids.isNotEmpty())
+        if (document == null) homeControls.setSelecting(true)
         chosen = ArrayList(ids)
+    }
+    fun exitSelection() {
+        if (document == null) homeControls.setSelecting(false)
+        chosen = null
     }
     fun toggle(id: String) = updateSelection(if (id in active) active - id else active + id)
 
@@ -499,6 +493,19 @@ fun DocumentScreen(
         shareDocuments = arrayListOf()
         shareSelection = arrayListOf()
         vm.share.reset()
+    }
+    val galleryNotice by vm.share.notice.collectAsStateWithLifecycle()
+    val galleryMessage = galleryNotice?.let {
+        if (it.error == null) pluralStringResource(R.plurals.share_gallery_saved, it.saved, it.saved)
+        else stringResource(R.string.share_gallery_partial, it.saved, it.total, it.error.text())
+    }
+    LaunchedEffect(galleryNotice, lifecycleState, shareDocuments.isEmpty()) {
+        val notice = galleryNotice
+        if (shareDocuments.isEmpty() && notice != null && galleryMessage != null &&
+            lifecycleState == Lifecycle.State.RESUMED) {
+            snack.showSnackbar(galleryMessage)
+            vm.share.acknowledgeNotice(notice)
+        }
     }
     val shareState by vm.share.state.collectAsStateWithLifecycle()
     LaunchedEffect(shareState.handoff, shareState.close, lifecycleState) {
@@ -515,7 +522,7 @@ fun DocumentScreen(
     }
     if (shareDocuments.isNotEmpty()) {
         val targets = shareDocuments.mapNotNull { id -> documents.firstOrNull { it.id == id } }
-        var shareContent by remember(source, shareDocuments, shareSelection) { mutableStateOf<ShareContent?>(null) }
+        var shareContent by remember(source, shareDocuments, shareSelection, targets) { mutableStateOf<ShareContent?>(null) }
         var loadError by remember(source, shareDocuments, shareSelection) {
             mutableStateOf<ShareController.Error?>(null)
         }
@@ -541,8 +548,10 @@ fun DocumentScreen(
             },
             onAction = { action -> shareContent?.let { vm.share.start(source, action, it) } },
             onSaveToFiles = {
-                if (vm.share.state.value.progress == null && vm.share.state.value.handoff == null) {
-                    outputDocuments = ArrayList(shareDocuments)
+                val content = shareContent
+                if (content != null && content.pages.isNotEmpty() && !content.containsMock &&
+                    vm.share.state.value.progress == null && vm.share.state.value.handoff == null) {
+                    outputDocuments = content.documents.mapTo(arrayListOf()) { it.id }
                     outputSelection = ArrayList(shareSelection)
                     // Selected pages use the single-document output path, which preserves the page filter.
                     if (outputSelection.isNotEmpty()) outputDocuments = arrayListOf()
@@ -574,9 +583,9 @@ fun DocumentScreen(
         deleteIds = ArrayList(ids); deleteDocument = docs
     }
     fun beginRename(doc: DocumentRow) { renameText = doc.name; renameId = doc.id }
-    BackHandler(enabled = active.isNotEmpty() || (document == null && searchOpen) || selected != null) {
-        if (!blocked) when {
-            active.isNotEmpty() -> updateSelection(emptyList())
+    BackHandler(enabled = selecting || (document == null && searchOpen) || selected != null) {
+        // Only the close button dismisses selection. Dialogs handle their own back events.
+        if (!blocked && !selecting) when {
             document == null && searchOpen -> { searchOpen = false; search = "" }
             else -> vm.select(null)
         }
@@ -584,11 +593,11 @@ fun DocumentScreen(
     if (deleteIds.isNotEmpty()) DeleteConfirmation(deleteIds.size, { deleteIds = arrayListOf() }, {
         if (deleteDocument) vm.deleteDocuments(deleteIds.toSet())
         else document?.let { vm.deletePages(it.id, deleteIds.toSet()) }
-        updateSelection(emptyList())
+        if (selecting) updateSelection(emptyList())
         deleteIds = arrayListOf()
     })
     if (sizeOpen && document != null && pageInfo.all { it != null }) {
-        val expected = pageInfo.filterNotNull().filter { active.isEmpty() || it.page.id in active }
+        val expected = pageInfo.filterNotNull().filter { !selecting || it.page.id in active }
             .associate { it.page.id to it.revision.id }
         ScanDialog(onDismissRequest = { sizeOpen = false }, title = { Text(stringResource(R.string.output_original_size)) },
             text = { Column {
@@ -607,8 +616,8 @@ fun DocumentScreen(
         }
     }
     val searchFocus = remember { FocusRequester() }
-    LaunchedEffect(searchOpen, active.isEmpty(), document?.id) {
-        if (searchOpen && active.isEmpty() && document == null) searchFocus.requestFocus()
+    LaunchedEffect(searchOpen, selecting, document?.id) {
+        if (searchOpen && !selecting && document == null) searchFocus.requestFocus()
     }
     Scaffold(
         topBar = {
@@ -621,7 +630,7 @@ fun DocumentScreen(
                     },
                     navigationIcon = {
                         ScanIconButton(ScanIcon.CLOSE, stringResource(R.string.cancel),
-                            { updateSelection(emptyList()) }, Modifier.testTag("selection-close"), !blocked)
+                            { exitSelection() }, Modifier.testTag("selection-close"), !blocked)
                     },
                     actions = {
                         TextButton(
@@ -680,7 +689,7 @@ fun DocumentScreen(
         snackbarHost = { SnackbarHost(snack) },
         bottomBar = {
             if (document != null) {
-                val canOutput = !blocked && pages.isNotEmpty() && (chosen.isEmpty() || selecting)
+                val canOutput = !blocked && pages.isNotEmpty() && (!selecting || active.isNotEmpty())
                 BottomAppBar {
                     ScanTool(
                         ScanIcon.AI,
@@ -699,11 +708,19 @@ fun DocumentScreen(
                         Modifier.weight(1f).testTag("document-print"), canOutput)
                     if (selecting) {
                         ScanTool(ScanIcon.DELETE, stringResource(R.string.delete), { askDelete(active, false) },
-                            Modifier.weight(1f).testTag("selection-delete"), !blocked)
+                            Modifier.weight(1f).testTag("selection-delete"), canOutput)
                     } else {
-                        ScanTool(ScanIcon.ADD, stringResource(R.string.document_add_pages),
-                            { requestTarget = document.id; showAdd = true },
-                            Modifier.weight(1f).testTag("document-add"), !blocked, emphasized = true)
+                        BoxWithConstraints(Modifier.weight(1f)) {
+                            val full = stringResource(R.string.document_add_pages)
+                            val width = rememberTextMeasurer().measure(full, MaterialTheme.typography.labelMedium).size.width
+                            // ScanTool reserves 2 dp on each side of the label.
+                            val compact = width > constraints.maxWidth - with(androidx.compose.ui.platform.LocalDensity.current) { 4.dp.roundToPx() }
+                            val label = if (compact) stringResource(R.string.document_add_compact) else full
+                            ScanTool(ScanIcon.ADD, label, { requestTarget = document.id; showAdd = true },
+                                Modifier.testTag("document-add").semantics {
+                                    if (label != full) contentDescription = full
+                                }, !blocked, emphasized = true)
+                        }
                     }
                 }
             } else {
@@ -722,9 +739,9 @@ fun DocumentScreen(
                         ) {
                             ScanTool(ScanIcon.SHARE, stringResource(R.string.output_share),
                                 { openShare(sortedDocuments.filter { it.id in active }.map { it.id }) },
-                                Modifier.weight(1f).testTag("home-selection-share"), selecting && !blocked)
+                                Modifier.weight(1f).testTag("home-selection-share"), selecting && active.isNotEmpty() && !blocked)
                             ScanTool(ScanIcon.DELETE, stringResource(R.string.delete), { askDelete(active, true) },
-                                Modifier.weight(1f).testTag("selection-delete"), selecting && !blocked)
+                                Modifier.weight(1f).testTag("selection-delete"), selecting && active.isNotEmpty() && !blocked)
                         }
                     }
                 }
@@ -769,7 +786,7 @@ fun DocumentScreen(
             }
             if (failedCount > 0) Text(stringResource(R.string.failed_imports, failedCount),
                 color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(vertical = ScanSpacing.small))
-            if (runningBatchJob != null && active.isEmpty()) {
+            if (runningBatchJob != null && !selecting) {
                 FilledTonalButton(
                     onClick = { activeBatchJobId = runningBatchJob.id },
                     modifier = Modifier.fillMaxWidth().padding(bottom = ScanSpacing.small).testTag("batch-status-banner")
@@ -787,7 +804,7 @@ fun DocumentScreen(
                 }
             }
             val totalRecoverableCount = recoverableScope.size + recoverableJobsScope.size
-            if (document == null && totalRecoverableCount > 0 && active.isEmpty()) {
+            if (document == null && totalRecoverableCount > 0 && !selecting) {
                 FilledTonalButton(onClick = { showRecovery = true }, enabled = !blocked,
                     modifier = Modifier.fillMaxWidth().testTag("recover-drafts")) {
                     Text(
@@ -822,11 +839,19 @@ fun DocumentScreen(
                         )
                     }
                 }
-                val basePadding = ScanSpacing.page
-                val fabClearance = 96.dp - basePadding
-                val bottomPadding = basePadding + fabClearance * (-homeControls.value).coerceAtLeast(0f)
-                DocumentList(source, visibleDocuments, blocked, search, grid, bottomPadding, active, menuId, { menuId = it },
-                    select = { if (active.isEmpty()) vm.select(it) else toggle(it) }, toggle = ::toggle,
+                val navigation = BottomAppBarDefaults.windowInsets.asPaddingValues()
+                val contentPadding = remember(padding, navigation) {
+                    // Read Scaffold's measured inset during lazy layout. The bar takes over
+                    // the FAB space only as it rises, including when motion reverses.
+                    object : PaddingValues by PaddingValues(0.dp) {
+                        override fun calculateBottomPadding(): Dp {
+                            val bar = padding.calculateBottomPadding() - navigation.calculateBottomPadding()
+                            return (96.dp - bar.coerceAtLeast(0.dp)).coerceAtLeast(ScanSpacing.page)
+                        }
+                    }
+                }
+                DocumentList(source, visibleDocuments, blocked, search, grid, contentPadding, selecting, active, menuId, { menuId = it },
+                    select = { if (selecting) toggle(it) else vm.select(it) }, toggle = ::toggle,
                     rename = ::beginRename, share = { openShare(listOf(it.id)) }, delete = { askDelete(setOf(it.id), true) })
             } else {
                 val sizes = pageInfo.filterNotNull().map { it.geometry.physicalWidthMm to it.geometry.physicalHeightMm }.distinct()
@@ -855,7 +880,7 @@ fun DocumentScreen(
                         Text(stringResource(R.string.document_saved), style = MaterialTheme.typography.bodySmall)
                     }
                 }
-                PageList(source, document, pages, pageInfo, blocked, active, vm, ::toggle) { pageId ->
+                PageList(source, document, pages, pageInfo, blocked, selecting, active, vm, ::toggle) { pageId ->
                     editorInitialAi = false
                     editorSession = UUID.randomUUID().toString(); editorPage = pageId
                 }
@@ -887,7 +912,7 @@ fun DocumentScreen(
             onStartBatch = { params ->
                 batchSheetOpen = false
                 batchAutoBinarizationChoice = null
-                chosen = arrayListOf()
+                exitSelection()
                 scope.launch {
                     try {
                         val job = source.batch.createJob(
@@ -922,13 +947,13 @@ private fun paperLabel(width: Double, height: Double): String {
 }
 
 @Composable
-private fun DocumentMenu(blocked: Boolean, open: Boolean, setOpen: (Boolean) -> Unit, rename: () -> Unit, delete: () -> Unit, size: (() -> Unit)? = null, share: (() -> Unit)? = null, modifier: Modifier = Modifier) {
+private fun DocumentMenu(blocked: Boolean, open: Boolean, setOpen: (Boolean) -> Unit, rename: () -> Unit, delete: () -> Unit, size: (() -> Unit)? = null, share: (() -> Unit)? = null, shareEnabled: Boolean = true, modifier: Modifier = Modifier) {
     Box {
         ScanIconButton(ScanIcon.MORE, stringResource(R.string.more_actions), { setOpen(true) }, modifier, !blocked)
         DropdownMenu(expanded = open, onDismissRequest = { setOpen(false) }) {
             DropdownMenuItem(text = { Text(stringResource(R.string.rename)) }, onClick = { setOpen(false); rename() })
             if (share != null) DropdownMenuItem(text = { Text(stringResource(R.string.output_share)) },
-                onClick = { setOpen(false); share() }, modifier = Modifier.testTag("card-share"))
+                onClick = { setOpen(false); share() }, enabled = shareEnabled, modifier = Modifier.testTag("card-share"))
             if (size != null) DropdownMenuItem(text = { Text(stringResource(R.string.output_original_size)) }, onClick = { setOpen(false); size() })
             DropdownMenuItem(text = { Text(stringResource(R.string.delete)) }, onClick = { setOpen(false); delete() })
         }
@@ -937,7 +962,7 @@ private fun DocumentMenu(blocked: Boolean, open: Boolean, setOpen: (Boolean) -> 
 
 @Composable
 private fun DocumentList(data: ScanData, documents: List<DocumentRow>, blocked: Boolean,
-    search: String, grid: Boolean, bottomPadding: Dp, active: Set<String>, menuId: String?, setMenu: (String?) -> Unit,
+    search: String, grid: Boolean, contentPadding: PaddingValues, selecting: Boolean, active: Set<String>, menuId: String?, setMenu: (String?) -> Unit,
     select: (String) -> Unit, toggle: (String) -> Unit, rename: (DocumentRow) -> Unit, share: (DocumentRow) -> Unit, delete: (DocumentRow) -> Unit) {
     if (documents.isEmpty()) {
         Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
@@ -947,14 +972,14 @@ private fun DocumentList(data: ScanData, documents: List<DocumentRow>, blocked: 
             }
         }
     } else if (grid) {
-        LazyVerticalGrid(columns = GridCells.Adaptive(144.dp), contentPadding = PaddingValues(bottom = bottomPadding),
+        LazyVerticalGrid(columns = GridCells.Adaptive(144.dp), contentPadding = contentPadding,
             horizontalArrangement = Arrangement.spacedBy(ScanSpacing.grid), verticalArrangement = Arrangement.spacedBy(ScanSpacing.grid),
             modifier = Modifier.testTag("documents-grid")) {
-            items(documents, key = { it.id }) { doc -> DocumentCard(data, doc, blocked, doc.id in active, active.isNotEmpty(), true, menuId == doc.id, { open -> setMenu(doc.id.takeIf { open }) }, { select(doc.id) }, { toggle(doc.id) }, { rename(doc) }, { share(doc) }, { delete(doc) }) }
+            items(documents, key = { it.id }) { doc -> DocumentCard(data, doc, blocked, doc.id in active, selecting, true, menuId == doc.id, { open -> setMenu(doc.id.takeIf { open }) }, { select(doc.id) }, { toggle(doc.id) }, { rename(doc) }, { share(doc) }, { delete(doc) }) }
         }
     } else {
-        LazyColumn(contentPadding = PaddingValues(bottom = bottomPadding), verticalArrangement = Arrangement.spacedBy(ScanSpacing.small), modifier = Modifier.testTag("documents-list")) {
-            items(documents, key = { it.id }) { doc -> DocumentCard(data, doc, blocked, doc.id in active, active.isNotEmpty(), false, menuId == doc.id, { open -> setMenu(doc.id.takeIf { open }) }, { select(doc.id) }, { toggle(doc.id) }, { rename(doc) }, { share(doc) }, { delete(doc) }) }
+        LazyColumn(contentPadding = contentPadding, verticalArrangement = Arrangement.spacedBy(ScanSpacing.small), modifier = Modifier.testTag("documents-list")) {
+            items(documents, key = { it.id }) { doc -> DocumentCard(data, doc, blocked, doc.id in active, selecting, false, menuId == doc.id, { open -> setMenu(doc.id.takeIf { open }) }, { select(doc.id) }, { toggle(doc.id) }, { rename(doc) }, { share(doc) }, { delete(doc) }) }
         }
     }
 }
@@ -986,12 +1011,12 @@ private fun DocumentCard(data: ScanData, doc: DocumentRow, blocked: Boolean, che
             cover(Modifier.fillMaxWidth().height(132.dp))
             Row(verticalAlignment = Alignment.CenterVertically) {
                 metadata(Modifier.weight(1f))
-                if (selecting) Checkbox(checked, { click() }, enabled = !blocked) else DocumentMenu(blocked, menuOpen, setMenuOpen, rename, delete, share = share, modifier = Modifier.testTag("card-menu-${doc.id}"))
+                if (selecting) Checkbox(checked, { click() }, enabled = !blocked) else DocumentMenu(blocked, menuOpen, setMenuOpen, rename, delete, share = share, shareEnabled = pages.isNotEmpty(), modifier = Modifier.testTag("card-menu-${doc.id}"))
             }
         } else Row(verticalAlignment = Alignment.CenterVertically) {
             cover(Modifier.width(88.dp).height(112.dp))
             metadata(Modifier.weight(1f))
-            if (selecting) Checkbox(checked, { click() }, enabled = !blocked) else DocumentMenu(blocked, menuOpen, setMenuOpen, rename, delete, share = share, modifier = Modifier.testTag("card-menu-${doc.id}"))
+            if (selecting) Checkbox(checked, { click() }, enabled = !blocked) else DocumentMenu(blocked, menuOpen, setMenuOpen, rename, delete, share = share, shareEnabled = pages.isNotEmpty(), modifier = Modifier.testTag("card-menu-${doc.id}"))
         }
     }
 }
@@ -999,7 +1024,7 @@ private fun DocumentCard(data: ScanData, doc: DocumentRow, blocked: Boolean, che
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun ColumnScope.PageList(data: ScanData, document: DocumentRow, pages: List<PageRow>,
-    info: List<RenderSnapshot?>, blocked: Boolean, active: Set<String>, vm: DocumentsViewModel,
+    info: List<RenderSnapshot?>, blocked: Boolean, selecting: Boolean, active: Set<String>, vm: DocumentsViewModel,
     toggle: (String) -> Unit, edit: (String) -> Unit) {
     val state = rememberLazyGridState()
     var dragging by remember(document.id) { mutableStateOf<String?>(null) }
@@ -1008,7 +1033,7 @@ private fun ColumnScope.PageList(data: ScanData, document: DocumentRow, pages: L
     val handles = remember(document.id) { mutableMapOf<String, Rect>() }
     var gridOrigin by remember { mutableStateOf(Offset.Zero) }
     val latestPages by rememberUpdatedState(pages)
-    val latestBlocked by rememberUpdatedState(blocked || active.isNotEmpty())
+    val latestBlocked by rememberUpdatedState(blocked || selecting)
     fun updateTarget() {
         target = state.layoutInfo.visibleItemsInfo.minByOrNull {
             val center = Offset(it.offset.x + it.size.width / 2f, it.offset.y + it.size.height / 2f)
@@ -1071,26 +1096,26 @@ private fun ColumnScope.PageList(data: ScanData, document: DocumentRow, pages: L
         horizontalArrangement = Arrangement.spacedBy(ScanSpacing.grid), verticalArrangement = Arrangement.spacedBy(ScanSpacing.grid)) {
         items(pages, key = { it.id }) { page ->
             val index = pages.indexOf(page)
-            val canReorder = !blocked && active.isEmpty() && pages.size > 1
+            val canReorder = !blocked && !selecting && pages.size > 1
             val up = stringResource(R.string.action_move_up)
             val down = stringResource(R.string.action_move_down)
             val dragLabel = stringResource(R.string.drag_reorder)
             Card(shape = MaterialTheme.shapes.medium, colors = CardDefaults.cardColors(
                 containerColor = if (page.id in active || (dragging != null && target == page.id)) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.surfaceContainer),
                 modifier = Modifier.fillMaxWidth().semantics {
-                    if (active.isNotEmpty()) selected = page.id in active
+                    if (selecting) selected = page.id in active
                     if (canReorder) customActions = buildList {
                         if (index > 0) add(CustomAccessibilityAction(up) { vm.move(document.id, page.id, -1); true })
                         if (index < pages.lastIndex) add(CustomAccessibilityAction(down) { vm.move(document.id, page.id, 1); true })
                     }
                 }) {
                 Box(Modifier.fillMaxWidth().testTag("page-" + page.id).combinedClickable(enabled = !blocked,
-                    onClick = { if (active.isEmpty()) edit(page.id) else toggle(page.id) },
+                    onClick = { if (selecting) toggle(page.id) else edit(page.id) },
                     onLongClick = { toggle(page.id) })) {
                     PageThumbnail(data, page, Modifier.fillMaxWidth().height(160.dp))
                 }
                 Row(Modifier.fillMaxWidth().padding(start = 12.dp, end = 4.dp, top = 8.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                    if (active.isNotEmpty()) Checkbox(page.id in active, { toggle(page.id) }, enabled = !blocked)
+                    if (selecting) Checkbox(page.id in active, { toggle(page.id) }, enabled = !blocked)
                     Text(stringResource(R.string.page_number, index + 1), Modifier.weight(1f), style = MaterialTheme.typography.bodySmall)
                     val backend = info.getOrNull(index)?.restoration?.actualBackend
                     if (backend != null && backend != "MOCK")

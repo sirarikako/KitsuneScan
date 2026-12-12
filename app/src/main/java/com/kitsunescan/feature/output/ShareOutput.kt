@@ -25,7 +25,7 @@ internal enum class ShareAction { PDF, IMAGES, GALLERY }
 
 internal data class SharePage(val snapshot: RenderSnapshot, val filename: String)
 
-internal data class ShareContent(val documents: List<DocumentRow>, val pages: List<SharePage>) {
+internal data class ShareContent(val documents: List<DocumentRow>, val pages: List<SharePage>, val skippedEmpty: Int) {
     val containsMock = pages.any { it.snapshot.restoration?.actualBackend == "MOCK" }
     val pdfName = safeOutputName(documents.singleOrNull()?.name ?: "KitsuneScan") + ".pdf"
 }
@@ -40,10 +40,11 @@ internal suspend fun loadShareContent(
     val counts = if (selected == null) snapshots.groupingBy { it.page.documentId }.eachCount()
         else mapOf(documents.single().id to data.documents.observePages(documents.single().id).first().size)
     val names = documents.associate { it.id to it.name }
-    return ShareContent(documents, snapshots.map {
+    val included = documents.filter { it.id in counts }
+    return ShareContent(included, snapshots.map {
         val page = it.page
         SharePage(it, pageImageName(names.getValue(page.documentId), page.position + 1, counts.getValue(page.documentId)))
-    })
+    }, skippedEmpty = documents.size - included.size)
 }
 
 internal class ShareFailure(val label: Int) : IllegalStateException()

@@ -53,7 +53,13 @@ internal class ShareController(
                     recoverShareExportsOnce(context.cacheDir)
                     gallery.recover()
                 }?.let {
-                    mutableNotice.value = GalleryNotice(it.saved, it.total, Error(R.string.output_cancelled))
+                    // Only dismiss a restored, interrupted sheet. The user may already
+                    // have opened another share while the MediaStore query was running.
+                    mutableState.update { state ->
+                        if (state.error?.label == R.string.output_cancelled) State(close = true) else state
+                    }
+                    val error = if (it.saved < it.total) Error(R.string.output_cancelled) else null
+                    mutableNotice.value = GalleryNotice(it.saved, it.total, error)
                 }
             } catch (error: Exception) {
                 if (error is CancellationException) throw error

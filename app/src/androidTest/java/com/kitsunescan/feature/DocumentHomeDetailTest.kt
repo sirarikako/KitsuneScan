@@ -144,7 +144,58 @@ class DocumentHomeDetailTest {
         ui.onNodeWithTag("document-$second").assertIsSelected()
         ui.onNodeWithTag("selection-all").assertTextEquals(ui.activity.getString(R.string.selection_clear_all))
         click("selection-all")
-        ui.onNodeWithTag("selection-close").assertDoesNotExist()
+        await("home-selection-share")
+        ui.onNodeWithTag("selection-close").assertIsDisplayed()
+        ui.onNodeWithTag("selection-all").assertTextEquals(ui.activity.getString(R.string.selection_select_all))
+        ui.onNodeWithTag("document-$first").assertIsNotSelected()
+        ui.onNodeWithTag("document-$second").assertIsNotSelected()
+        ui.onNodeWithTag("home-selection-share").assertIsNotEnabled()
+        ui.onNodeWithTag("selection-delete").assertIsNotEnabled()
+        ui.onNodeWithTag("home-fabs").assertDoesNotExist()
+        click("document-$first")
+        ui.onNodeWithTag("home-selection-share").assertIsEnabled()
+        click("document-$first")
+        ui.onNodeWithTag("home-selection-share").assertIsNotEnabled()
+        InstrumentationRegistry.getInstrumentation().sendKeyDownUpSync(android.view.KeyEvent.KEYCODE_BACK)
+        click("selection-close")
+        await("document-search-input")
+    }
+
+    @Test fun homeLastRowStaysAboveTheBarThroughoutBothStages() {
+        repeat(24) { seed("Row $it", 1) }
+        val docs = runBlocking { data().documents.observeDocuments().first() }
+        val last = "document-" + docs.last().id
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        UiPreferences(context).update { it.copy(homeGrid = true, homeSortByName = false) }
+        ui.activityRule.scenario.recreate()
+        await("document-" + docs.first().id)
+        val clock = ui.mainClock
+        for (tag in listOf("documents-grid", "documents-list")) {
+            if (tag == "documents-list") click("layout-toggle")
+            await(tag)
+            ui.onNodeWithTag(tag).performScrollToIndex(docs.lastIndex)
+            await(last)
+            val card = ui.onNodeWithTag(last)
+            val original = card.fetchSemanticsNode().boundsInRoot
+            fun checkLastRow() {
+                val bounds = card.fetchSemanticsNode().boundsInRoot
+                assertEquals("Last row moved in $tag", original.bottom, bounds.bottom, 2f)
+                assertEquals("Last row clipped in $tag", original.height, bounds.height, 2f)
+                val bar = ui.onAllNodesWithTag("home-selection-toolbar").fetchSemanticsNodes().singleOrNull()
+                if (bar != null) assertTrue(bounds.bottom < bar.boundsInRoot.top)
+            }
+            clock.autoAdvance = false
+            try {
+                card.performSemanticsAction(SemanticsActions.OnLongClick)
+                repeat(16) { clock.advanceTimeBy(32); checkLastRow() }
+                ui.onNodeWithTag("home-selection-share").assertIsDisplayed()
+                ui.onNodeWithTag("selection-close").performSemanticsAction(SemanticsActions.OnClick) { it() }
+                repeat(16) { clock.advanceTimeBy(32); checkLastRow() }
+                ui.onNodeWithTag("home-fabs").assertIsDisplayed()
+            } finally {
+                clock.autoAdvance = true
+            }
+        }
     }
 
     @Test fun homeControlsRunInSequenceAndReverseMidStage() {
@@ -218,11 +269,24 @@ class DocumentHomeDetailTest {
         click("selection-all")
         ui.onNodeWithTag("selection-all").assertTextEquals(ui.activity.getString(R.string.selection_clear_all))
         click("selection-all")
-        await("document-back")
-        ui.onNodeWithTag("page-${pages.first()}").performSemanticsAction(SemanticsActions.OnLongClick)
-        await("selection-close")
+        val zero = ui.activity.resources.getQuantityString(R.plurals.selected_pages, 0, 0)
+        ui.onNodeWithText(zero).assertIsDisplayed()
+        ui.onNodeWithTag("selection-all").assertTextEquals(ui.activity.getString(R.string.selection_select_all))
+        ui.onNodeWithTag("document-add").assertDoesNotExist()
+        ui.onNodeWithTag("drag-${pages.first()}").assertDoesNotExist()
+        (tags.take(3) + "selection-delete").forEach { ui.onNodeWithTag(it).assertIsNotEnabled() }
+        ui.activityRule.scenario.recreate()
+        await("page-${pages.first()}")
+        ui.onNodeWithText(zero).assertIsDisplayed()
+        click("page-${pages.first()}")
+        ui.onNodeWithTag("document-share").assertIsEnabled()
         InstrumentationRegistry.getInstrumentation().sendKeyDownUpSync(android.view.KeyEvent.KEYCODE_BACK)
+        ui.onNodeWithTag("document-share").assertIsEnabled()
+        click("page-${pages.first()}")
+        ui.onNodeWithTag("document-share").assertIsNotEnabled()
+        click("selection-close")
         await("document-back")
+        ui.onNodeWithTag("document-share").assertIsEnabled()
     }
 
     @Test fun detailDragAndSelectionKeepCommittedPageOrder() {

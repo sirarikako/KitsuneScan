@@ -29,7 +29,7 @@ internal fun ShareSheet(
     onSaveToFiles: () -> Unit
 ) {
     val progress = state.progress
-    val canOutput = content != null && !content.containsMock && progress == null &&
+    val canOutput = content != null && content.pages.isNotEmpty() && !content.containsMock && progress == null &&
         state.handoff == null && !state.close
     ScanSheet(onDismiss, skipPartiallyExpanded = true) {
         Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState())
@@ -47,6 +47,10 @@ internal fun ShareSheet(
                 } else if (loadError == null) {
                     CircularProgressIndicator(Modifier.size(24.dp).testTag("share-loading"))
                 }
+            }
+            if (content != null && content.skippedEmpty > 0) {
+                Text(stringResource(if (content.pages.isEmpty()) R.string.share_no_pages else R.string.share_skipped_empty),
+                    style = MaterialTheme.typography.bodyMedium, modifier = Modifier.testTag("share-empty-notice"))
             }
             if (progress != null) {
                 Text(stringResource(R.string.share_progress, progress.completed, progress.total))
