@@ -34,6 +34,7 @@ class PreviewPixelsTest {
             input.copy(geometry = input.geometry.copy(transformJson = "rotated")),
             input.copy(restoration = output.copy(outputAssetId = "other")),
             input.copy(restoration = output.copy(binaryReferenceAssetId = "other")),
+            input.copy(restoration = output.copy(binaryReferenceAssetId = null, rgbReferenceAssetId = "rgb")),
             input.copy(restoration = output.copy(whiteBackground = 255)),
             input.copy(mask = mask.copy(regionsJson = "legacy")),
             input.copy(mask = mask.copy(strokesJson = "changed")),
@@ -42,6 +43,16 @@ class PreviewPixelsTest {
         assertNotEquals(key(), key(edge = null))
         assertNotEquals(key(), PreviewPixels.of("another", input, RenderSpec(1440)))
         assertTrue(runCatching { key(input.copy(mask = mask.copy(geometryId = "wrong"))) }.isFailure)
+    }
+
+    @Test fun referenceTypeAssetAndFillIndependentlyAffectPixels() {
+        val rgb = checkNotNull(input.restoration).copy(binaryReferenceAssetId = null, whiteBackground = null)
+        val first = input.copy(restoration = rgb.copy(rgbReferenceAssetId = "rgb-a"))
+        assertNotEquals(key(first), key(input.copy(restoration = rgb.copy(rgbReferenceAssetId = "rgb-b"))))
+        assertNotEquals(key(first), key(input.copy(restoration = rgb)))
+        val mask = checkNotNull(input.mask)
+        fun fill(name: String) = key(first.copy(mask = mask.copy(strokesJson = """{"fill":"$name"}""")))
+        assertNotEquals(fill("RECORDED"), fill("OPAQUE_WHITE"))
     }
 
     @Test fun fullSourceIgnoresCropAndEditingButIsNeverAnAdjustedDisplay() {

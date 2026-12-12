@@ -94,14 +94,14 @@ internal class EditorRestorationController(
 
     val mockAvailable: Boolean get() = DevelopmentRestoration.available
 
-    fun setSheetBinarization(enabled: Boolean) {
+    fun setSheetChoice(choice: ProcessingChoice) {
         val current = editor.current
         if (current.workspace.overlay != WorkspaceOverlay.HANDWRITING) return
-        if (current.autoBinarizationChoice != null) {
-            editor.saveAutoChoice(editor.id, enabled)
-            editor.current = current.copy(autoBinarizationChoice = enabled)
+        if (current.importChoice != null) {
+            editor.saveAutoChoice(editor.id, choice)
+            editor.current = current.copy(importChoice = choice)
         } else {
-            editor.data?.aiPreferences?.setBinarizationEnabled(enabled)
+            editor.data?.aiPreferences?.setChoice(choice)
         }
     }
 
@@ -110,9 +110,9 @@ internal class EditorRestorationController(
         val active = editor.draft ?: return
         val snapshot = editor.current.snapshot ?: return
         val model = editor.current.defaultModel ?: return
-        val params = overrideParameters ?: source.aiPreferences.current.copy(
-            binarizationEnabled = editor.current.autoBinarizationChoice ?: source.aiPreferences.current.binarizationEnabled
-        )
+        val params = overrideParameters ?: source.aiPreferences.current.let { params ->
+            editor.current.importChoice?.let(params::withChoice) ?: params
+        }
         startRestoration(isMock = false, modelName = model.displayName) { progress ->
             source.restoration.process(
                 draft = active,
@@ -158,7 +158,7 @@ internal class EditorRestorationController(
             bitmap = previews.stableBitmap,
             transientPreview = false,
             workspace = current.workspace.startProcessing(),
-            autoBinarizationChoice = null,
+            importChoice = null,
             run = RestorationRun(isMock, modelName)
         )
         val scope = editor.scope
@@ -221,7 +221,7 @@ internal class EditorRestorationController(
         if (retained != null) retained.close()
         else editor.data?.localEngine?.let { engine ->
             candidateCleanupScope.launch {
-                engine.discardCandidateAssets(candidate.row.outputAssetId, candidate.row.binaryReferenceAssetId)
+                engine.discardCandidateAssets(candidate.row.outputAssetId, candidate.row.binaryReferenceAssetId ?: candidate.row.rgbReferenceAssetId)
             }
         }
     }
@@ -239,7 +239,7 @@ internal class EditorRestorationController(
         editor.current = current.copy(
             candidateSession = null,
             workspace = destination,
-            autoBinarizationChoice = null
+            importChoice = null
         )
         releaseCandidate(current)
     }

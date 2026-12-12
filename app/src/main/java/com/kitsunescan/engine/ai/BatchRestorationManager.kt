@@ -428,113 +428,121 @@ class BatchRestorationManager internal constructor(
                 )
 
                 var result: RestorationResult? = null
-                var failureReason: String? = null
                 try {
-                    engine.process(request).collect { event ->
-                        when (event) {
-                            RestorationEvent.Preparing -> publishProgress(BatchStage.PREPARING)
-                            RestorationEvent.LoadingModel -> publishProgress(BatchStage.LOADING_MODEL)
-                            is RestorationEvent.Progress -> publishProgress(BatchStage.INFERRING, event.completed, event.total)
-                            RestorationEvent.Saving -> publishProgress(BatchStage.SAVING)
-                            is RestorationEvent.Completed -> result = event.result
-                            is RestorationEvent.Failed -> failureReason = event.reason
+                    var failureReason: String? = null
+                    try {
+                        engine.process(request).collect { event ->
+                            when (event) {
+                                RestorationEvent.Preparing -> publishProgress(BatchStage.PREPARING)
+                                RestorationEvent.LoadingModel -> publishProgress(BatchStage.LOADING_MODEL)
+                                is RestorationEvent.Progress -> publishProgress(BatchStage.INFERRING, event.completed, event.total)
+                                RestorationEvent.Saving -> publishProgress(BatchStage.SAVING)
+                                is RestorationEvent.Completed -> result = event.result
+                                is RestorationEvent.Failed -> failureReason = event.reason
+                            }
+                        }
+                    } catch (cancelled: CancellationException) {
+                        throw cancelled
+                    } catch (error: Exception) {
+                        failureReason = error.message ?: error.javaClass.simpleName
+                    }
+
+                    checkNotInterrupted(jobId)
+
+                    val output = result
+                    if (failureReason != null || output == null || !output.aligned || output.outputAssetId == null ||
+                        output.jobId != request.jobId || output.outputTargetId != request.outputTargetId ||
+                        output.geometryRevisionId != request.geometryRevisionId
+                    ) {
+                        failedCount++
+                        val now = System.currentTimeMillis()
+                        db.withTransaction {
+                            dao.updateItem(
+                                item.id,
+                                BatchItemStatus.FAILED,
+                                null,
+                                null,
+                                failureReason ?: "Restoration did not complete",
+                                now
+                            )
+                            dao.updateJob(jobId, BatchJobStatus.RUNNING, completedCount, failedCount, now, null)
+                        }
+                        continue
+                    }
+
+                    val actualBackend = output.execution?.actualBackend ?: config.backend
+                    val persistedConfigJson = output.execution?.configJson ?: config.serializedParameters
+                    val restorationRow = RestorationRow(
+                        id = UUID.randomUUID().toString(),
+                        geometryId = snapshot.geometry.id,
+                        inputAssetId = request.inputAssetId,
+                        outputAssetId = output.outputAssetId,
+                        modelId = modelRef.id,
+                        modelVersion = modelRef.version,
+                        modelSha256 = modelRef.sha256,
+                        configJson = persistedConfigJson,
+                        actualBackend = actualBackend,
+                        width = snapshot.geometry.width,
+                        height = snapshot.geometry.height,
+                        aligned = true,
+                        binaryReferenceAssetId = output.binaryReferenceAssetId,
+                        whiteBackground = output.whiteBackground,
+                        rgbReferenceAssetId = output.rgbReferenceAssetId
+                    )
+
+                    try {
+                        val now = System.currentTimeMillis()
+                        db.withTransaction {
+                            documents.commitBatchRestoration(
+                                pageId = item.pageId,
+                                expectedHeadRevisionId = item.expectedHeadRevisionId,
+                                expectedHeadGeneration = item.expectedHeadGeneration,
+                                row = restorationRow
+                            )
+                            completedCount++
+                            dao.updateItem(
+                                itemId = item.id,
+                                status = BatchItemStatus.COMPLETED,
+                                outputRestorationId = restorationRow.id,
+                                actualBackend = restorationRow.actualBackend,
+                                errorMessage = null,
+                                updatedAt = now
+                            )
+                            dao.updateJob(jobId, BatchJobStatus.RUNNING, completedCount, failedCount, now, null)
+                        }
+                    } catch (_: EditConflictException) {
+                        failedCount++
+                        val now = System.currentTimeMillis()
+                        db.withTransaction {
+                            dao.updateItem(
+                                item.id,
+                                BatchItemStatus.SKIPPED_CONFLICT,
+                                null,
+                                null,
+                                "Page was edited during batch processing; skipped to preserve edits",
+                                now
+                            )
+                            dao.updateJob(jobId, BatchJobStatus.RUNNING, completedCount, failedCount, now, null)
+                        }
+                    } catch (error: Exception) {
+                        failedCount++
+                        val now = System.currentTimeMillis()
+                        db.withTransaction {
+                            dao.updateItem(
+                                item.id,
+                                BatchItemStatus.FAILED,
+                                null,
+                                null,
+                                error.message ?: error.javaClass.simpleName,
+                                now
+                            )
+                            dao.updateJob(jobId, BatchJobStatus.RUNNING, completedCount, failedCount, now, null)
                         }
                     }
-                } catch (cancelled: CancellationException) {
-                    throw cancelled
-                } catch (error: Exception) {
-                    failureReason = error.message ?: error.javaClass.simpleName
-                }
-
-                checkNotInterrupted(jobId)
-
-                val output = result
-                if (failureReason != null || output == null || !output.aligned || output.outputAssetId == null ||
-                    output.jobId != request.jobId || output.outputTargetId != request.outputTargetId ||
-                    output.geometryRevisionId != request.geometryRevisionId
-                ) {
-                    failedCount++
-                    val now = System.currentTimeMillis()
-                    db.withTransaction {
-                        dao.updateItem(
-                            item.id,
-                            BatchItemStatus.FAILED,
-                            null,
-                            null,
-                            failureReason ?: "Restoration did not complete",
-                            now
-                        )
-                        dao.updateJob(jobId, BatchJobStatus.RUNNING, completedCount, failedCount, now, null)
-                    }
-                    continue
-                }
-
-                val actualBackend = output.execution?.actualBackend ?: config.backend
-                val persistedConfigJson = output.execution?.configJson ?: config.serializedParameters
-                val restorationRow = RestorationRow(
-                    id = UUID.randomUUID().toString(),
-                    geometryId = snapshot.geometry.id,
-                    inputAssetId = request.inputAssetId,
-                    outputAssetId = output.outputAssetId,
-                    modelId = modelRef.id,
-                    modelVersion = modelRef.version,
-                    modelSha256 = modelRef.sha256,
-                    configJson = persistedConfigJson,
-                    actualBackend = actualBackend,
-                    width = snapshot.geometry.width,
-                    height = snapshot.geometry.height,
-                    aligned = true,
-                    binaryReferenceAssetId = output.binaryReferenceAssetId,
-                    whiteBackground = output.whiteBackground
-                )
-
-                try {
-                    val now = System.currentTimeMillis()
-                    db.withTransaction {
-                        documents.commitBatchRestoration(
-                            pageId = item.pageId,
-                            expectedHeadRevisionId = item.expectedHeadRevisionId,
-                            expectedHeadGeneration = item.expectedHeadGeneration,
-                            row = restorationRow
-                        )
-                        completedCount++
-                        dao.updateItem(
-                            itemId = item.id,
-                            status = BatchItemStatus.COMPLETED,
-                            outputRestorationId = restorationRow.id,
-                            actualBackend = restorationRow.actualBackend,
-                            errorMessage = null,
-                            updatedAt = now
-                        )
-                        dao.updateJob(jobId, BatchJobStatus.RUNNING, completedCount, failedCount, now, null)
-                    }
-                } catch (_: EditConflictException) {
-                    failedCount++
-                    val now = System.currentTimeMillis()
-                    db.withTransaction {
-                        dao.updateItem(
-                            item.id,
-                            BatchItemStatus.SKIPPED_CONFLICT,
-                            null,
-                            null,
-                            "Page was edited during batch processing; skipped to preserve edits",
-                            now
-                        )
-                        dao.updateJob(jobId, BatchJobStatus.RUNNING, completedCount, failedCount, now, null)
-                    }
-                } catch (error: Exception) {
-                    failedCount++
-                    val now = System.currentTimeMillis()
-                    db.withTransaction {
-                        dao.updateItem(
-                            item.id,
-                            BatchItemStatus.FAILED,
-                            null,
-                            null,
-                            error.message ?: error.javaClass.simpleName,
-                            now
-                        )
-                        dao.updateJob(jobId, BatchJobStatus.RUNNING, completedCount, failedCount, now, null)
+                } finally {
+                    // On cancellation or conflict dispose only assets still unbound in Room.
+                    if (engine is LocalRestorationAdapter) result?.let {
+                        engine.discardCandidateAssets(it.outputAssetId, it.binaryReferenceAssetId ?: it.rgbReferenceAssetId)
                     }
                 }
             }

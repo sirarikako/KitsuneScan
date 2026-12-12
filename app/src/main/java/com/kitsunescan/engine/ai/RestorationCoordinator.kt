@@ -90,7 +90,8 @@ class RestorationCoordinator internal constructor(
         val row = RestorationRow(UUID.randomUUID().toString(), snapshot.geometry.id, request.inputAssetId,
             checkNotNull(output.outputAssetId), model.id, model.version, model.sha256,
             persistedConfigJson, actualBackend, snapshot.geometry.width, snapshot.geometry.height, true,
-            binaryReferenceAssetId = output.binaryReferenceAssetId, whiteBackground = output.whiteBackground)
+            binaryReferenceAssetId = output.binaryReferenceAssetId, whiteBackground = output.whiteBackground,
+            rgbReferenceAssetId = output.rgbReferenceAssetId)
         // Compare the unadjusted L1 against the edited result.
         val baseline = snapshot.copy(restoration = null, mask = null)
         val before = renderer.render(baseline.copy(adjustment = null), RenderSpec(maxEdge = 1024))
@@ -114,7 +115,7 @@ class RestorationCoordinator internal constructor(
                 if (engine is LocalRestorationAdapter) {
                     result?.let { output ->
                         withContext(NonCancellable) {
-                            engine.discardCandidateAssets(output.outputAssetId, output.binaryReferenceAssetId)
+                            engine.discardCandidateAssets(output.outputAssetId, output.binaryReferenceAssetId ?: output.rgbReferenceAssetId)
                         }
                     }
                 }

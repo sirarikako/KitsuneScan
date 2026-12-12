@@ -30,13 +30,25 @@ class QualityPresetPreferencesTest {
         val defaults = QualityPreset.entries.associateWith(QualityPresetConfig::factory)
         assertEquals(defaults, first.presets.value)
         assertEquals(defaults.getValue(QualityPreset.BALANCED), first.current.effectiveQuality)
-        assertTrue(first.current.binarizationEnabled)
+        assertEquals(com.kitsunescan.restoration.PaperMode.AUTO, first.current.paper.mode)
+        assertTrue(first.current.paper.cleanEdges)
+        assertFalse(first.current.paper.ink.enabled)
         assertTrue(prefs.getBoolean("migrated_balanced_defaults_v2", false))
         first.setBinarizationEnabled(false)
         assertFalse(LocalAiPreferences(context).current.binarizationEnabled)
         first.resetDefaults()
-        assertTrue(LocalAiPreferences(context).current.binarizationEnabled)
+        assertEquals(com.kitsunescan.restoration.PaperMode.AUTO, LocalAiPreferences(context).current.paper.mode)
         assertEquals(defaults, LocalAiPreferences(context).presets.value)
+    }
+
+    @Test fun existingManualModeMigratesOnlyOnce() {
+        for (binary in listOf(true, false)) isolated { context, prefs ->
+            prefs.edit().putBoolean("binarizationEnabled", binary).commit()
+            val first = LocalAiPreferences(context)
+            assertEquals(legacyMode(binary), first.current.paper.mode)
+            first.updatePaper { it.copy(mode = com.kitsunescan.restoration.PaperMode.AUTO) }
+            assertEquals(com.kitsunescan.restoration.PaperMode.AUTO, LocalAiPreferences(context).current.paper.mode)
+        }
     }
 
     @Test fun upgradeResetsBalancedOnceAndPreservesOtherPreferences() = isolated { context, prefs ->

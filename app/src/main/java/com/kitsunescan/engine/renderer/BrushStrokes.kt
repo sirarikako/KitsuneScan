@@ -4,7 +4,6 @@ import android.graphics.Bitmap
 import android.graphics.Color
 import android.graphics.Rect
 import com.kitsunescan.core.data.MaskRow
-import com.kitsunescan.restoration.BinaryReference
 import kotlinx.coroutines.ensureActive
 import org.json.JSONArray
 import org.json.JSONObject
@@ -19,11 +18,14 @@ internal data class BrushPoint(val x: Float, val y: Float) {
     init { require(x in 0f..1f && y in 0f..1f) }
 }
 
+internal enum class EraseFill { RECORDED, OPAQUE_WHITE }
+
 internal data class BrushStroke(
     val tool: BrushTool,
     val width: Float,
     val clip: MaskRect,
-    val paths: List<List<BrushPoint>>
+    val paths: List<List<BrushPoint>>,
+    val fill: EraseFill = EraseFill.RECORDED
 ) {
     init { require(width > 0f && width <= 1f && paths.isNotEmpty() && paths.all { it.isNotEmpty() }) }
 }
@@ -47,7 +49,8 @@ internal object BrushStrokes {
                     List(path.length()) { j ->
                         path.getJSONArray(j).let { BrushPoint(it.floatAt(0), it.floatAt(1)) }
                     }
-                }
+                },
+                EraseFill.valueOf(stroke.optString("fill", EraseFill.RECORDED.name))
             )
         }
     }
@@ -62,7 +65,7 @@ internal object BrushStrokes {
             for (path in stroke.paths) paths.put(JSONArray().apply { path.forEach { put(numbers(it.x, it.y)) } })
             val b = stroke.clip
             list.put(JSONObject().put("tool", stroke.tool.name).put("width", stroke.width.toDouble())
-                .put("clip", numbers(b.left, b.top, b.right, b.bottom)).put("paths", paths))
+                .put("fill", stroke.fill.name).put("clip", numbers(b.left, b.top, b.right, b.bottom)).put("paths", paths))
         }
         return JSONObject().put("version", 1).put("strokes", list).toString()
     }
@@ -93,7 +96,7 @@ internal object BrushStrokes {
         width: Int,
         height: Int,
         strokes: List<BrushStroke>,
-        reference: BinaryReference?,
+        reference: BrushReference?,
         white: Int?
     ) {
         if (strokes.isEmpty()) return
@@ -103,8 +106,8 @@ internal object BrushStrokes {
             val radius = stroke.width * minOf(width, height) / 2
             val radiusSquared = radius * radius
             val restore = stroke.tool == BrushTool.RESTORE
-            if (restore) checkNotNull(reference) else checkNotNull(white)
-            val whitePixel = white?.let { Color.rgb(it, it, it) } ?: Color.WHITE
+            if (restore) checkNotNull(reference) else if (stroke.fill == EraseFill.RECORDED) checkNotNull(white)
+            val whitePixel = if (stroke.fill == EraseFill.OPAQUE_WHITE) Color.WHITE else white?.let { Color.rgb(it, it, it) } ?: Color.WHITE
             for (path in stroke.paths) {
                 for (index in path.indices) {
                     coroutineContext.ensureActive()
@@ -137,10 +140,7 @@ internal object BrushStrokes {
                             val ey = py - ay - t * dy
                             if (ex * ex + ey * ey > radiusSquared) continue
                             row[x - left] = if (restore) {
-                                val ref = checkNotNull(reference)
-                                val rx = (((2L * x + 1) * ref.width) / (2L * width)).toInt()
-                                val ry = (((2L * y + 1) * ref.height) / (2L * height)).toInt()
-                                if (ref.isBlack(rx, ry)) Color.BLACK else Color.WHITE
+                                checkNotNull(reference).sample(x, y, width, height)
                             } else whitePixel
                         }
                         bitmap.setPixels(row, 0, right - left, left - canvasBounds.left, localY, right - left, 1)

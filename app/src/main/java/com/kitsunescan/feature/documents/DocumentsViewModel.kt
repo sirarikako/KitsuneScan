@@ -1,5 +1,7 @@
 package com.kitsunescan.feature.documents
 
+import com.kitsunescan.engine.ai.choice
+import com.kitsunescan.engine.ai.ProcessingChoice
 import android.app.Application
 import android.net.Uri
 import androidx.lifecycle.AndroidViewModel
@@ -22,7 +24,7 @@ import java.io.File
 import java.text.DateFormat
 import java.util.Date
 
-data class PostScanHandoff(val documentId: String, val pageIds: List<String>, val initialBinarization: Boolean)
+data class PostScanHandoff(val documentId: String, val pageIds: List<String>, val choice: ProcessingChoice) : java.io.Serializable
 
 data class SizeRequest(val documentId: String, val expected: Map<String, String>, val onlyUnknown: Boolean)
 
@@ -43,7 +45,8 @@ class DocumentsViewModel internal constructor(
     val message = _message.asStateFlow()
     val selected = savedState.getStateFlow<String?>("selectedDocument", null)
 
-    private val _postScanHandoff = MutableStateFlow<PostScanHandoff?>(null)
+    // External shares are replayed by their durable queue until acknowledgment.
+    private val _postScanHandoff = MutableStateFlow(savedState.get<PostScanHandoff>("localHandoff"))
     val postScanHandoff = _postScanHandoff.asStateFlow()
 
     private class ExternalHandoff(val acknowledge: () -> Unit) {
@@ -54,6 +57,7 @@ class DocumentsViewModel internal constructor(
 
     fun consumePostScanHandoff(handoff: PostScanHandoff): Boolean {
         if (!_postScanHandoff.compareAndSet(handoff, null)) return false
+        savedState.remove<PostScanHandoff>("localHandoff")
         val external = externalHandoff ?: return true
         return try {
             external.acknowledge()
@@ -93,7 +97,10 @@ class DocumentsViewModel internal constructor(
     }
 
     fun select(id: String?) {
-        if (_postScanHandoff.value?.documentId != id) _postScanHandoff.value = null
+        if (_postScanHandoff.value?.documentId != id) {
+            savedState.remove<PostScanHandoff>("localHandoff")
+            _postScanHandoff.value = null
+        }
         savedState["selectedDocument"] = id
     }
     fun clearMessage() { _message.value = null }
@@ -101,7 +108,7 @@ class DocumentsViewModel internal constructor(
 
     fun import(
         target: String?, uris: List<Uri>, kind: String, dpi: Int = 300, cameraFile: File? = null,
-        openHandwritingAfterImport: Boolean = true, binarizeInitially: Boolean = false
+        openHandwritingAfterImport: Boolean = true
     ) {
         if (uris.isEmpty()) return
         pendingLocalImports++
@@ -111,6 +118,7 @@ class DocumentsViewModel internal constructor(
             } finally {
                 pendingLocalImports--
             }
+            savedState.remove<PostScanHandoff>("localHandoff")
             _postScanHandoff.value = null
             _busy.value = true
             var id = target
@@ -133,7 +141,8 @@ class DocumentsViewModel internal constructor(
                 if (pageIds.isNotEmpty()) {
                     select(documentId)
                     if (allSucceeded && openHandwritingAfterImport) {
-                        handoff(source, documentId, pageIds, binarizeInitially)
+                        handoff(source, documentId, pageIds)
+                        savedState["localHandoff"] = _postScanHandoff.value
                     }
                 }
                 if (!allSucceeded || pageIds.isEmpty()) reportImportFailure(pageIds.isNotEmpty())
@@ -172,7 +181,7 @@ class DocumentsViewModel internal constructor(
                         externalHandoff = external
                         try {
                             select(result.documentId)
-                            handoff(source, result.documentId, survivingIds, false)
+                            handoff(source, result.documentId, survivingIds)
                             external.finished.await()
                         } finally {
                             externalHandoff = null
@@ -197,9 +206,9 @@ class DocumentsViewModel internal constructor(
     private fun defaultName() =
         app.getString(R.string.new_document, DateFormat.getDateTimeInstance().format(Date()))
 
-    private fun handoff(source: ScanData, documentId: String, pageIds: List<String>, binarizeInitially: Boolean) {
+    private fun handoff(source: ScanData, documentId: String, pageIds: List<String>) {
         _postScanHandoff.value = PostScanHandoff(
-            documentId, pageIds.toList(), binarizeInitially || source.aiPreferences.current.binarizationEnabled
+            documentId, pageIds.toList(), source.aiPreferences.current.choice
         )
     }
 

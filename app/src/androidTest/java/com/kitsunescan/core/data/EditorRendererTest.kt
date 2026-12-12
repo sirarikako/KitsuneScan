@@ -302,6 +302,47 @@ class EditorRendererTest {
         assertEquals(base.geometry.id, historical.geometry.id)
     }
 
+    @Test fun rgbBrushPreviewMatchesOutputAndMissingAssetsCannotFallBack() = runBlocking {
+        val page = page()
+        val snapshot = repo.renderSnapshot(page.id)
+        val output = store.ingest("RESTORATION") { ByteArrayInputStream(png(fill = Color.GREEN)) }
+        val rgb = store.ingest("RGB_REFERENCE") { ByteArrayInputStream(png(fill = Color.CYAN)) }
+        val result = RestorationRow("rgb", snapshot.geometry.id, page.sourceAssetId, output.id,
+            "model", "1", "hash", "{}", "CPU", 80, 120, true, rgbReferenceAssetId = rgb.id)
+        val clip = MaskRect(0f, 0f, 1f, 1f)
+        val strokes = listOf(
+            BrushStroke(BrushTool.RESTORE, .15f, clip, listOf(listOf(BrushPoint(.25f, .25f)))),
+            BrushStroke(BrushTool.ERASE, .1f, clip, listOf(listOf(BrushPoint(.6f, .25f))), EraseFill.OPAQUE_WHITE))
+        val regions = "[[0.00000000001,0,0.5,0.5]]"
+        val legacy = MaskRow("old", result.geometryId, regions)
+        val mask = checkNotNull(BrushStrokes.mask(result.geometryId, strokes, regions))
+        assertEquals(strokes, BrushStrokes.parse(mask.strokesJson))
+        for (id in listOf(rgb.id, null)) {
+            val input = snapshot.copy(restoration = result.copy(rgbReferenceAssetId = id), mask = legacy)
+            assertTrue(renderer.hasReadableBrushReference(input))
+            val preview = renderer.prepareBrushPreview(input, null)
+            assertTrue(preview.canRestore && preview.canErase)
+            val patch = renderer.brushPreviewPatch(preview, strokes, android.graphics.Rect(0, 0, 80, 120))
+            val rendered = kotlinx.coroutines.withTimeout(10_000) { renderer.render(input.copy(mask = mask), RenderSpec()) }
+            try {
+                assertTrue(patch.sameAs(rendered))
+                assertEquals(if (id == null) Color.RED else Color.CYAN, rendered.getPixel(20, 30))
+                assertEquals(Color.RED, rendered.getPixel(8, 10))
+                assertEquals(Color.WHITE, rendered.getPixel(48, 30))
+                assertEquals(Color.GREEN, rendered.getPixel(71, 90))
+            } finally { rendered.recycle(); patch.recycle(); preview.base.recycle() }
+        }
+        val draft = repo.beginDraft(page.id)
+        val applied = repo.applyRestorationCandidate(draft, draft.workingRevisionId, result)
+        val edited = repo.saveMaskChange(applied, mask, expectedRestorationId = result.id)
+        val saved = repo.renderSnapshot(page.id, edited.workingRevisionId)
+        store.discardBrushReference(rgb.id)
+        assertTrue(renderer.hasReadableBrushReference(saved))
+        store.verifiedFile(rgb.id).writeBytes(byteArrayOf(1, 2))
+        assertFalse(renderer.hasReadableBrushReference(saved))
+        assertTrue(runCatching { renderer.render(saved, RenderSpec()).recycle() }.isFailure)
+    }
+
     @Test fun brushLayersUseBinaryAndRecordedWhiteAndSurvivePhysicalResize() = runBlocking {
         val page = page()
         val original = repo.renderSnapshot(page.id)
@@ -369,7 +410,7 @@ class EditorRendererTest {
             assertEquals(Color.RED, thumbnail.getPixel(8, 15))
             assertEquals(Color.GREEN, thumbnail.getPixel(30, 40))
         } finally { thumbnail.recycle() }
-        store.discardBinaryReference(reference.id)
+        store.discardBrushReference(reference.id)
         assertEquals(reference.id, db.assets().get(reference.id)?.id)
         val orphan = store.ingest("BINARY_REFERENCE") { ByteArrayInputStream(packed.array()) }
         store.recover()

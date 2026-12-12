@@ -14,18 +14,18 @@ import kotlinx.coroutines.flow.Flow
 @Dao
 internal interface AssetDao {
     @Query("""
-        SELECT id FROM assets WHERE kind = 'BINARY_REFERENCE' AND NOT EXISTS (
-            SELECT 1 FROM restorations WHERE binaryReferenceAssetId = assets.id
+        SELECT id FROM assets WHERE kind IN ('BINARY_REFERENCE','RGB_REFERENCE') AND NOT EXISTS (
+            SELECT 1 FROM restorations WHERE binaryReferenceAssetId = assets.id OR rgbReferenceAssetId = assets.id
         )
     """)
-    suspend fun orphanedBinaryReferences(): List<String>
+    suspend fun orphanedBrushReferences(): List<String>
 
     @Query("""
-        DELETE FROM assets WHERE id = :id AND kind = 'BINARY_REFERENCE' AND NOT EXISTS (
-            SELECT 1 FROM restorations WHERE binaryReferenceAssetId = :id
+        DELETE FROM assets WHERE id = :id AND kind IN ('BINARY_REFERENCE','RGB_REFERENCE') AND NOT EXISTS (
+            SELECT 1 FROM restorations WHERE binaryReferenceAssetId = :id OR rgbReferenceAssetId = :id
         )
     """)
-    suspend fun removeUnreferencedBinaryReference(id: String): Int
+    suspend fun removeUnreferencedBrushReference(id: String): Int
     @Query("""
         DELETE FROM assets WHERE id = :id AND kind = 'RESTORATION' AND NOT EXISTS (
             SELECT 1 FROM restorations WHERE outputAssetId = :id OR inputAssetId = :id
@@ -267,7 +267,7 @@ internal interface ProcessingJobDao {
     RestorationRow::class, MaskRow::class, AdjustmentRow::class,
     EditRevisionRow::class, PageHeadRow::class, EditDraftRow::class, PendingImportRow::class,
     ModelPackageRow::class, ProcessingJobRow::class, ProcessingJobItemRow::class
-], version = 5, exportSchema = true)
+], version = 6, exportSchema = true)
 abstract class ScanDatabase : RoomDatabase() {
     internal abstract fun assets(): AssetDao
     internal abstract fun documents(): DocumentDao
@@ -325,9 +325,15 @@ abstract class ScanDatabase : RoomDatabase() {
                 db.execSQL("ALTER TABLE masks ADD COLUMN strokesJson TEXT")
             }
         }
+        internal val MIGRATION_5_6 = object : Migration(5, 6) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE restorations ADD COLUMN rgbReferenceAssetId TEXT REFERENCES assets(id)")
+                db.execSQL("CREATE INDEX index_restorations_rgbReferenceAssetId ON restorations (rgbReferenceAssetId)")
+            }
+        }
         internal fun open(context: Context): ScanDatabase =
             Room.databaseBuilder(context.applicationContext, ScanDatabase::class.java, "kitsunescan.db")
-                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5)
+                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6)
                 .build() // Never silently fall back to destructive migrations.
     }
 }

@@ -1,5 +1,6 @@
 package com.kitsunescan.feature.editor
 
+import com.kitsunescan.engine.ai.ProcessingChoice
 import androidx.activity.compose.BackHandler
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -22,18 +23,18 @@ fun EditorScreen(
     close: (String?) -> Unit,
     openSettings: (SettingsStart) -> Unit = {},
     vm: EditorViewModel,
-    initialAutoBinarization: Boolean? = null,
+    initialImportChoice: ProcessingChoice? = null,
     hasActiveBatchJob: Boolean = false,
     onInitialHandwritingConsumed: () -> Unit = {}
 ) {
     val state by vm.state.collectAsStateWithLifecycle()
     val compareState = rememberSaveableStateHolder()
-    LaunchedEffect(pageId, session) { vm.open(pageId, session, initialAutoBinarization) }
+    LaunchedEffect(pageId, session) { vm.open(pageId, session, initialImportChoice) }
     if (state.sessionId != session || state.pageId != pageId) return
     // Consume only after this session has finished initialization. A retained VM
     // keeps the pending request through rotation; restored navigation cannot replay it.
     SideEffect {
-        if (initialAutoBinarization != null && state.initialHandwritingHandledSession == session) {
+        if (initialImportChoice != null && state.initialHandwritingHandledSession == session) {
             onInitialHandwritingConsumed()
         }
     }
@@ -218,7 +219,7 @@ fun EditorScreen(
                     hasActiveBatchJob = hasActiveBatchJob,
                     onDismiss = { vm.setPanel(EditorPanel.MAIN) },
                     onStartLocalAi = { vm.startLocalAi(it) },
-                    onBinarizationChanged = vm::setSheetBinarization,
+                    onChoiceChanged = vm::setSheetChoice,
                     onOpenModels = { openSettings(SettingsStart.MODELS) },
                     onOpenLocalAiSettings = { openSettings(SettingsStart.LOCAL_AI) },
                     onStartMock = { fail -> vm.startMock(fail) }

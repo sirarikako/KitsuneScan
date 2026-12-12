@@ -58,7 +58,7 @@ class PageRenderer internal constructor(private val store: AssetStore) {
 
     /** KBR1 is read on the L1 grid and sampled directly into a bounded preview. */
     internal suspend fun renderBinaryPreview(snapshot: RenderSnapshot, maxEdge: Int = 1024): Bitmap = renderOwned {
-        val reference = checkNotNull(loadReference(snapshot)) { "Binary reference is missing or unreadable" }
+        val reference = checkNotNull(loadBinary(snapshot)) { "Binary reference is missing or unreadable" }
         val (w, h) = RenderSpec(maxEdge = maxEdge).size(reference.width, reference.height)
         val result = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
         try {
@@ -91,6 +91,7 @@ class PageRenderer internal constructor(private val store: AssetStore) {
                 neededEdge, spec.maxEdge != null, spec.maxPixels,
                 pdfSourceSize=snapshot.sourceWidth to snapshot.sourceHeight)
             val out = try { Bitmap.createBitmap(w,h,Bitmap.Config.ARGB_8888) } catch (e: Throwable) { source.recycle(); throw e }
+            var ownedReference: Bitmap? = null
             try {
                 val canvas = Canvas(out)
                 canvas.drawColor(Color.WHITE)
@@ -101,7 +102,14 @@ class PageRenderer internal constructor(private val store: AssetStore) {
                 val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
                 canvas.drawBitmap(source,matrix,paint)
                 val restored = snapshot.restoration
+                val strokes = BrushStrokes.parse(snapshot.mask?.strokesJson)
+                val needsRestore = strokes.any { it.tool == BrushTool.RESTORE }
                 if (restored != null) {
+                    require(restored.width == g.width && restored.height == g.height)
+                    // Already under gate. Preserve the exact L1 raster before drawing L2, never re-enter render.
+                    if (needsRestore && restored.referenceSource == ReferenceSource.L1) {
+                        ownedReference = checkNotNull(out.copy(Bitmap.Config.ARGB_8888, false))
+                    }
                     require(restored.aligned && restored.geometryId == g.id) { "Unaligned restoration is not renderable" }
                     val bitmap = restorationOverride ?: decode(store.verifiedFile(restored.outputAssetId),null,maxOf(w,h),spec.maxEdge != null,spec.maxPixels,restored.width to restored.height)
                     try {
@@ -123,10 +131,11 @@ class PageRenderer internal constructor(private val store: AssetStore) {
                         }
                     } finally { if (restorationOverride == null) bitmap.recycle() }
                 }
-                val strokes = BrushStrokes.parse(snapshot.mask?.strokesJson)
                 if (strokes.isNotEmpty()) {
-                    val reference = if (strokes.any { it.tool == BrushTool.RESTORE }) {
-                        checkNotNull(loadReference(snapshot)) { "Brush reference is missing or unreadable" }
+                    val reference = if (needsRestore) {
+                        val ref = checkNotNull(reference(snapshot, out, ownedReference)) { "Brush reference unavailable" }
+                        if (ref is BrushReference.Raster) ownedReference = ref.bitmap
+                        ref
                     } else null
                     BrushStrokes.paint(out, Rect(0, 0, w, h), w, h, strokes, reference, restored?.whiteBackground)
                 }
@@ -134,11 +143,11 @@ class PageRenderer internal constructor(private val store: AssetStore) {
                 out
             } catch (e: Throwable) {
                 out.recycle(); throw e
-            } finally { source.recycle() }
+            } finally { ownedReference?.recycle(); source.recycle() }
         }
     }
 
-    private suspend fun loadReference(snapshot: RenderSnapshot): BinaryReference? {
+    private suspend fun loadBinary(snapshot: RenderSnapshot): BinaryReference? {
         val row = snapshot.restoration ?: return null
         val id = row.binaryReferenceAssetId ?: return null
         if (!row.aligned || row.geometryId != snapshot.geometry.id ||
@@ -154,32 +163,81 @@ class PageRenderer internal constructor(private val store: AssetStore) {
         }
     }
 
-    internal suspend fun hasReadableBrushReference(snapshot: RenderSnapshot): Boolean = loadReference(snapshot) != null
+    private suspend fun reference(snapshot: RenderSnapshot, base: Bitmap, original: Bitmap?): BrushReference? {
+        val row = snapshot.restoration ?: return null
+        val g = snapshot.geometry
+        require(row.aligned && row.geometryId == g.id && row.width == g.width && row.height == g.height)
+        require(row.binaryReferenceAssetId == null || row.rgbReferenceAssetId == null)
+        return when (row.referenceSource) {
+            ReferenceSource.KBR1 -> loadBinary(snapshot)?.let { BrushReference.Packed(it) }
+            ReferenceSource.MISSING_BINARY -> null
+            ReferenceSource.RGB -> {
+                val file = store.verifiedFile(checkNotNull(row.rgbReferenceAssetId))
+                val bitmap = renderOwned {
+                    decode(file, null, maxOf(base.width, base.height), true, 40_000_000, g.width to g.height)
+                }
+                check(bitmap.width == base.width && bitmap.height == base.height)
+                BrushReference.Raster(bitmap)
+            }
+            ReferenceSource.L1 -> {
+                val bitmap = checkNotNull(original)
+                require(bitmap.width == base.width && bitmap.height == base.height)
+                BrushReference.Raster(bitmap)
+            }
+        }
+    }
+
+    internal suspend fun hasReadableBrushReference(snapshot: RenderSnapshot): Boolean = withContext(Dispatchers.IO) {
+        val row = snapshot.restoration ?: return@withContext false
+        val g = snapshot.geometry
+        if (!row.aligned || row.geometryId != g.id || row.width != g.width || row.height != g.height) return@withContext false
+        try {
+            when (row.referenceSource) {
+                ReferenceSource.KBR1 -> loadBinary(snapshot) != null
+                ReferenceSource.MISSING_BINARY -> false
+                ReferenceSource.RGB -> {
+                    val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                    BitmapFactory.decodeFile(store.verifiedFile(checkNotNull(row.rgbReferenceAssetId)).path, bounds)
+                    bounds.outMimeType == "image/png" && bounds.outWidth == g.width && bounds.outHeight == g.height
+                }
+                ReferenceSource.L1 -> store.verifiedFile(snapshot.page.sourceAssetId).isFile
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            false
+        }
+    }
 
     internal class BrushPreview(
         val base: Bitmap,
-        val reference: BinaryReference?,
+        val reference: BrushReference?,
         val white: Int?,
-        val adjustment: Adjustment
+        val adjustment: Adjustment,
+        val fill: EraseFill = EraseFill.RECORDED
     ) {
         val canRestore get() = reference != null
-        val canErase get() = white != null
+        val canErase get() = white != null || fill == EraseFill.OPAQUE_WHITE
     }
 
     internal suspend fun prepareBrushPreview(snapshot: RenderSnapshot, maxEdge: Int?): BrushPreview {
         val base = renderLayers(snapshot, RenderSpec(maxEdge = maxEdge), false)
         return try {
-            brushInputs(snapshot, base)
+            val original = if (snapshot.restoration?.referenceSource == ReferenceSource.L1) {
+                render(snapshot.copy(restoration = null, mask = null, adjustment = null), RenderSpec(maxEdge))
+            } else null
+            brushInputs(snapshot, base, original)
         } catch (failure: Throwable) {
             base.recycle()
             throw failure
         }
     }
 
-    /** Borrows an immutable L3 raster. Reference and erase data are independent of display adjustment. */
-    internal suspend fun brushInputs(snapshot: RenderSnapshot, base: Bitmap) =
-        BrushPreview(base, loadReference(snapshot), snapshot.restoration?.whiteBackground?.takeIf { it in 0..255 },
-            Adjustment.parse(snapshot.adjustment?.parametersJson))
+    /** The editor shares its immutable L1 comparison image. L3 is always unadjusted. */
+    internal suspend fun brushInputs(snapshot: RenderSnapshot, base: Bitmap, original: Bitmap?) =
+        BrushPreview(base, reference(snapshot, base, original), snapshot.restoration?.whiteBackground?.takeIf { it in 0..255 },
+            Adjustment.parse(snapshot.adjustment?.parametersJson),
+            if (snapshot.restoration?.rgbErase == true) EraseFill.OPAQUE_WHITE else EraseFill.RECORDED)
 
     internal suspend fun brushPreviewPatch(
         preview: BrushPreview,

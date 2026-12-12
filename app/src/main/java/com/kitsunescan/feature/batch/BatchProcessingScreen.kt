@@ -1,5 +1,7 @@
 package com.kitsunescan.feature.batch
 
+import com.kitsunescan.engine.ai.choice
+import com.kitsunescan.engine.ai.ProcessingChoice
 import android.app.Activity
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.clickable
@@ -42,8 +44,8 @@ internal fun BatchAiSheet(
     isSelectionScope: Boolean,
     draftCountInScope: Int,
     hasActiveBatchJob: Boolean,
-    autoBinarizationChoice: Boolean?,
-    onBinarizationChanged: (Boolean) -> Unit,
+    importChoice: ProcessingChoice?,
+    onChoiceChanged: (ProcessingChoice) -> Unit,
     onDismiss: () -> Unit,
     onOpenSettings: (SettingsStart) -> Unit,
     onStartBatch: (LocalRestorationParameters) -> Unit
@@ -128,7 +130,7 @@ internal fun BatchAiSheet(
             }
 
             val taskParams = QualitySheetControls(aiParams,
-                autoBinarizationChoice ?: aiParams.binarizationEnabled, onBinarizationChanged)
+                importChoice ?: aiParams.choice, onChoiceChanged)
             SettingsEntry(
                 icon = ScanIcon.SETTINGS,
                 title = stringResource(R.string.ai_processing_settings),

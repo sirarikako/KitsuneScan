@@ -46,7 +46,7 @@ class RetainedQualitySession internal constructor(
 
     @Synchronized
     internal fun trackReference(id: String) {
-        if (isClosed) cleanupScope.launch { runCatching { assets.discardBinaryReference(id) } }
+        if (isClosed) cleanupScope.launch { runCatching { assets.discardBrushReference(id) } }
         else ownedReference = id
     }
 
@@ -106,7 +106,7 @@ class RetainedQualitySession internal constructor(
             // Atomic draft apply, if completed, protects the committed output/reference via the DAO.
             cleanupScope.launch {
                 for (id in outputs) runCatching { assets.discardRestoration(id) }
-                reference?.let { runCatching { assets.discardBinaryReference(it) } }
+                reference?.let { runCatching { assets.discardBrushReference(it) } }
             }
         }
     }

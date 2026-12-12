@@ -43,6 +43,27 @@ class LocalAiSettingsTest {
     }
 
     @Test
+    fun edgeMasterFollowsBothOperationsAndPreservesDetails() {
+        runBlocking { ScanData.get(context) }.aiPreferences.resetDefaults()
+        click("settings-open")
+        scrollClick("settings-local-ai")
+        scrollClick("settings-edges")
+        scrollClick("paper-remove")
+        scrollClick("paper-shadow")
+        ui.onNodeWithTag("paper-edges").assertIsOff().assertIsNotEnabled()
+        scrollClick("paper-shadow")
+        ui.onNodeWithTag("paper-edges").assertIsOn()
+        scrollClick("paper-edges")
+        val settings = checkNotNull(LocalAiPreferences(context).current.preprocessing)
+        assertFalse(settings.edgesEnabled)
+        assertFalse(settings.edges.removeBorder)
+        assertTrue(settings.edges.compensateShadow)
+        scrollClick("settings-edges-reset")
+        assertTrue(checkNotNull(LocalAiPreferences(context).current.preprocessing).edges.removeBorder)
+        ui.onNodeWithTag("paper-edges").assertIsOff()
+    }
+
+    @Test
     fun localAiSettingsPersistsBackendAndAdvancedOptions() {
         click("settings-open")
         scrollClick("settings-local-ai")

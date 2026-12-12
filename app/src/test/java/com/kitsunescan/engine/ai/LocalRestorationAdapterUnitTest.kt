@@ -1,6 +1,6 @@
 package com.kitsunescan.engine.ai
 
-import com.kitsunescan.restoration.Backend
+import com.kitsunescan.restoration.*
 import com.kitsunescan.restoration.BackendSelection
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -10,6 +10,31 @@ import org.junit.Test
 import java.io.File
 
 class LocalRestorationAdapterUnitTest {
+    @Test fun explicitModesOverrideLegacyAndFreezeAllSettings() {
+        for (mode in PaperMode.entries) {
+            val options = PreprocessingOptions(
+                mode, ColorEnhancementOptions(sharpen = false, gamma = 1.87),
+                edges = BorderCleanupOptions(removeBorder = false, strength = BorderCleanupStrength.STRONG,
+                    boundary = PaperBoundaryOptions(maxSearchPercent = 7.3, cleanupResidual = false)),
+                ink = ColorPreeraseOptions(true, InkColors.BLUE, InkDetection.LAB, 74, 3))
+            val params = LocalRestorationParameters().withPaper(options)
+            val config = params.toRestorationConfig()
+            val legacyConflict = config.copy(serializedParameters = config.serializedParameters.replace(
+                "\"binarizationEnabled\":" + params.binarizationEnabled,
+                "\"binarizationEnabled\":" + !params.binarizationEnabled))
+            val restored = LocalRestorationParameters.parse(legacyConflict)
+            assertEquals(params, restored)
+            assertEquals(options, restored.resolveQuality(100, 200).options.preprocessing)
+            assertEquals(mode == PaperMode.GAUSSIAN_BINARY, restored.binarizationEnabled)
+        }
+        for (binary in listOf(false, true)) {
+            val restored = LocalRestorationParameters.parse(RestorationConfig("CPU", "{\"binarizationEnabled\":$binary}"))
+            assertEquals(legacyMode(binary), restored.paper.mode)
+            assertFalse(restored.paper.cleanEdges)
+            assertFalse(restored.paper.ink.enabled)
+        }
+    }
+
     @Test
     fun parametersRoundTripAndMapToEngineConfigs() {
         val params = LocalRestorationParameters(

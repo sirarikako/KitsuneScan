@@ -167,7 +167,7 @@ class ExternalShareTest {
     private fun dismissEditorHandwriting() {
         back()
         ui.waitUntil(30_000) {
-            ui.onAllNodesWithTag("quality-binarization").fetchSemanticsNodes().isEmpty()
+            ui.onAllNodesWithTag("paper-mode").fetchSemanticsNodes().isEmpty()
         }
     }
 
@@ -185,7 +185,7 @@ class ExternalShareTest {
             val main = checkNotNull(monitor.waitForActivityWithTimeout(15_000) as? MainActivity)
             opened = main
             instrumentation.runOnMainSync { vm = ViewModelProvider(main)[DocumentsViewModel::class.java] }
-            awaitTag("quality-binarization")
+            awaitTag("paper-mode")
             assertEquals(1, runBlocking { (documentIds() - oldDocuments).size })
         } finally {
             instrumentation.removeMonitor(monitor)
@@ -223,7 +223,7 @@ class ExternalShareTest {
     @Test fun newIntentsQueueBehindDirtyEditorAndAllowSharingSameFileAgain() {
         val uri = publish(image(70, Color.GRAY))
         val opened = launch(share(uri))
-        awaitTag("quality-binarization")
+        awaitTag("paper-mode")
         val original = checkNotNull(vm.selected.value)
         dismissEditorHandwriting()
         lateinit var editor: EditorViewModel
@@ -245,12 +245,12 @@ class ExternalShareTest {
         assertEquals(setOf(original), runBlocking { documentIds() - oldDocuments })
         press("editor-discard")
 
-        awaitTag("quality-binarization")
+        awaitTag("paper-mode")
         val second = checkNotNull(vm.selected.value)
         assertNotEquals(original, second)
         dismissEditorHandwriting()
         press("editor-back")
-        awaitTag("quality-binarization")
+        awaitTag("paper-mode")
         val third = checkNotNull(vm.selected.value)
         assertNotEquals(second, third)
         assertEquals(setOf(original, second, third), runBlocking { documentIds() - oldDocuments })
@@ -261,7 +261,7 @@ class ExternalShareTest {
         val second = publish(image(77, Color.RED))
         val third = publish(image(79, Color.BLUE))
         launch(share(original))
-        awaitTag("quality-binarization")
+        awaitTag("paper-mode")
         val firstId = checkNotNull(vm.selected.value)
         val firstPage = runBlocking { source.documents.pages(firstId).single().id }
         ui.onNodeWithTag("ai-open-settings").performScrollTo()
@@ -272,7 +272,7 @@ class ExternalShareTest {
         assertEquals(firstId, vm.selected.value)
 
         press("settings-back")
-        awaitTag("quality-binarization")
+        awaitTag("paper-mode")
         dismissEditorHandwriting()
         press("editor-tab-2")
         press("filter-GRAYSCALE")
@@ -292,7 +292,7 @@ class ExternalShareTest {
         assertEquals(firstId, vm.selected.value)
         press("editor-save")
         for (width in listOf(77, 79)) {
-            awaitTag("quality-binarization")
+            awaitTag("paper-mode")
             val importedId = checkNotNull(vm.selected.value)
             assertNotEquals(firstId, importedId)
             assertEquals(width, runBlocking {
@@ -346,7 +346,7 @@ class ExternalShareTest {
     @Test fun cropAndOutputMustCloseBeforeQueuedImportCanNavigate() {
         val uri = publish(image(75, Color.GRAY))
         launch(share(uri))
-        awaitTag("quality-binarization")
+        awaitTag("paper-mode")
         val first = checkNotNull(vm.selected.value)
         dismissEditorHandwriting()
         press("editor-tab-0")
@@ -357,7 +357,7 @@ class ExternalShareTest {
         press("geometry-cancel")
         assertEquals(first, vm.selected.value)
         press("editor-back")
-        awaitTag("quality-binarization")
+        awaitTag("paper-mode")
         val second = checkNotNull(vm.selected.value)
         assertNotEquals(first, second)
         dismissEditorHandwriting()
@@ -369,7 +369,7 @@ class ExternalShareTest {
         awaitStaged()
         assertEquals(second, vm.selected.value)
         press("output-back")
-        awaitTag("quality-binarization")
+        awaitTag("paper-mode")
         assertNotEquals(second, vm.selected.value)
     }
 
@@ -384,7 +384,7 @@ class ExternalShareTest {
         }
         try {
             launch(share(first))
-            awaitTag("quality-binarization")
+            awaitTag("paper-mode")
             val original = checkNotNull(vm.selected.value)
             dismissEditorHandwriting()
             val job = runBlocking { source.batch.createJob(original) }
@@ -423,7 +423,7 @@ class ExternalShareTest {
             press("settings-back")
             for (request in listOf(a, b, c)) {
                 ui.waitUntil(30_000) { vm.selected.value == request.id }
-                awaitTag("quality-binarization")
+                awaitTag("paper-mode")
                 dismissEditorHandwriting()
                 press("editor-back")
                 ui.waitUntil(30_000) { ui.onAllNodesWithTag("editor-back").fetchSemanticsNodes().isEmpty() ||
@@ -437,7 +437,7 @@ class ExternalShareTest {
             press("retry-external-import")
             ui.waitUntil(30_000) { !vm.busy.value && vm.externalImports.waiting.value == 0 }
             assertEquals(c.id, vm.selected.value)
-            ui.onNodeWithTag("quality-binarization").assertDoesNotExist()
+            ui.onNodeWithTag("paper-mode").assertDoesNotExist()
             runBlocking {
                 assertEquals(setOf(a.id, b.id, c.id), documentIds() - oldDocuments)
                 assertEquals(before, source.documents.pages(a.id).single())
@@ -464,18 +464,18 @@ class ExternalShareTest {
             ui.waitUntil(30_000) { !vm.busy.value && request in vm.externalImports.paused.value }
             val page = runBlocking { source.documents.pages(request.id).single() }
             assertNull(vm.selected.value)
-            ui.onNodeWithTag("quality-binarization").assertDoesNotExist()
+            ui.onNodeWithTag("paper-mode").assertDoesNotExist()
             opened.recreate()
             awaitTag("retry-external-import")
             check(collision.delete())
             press("retry-external-import")
-            awaitTag("quality-binarization")
+            awaitTag("paper-mode")
             assertEquals(request.id, vm.selected.value)
             dismissEditorHandwriting()
             ui.waitUntil(30_000) { !vm.busy.value && vm.externalImports.waiting.value == 0 }
             opened.recreate()
             awaitTag("editor-back")
-            ui.onNodeWithTag("quality-binarization").assertDoesNotExist()
+            ui.onNodeWithTag("paper-mode").assertDoesNotExist()
             runBlocking {
                 assertEquals(setOf(request.id), documentIds() - oldDocuments)
                 assertEquals(page, source.documents.pages(request.id).single())
@@ -564,6 +564,6 @@ class ExternalShareTest {
         awaitTag("document-ai")
         val pages = runBlocking { source.documents.pages(checkNotNull(vm.selected.value)) }
         assertEquals(1, pages.size)
-        ui.onNodeWithTag("quality-binarization").assertDoesNotExist()
+        ui.onNodeWithTag("paper-mode").assertDoesNotExist()
     }
 }

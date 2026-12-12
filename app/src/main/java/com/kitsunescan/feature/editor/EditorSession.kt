@@ -65,9 +65,9 @@ internal data class EditorState(
     val aiParams: LocalRestorationParameters = LocalRestorationParameters(),
     val run: RestorationRun? = null,
     val candidateSession: CandidateSession? = null,
-    val pendingAutoBinarization: Boolean? = null,
+    val pendingImportChoice: ProcessingChoice? = null,
     val initialHandwritingHandledSession: String? = null,
-    val autoBinarizationChoice: Boolean? = null
+    val importChoice: ProcessingChoice? = null
 ) {
     val previewIdentity get() = snapshot?.let {
         PreviewIdentity(sessionId, it.page.id, it.geometry.id, it.revision.id, candidate?.row?.id)
@@ -151,8 +151,8 @@ internal class EditorSession(private val parent: CoroutineScope, private val sav
         brushPresentation = null
     }
 
-    fun saveAutoChoice(session: String?, choice: Boolean?) {
+    fun saveAutoChoice(session: String?, choice: ProcessingChoice?) {
         savedState["autoAiSession"] = session.takeIf { choice != null }
-        savedState["autoBinarizationChoice"] = choice
+        savedState["importChoice"] = choice
     }
 }

@@ -81,6 +81,7 @@ class BatchRestorationIntegrationTest {
         val (docId, pages) = seedDocument(3)
         val data = data()
 
+        data.aiPreferences.setBinarizationEnabled(true)
         // Create an uncommitted edit draft on page 2 to verify conflict protection.
         val draft = data.documents.beginDraft(pages[1])
         val snap2 = data.documents.renderSnapshot(pages[1], draft.workingRevisionId)
@@ -126,6 +127,33 @@ class BatchRestorationIntegrationTest {
         assertEquals(revPage1BeforeRetry, data.documents.renderSnapshot(pages[0]).revision.id)
         assertEquals(revPage3BeforeRetry, data.documents.renderSnapshot(pages[2]).revision.id)
         assertEquals("CPU", data.documents.renderSnapshot(pages[1]).restoration?.actualBackend)
+    }
+
+    @Test fun autoResolvesEachPageWithFrozenSettingsAndOnlyStoresChangedRgb() = runBlocking {
+        importSyntheticModel()
+        val (docId, pages) = seedDocument(1)
+        val data = data()
+        val raw = Bitmap.createBitmap(96, 96, Bitmap.Config.ARGB_8888)
+        raw.eraseColor(Color.LTGRAY)
+        val bytes = ByteArrayOutputStream().apply { raw.compress(Bitmap.CompressFormat.PNG, 100, this) }.toByteArray()
+        raw.recycle()
+        val added = data.importer.import(docId, "IMAGE") { ByteArrayInputStream(bytes) }.single()
+        data.aiPreferences.resetDefaults()
+        val job = data.batch.createJob(docId)
+        jobIds.add(job.id)
+        data.aiPreferences.setBinarizationEnabled(true)
+        data.batch.runJob(job.id)
+        assertEquals(BatchJobStatus.COMPLETED, data.batch.getJob(job.id)?.status)
+        for ((page, mode) in listOf(pages.single() to "NONE", added to "COLOR_ENHANCEMENT")) {
+            val snapshot = data.documents.renderSnapshot(page)
+            val row = checkNotNull(snapshot.restoration)
+            val effective = org.json.JSONObject(row.configJson).getJSONObject("effectiveConfig")
+            assertEquals("AUTO", effective.getString("requestedPaperMode"))
+            assertEquals(mode, effective.getString("actualPaperMode"))
+            assertEquals(page == added, row.rgbReferenceAssetId != null)
+            assertNull(row.binaryReferenceAssetId)
+            assertTrue(data.renderer.hasReadableBrushReference(snapshot))
+        }
     }
 
     @Test

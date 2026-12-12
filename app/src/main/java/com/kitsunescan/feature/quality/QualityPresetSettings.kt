@@ -40,6 +40,9 @@ internal fun QualityPresetSettingsContent(preferences: LocalAiPreferences) {
         Text(stringResource(R.string.quality_future_only), style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant)
         QualitySection(stringResource(R.string.quality_preprocess_section))
+        if (selected != QualityPreset.BALANCED) {
+            GaussianSettings(config) { next -> preferences.updatePreset(selected) { next } }
+        }
         QualityPreprocessing(config, { next -> preferences.updatePreset(selected) { next } }, full = true)
         HorizontalDivider()
         QualitySection(stringResource(R.string.quality_composition_section))

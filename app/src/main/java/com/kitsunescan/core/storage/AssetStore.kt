@@ -56,7 +56,7 @@ class AssetStore internal constructor(private val db: ScanDatabase, private val 
     ): AssetRow = withContext(Dispatchers.IO) {
             lock.withLock {
                 ensureDirectories()
-                require(kind in setOf("IMAGE", "PDF", "RESTORATION", "BINARY_REFERENCE"))
+                require(kind in setOf("IMAGE", "PDF", "RESTORATION", "BINARY_REFERENCE", "RGB_REFERENCE"))
                 db.withTransaction {
                     val now = System.currentTimeMillis()
                     dao.insert(AssetRow(id, kind, "WRITING", createdAt = now))
@@ -133,7 +133,7 @@ class AssetStore internal constructor(private val db: ScanDatabase, private val 
     suspend fun recover(): Unit = withContext(Dispatchers.IO) {
         lock.withLock {
             ensureDirectories()
-            for (id in dao.orphanedBinaryReferences()) deleteUnreferencedBinaryReference(id)
+            for (id in dao.orphanedBrushReferences()) deleteUnreferencedBrushReference(id)
             for (row in dao.recoverable()) {
                 val final = finalFile(row.id)
                 when (row.state) {
@@ -223,15 +223,15 @@ class AssetStore internal constructor(private val db: ScanDatabase, private val 
         }
     }
 
-    internal suspend fun discardBinaryReference(id: String) = withContext(Dispatchers.IO + NonCancellable) {
-        lock.withLock { deleteUnreferencedBinaryReference(id) }
+    internal suspend fun discardBrushReference(id: String) = withContext(Dispatchers.IO + NonCancellable) {
+        lock.withLock { deleteUnreferencedBrushReference(id) }
     }
 
-    private suspend fun deleteUnreferencedBinaryReference(id: String) {
+    private suspend fun deleteUnreferencedBrushReference(id: String) {
         // Keep the row until file removal succeeds. The DB transaction prevents a concurrent
         // finalization from binding the reference while it is being discarded.
         db.withTransaction {
-            if (dao.removeUnreferencedBinaryReference(id) == 1) {
+            if (dao.removeUnreferencedBrushReference(id) == 1) {
                 Files.deleteIfExists(stage(id).toPath())
                 Files.deleteIfExists(finalFile(id).toPath())
             }

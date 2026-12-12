@@ -344,7 +344,7 @@ class EditorLocalAiAndTouchUpTest {
     }
 
     @Test
-    fun s11BalancedOnlyAndRgbResultHasNoLocalEdits() {
+    fun s11BalancedOnlyAndRgbResultUsesOriginalForBrushes() {
         clearAllModels()
         importSyntheticModel()
         data().aiPreferences.updatePreset(com.kitsunescan.engine.ai.QualityPreset.BALANCED) {
@@ -353,12 +353,15 @@ class EditorLocalAiAndTouchUpTest {
         val pageId = seedPage()
         openEditor(pageId)
         click("editor-tab-3")
-        awaitTag("quality-binarization")
+        awaitTag("paper-mode")
         ui.onNodeWithTag("quality-preset-BALANCED").assertDoesNotExist()
         ui.onNodeWithTag("quality-advanced").assertDoesNotExist()
-        ui.onNodeWithTag("quality-binarization").performScrollTo().assertIsOn()
-        click("quality-binarization")
-        ui.onNodeWithTag("quality-binarization").assertIsOff()
+        ui.onNodeWithTag("paper-mode").performScrollTo().performClick()
+        ui.onNodeWithTag("paper-NONE").performClick()
+        ui.onNodeWithTag("paper-mode").assertTextContains(context.getString(com.kitsunescan.R.string.paper_none))
+        ui.onNodeWithTag("paper-edges").performScrollTo().performClick()
+        ui.onNodeWithTag("paper-edges").assertIsOff()
+        ui.onNodeWithTag("paper-ink").assertIsOff()
         assertEquals(false, LocalAiPreferences(context).current.binarizationEnabled)
         click("ai-run")
         awaitEnabled("mock-apply", timeoutMs = 45_000)
@@ -366,8 +369,8 @@ class EditorLocalAiAndTouchUpTest {
             "compare-handwriting-threshold", "compare-quality-advanced")) {
             ui.onNodeWithTag(tag).assertDoesNotExist()
         }
-        ui.onNodeWithTag("compare-local-brush").assertIsDisplayed().assertIsNotEnabled()
-        ui.onNodeWithTag("compare-brush-reason").assertTextEquals(context.getString(R.string.brush_no_sources))
+        awaitEnabled("compare-local-brush")
+        ui.onNodeWithTag("compare-brush-reason").assertDoesNotExist()
         ui.onNodeWithTag("brush-canvas").assertDoesNotExist()
         click("compare-more")
         awaitEnabled("compare-reprocess")
@@ -386,13 +389,17 @@ class EditorLocalAiAndTouchUpTest {
         assertEquals(1.0, effective.getDouble("scale"), 0.0)
         assertEquals("HORIZONTAL_FLIP", effective.getString("mirror"))
         assertEquals(false, effective.getBoolean("binarizationEnabled"))
+        assertNull(row.rgbReferenceAssetId)
         assertNull(row.binaryReferenceAssetId)
         assertNull(row.whiteBackground)
         assertNull(snapshot.mask)
         click("page-$pageId")
         awaitEnabled("editor-done")
-        ui.onNodeWithTag("editor-tab-4").assertIsDisplayed().assertIsNotEnabled()
-        ui.onNodeWithTag("editor-brush-reason").assertTextEquals(context.getString(R.string.brush_no_sources))
+        click("editor-tab-4")
+        awaitEnabled("brush-tool-restore")
+        awaitEnabled("brush-tool-erase")
+        click("brush-back")
+        awaitEnabled("editor-tab-3")
         click("editor-tab-3")
         awaitTag("ai-local-card")
         ui.onNodeWithTag("editor-region-restore").assertDoesNotExist()
@@ -415,7 +422,7 @@ class EditorLocalAiAndTouchUpTest {
         click("compare-back")
         click("compare-confirm-discard")
         awaitEnabled("editor-tab-3")
-        ui.onNodeWithTag("quality-binarization").assertDoesNotExist()
+        ui.onNodeWithTag("paper-mode").assertDoesNotExist()
         assertEquals(original, runBlocking { data().documents.beginDraft(page).workingRevisionId })
 
         click("editor-tab-3")
@@ -426,7 +433,7 @@ class EditorLocalAiAndTouchUpTest {
         click("compare-reprocess")
         click("compare-confirm-discard")
         awaitEnabled("ai-run")
-        ui.onNodeWithTag("quality-binarization").performScrollTo().assertIsOff()
+        ui.onNodeWithTag("paper-mode").performScrollTo().assertTextContains(context.getString(R.string.paper_none))
         ui.onNodeWithTag("compare-canvas").assertDoesNotExist()
         assertEquals(original, runBlocking { data().documents.beginDraft(page).workingRevisionId })
     }
@@ -458,6 +465,7 @@ class EditorLocalAiAndTouchUpTest {
 
     @Test
     fun realLocalAiOnDraftGeometryRetriesAndCommitsAllBrushSessions() {
+        data().aiPreferences.setBinarizationEnabled(true)
         clearAllModels()
         importSyntheticModel()
         val pageId = seedPage(width = 96, height = 128)
@@ -660,11 +668,11 @@ class EditorLocalAiAndTouchUpTest {
     }
 
     @Test
-    fun mockReplacementDoesNotInheritLegacyRegionsOrEnableBrushes() {
+    fun mockReplacementClearsLegacyRegionsAndUsesOriginal() {
         clearAllModels()
         val pageId = seedAlignedRestoration(hasReference = false, white = null, legacyRegions = "[[0,0,1,1]]")
         openEditor(pageId)
-        ui.onNodeWithTag("editor-tab-4").assertIsNotEnabled()
+        awaitEnabled("editor-tab-4")
         click("editor-tab-3")
         click("mock-run")
         awaitEnabled("mock-apply")
@@ -673,8 +681,8 @@ class EditorLocalAiAndTouchUpTest {
         ui.onNodeWithTag("compare-region-restore").assertDoesNotExist()
         click("compare-reprocess")
         click("compare-continue")
-        ui.onNodeWithTag("compare-local-brush").assertIsDisplayed().assertIsNotEnabled()
-        ui.onNodeWithTag("compare-brush-reason").assertTextEquals(context.getString(R.string.brush_no_sources))
+        awaitEnabled("compare-local-brush")
+        ui.onNodeWithTag("compare-brush-reason").assertDoesNotExist()
         ui.onNodeWithTag("brush-canvas").assertDoesNotExist()
         click("mock-apply")
         click("editor-done")

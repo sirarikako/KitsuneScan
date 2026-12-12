@@ -16,6 +16,8 @@ import com.kitsunescan.restoration.ModelCapabilities
 import com.kitsunescan.restoration.ModelPackage
 import com.kitsunescan.restoration.ModelValidationResult
 import com.kitsunescan.restoration.OutputGrid
+import com.kitsunescan.restoration.PaperMode
+import com.kitsunescan.restoration.PreprocessingOptions
 import com.kitsunescan.restoration.ProcessingProfile
 import com.kitsunescan.restoration.RestorationOutput
 import com.kitsunescan.restoration.EffectiveConfig
@@ -23,11 +25,13 @@ import com.kitsunescan.restoration.ExecutionMetadata
 import com.kitsunescan.restoration.RuntimeConfig
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.channelFlow
+import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.job
 import kotlinx.coroutines.withContext
@@ -71,13 +75,16 @@ data class LocalRestorationParameters(
     val reuseSession: Boolean = true,
     val preset: QualityPreset? = null,
     val quality: QualityPresetConfig? = null,
-    val binarizationEnabled: Boolean = true
+    val binarizationEnabled: Boolean = true,
+    val preprocessing: PreprocessingOptions? = null
 ) {
     init {
         require(threads > 0) { "threads must be positive: $threads" }
         require(window in 11..151 && window % 2 == 1) { "window must be odd in 11..151: $window" }
         require(offset in 0..30) { "offset must be in 0..30: $offset" }
     }
+
+    private val binary get() = preprocessing?.let { it.mode == PaperMode.GAUSSIAN_BINARY } ?: binarizationEnabled
 
     val effectiveQuality: QualityPresetConfig
         get() = (quality ?: QualityPresetConfig.legacy()).copy(window = window, offset = offset)
@@ -89,8 +96,9 @@ data class LocalRestorationParameters(
         val fields = linkedMapOf<String, Any>(
             "threads" to threads, "strict" to strict, "window" to window,
             "offset" to offset, "reuseSession" to reuseSession,
-            "binarizationEnabled" to binarizationEnabled
+            "binarizationEnabled" to binary
         )
+        preprocessing?.let { fields.putAll(PaperConfig.fields(it)) }
         preset?.let { fields["preset"] = it }
         if (quality != null) fields.putAll(QualityConfigCodec.fields(effectiveQuality))
         return RestorationConfig(backend = backend.name, serializedParameters = QualityConfigCodec.encode(fields))
@@ -100,7 +108,9 @@ data class LocalRestorationParameters(
     fun toProcessingProfile(): ProcessingProfile = ProcessingProfile(window = window, offset = offset)
 
     fun resolveQuality(width: Int, height: Int): ResolvedQuality =
-        QualityPresetResolver.resolve(effectiveQuality, width, height, binarizationEnabled)
+        QualityPresetResolver.resolve(effectiveQuality, width, height, binary).let { resolved ->
+            resolved.copy(options = resolved.options.copy(preprocessing = preprocessing))
+        }
 
     fun toRuntimeConfig(nativeLibraryDir: String, cacheDir: File?): RuntimeConfig = when (backend) {
         LocalBackendChoice.AUTO -> RuntimeConfig(
@@ -147,6 +157,7 @@ data class LocalRestorationParameters(
             val quality = if (preset != null || fields.containsKey("scaleMode")) {
                 QualityConfigCodec.decode(fields, QualityPresetConfig.legacy(window, offset))
             } else null
+            val paper = PaperConfig.decode(fields)
             return LocalRestorationParameters(
                 backend = backendChoice,
                 threads = fields["threads"]?.toInt() ?: 4,
@@ -154,7 +165,9 @@ data class LocalRestorationParameters(
                 window = window, offset = offset,
                 reuseSession = fields["reuseSession"]?.toBooleanStrict() ?: true,
                 preset = preset, quality = quality,
-                binarizationEnabled = fields["binarizationEnabled"]?.toBooleanStrict() ?: true
+                preprocessing = paper,
+                binarizationEnabled = paper?.let { it.mode == PaperMode.GAUSSIAN_BINARY }
+                    ?: fields["binarizationEnabled"]?.toBooleanStrict() ?: true
             )
         }
     }
@@ -247,6 +260,17 @@ internal object LocalRestorationMetadata {
             append(",\"interpolation\":").append(quote(cfg.profile.interpolation.name))
             append(",\"scaleWindow\":").append(cfg.profile.scaleWindow)
             append(",\"binarizationEnabled\":").append(cfg.binarizationEnabled)
+            cfg.preprocessing?.let { report ->
+                append(",\"requestedPaperMode\":").append(quote(report.requested.mode.name))
+                append(",\"actualPaperMode\":").append(quote(report.actual.name))
+                append(",\"analysisVersion\":").append(report.analyzerVersion)
+                append(",\"paperState\":").append(quote(report.state.name))
+                append(",\"analysisReasons\":").append(report.reasons.joinToString(",", "[", "]") { quote(it.name) })
+                append(",\"edgeChanged\":").append(report.edgeChanged)
+                append(",\"borderSkip\":").append(report.borderSkip?.let(::quote) ?: "null")
+                append(",\"shadowSkip\":").append(report.shadowSkip?.let(::quote) ?: "null")
+                append(",\"inkPixels\":").append(report.inkPixels)
+            }
             append(",\"preset\":").append(parameters.preset?.name?.let(::quote) ?: "null")
             append(",\"mirror\":").append(quote(quality.options.mirror.name))
             append(",\"composition\":").append(QualityConfigCodec.encode(QualityConfigCodec.compositionFields(quality.options.composition)))
@@ -360,6 +384,28 @@ class LocalRestorationAdapter(
     private fun processInternal(
         request: RestorationRequest,
         onSnapshot: ((RetainedQualitySession) -> Unit)?
+    ): Flow<RestorationEvent> = flow {
+        // A queued progress event may suspend the collector while staging finishes.
+        // Transfer the assets synchronously only after the consumer accepts Completed.
+        val pending = AtomicReference<RestorationResult?>(null)
+        try {
+            stageEvents(request, onSnapshot, pending).collect { emit(it) }
+            pending.get()?.let { result ->
+                currentCoroutineContext().ensureActive()
+                emit(RestorationEvent.Completed(result))
+                pending.set(null)
+            }
+        } finally {
+            pending.getAndSet(null)?.let {
+                discardCandidateAssets(it.outputAssetId, it.binaryReferenceAssetId ?: it.rgbReferenceAssetId)
+            }
+        }
+    }
+
+    private fun stageEvents(
+        request: RestorationRequest,
+        onSnapshot: ((RetainedQualitySession) -> Unit)?,
+        pending: AtomicReference<RestorationResult?>
     ): Flow<RestorationEvent> = channelFlow {
         val flowJob = coroutineContext.job
         fun isCancelled(): Boolean = !flowJob.isActive
@@ -437,6 +483,7 @@ class LocalRestorationAdapter(
                             snapshot.initialOutput
                         }
                         if (isCancelled() || !workerJob.isActive) {
+                            produced.rgbReference?.recycle()
                             if (!produced.bitmap.isRecycled) {
                                 produced.bitmap.recycle()
                             }
@@ -455,66 +502,80 @@ class LocalRestorationAdapter(
                     check(output.effectiveConfig.binarizationEnabled == resolved.options.binarizationEnabled) {
                         "Engine effective binarization does not match request"
                     }
+                    val report = output.effectiveConfig.preprocessing
+                    check(report?.requested == params.preprocessing)
+                    val expectRgb = report != null && !output.effectiveConfig.binarizationEnabled &&
+                        (report.actual == PaperMode.COLOR_ENHANCEMENT || report.edgeChanged || report.inkPixels > 0)
+                    check((output.rgbReference != null) == expectRgb)
                     val white = output.whiteBackground
-                    val referenceAssetId = if (resolved.options.binarizationEnabled) {
-                        val reference = checkNotNull(output.binaryReference) { "Engine did not produce a binary reference" }
-                        checkNotNull(white) { "Engine did not report a white background" }
+                    val referenceAssetId = if (output.effectiveConfig.binarizationEnabled) {
+                        val reference = checkNotNull(output.binaryReference)
+                        checkNotNull(white)
                         check(reference.width == width && reference.height == height)
-                        val referenceAsset = assets.ingest("BINARY_REFERENCE") { reference.openStream() }
-                        unpublishedReference = referenceAsset.id
-                        retainedRef.get()?.trackReference(referenceAsset.id)
-                        assets.verifiedFile(referenceAsset.id).inputStream().buffered().use {
-                            BinaryReference.read(it, width, height)
+                        withContext(Dispatchers.IO + NonCancellable) {
+                            val asset = assets.ingest("BINARY_REFERENCE") { reference.openStream() }
+                            unpublishedReference = asset.id
+                            retainedRef.get()?.trackReference(asset.id)
+                            assets.verifiedFile(asset.id).inputStream().buffered().use {
+                                BinaryReference.read(it, width, height)
+                            }
+                            asset.id
                         }
-                        referenceAsset.id
                     } else {
-                        check(output.binaryReference == null && white == null) {
-                            "RGB restoration unexpectedly produced binary reference or white background"
-                        }
+                        check(output.binaryReference == null && white == null)
                         null
                     }
 
-                    engineCacheDir.mkdirs()
-                    val temp = File.createTempFile("local-restoration-", ".png", engineCacheDir)
-                    val asset = try {
-                        FileOutputStream(temp).use { stream ->
-                            check(output.bitmap.compress(Bitmap.CompressFormat.PNG, 100, stream)) {
-                                "Failed to encode restoration PNG"
+                    // Establish ownership before a dispatcher return can drop the staged ID on cancellation.
+                    suspend fun stage(bitmap: Bitmap, kind: String) = withContext(Dispatchers.IO) {
+                        engineCacheDir.mkdirs()
+                        val temp = File.createTempFile("local-restoration-", ".png", engineCacheDir)
+                        try {
+                            FileOutputStream(temp).use { stream ->
+                                check(bitmap.compress(Bitmap.CompressFormat.PNG, 100, stream))
+                                stream.fd.sync()
                             }
-                            stream.fd.sync()
+                            currentCoroutineContext().ensureActive()
+                            withContext(NonCancellable) {
+                                val staged = assets.ingest(kind) { temp.inputStream() }
+                                if (kind == "RESTORATION") unpublishedOutput = staged.id
+                                else unpublishedReference = staged.id
+                                val bounds = android.graphics.BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                                android.graphics.BitmapFactory.decodeFile(assets.verifiedFile(staged.id).path, bounds)
+                                check(bounds.outMimeType == "image/png" && bounds.outWidth == width && bounds.outHeight == height)
+                                staged
+                            }
+                        } finally {
+                            temp.delete()
                         }
-                        if (isCancelled() || !currentCoroutineContext().isActive) {
-                            throw CancellationException("Restoration cancelled before staging asset")
-                        }
-                        assets.ingest("RESTORATION") { temp.inputStream() }
-                    } finally {
-                        temp.delete()
                     }
-                    unpublishedOutput = asset.id
+                    val rgbId = output.rgbReference?.let { bitmap ->
+                        try { stage(bitmap, "RGB_REFERENCE").id } finally { bitmap.recycle() }
+                    }
+                    currentCoroutineContext().ensureActive()
+                    val asset = stage(output.bitmap, "RESTORATION")
                     retainedRef.get()?.trackOutput(asset.id)
                     if (isCancelled() || !currentCoroutineContext().isActive) {
                         throw CancellationException("Restoration cancelled before emitting completion")
                     }
                     val executionInfo = LocalRestorationMetadata.buildExecutionInfo(request.config, output)
-                    send(
-                        RestorationEvent.Completed(
-                            RestorationResult(
-                                jobId = request.jobId,
-                                geometryRevisionId = request.geometryRevisionId,
-                                outputTargetId = request.outputTargetId,
-                                aligned = true,
-                                outputAssetId = asset.id,
-                                execution = executionInfo,
-                                binaryReferenceAssetId = referenceAssetId,
-                                whiteBackground = white
-                            )
-                        )
-                    )
+                    pending.set(RestorationResult(
+                        jobId = request.jobId,
+                        geometryRevisionId = request.geometryRevisionId,
+                        outputTargetId = request.outputTargetId,
+                        aligned = true,
+                        outputAssetId = asset.id,
+                        execution = executionInfo,
+                        binaryReferenceAssetId = referenceAssetId,
+                        whiteBackground = white,
+                        rgbReferenceAssetId = rgbId
+                    ))
                     unpublishedReference = null
                     unpublishedOutput = null
                 } finally {
                     unpublishedOutput?.let { id -> runCatching { assets.discardRestoration(id) } }
-                    unpublishedReference?.let { id -> runCatching { assets.discardBinaryReference(id) } }
+                    unpublishedReference?.let { id -> runCatching { assets.discardBrushReference(id) } }
+                    outputRef.get()?.rgbReference?.takeUnless { it.isRecycled }?.recycle()
                     outputRef.getAndSet(null)?.bitmap?.let { bitmap ->
                         if (!bitmap.isRecycled) {
                             bitmap.recycle()
@@ -601,7 +662,7 @@ class LocalRestorationAdapter(
 
     internal suspend fun discardCandidateAssets(outputId: String?, referenceId: String?) {
         outputId?.let { runCatching { assets.discardRestoration(it) } }
-        referenceId?.let { runCatching { assets.discardBinaryReference(it) } }
+        referenceId?.let { runCatching { assets.discardBrushReference(it) } }
     }
 
     suspend fun validateModel(descriptor: LocalModelDescriptor): ModelValidationResult =

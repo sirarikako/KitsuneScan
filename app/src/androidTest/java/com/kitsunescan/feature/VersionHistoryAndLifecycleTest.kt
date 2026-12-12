@@ -634,6 +634,55 @@ class VersionHistoryAndLifecycleTest {
     }
 
     @Test
+    fun rgbCandidateCommitProtectsBothAssetsWhenPreviewNeedsRetry() {
+        clearModels()
+        importModel("generated/strnet2-256.onnx", "strnet2-256.onnx")
+        val source = data()
+        source.aiPreferences.updatePaper { it.copy(mode = com.kitsunescan.restoration.PaperMode.COLOR_ENHANCEMENT) }
+        try {
+            val (docId, pageId) = seedPage()
+            click("document-$docId")
+            click("page-$pageId")
+            click("editor-tab-3")
+            awaitEnabled("ai-run")
+            ui.onNodeWithTag("ai-run").performScrollTo().performClick()
+            awaitEnabled("mock-apply", 45_000)
+            lateinit var editor: EditorViewModel
+            ui.activityRule.scenario.onActivity { activity ->
+                editor = ViewModelProvider(activity)["page-editor", EditorViewModel::class.java]
+            }
+            val candidate = checkNotNull(editor.state.value.candidate)
+            val reference = checkNotNull(candidate.row.rgbReferenceAssetId)
+            editor.beforePreview = { if (it == EditorPreviewStage.BITMAP) throw IOException("Preview after commit") }
+            click("mock-apply")
+            awaitEnabled("editor-preview-retry")
+            assertEquals(EditorTransactionResult.COMMITTED_PREVIEW_FAILED, editor.state.value.transactionResult)
+            assertNull(editor.state.value.candidate)
+            runBlocking {
+                val draft = source.documents.beginDraft(pageId)
+                val saved = source.documents.renderSnapshot(pageId, draft.workingRevisionId)
+                assertEquals(candidate.row.id, saved.restoration?.id)
+                source.localEngine.discardCandidateAssets(candidate.row.outputAssetId, reference)
+                assertTrue(source.renderer.hasReadableBrushReference(saved))
+                assertTrue(source.assets.verifiedFile(candidate.row.outputAssetId).isFile)
+            }
+            editor.beforePreview = {}
+            click("editor-preview-retry")
+            awaitEnabled("editor-undo")
+            assertEquals(EditorTransactionResult.COMMITTED, editor.state.value.transactionResult)
+            assertEquals(candidate.row.id, editor.state.value.snapshot?.restoration?.id)
+            awaitEnabled("editor-tab-4")
+            click("editor-undo")
+            awaitEnabled("editor-redo")
+            click("editor-redo")
+            awaitEnabled("editor-tab-4")
+            assertEquals(reference, editor.state.value.snapshot?.restoration?.rgbReferenceAssetId)
+        } finally {
+            source.aiPreferences.resetDefaults()
+        }
+    }
+
+    @Test
     fun editorDistinguishesRejectedWritesFromCommittedChangesWithABrokenPreview() {
         val (docId, pageId) = seedPage()
         click("document-$docId")

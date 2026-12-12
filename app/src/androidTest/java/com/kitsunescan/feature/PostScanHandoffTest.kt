@@ -72,17 +72,32 @@ class PostScanHandoffTest {
     }
 
     private fun import(
-        target: String?, uris: List<Uri>, scan: Boolean, kind: String = "IMAGE", automatic: Boolean = true
+        target: String?, uris: List<Uri>, kind: String = "IMAGE", automatic: Boolean = true
     ): String {
         ui.activityRule.scenario.onActivity { activity ->
             vm = ViewModelProvider(activity)[DocumentsViewModel::class.java]
-            vm.import(target, uris, kind, openHandwritingAfterImport = automatic, binarizeInitially = scan)
+            vm.import(target, uris, kind, openHandwritingAfterImport = automatic)
         }
         ui.waitUntil(30_000) { !vm.busy.value && vm.selected.value != null }
         return checkNotNull(vm.selected.value).also { docs.add(it) }
     }
 
     private fun pages(id: String): List<String> = runBlocking { data().documents.pages(id).map { it.id } }
+
+    private fun assertMode(label: Int) {
+        awaitTag("paper-mode")
+        ui.onNodeWithTag("paper-mode").performScrollTo().assertTextContains(context.getString(label))
+    }
+
+    private fun selectMode(name: String) {
+        ui.onNodeWithTag("paper-mode").performScrollTo().performClick()
+        ui.onNodeWithTag("paper-$name").performClick()
+        // The selection is saved before the popup's exit animation releases Back.
+        ui.waitUntil(10_000) {
+            ui.onAllNodesWithTag("paper-$name").fetchSemanticsNodes().isEmpty()
+        }
+        inst.waitForIdleSync()
+    }
 
     private fun awaitTag(tag: String) {
         ui.waitUntil(30_000) { ui.onAllNodesWithTag(tag).fetchSemanticsNodes().isNotEmpty() }
@@ -118,52 +133,44 @@ class PostScanHandoffTest {
     @Test fun automaticSingleAndBatchChoicesDoNotOverwriteManualMemory() {
         noModels()
         data().aiPreferences.setBinarizationEnabled(false)
-        val doc = import(null, listOf(image()), true)
-        awaitTag("quality-binarization")
-        ui.onNodeWithTag("quality-binarization").performScrollTo().assertIsOn()
-        assertFalse(data().aiPreferences.current.binarizationEnabled)
-        ui.onNodeWithTag("quality-binarization").performClick()
-        ui.onNodeWithTag("quality-binarization").assertIsOff()
+        val doc = import(null, listOf(image()))
+        assertMode(R.string.paper_none)
+        selectMode("COLOR_ENHANCEMENT")
+        ui.onNodeWithTag("paper-ink").performScrollTo().performClick()
         ui.activityRule.scenario.recreate()
-        awaitTag("quality-binarization")
-        ui.onNodeWithTag("quality-binarization").assertIsOff()
+        assertMode(R.string.paper_enhance)
+        ui.onNodeWithTag("paper-ink").assertIsOn()
         assertFalse(data().aiPreferences.current.binarizationEnabled)
         back()
         awaitEnabled("editor-tab-3")
         ui.onNodeWithTag("editor-tab-3").performClick()
-        awaitTag("quality-binarization")
-        ui.onNodeWithTag("quality-binarization").performScrollTo().assertIsOff()
-            .performSemanticsAction(SemanticsActions.OnClick) { it() }
+        assertMode(R.string.paper_none)
+        ui.onNodeWithTag("paper-ink").assertIsOff()
+        selectMode("GAUSSIAN_BINARY")
         ui.waitUntil(10_000) { data().aiPreferences.current.binarizationEnabled }
-        ui.onNodeWithTag("quality-binarization").assertIsOn()
-            .performSemanticsAction(SemanticsActions.OnClick) { it() }
+        selectMode("NONE")
         ui.waitUntil(10_000) { !data().aiPreferences.current.binarizationEnabled }
         back()
         awaitEnabled("editor-done")
         back()
         awaitEnabled("document-ai")
 
-        import(doc, listOf(image(), image()), true)
-        awaitTag("quality-binarization")
-        ui.onNodeWithTag("quality-binarization").performScrollTo().assertIsOn()
-        assertFalse(data().aiPreferences.current.binarizationEnabled)
-        ui.onNodeWithTag("quality-binarization").performClick()
+        import(doc, listOf(image(), image()))
+        assertMode(R.string.paper_none)
+        selectMode("AUTO")
         ui.activityRule.scenario.recreate()
-        awaitTag("quality-binarization")
-        ui.onNodeWithTag("quality-binarization").assertIsOff()
-        assertFalse(data().aiPreferences.current.binarizationEnabled)
+        assertMode(R.string.paper_auto)
         back()
         awaitEnabled("document-ai")
         ui.onNodeWithTag("document-ai").performClick()
-        awaitTag("quality-binarization")
-        ui.onNodeWithTag("quality-binarization").performScrollTo().assertIsOff().performClick()
+        assertMode(R.string.paper_none)
+        selectMode("GAUSSIAN_BINARY")
         assertTrue(data().aiPreferences.current.binarizationEnabled)
         back()
         awaitEnabled("selection-close")
         ui.onNodeWithTag("selection-close").performClick()
         ui.onNodeWithTag("document-ai").performClick()
-        awaitTag("quality-binarization")
-        ui.onNodeWithTag("quality-binarization").performScrollTo().assertIsOn()
+        assertMode(R.string.paper_binary)
     }
 
     @Test fun singleImportWaitsForSuccessfulPreviewBeforeConsumingAutomaticSheet() {
@@ -174,11 +181,11 @@ class PostScanHandoffTest {
             editor = ViewModelProvider(activity)["page-editor", EditorViewModel::class.java]
             editor.beforePreview = { if (it == EditorPreviewStage.SNAPSHOT) error("Snapshot unavailable") }
         }
-        import(null, listOf(image()), scan = false)
+        import(null, listOf(image()))
         awaitEnabled("editor-preview-retry")
         assertNull(editor.state.value.initialHandwritingHandledSession)
-        ui.onNodeWithTag("quality-binarization").assertDoesNotExist()
-        // Changing manual memory while waiting must not replace the pending false.
+        ui.onNodeWithTag("paper-mode").assertDoesNotExist()
+        // Changing manual memory while waiting must not replace the pending NONE.
         data().aiPreferences.setBinarizationEnabled(true)
         ui.activityRule.scenario.recreate()
         awaitEnabled("editor-preview-retry")
@@ -192,23 +199,21 @@ class PostScanHandoffTest {
         editor.beforePreview = {}
         awaitEnabled("editor-preview-retry")
         ui.onNodeWithTag("editor-preview-retry").performClick()
-        awaitTag("quality-binarization")
-        ui.onNodeWithTag("quality-binarization").performScrollTo().assertIsOff()
+        assertMode(R.string.paper_none)
         assertNotNull(editor.state.value.initialHandwritingHandledSession)
         assertTrue(data().aiPreferences.current.binarizationEnabled)
         back()
         awaitEnabled("editor-tab-3")
         ui.activityRule.scenario.recreate()
         awaitEnabled("editor-tab-3")
-        ui.onNodeWithTag("quality-binarization").assertDoesNotExist()
+        ui.onNodeWithTag("paper-mode").assertDoesNotExist()
         ui.onNodeWithTag("editor-tab-3").performClick()
-        awaitTag("quality-binarization")
-        ui.onNodeWithTag("quality-binarization").performScrollTo().assertIsOn()
+        assertMode(R.string.paper_binary)
     }
 
     @Test fun singleNewAndAppendOpenAiOnlyOncePerEditorSession() {
         noModels()
-        val doc = import(null, listOf(image()), true)
+        val doc = import(null, listOf(image()))
         awaitEnabled("ai-import-model")
         ui.onNodeWithTag("ai-run").assertIsNotEnabled()
         back()
@@ -220,7 +225,7 @@ class PostScanHandoffTest {
         back()
         awaitEnabled("page-" + pages(doc).single())
 
-        import(doc, listOf(image()), true)
+        import(doc, listOf(image()))
         awaitEnabled("ai-import-model")
         back()
         awaitEnabled("editor-previous")
@@ -237,19 +242,18 @@ class PostScanHandoffTest {
     @Test fun automaticSingleChoiceSurvivesSettingsAndModelManagement() {
         noModels()
         data().aiPreferences.setBinarizationEnabled(true)
-        val doc = import(null, listOf(image()), true)
+        val doc = import(null, listOf(image()))
         val page = pages(doc).single()
-        awaitTag("quality-binarization")
-        ui.onNodeWithTag("quality-binarization").performScrollTo().assertIsOn().performClick()
-        ui.onNodeWithTag("quality-binarization").assertIsOff()
+        assertMode(R.string.paper_binary)
+        selectMode("NONE")
+        assertMode(R.string.paper_none)
 
         for (entry in listOf("ai-open-settings", "ai-import-model")) {
             awaitEnabled(entry)
             ui.onNodeWithTag(entry).performScrollTo().performClick()
             awaitEnabled("settings-back")
             ui.onNodeWithTag("settings-back").performClick()
-            awaitTag("quality-binarization")
-            ui.onNodeWithTag("quality-binarization").performScrollTo().assertIsOff()
+            assertMode(R.string.paper_none)
             assertTrue(data().aiPreferences.current.binarizationEnabled)
             ui.activityRule.scenario.onActivity { activity ->
                 val editor = ViewModelProvider(activity)["page-editor", EditorViewModel::class.java]
@@ -259,15 +263,14 @@ class PostScanHandoffTest {
 
         back()
         awaitEnabled("editor-done")
-        ui.onNodeWithTag("quality-binarization").assertDoesNotExist()
+        ui.onNodeWithTag("paper-mode").assertDoesNotExist()
         ui.onNodeWithTag("editor-tab-3").performClick()
-        awaitTag("quality-binarization")
-        ui.onNodeWithTag("quality-binarization").performScrollTo().assertIsOn()
+        assertMode(R.string.paper_binary)
     }
 
     @Test fun dismissedInitialPanelDoesNotReplayWithFreshViewModelAndRestoredActivityState() {
         noModels()
-        val doc = import(null, listOf(image()), true)
+        val doc = import(null, listOf(image()))
         val pageId = pages(doc).single()
         awaitEnabled("ai-import-model")
         back()
@@ -307,12 +310,12 @@ class PostScanHandoffTest {
             }
         }
         try {
-            val doc = import(null, listOf(image()), false, automatic = false)
+            val doc = import(null, listOf(image()), automatic = false)
             awaitEnabled("document-ai")
             // A queued job is active without launching inference or a foreground service.
             val job = runBlocking { source.batch.createJob(doc) }
             try {
-                import(doc, listOf(image()), true)
+                import(doc, listOf(image()))
                 awaitTag("ai-local-card")
                 val conflict = context.getString(R.string.batch_active_conflict)
                 ui.waitUntil(30_000) {
@@ -326,7 +329,7 @@ class PostScanHandoffTest {
                 ui.onNodeWithText(conflict).assertDoesNotExist()
                 back()
                 ui.waitUntil(30_000) {
-                    ui.onAllNodesWithTag("quality-binarization").fetchSemanticsNodes().isEmpty()
+                    ui.onAllNodesWithTag("paper-mode").fetchSemanticsNodes().isEmpty()
                 }
                 awaitEnabled("editor-done")
                 back()
@@ -344,7 +347,7 @@ class PostScanHandoffTest {
 
     @Test fun newMultiAndAppendSelectOnlyNewPagesAndKeepSelectionAfterDismissal() {
         noModels()
-        val doc = import(null, listOf(image(), image()), true)
+        val doc = import(null, listOf(image(), image()))
         assertBatchScope(2)
         back()
         awaitEnabled("document-ai")
@@ -352,7 +355,7 @@ class PostScanHandoffTest {
         ui.onNodeWithTag("selection-close").performClick()
         val old = pages(doc)
 
-        import(doc, listOf(image(), image()), true)
+        import(doc, listOf(image(), image()))
         assertBatchScope(2)
         ui.activityRule.scenario.recreate()
         assertBatchScope(2)
@@ -375,20 +378,19 @@ class PostScanHandoffTest {
     @Test fun ordinaryImageAndPdfUseRememberedBinarizationAndOnlyNewPages() {
         noModels()
         data().aiPreferences.setBinarizationEnabled(false)
-        val doc = import(null, listOf(image()), false)
-        awaitTag("quality-binarization")
-        ui.onNodeWithTag("quality-binarization").performScrollTo().assertIsOff().performClick()
+        val doc = import(null, listOf(image()))
+        assertMode(R.string.paper_none)
+        selectMode("GAUSSIAN_BINARY")
         ui.activityRule.scenario.recreate()
-        awaitTag("quality-binarization")
-        ui.onNodeWithTag("quality-binarization").assertIsOn()
+        assertMode(R.string.paper_binary)
         assertFalse(data().aiPreferences.current.binarizationEnabled)
         back()
         back()
         awaitEnabled("document-ai")
 
-        import(doc, listOf(pdf(2)), false, "PDF")
+        import(doc, listOf(pdf(2)), "PDF")
         assertBatchScope(2)
-        ui.onNodeWithTag("quality-binarization").performScrollTo().assertIsOff()
+        assertMode(R.string.paper_none)
         assertEquals(3, pages(doc).size)
         back()
         awaitEnabled("selection-close")
@@ -397,10 +399,10 @@ class PostScanHandoffTest {
     }
 
     @Test fun partialFailureKeepsSuccessfulPagesWithoutHandoff() {
-        val doc = import(null, listOf(image()), false, automatic = false)
+        val doc = import(null, listOf(image()), automatic = false)
         awaitEnabled("document-ai")
         val absent = Uri.fromFile(File(context.cacheDir, "absent-post-scan-${java.util.UUID.randomUUID()}.png"))
-        import(doc, listOf(image(), absent, image()), true)
+        import(doc, listOf(image(), absent, image()))
         assertEquals(3, pages(doc).size)
         awaitEnabled("document-ai")
         ui.onNodeWithTag("batch-scope-label").assertDoesNotExist()

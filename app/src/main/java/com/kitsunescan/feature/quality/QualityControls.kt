@@ -118,10 +118,6 @@ internal fun QualityScaleChoices(mode: QualityScaleMode, onChange: (QualityScale
 @Composable
 internal fun QualityPreprocessing(config: QualityPresetConfig, onChange: (QualityPresetConfig) -> Unit,
     full: Boolean, width: Int? = null, height: Int? = null, enabled: Boolean = true) {
-    QualityInt(stringResource(R.string.quality_window), config.window, 11..151,
-        { onChange(config.copy(window = it)) }, "quality-window", increment = 2, enabled = enabled)
-    QualityInt(stringResource(R.string.quality_offset), config.offset, 0..30,
-        { onChange(config.copy(offset = it)) }, "quality-offset", enabled = enabled)
     QualityScaleChoices(config.scaleMode, { onChange(config.copy(scaleMode = it)) }, width, height, enabled)
     if (width != null && height != null) {
         val plan = runCatching { RestorationScalePlanner.plan(width, height, config.scaleMode) }.getOrNull()
@@ -135,35 +131,79 @@ internal fun QualityPreprocessing(config: QualityPresetConfig, onChange: (Qualit
     if (full) {
         QualityChoices(stringResource(R.string.quality_interpolation), ScaleInterpolation.entries, config.interpolation,
             { it.name }, { onChange(config.copy(interpolation = it)) }, tag = "quality-interpolation")
-        QualityChoices(stringResource(R.string.quality_scale_window), ScaleWindowOverride.entries, config.scaleWindowOverride,
-            { stringResource(when (it) {
-                ScaleWindowOverride.AUTO -> R.string.quality_auto
-                ScaleWindowOverride.ON -> R.string.quality_on
-                ScaleWindowOverride.OFF -> R.string.quality_off
-            }) }, { onChange(config.copy(scaleWindowOverride = it)) }, tag = "quality-scale-window")
     }
     QualitySwitch(stringResource(R.string.quality_mirror), config.mirror == MirrorEnhancement.HORIZONTAL_FLIP,
         { onChange(config.copy(mirror = if (it) MirrorEnhancement.HORIZONTAL_FLIP else MirrorEnhancement.NONE)) },
         "quality-mirror", stringResource(R.string.quality_mirror_desc), enabled)
 }
 
-/** S11 uses the current balanced configuration; only binarization is task-selectable. */
 @Composable
 internal fun QualitySheetControls(
     parameters: LocalRestorationParameters,
-    binarizationEnabled: Boolean,
-    onBinarizationChanged: (Boolean) -> Unit,
+    choice: ProcessingChoice,
+    onChoiceChanged: (ProcessingChoice) -> Unit,
     width: Int? = null,
     height: Int? = null,
     enabled: Boolean = true
 ): LocalRestorationParameters {
-    QualitySwitch(stringResource(R.string.quality_binarization), binarizationEnabled,
-        onBinarizationChanged, "quality-binarization", stringResource(R.string.quality_binarization_desc), enabled)
+    val options = parameters.paper
+    var expanded by remember { mutableStateOf(false) }
+    Box {
+        Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("paper-mode")
+            .clickable(enabled = enabled, role = Role.Button) { expanded = true },
+            verticalAlignment = Alignment.CenterVertically) {
+            Text(stringResource(R.string.paper_mode), Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
+            Text(stringResource(choice.mode.labelId()), Modifier.weight(1f, fill = false).testTag("paper-current"),
+                style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
+            Text(" ▾", color = MaterialTheme.colorScheme.primary)
+        }
+        DropdownMenu(expanded, onDismissRequest = { expanded = false }) {
+            listOf(PaperMode.AUTO, PaperMode.COLOR_ENHANCEMENT, PaperMode.GAUSSIAN_BINARY, PaperMode.NONE).forEach { mode ->
+                DropdownMenuItem(text = { Text(stringResource(mode.labelId())) },
+                    onClick = { expanded = false; onChoiceChanged(choice.copy(mode = mode)) },
+                    modifier = Modifier.testTag("paper-" + mode.name))
+            }
+        }
+    }
+    val edgesAvailable = options.edges.removeBorder || options.edges.compensateShadow
+    QualitySwitch(stringResource(R.string.paper_edges), choice.edges && edgesAvailable,
+        { onChoiceChanged(choice.copy(edges = it)) }, "paper-edges",
+        stringResource(if (edgesAvailable) R.string.paper_edges_desc else R.string.paper_no_edges),
+        enabled && edgesAvailable)
+    QualitySwitch(stringResource(R.string.paper_ink), choice.ink,
+        { onChoiceChanged(choice.copy(ink = it)) }, "paper-ink", stringResource(options.ink.colors.labelId()), enabled)
     if (width != null && height != null && runCatching {
             RestorationScalePlanner.plan(width, height, parameters.effectiveQuality.scaleMode)
         }.isFailure) {
         Text(stringResource(R.string.quality_pixel_limit), color = MaterialTheme.colorScheme.error,
             modifier = Modifier.testTag("quality-scale-estimate"))
     }
-    return parameters.copy(binarizationEnabled = binarizationEnabled)
+    return parameters.withChoice(choice)
+}
+
+private fun PaperMode.labelId() = when (this) {
+    PaperMode.AUTO -> R.string.paper_auto
+    PaperMode.NONE -> R.string.paper_none
+    PaperMode.COLOR_ENHANCEMENT -> R.string.paper_enhance
+    PaperMode.GAUSSIAN_BINARY -> R.string.paper_binary
+}
+
+internal fun InkColors.labelId() = when (this) {
+    InkColors.RED -> R.string.paper_red
+    InkColors.BLUE -> R.string.paper_blue
+    InkColors.RED_BLUE -> R.string.paper_both
+}
+
+@Composable
+internal fun GaussianSettings(config: QualityPresetConfig, onChange: (QualityPresetConfig) -> Unit) {
+    QualityInt(stringResource(R.string.quality_window), config.window, 11..151,
+        { onChange(config.copy(window = it)) }, "quality-window", increment = 2)
+    QualityInt(stringResource(R.string.quality_offset), config.offset, 0..30,
+        { onChange(config.copy(offset = it)) }, "quality-offset")
+    QualityChoices(stringResource(R.string.quality_scale_window), ScaleWindowOverride.entries, config.scaleWindowOverride,
+            { stringResource(when (it) {
+                ScaleWindowOverride.AUTO -> R.string.quality_auto
+                ScaleWindowOverride.ON -> R.string.quality_on
+                ScaleWindowOverride.OFF -> R.string.quality_off
+            }) }, { onChange(config.copy(scaleWindowOverride = it)) }, tag = "quality-scale-window")
 }
