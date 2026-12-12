@@ -203,10 +203,11 @@ internal fun BrushEditorScreen(
                         val magnifying = stringResource(R.string.brush_lens)
                         val canRestore = prepared.canRestore
                         val canErase = prepared.canErase
+                        val eraseFill = prepared.fill
                         BoxWithConstraints(Modifier.fillMaxSize().onSizeChanged { canvasSize = it }
                             .testTag("brush-canvas").semantics {
                             if (active != null) stateDescription = magnifying
-                        }.pointerInput(snapshot, busy, failed, visit.interactive, canRestore, canErase, showSplit, showingOriginal) {
+                        }.pointerInput(snapshot, busy, failed, visit.interactive, canRestore, canErase, eraseFill, showSplit, showingOriginal) {
                             var lastTapTime = 0L
                             var lastTapPosition = Offset.Unspecified
                             val handleRadius = 24.dp.toPx()
@@ -233,7 +234,7 @@ internal fun BrushEditorScreen(
                                 fun publishStroke() {
                                     if (paths.isNotEmpty()) {
                                         active = BrushStroke(checkNotNull(selected), strokeWidth, checkNotNull(crop), paths.map { it.toList() },
-                                            fill = if (selected == BrushTool.ERASE) prepared.fill else EraseFill.RECORDED)
+                                            fill = if (selected == BrushTool.ERASE) eraseFill else EraseFill.RECORDED)
                                     }
                                 }
                                 if (drawing) {

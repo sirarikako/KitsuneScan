@@ -31,6 +31,7 @@ import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.channelFlow
+import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.job
 import kotlinx.coroutines.withContext
@@ -383,6 +384,28 @@ class LocalRestorationAdapter(
     private fun processInternal(
         request: RestorationRequest,
         onSnapshot: ((RetainedQualitySession) -> Unit)?
+    ): Flow<RestorationEvent> = flow {
+        // A queued progress event may suspend the collector while staging finishes.
+        // Transfer the assets synchronously only after the consumer accepts Completed.
+        val pending = AtomicReference<RestorationResult?>(null)
+        try {
+            stageEvents(request, onSnapshot, pending).collect { emit(it) }
+            pending.get()?.let { result ->
+                currentCoroutineContext().ensureActive()
+                emit(RestorationEvent.Completed(result))
+                pending.set(null)
+            }
+        } finally {
+            pending.getAndSet(null)?.let {
+                discardCandidateAssets(it.outputAssetId, it.binaryReferenceAssetId ?: it.rgbReferenceAssetId)
+            }
+        }
+    }
+
+    private fun stageEvents(
+        request: RestorationRequest,
+        onSnapshot: ((RetainedQualitySession) -> Unit)?,
+        pending: AtomicReference<RestorationResult?>
     ): Flow<RestorationEvent> = channelFlow {
         val flowJob = coroutineContext.job
         fun isCancelled(): Boolean = !flowJob.isActive
@@ -536,21 +559,17 @@ class LocalRestorationAdapter(
                         throw CancellationException("Restoration cancelled before emitting completion")
                     }
                     val executionInfo = LocalRestorationMetadata.buildExecutionInfo(request.config, output)
-                    send(
-                        RestorationEvent.Completed(
-                            RestorationResult(
-                                jobId = request.jobId,
-                                geometryRevisionId = request.geometryRevisionId,
-                                outputTargetId = request.outputTargetId,
-                                aligned = true,
-                                outputAssetId = asset.id,
-                                execution = executionInfo,
-                                binaryReferenceAssetId = referenceAssetId,
-                                whiteBackground = white,
-                                rgbReferenceAssetId = rgbId
-                            )
-                        )
-                    )
+                    pending.set(RestorationResult(
+                        jobId = request.jobId,
+                        geometryRevisionId = request.geometryRevisionId,
+                        outputTargetId = request.outputTargetId,
+                        aligned = true,
+                        outputAssetId = asset.id,
+                        execution = executionInfo,
+                        binaryReferenceAssetId = referenceAssetId,
+                        whiteBackground = white,
+                        rgbReferenceAssetId = rgbId
+                    ))
                     unpublishedReference = null
                     unpublishedOutput = null
                 } finally {

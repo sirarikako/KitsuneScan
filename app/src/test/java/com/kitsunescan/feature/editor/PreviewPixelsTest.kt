@@ -45,6 +45,16 @@ class PreviewPixelsTest {
         assertTrue(runCatching { key(input.copy(mask = mask.copy(geometryId = "wrong"))) }.isFailure)
     }
 
+    @Test fun referenceTypeAssetAndFillIndependentlyAffectPixels() {
+        val rgb = checkNotNull(input.restoration).copy(binaryReferenceAssetId = null, whiteBackground = null)
+        val first = input.copy(restoration = rgb.copy(rgbReferenceAssetId = "rgb-a"))
+        assertNotEquals(key(first), key(input.copy(restoration = rgb.copy(rgbReferenceAssetId = "rgb-b"))))
+        assertNotEquals(key(first), key(input.copy(restoration = rgb)))
+        val mask = checkNotNull(input.mask)
+        fun fill(name: String) = key(first.copy(mask = mask.copy(strokesJson = """{"fill":"$name"}""")))
+        assertNotEquals(fill("RECORDED"), fill("OPAQUE_WHITE"))
+    }
+
     @Test fun fullSourceIgnoresCropAndEditingButIsNeverAnAdjustedDisplay() {
         val changed = input.copy(geometry = input.geometry.copy(transformJson = "other"),
             restoration = null, mask = null, adjustment = null)

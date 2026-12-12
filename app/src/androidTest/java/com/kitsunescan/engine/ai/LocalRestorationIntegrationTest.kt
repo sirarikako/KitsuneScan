@@ -560,6 +560,43 @@ class LocalRestorationIntegrationTest {
     }
 
     @Test
+    fun cancelWhileSavingReclaimsStagedRgbBeforeCollectorAcceptsCompletion() = runBlocking {
+        val descriptor = copySyntheticModel()
+        val page = importSyntheticPage()
+        val snapshot = repo.renderSnapshot(page.id)
+        val adapter = LocalRestorationAdapter(targetContext, store, renderer,
+            snapshotResolver = { _, _ -> snapshot }, modelResolver = { descriptor })
+        try {
+            val config = LocalRestorationParameters(backend = LocalBackendChoice.CPU).withPaper(
+                com.kitsunescan.restoration.PreprocessingOptions(
+                    mode = com.kitsunescan.restoration.PaperMode.COLOR_ENHANCEMENT))
+            val request = RestorationRequest("job", page.id, snapshot.geometry.id, page.sourceAssetId,
+                ModelReference(descriptor.id, descriptor.version, descriptor.sha256), config.toRestorationConfig(), "out")
+            val before = db.assets().recoverable().map { it.id }.toSet()
+            var sawPair = false
+            val job = launch {
+                adapter.process(request).collect { event ->
+                    if (event == RestorationEvent.Saving) {
+                        kotlinx.coroutines.withTimeout(30_000) {
+                            while (adapter.isProcessing) kotlinx.coroutines.delay(10)
+                        }
+                        val staged = db.assets().recoverable().filter { it.id !in before }
+                        assertEquals(setOf("RESTORATION", "RGB_REFERENCE"), staged.map { it.kind }.toSet())
+                        sawPair = true
+                        cancel()
+                    }
+                    if (event is RestorationEvent.Completed) fail("Cancelled result was handed off")
+                }
+            }
+            job.join()
+            assertTrue(sawPair)
+            assertEquals(before, db.assets().recoverable().map { it.id }.toSet())
+        } finally {
+            adapter.close()
+        }
+    }
+
+    @Test
     fun cancellationStopsSafelyWithoutPublishingOutput() = runBlocking {
         val descriptor = copySyntheticModel()
         // 1200x1200 with tile=256 (step=192) yields 7x7 = 49 tiles so mid-page cancellation is observable.
