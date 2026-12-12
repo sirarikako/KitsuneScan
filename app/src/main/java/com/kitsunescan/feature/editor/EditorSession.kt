@@ -93,7 +93,7 @@ internal data class EditorState(
         require((workspace.target as? WorkspaceObject.Candidate)?.id == candidate?.row?.id)
         if (tool is BrushSession) {
             require(tool.candidateId == candidate?.row?.id && tool.draft == draft)
-            require(tool.snapshot.revision.id == draft?.workingRevisionId)
+            require(tool.snapshot.revision.id == draft.workingRevisionId)
         }
         require(!restorationRunning || busy)
         require(!geometryPreparing || workspace == EditorWorkspace.main)
