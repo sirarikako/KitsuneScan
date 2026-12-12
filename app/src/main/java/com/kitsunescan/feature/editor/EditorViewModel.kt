@@ -73,6 +73,7 @@ internal data class EditorState(
     val candidateMaskRegions: List<MaskRect> = emptyList(),
     val candidatePreviewUpdating: Boolean = false,
     val candidatePreviewFailed: Boolean = false,
+    val pendingAutoBinarization: Boolean? = null,
     val initialHandwritingHandledSession: String? = null,
     val autoBinarizationChoice: Boolean? = null
 ) {
@@ -455,7 +456,7 @@ class EditorViewModel(app: Application, private val savedState: SavedStateHandle
             .takeIf { savedState.get<String>("autoAiSession") == session }
         val automaticChoice = restoredChoice ?: initialAutoBinarization
         saveAutoChoice(session, automaticChoice)
-        _state.value = EditorState()
+        _state.value = EditorState(pendingAutoBinarization = automaticChoice)
         openJob = viewModelScope.launch {
             try {
                 val source = ScanData.get(getApplication())
@@ -477,18 +478,7 @@ class EditorViewModel(app: Application, private val savedState: SavedStateHandle
                     _state.value = _state.value.copy(error = true, errorMessage = null, errorNonce = _state.value.errorNonce + 1)
                 }
             } finally {
-                if (sessionId == session) {
-                    val current = _state.value
-                    val autoReady = automaticChoice != null && !current.error &&
-                        current.snapshot != null && current.bitmap != null
-                    if (!autoReady) saveAutoChoice(session, null)
-                    _state.value = current.copy(
-                        busy = false,
-                        workspace = if (autoReady) EditorWorkspace.main.openPanel(EditorPanel.AI) else current.workspace,
-                        initialHandwritingHandledSession = session.takeIf { initialAutoBinarization != null },
-                        autoBinarizationChoice = automaticChoice.takeIf { autoReady }
-                    )
-                }
+                if (sessionId == session) _state.value = _state.value.copy(busy = false)
             }
         }
     }
@@ -548,7 +538,16 @@ class EditorViewModel(app: Application, private val savedState: SavedStateHandle
                 return
             }
             stableBitmap = rendered
-            _state.value = _state.value.copy(bitmap = rendered, previewFailed = false, error = false)
+            // Initial load and retry share this publication point. A failed preview
+            // must leave the automatic sheet request (including false) pending.
+            val ready = _state.value.copy(bitmap = rendered, previewFailed = false, error = false)
+            val choice = ready.pendingAutoBinarization
+            _state.value = if (choice == null) ready else ready.copy(
+                workspace = ready.workspace.openPanel(EditorPanel.AI),
+                pendingAutoBinarization = null,
+                initialHandwritingHandledSession = session,
+                autoBinarizationChoice = choice
+            )
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {

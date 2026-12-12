@@ -393,6 +393,20 @@ class EditorWorkspaceVisualTest {
             }
             cancelAndVerify(saved, formal = null)
             assertEquals(savedWidth, checkNotNull(editor.state.value.snapshot).geometry.width)
+
+            // A 2.5x zoom on a 10% crop would become 25x on the full source.
+            enterCrop()
+            resize(.45f, .45f, .55f, .55f)
+            ui.onNodeWithTag("geometry-apply").performClick()
+            awaitAction("editor-tab-0")
+            ui.onNodeWithTag("editor-canvas").performTouchInput { doubleClick() }
+            ui.waitUntil(20_000) { checkNotNull(frame().image).width > checkNotNull(full.image).width * 2f }
+            enterCrop()
+            ui.runOnIdle { checkNotNull(editor.state.value.geometryEdit).session.restoreOriginalRange(true) }
+            ui.onNodeWithTag("geometry-apply").performClick()
+            awaitAction("editor-tab-0")
+            assertEquals(1800, checkNotNull(editor.state.value.snapshot).geometry.width)
+            assertEquals(checkNotNull(full.image).width * 8f, checkNotNull(frame().image).width, 2f)
         } finally {
             ui.mainClock.autoAdvance = true
             ui.runOnIdle { editor.viewModelScope.cancel() }

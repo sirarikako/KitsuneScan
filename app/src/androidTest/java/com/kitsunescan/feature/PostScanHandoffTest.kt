@@ -19,6 +19,7 @@ import com.kitsunescan.MainActivity
 import com.kitsunescan.R
 import com.kitsunescan.core.data.ScanData
 import com.kitsunescan.feature.documents.DocumentsViewModel
+import com.kitsunescan.feature.editor.EditorPreviewStage
 import com.kitsunescan.feature.editor.EditorViewModel
 import kotlinx.coroutines.runBlocking
 import org.junit.After
@@ -161,6 +162,46 @@ class PostScanHandoffTest {
         awaitEnabled("selection-close")
         ui.onNodeWithTag("selection-close").performClick()
         ui.onNodeWithTag("document-ai").performClick()
+        awaitTag("quality-binarization")
+        ui.onNodeWithTag("quality-binarization").performScrollTo().assertIsOn()
+    }
+
+    @Test fun singleImportWaitsForSuccessfulPreviewBeforeConsumingAutomaticSheet() {
+        noModels()
+        data().aiPreferences.setBinarizationEnabled(false)
+        lateinit var editor: EditorViewModel
+        ui.activityRule.scenario.onActivity { activity ->
+            editor = ViewModelProvider(activity)["page-editor", EditorViewModel::class.java]
+            editor.beforePreview = { if (it == EditorPreviewStage.SNAPSHOT) error("Snapshot unavailable") }
+        }
+        import(null, listOf(image()), scan = false)
+        awaitEnabled("editor-preview-retry")
+        assertNull(editor.state.value.initialHandwritingHandledSession)
+        ui.onNodeWithTag("quality-binarization").assertDoesNotExist()
+        // Changing manual memory while waiting must not replace the pending false.
+        data().aiPreferences.setBinarizationEnabled(true)
+        ui.activityRule.scenario.recreate()
+        awaitEnabled("editor-preview-retry")
+        editor.beforePreview = { if (it == EditorPreviewStage.BITMAP) error("Bitmap unavailable") }
+        ui.onNodeWithTag("editor-preview-retry").performClick()
+        ui.waitUntil(30_000) {
+            val state = editor.state.value
+            !state.busy && state.previewFailed && state.snapshot != null
+        }
+        assertNull(editor.state.value.initialHandwritingHandledSession)
+        editor.beforePreview = {}
+        awaitEnabled("editor-preview-retry")
+        ui.onNodeWithTag("editor-preview-retry").performClick()
+        awaitTag("quality-binarization")
+        ui.onNodeWithTag("quality-binarization").performScrollTo().assertIsOff()
+        assertNotNull(editor.state.value.initialHandwritingHandledSession)
+        assertTrue(data().aiPreferences.current.binarizationEnabled)
+        back()
+        awaitEnabled("editor-tab-3")
+        ui.activityRule.scenario.recreate()
+        awaitEnabled("editor-tab-3")
+        ui.onNodeWithTag("quality-binarization").assertDoesNotExist()
+        ui.onNodeWithTag("editor-tab-3").performClick()
         awaitTag("quality-binarization")
         ui.onNodeWithTag("quality-binarization").performScrollTo().assertIsOn()
     }

@@ -120,6 +120,22 @@ class EditorWorkspaceTest {
         assertEquals(340f, ordinary.display(zoomOnShortCanvas).image.width, .001f)
     }
 
+    @Test fun appliedCropUsesTheNewFitAndZoomLimit() {
+        val canvas = Size(416f, 416f)
+        val small = WorkspaceCanvasLayout(canvas, Size(100f, 100f), 8f)
+        val full = WorkspaceCanvasLayout(canvas, Size(1000f, 1000f), 8f)
+        val inherited = CanvasAnchor(Offset(.45f, .55f), small.fitScale * 8f)
+        val limited = full.constrainCropReturn(inherited)
+        assertEquals(full.fitScale * 8f, limited.scale, .001f)
+        assertEquals(inherited.center.x, limited.center.x, .001f)
+        assertEquals(inherited.center.y, limited.center.y, .001f)
+        assertEquals(limited.scale, full.transform(limited, Offset(208f, 208f), Offset.Zero, 2f).scale, .001f)
+        assertEquals(CanvasAnchor(), small.constrainCropReturn(limited))
+        assertEquals(CanvasAnchor(), full.constrainCropReturn(CanvasAnchor()))
+        val compatible = CanvasAnchor(scale = full.fitScale * 2f)
+        assertEquals(compatible, full.constrainCropReturn(compatible))
+    }
+
     @Test fun zoomKeepsTheTouchedImageCoordinateAndFitClearsPan() {
         val layout = WorkspaceCanvasLayout(Size(400f, 400f), Size(1000f, 1000f), 8f)
         val touch = Offset(145f, 125f)

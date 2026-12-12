@@ -64,6 +64,14 @@ internal class WorkspaceCanvasLayout(
     )
     val fitScale = fit.image.width / pixels.width
 
+    fun constrainCropReturn(anchor: CanvasAnchor): CanvasAnchor {
+        if (anchor.scale <= 0f || fitScale <= 0f) return anchor
+        val scale = anchor.scale.coerceIn(fitScale, fitScale * maxZoom)
+        if (scale == fitScale) return CanvasAnchor()
+        val limited = anchor.copy(scale = scale)
+        return limited.copy(center = display(limited).normalized(center))
+    }
+
     fun display(anchor: CanvasAnchor): CanvasDisplay {
         if (anchor.scale <= 0f || fitScale <= 0f) return fit
         val scale = anchor.scale
@@ -134,12 +142,6 @@ internal fun WorkspaceCanvas(
             showCropHint = true
         }
     }
-    LaunchedEffect(cropReturnMotion) {
-        if (cropReturnMotion != null) {
-            anchor.value = cropReturnMotion.anchor
-            onCropReturnConsumed(cropReturnMotion)
-        }
-    }
     val interactive by rememberUpdatedState(visit.interactive && !preparingCrop)
     BoxWithConstraints(
         modifier.clipToBounds().background(tone).testTag("editor-canvas"),
@@ -150,7 +152,21 @@ internal fun WorkspaceCanvas(
             WorkspaceCanvasLayout(available, Size(pixels.width.toFloat(), pixels.height.toFloat()), margin)
         }
         val latestLayout by rememberUpdatedState(layout)
-        val display = layout.display(anchor.value)
+        // The viewport changes throughout the transition. Persist the constrained
+        // scale only once the editor has its final bounds, never the crop bounds.
+        val returning = cropReturn?.takeIf { it == cropReturnMotion }
+        val observation = when (returning?.kind) {
+            CropReturnKind.APPLY -> layout.constrainCropReturn(returning.anchor)
+            CropReturnKind.CANCEL -> returning.anchor
+            null -> anchor.value
+        }
+        if (returning != null && visit.interactive && layout.fitScale > 0f) {
+            LaunchedEffect(returning) {
+                anchor.value = observation
+                onCropReturnConsumed(returning)
+            }
+        }
+        val display = layout.display(observation)
         val source = visit.source
         val handoff = source?.let { outgoing ->
             cropReturnMotion?.selection(outgoing.crop)?.let {
@@ -161,7 +177,7 @@ internal fun WorkspaceCanvas(
             ?.let { CanvasDisplay.fit(it, pixels.width.toFloat(), pixels.height.toFloat()).image }
         val drawn = if (from != null && !visit.interactive)
             rectBetween(from, display.image, visit.progress.value) else display.image
-        val enlarged = anchor.value.scale > 0f
+        val enlarged = observation.scale > 0f
         val nativeRequested = enlarged && preview != null && !transient && !busy
         // Keep a matching native layer during loading/committing and prefer the current fast preview while dragging.
         val detail by produceState(WorkspaceDetail(), revision, enlarged, nativeRequested) {
@@ -206,7 +222,7 @@ internal fun WorkspaceCanvas(
             val root = origin ?: return@Canvas
             val visible = Rect(root, size)
             if (bitmap != null && !drawn.isEmpty) {
-                val frame = WorkspaceFrame(drawn.translate(root), visible, anchor.value,
+                val frame = WorkspaceFrame(drawn.translate(root), visible, observation,
                     content = WorkspaceContent(edited = transient), detail = bitmap.width) { rect, alpha ->
                     drawBrushPage(bitmap, rect, rect, alpha = alpha)
                 }
