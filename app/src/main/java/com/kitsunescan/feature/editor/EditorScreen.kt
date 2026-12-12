@@ -139,11 +139,11 @@ fun EditorScreen(
 
     BackHandler(enabled = workspace.target == WorkspaceObject.Draft && workspace.mode != WorkspaceMode.BRUSH) { back() }
 
-    if (state.restorationRunning) {
+    state.run?.let { run ->
         RestorationProgressDialog(
-            event = state.restorationProgress,
-            isMock = state.restorationIsMock,
-            modelName = state.restorationModelName,
+            event = run.progress,
+            isMock = run.isMock,
+            modelName = run.modelName,
             cancel = vm::cancelRestoration
         )
     }

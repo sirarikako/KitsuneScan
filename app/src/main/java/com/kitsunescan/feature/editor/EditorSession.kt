@@ -54,18 +54,17 @@ internal data class EditorState(
     val defaultModel: ModelPackageRow? = null,
     val installedModelCount: Int = 0,
     val aiParams: LocalRestorationParameters = LocalRestorationParameters(),
-    val restorationProgress: RestorationEvent? = null,
-    val restorationIsMock: Boolean = false,
-    val restorationModelName: String? = null,
+    val run: RestorationRun? = null,
     val cancelledNonce: Long = 0L,
     val cancelledIsMock: Boolean = false,
-    val candidate: RestorationCandidate? = null,
-    val candidatePreviewUpdating: Boolean = false,
-    val candidatePreviewFailed: Boolean = false,
+    val candidateSession: CandidateSession? = null,
     val pendingAutoBinarization: Boolean? = null,
     val initialHandwritingHandledSession: String? = null,
     val autoBinarizationChoice: Boolean? = null
 ) {
+    val candidate get() = candidateSession?.result
+    val candidatePreviewUpdating get() = candidateSession?.preview == CandidatePreview.UPDATING
+    val candidatePreviewFailed get() = candidateSession?.preview == CandidatePreview.FAILED
     val geometryEdit get() = tool as? GeometryEdit
     val brushSession get() = tool as? BrushSession
     val restorationRunning get() = workspace.overlay == WorkspaceOverlay.PROCESSING
@@ -79,7 +78,12 @@ internal data class EditorState(
         require((workspace.target as? WorkspaceObject.Candidate)?.id == candidate?.row?.id)
         if (tool is BrushSession) require(tool.candidateId == candidate?.row?.id)
         require(!geometryPreparing || workspace == EditorWorkspace.main)
-        require(restorationRunning == (restorationProgress != null))
+        require(restorationRunning == (run != null))
+        if (candidateSession != null) {
+            require(draft == candidateSession.result.draft)
+            require(snapshot?.revision?.id == candidateSession.result.inputRevisionId)
+            require(snapshot?.geometry?.id == candidateSession.result.row.geometryId)
+        }
     }
 
     val dirty: Boolean get() = draft?.let { it.baseRevisionId != it.workingRevisionId } == true
@@ -93,9 +97,7 @@ internal class EditorSession(private val parent: CoroutineScope, val savedState:
     var current: EditorState
         get() = store.value
         set(value) { store.value = value }
-    var draft: EditDraftRow?
-        get() = current.draft
-        set(value) { current = current.copy(draft = value) }
+    val draft get() = current.draft
     var data: ScanData? = null
     val id get() = current.sessionId
     var scope = childScope()

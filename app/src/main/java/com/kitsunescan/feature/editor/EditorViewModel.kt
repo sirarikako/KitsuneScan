@@ -13,9 +13,6 @@ import com.kitsunescan.engine.ai.*
 import com.kitsunescan.engine.output.MmSize
 import com.kitsunescan.engine.renderer.*
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
@@ -23,26 +20,17 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 
 class EditorViewModel(app: Application, private val savedState: SavedStateHandle) : AndroidViewModel(app) {
-    private companion object {
-        // A destroyed ViewModel cannot own cleanup of unpublished candidate assets.
-        val candidateCleanupScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
-    }
     private val editor = EditorSession(viewModelScope, savedState)
     internal val state = editor.state
     internal val brushPresentation get() = editor.brushPresentation
     internal var beforePreview by editor::beforePreview
-    private var candidateStrokes = emptyList<BrushStroke>()
     private val previews = EditorPreviewController(editor)
     private val transactions = EditorTransactionController(editor, previews)
+    private val restoration = EditorRestorationController(app, editor, previews, transactions)
     internal var beforeWrite by transactions::beforeWrite
     private var openJob: Job? = null
     private var geometryJob: Job? = null
     private var brushOpenJob: Job? = null
-    private var restorationJob: Job? = null
-    private var candidatePreviewJob: Job? = null
-    private val candidatePreviews = PreviewRequests()
-    private var modelsObserverJob: Job? = null
-    private var prefsObserverJob: Job? = null
     private val geometryPreviews = PreviewRequests()
 
     internal fun takeMessages(state: EditorState) = editor.takeMessages(state)
@@ -186,10 +174,7 @@ class EditorViewModel(app: Application, private val savedState: SavedStateHandle
         val active = editor.draft ?: return
         val candidate = current.candidate
         if (current.busy || current.closed || current.candidatePreviewUpdating || current.candidatePreviewFailed) return
-        val input = if (candidate == null) snap else snap.copy(
-            restoration = candidate.row,
-            mask = BrushStrokes.mask(candidate.row.geometryId, candidateStrokes)
-        )
+        val input = current.candidateSession?.snapshot(snap) ?: snap
         if (!input.hasAlignedBrushResult()) return
         val workspace = current.workspace.openBrush()
         if (workspace.mode != WorkspaceMode.BRUSH || current.brushSession != null) return
@@ -263,7 +248,7 @@ class EditorViewModel(app: Application, private val savedState: SavedStateHandle
         val session = checkNotNull(current.brushSession)
         val strokes = BrushStrokes.parse(session.snapshot.mask?.strokesJson) + session.added
         if (session.candidateId != null) {
-            return refreshCandidatePreview(strokes)
+            return restoration.refreshCandidatePreview(strokes)
         }
         transactions.applyBrush(session, strokes) { closeBrush(applied = true) }
         return true
@@ -289,23 +274,15 @@ class EditorViewModel(app: Application, private val savedState: SavedStateHandle
         candidate: RestorationCandidate
     ): Pair<Bitmap, Bitmap> {
         val baseline = snapshot.copy(restoration = null, mask = null)
-        val maskRow = BrushStrokes.mask(candidate.row.geometryId, candidateStrokes, id = "compare-mask-preview")
+        val session = checkNotNull(editor.current.candidateSession)
+        check(session.result === candidate)
         val before = renderNative(baseline.copy(adjustment = null))
         try {
-            return before to renderNative(baseline.copy(restoration = candidate.row, mask = maskRow))
+            return before to renderNative(session.snapshot(snapshot))
         } catch (e: Throwable) {
             before.recycle()
             throw e
         }
-    }
-
-    private fun stopObservers() {
-        modelsObserverJob?.cancel()
-        modelsObserverJob = null
-        prefsObserverJob?.cancel()
-        prefsObserverJob = null
-        candidatePreviewJob?.cancel()
-        candidatePreviewJob = null
     }
 
     fun open(id: String, session: String, initialAutoBinarization: Boolean? = null) {
@@ -313,10 +290,9 @@ class EditorViewModel(app: Application, private val savedState: SavedStateHandle
         openJob?.cancel()
         brushOpenJob?.cancel()
         cancelGeometryPreparation()
-        releaseCandidate(editor.current)
-        candidateStrokes = emptyList()
+        restoration.releaseCandidate(editor.current)
         previews.cancelPreview()
-        stopObservers()
+        restoration.stopObservers()
         previews.clear()
         editor.brushPresentation = null
         transactions.clear()
@@ -331,7 +307,7 @@ class EditorViewModel(app: Application, private val savedState: SavedStateHandle
                 currentCoroutineContext().ensureActive()
                 editor.data = source
                 editor.current = editor.current.copy(aiParams = source.aiPreferences.current)
-                startAiObservers(source)
+                restoration.startAiObservers(source)
                 val working = source.documents.beginDraft(id)
                 currentCoroutineContext().ensureActive()
                 if (editor.id != session) return@launch
@@ -349,25 +325,6 @@ class EditorViewModel(app: Application, private val savedState: SavedStateHandle
         }
     }
 
-    private fun startAiObservers(source: ScanData) {
-        modelsObserverJob?.cancel()
-        modelsObserverJob = editor.scope.launch {
-            source.models.observeModels().collect { models ->
-                val defaultModel = models.firstOrNull { it.isDefault } ?: models.firstOrNull()
-                editor.current = editor.current.copy(
-                    defaultModel = defaultModel,
-                    installedModelCount = models.size
-                )
-            }
-        }
-        prefsObserverJob?.cancel()
-        prefsObserverJob = editor.scope.launch {
-            source.aiPreferences.state.collect { params ->
-                editor.current = editor.current.copy(aiParams = params)
-            }
-        }
-    }
-
     internal fun retryWorkspacePreview() = previews.retryWorkspacePreview()
     fun previewAdjustment(value: Adjustment) = previews.previewAdjustment(value)
 
@@ -376,123 +333,19 @@ class EditorViewModel(app: Application, private val savedState: SavedStateHandle
             editor.current.workspace.overlay == null && editor.current.snapshot != null) transactions.adjustment(value)
     }
 
-    val mockAvailable: Boolean get() = DevelopmentRestoration.available
-
-    fun setSheetBinarization(enabled: Boolean) {
-        val current = editor.current
-        if (current.workspace.overlay != WorkspaceOverlay.HANDWRITING) return
-        if (current.autoBinarizationChoice != null) {
-            editor.saveAutoChoice(editor.id, enabled)
-            editor.current = current.copy(autoBinarizationChoice = enabled)
-        } else {
-            editor.data?.aiPreferences?.setBinarizationEnabled(enabled)
-        }
-    }
-
-    fun startLocalAi(overrideParameters: LocalRestorationParameters? = null) {
-        val source = editor.data ?: return
-        val active = editor.draft ?: return
-        val snapshot = editor.current.snapshot ?: return
-        val model = editor.current.defaultModel ?: return
-        val params = overrideParameters ?: source.aiPreferences.current.copy(
-            binarizationEnabled = editor.current.autoBinarizationChoice ?: source.aiPreferences.current.binarizationEnabled
-        )
-        startRestoration(isMock = false, modelName = model.displayName) { progress ->
-            source.restoration.process(
-                draft = active,
-                snapshot = snapshot,
-                model = ModelReference(model.id, model.version, model.sha256),
-                config = params.toRestorationConfig(),
-                engine = source.localEngine,
-                retainForEditor = false,
-                onEvent = progress
-            )
-        }
-    }
-
-    fun startMock(fail: Boolean = false) {
-        if (!mockAvailable) return
-        val source = editor.data ?: return
-        val active = editor.draft ?: return
-        val snapshot = editor.current.snapshot ?: return
-        startRestoration(isMock = true, modelName = null) { progress ->
-            val engine = DevelopmentRestoration.create(getApplication(), source, snapshot, fail)
-            source.restoration.process(
-                active, snapshot, ModelReference("debug-mock", "1", "not-a-model"),
-                RestorationConfig("MOCK", "{}"), engine, onEvent = progress
-            )
-        }
-    }
-
-    private fun startRestoration(
-        isMock: Boolean,
-        modelName: String?,
-        process: suspend ((RestorationEvent) -> Unit) -> RestorationCandidate
-    ) {
-        val current = editor.current
-        val identity = editor.previewIdentity() ?: return
-        if (current.busy || current.closed || current.candidate != null ||
-            current.workspace.overlay != WorkspaceOverlay.HANDWRITING) return
-        previews.cancelPreview()
-        editor.saveAutoChoice(editor.id, null)
-        editor.current = current.copy(
-            busy = true,
-            error = false,
-            errorMessage = null,
-            bitmap = previews.stableBitmap,
-            transientPreview = false,
-            workspace = current.workspace.startProcessing(),
-            autoBinarizationChoice = null,
-            restorationIsMock = isMock,
-            restorationModelName = modelName,
-            restorationProgress = RestorationEvent.Preparing
-        )
-        restorationJob = editor.scope.launch {
-            try {
-                val result = process { event ->
-                    if (editor.previewIdentity() == identity) editor.current = editor.current.copy(restorationProgress = event)
-                }
-                if (!currentCoroutineContext().isActive || editor.previewIdentity() != identity) {
-                    disposeCandidate(result)
-                    currentCoroutineContext().ensureActive()
-                    return@launch
-                }
-                editor.current = editor.current.copy(
-                    candidate = result, restorationProgress = null,
-                    workspace = editor.current.workspace.showCandidate(result.row.id),
-                    candidatePreviewUpdating = false,
-                    candidatePreviewFailed = false
-                )
-            } catch (e: CancellationException) {
-                if (editor.id == identity.session) editor.current = editor.current.copy(
-                    cancelledNonce = editor.current.cancelledNonce + 1, cancelledIsMock = isMock
-                )
-                throw e
-            } catch (e: Exception) {
-                if (editor.id == identity.session) editor.current = editor.current.copy(
-                    error = true,
-                    errorMessage = e.message?.takeIf { !isMock && it.isNotBlank() },
-                    errorNonce = editor.current.errorNonce + 1
-                )
-            } finally {
-                if (editor.id == identity.session) editor.current = editor.current.copy(
-                    busy = false,
-                    workspace = editor.current.workspace.finishProcessing(),
-                    restorationProgress = null,
-                    restorationModelName = null
-                )
-            }
-        }
-    }
+    val mockAvailable get() = restoration.mockAvailable
+    fun setSheetBinarization(enabled: Boolean) = restoration.setSheetBinarization(enabled)
+    fun startLocalAi(overrideParameters: LocalRestorationParameters? = null) = restoration.startLocalAi(overrideParameters)
+    fun startMock(fail: Boolean = false) = restoration.startMock(fail)
 
     override fun onCleared() {
         openJob?.cancel()
         brushOpenJob?.cancel()
         cancelGeometryPreparation()
         previews.cancelPreview()
-        stopObservers()
-        restorationJob?.cancel()
-        releaseCandidate(editor.current)
+        restoration.stopObservers()
+        restoration.cancelRestoration()
+        restoration.releaseCandidate(editor.current)
         previews.clear()
         editor.brushPresentation = null
         transactions.clear()
@@ -500,114 +353,10 @@ class EditorViewModel(app: Application, private val savedState: SavedStateHandle
         super.onCleared()
     }
 
-    fun cancelRestoration() {
-        if (editor.current.restorationRunning) restorationJob?.cancel()
-    }
-
-    private fun releaseCandidate(state: EditorState) {
-        candidatePreviews.invalidate()
-        candidatePreviewJob?.cancel()
-        candidatePreviewJob = null
-        state.candidate?.let(::disposeCandidate)
-    }
-
-    private fun disposeCandidate(candidate: RestorationCandidate) {
-        candidate.retireBitmaps()
-        val retained = candidate.retained
-        if (retained != null) retained.close()
-        else editor.data?.localEngine?.let { engine ->
-            candidateCleanupScope.launch {
-                engine.discardCandidateAssets(candidate.row.outputAssetId, candidate.row.binaryReferenceAssetId)
-            }
-        }
-    }
-
-    fun rejectCandidate(reprocess: Boolean) {
-        val current = editor.current
-        val candidate = current.candidate ?: return
-        if (current.busy || current.workspace.mode != WorkspaceMode.COMPARE) return
-        clearCandidate(current.workspace.rejectCandidate(reprocess && candidate.row.actualBackend != "MOCK"))
-    }
-
-    private fun clearCandidate(destination: EditorWorkspace) {
-        val current = editor.current
-        candidateStrokes = emptyList()
-        editor.saveAutoChoice(editor.id, null)
-        editor.current = current.copy(
-            candidate = null,
-            workspace = destination,
-            autoBinarizationChoice = null,
-            candidatePreviewUpdating = false,
-            candidatePreviewFailed = false
-        )
-        releaseCandidate(current)
-    }
-
-    private fun refreshCandidatePreview(strokes: List<BrushStroke>): Boolean {
-        val currentState = editor.current
-        val currentCandidate = currentState.candidate ?: return false
-        val snapshot = currentState.snapshot ?: return false
-        val source = editor.data ?: return false
-        val identity = editor.previewIdentity() ?: return false
-        if (currentState.draft != currentCandidate.draft || currentState.closed || currentState.busy) return false
-        editor.brushPresentation = null
-        candidateStrokes = strokes
-        val request = candidatePreviews.begin(identity)
-        candidatePreviewJob?.cancel()
-        editor.current = currentState.copy(
-            workspace = currentState.workspace.closeBrush(applied = true),
-            tool = null,
-            candidatePreviewUpdating = true,
-            candidatePreviewFailed = false
-        )
-        candidatePreviewJob = editor.scope.launch {
-            var owned: Bitmap? = null
-            try {
-                editor.beforePreview(EditorPreviewStage.CANDIDATE)
-                val maskRow = BrushStrokes.mask(currentCandidate.row.geometryId, strokes, id = "candidate-mask-preview")
-                val updatedAfter = source.renderer.render(snapshot.copy(restoration = currentCandidate.row, mask = maskRow),
-                    RenderSpec(maxEdge = 1024))
-                owned = updatedAfter
-                currentCoroutineContext().ensureActive()
-                val latest = editor.current.candidate
-                if (latest != null && candidatePreviews.accepts(request, editor.previewIdentity())) {
-                    editor.current = editor.current.copy(
-                        candidate = latest.withAfter(updatedAfter),
-                        candidatePreviewUpdating = false,
-                        candidatePreviewFailed = false
-                    )
-                    latest.afterLease?.retire()
-                    owned = null
-                }
-            } catch (e: CancellationException) {
-                throw e
-            } catch (_: Exception) {
-                val latest = editor.current.candidate
-                if (latest != null && candidatePreviews.accepts(request, editor.previewIdentity())) {
-                    editor.current = editor.current.copy(
-                        candidatePreviewUpdating = false,
-                        candidatePreviewFailed = true
-                    )
-                }
-            } finally { owned?.recycle() }
-        }
-        return true
-    }
-
-    fun retryCandidatePreview() {
-        val current = editor.current
-        if (current.candidate == null || !current.candidatePreviewFailed) return
-        refreshCandidatePreview(candidateStrokes)
-    }
-
-    fun applyCandidate() {
-        val current = editor.current
-        val candidate = current.candidate ?: return
-        if (current.workspace.mode != WorkspaceMode.COMPARE || current.candidatePreviewUpdating ||
-            current.candidatePreviewFailed) return
-        val mask = BrushStrokes.mask(candidate.row.geometryId, candidateStrokes)
-        transactions.applyCandidate(candidate, mask) { clearCandidate(EditorWorkspace.main) }
-    }
+    fun cancelRestoration() = restoration.cancelRestoration()
+    fun rejectCandidate(reprocess: Boolean) = restoration.rejectCandidate(reprocess)
+    fun retryCandidatePreview() = restoration.retryCandidatePreview()
+    fun applyCandidate() = restoration.applyCandidate()
 
     suspend fun loadRevisionHistory() = transactions.loadRevisionHistory()
 
@@ -637,7 +386,7 @@ class EditorViewModel(app: Application, private val savedState: SavedStateHandle
 
     fun finish(save: Boolean) {
         if (editor.current.workspace == EditorWorkspace.main || editor.current.previewFailed) {
-            transactions.finish(save, ::stopObservers)
+            transactions.finish(save, restoration::stopObservers)
         }
     }
 }
