@@ -107,10 +107,13 @@ class EditorWorkspaceVisualTest {
             ui.onAllNodes(hasTestTag(tag) and isEnabled()).fetchSemanticsNodes().isNotEmpty()
         }
         fun advance(milliseconds: Long) = ui.mainClock.advanceTimeBy(milliseconds)
-        fun settleMotion(mode: WorkspaceVisualMode) {
+        fun settleMotion(mode: WorkspaceVisualMode, instant: Boolean = false) {
             repeat(34) {
                 ui.mainClock.advanceTimeByFrame()
                 val current = frame()
+                if (instant && current.mode == mode) {
+                    assertTrue(current.progress == 0f || current.progress == 1f)
+                }
                 if (current.mode == mode && current.progress == 1f) return
             }
             val current = frame()
@@ -212,15 +215,20 @@ class EditorWorkspaceVisualTest {
             assertEquals(WorkspaceVisualMode.EDITOR, frame().mode)
             assertSameImagePosition(interrupted.image, frame().image)
             releaseLayout()
-            advance(400)
+            settleMotion(WorkspaceVisualMode.EDITOR)
             assertSameImagePosition(ordinary.image, frame().image)
 
             ui.runOnIdle { motion.scaleFactor = 0f }
             startCrop()
             releaseLayout()
-            advance(80)
+            settleMotion(WorkspaceVisualMode.CROP, instant = true)
+            ui.runOnIdle { layoutReady.value = false }
             ui.onNodeWithTag("geometry-cancel").assertIsEnabled().performClick()
-            advance(80)
+            advance(64)
+            assertEquals(WorkspaceVisualMode.EDITOR, frame().mode)
+            assertEquals(0f, frame().progress, .001f)
+            releaseLayout()
+            settleMotion(WorkspaceVisualMode.EDITOR, instant = true)
             ui.onNodeWithTag("editor-tab-0").assertIsEnabled()
             assertSameImagePosition(ordinary.image, frame().image)
             assertFalse(editor.state.value.dirty)
@@ -243,13 +251,13 @@ class EditorWorkspaceVisualTest {
             assertSameImagePosition(zoomed.image, frame().image)
             capture("w7-crop-zoom-first-frame")
             releaseLayout()
-            advance(360)
+            settleMotion(WorkspaceVisualMode.CROP)
             ui.onNodeWithTag("geometry-rotate").performClick()
             advance(360)
             ui.onNodeWithTag("editor-rotate").performClick()
             advance(32)
             ui.onNodeWithTag("geometry-cancel").performClick()
-            advance(400)
+            settleMotion(WorkspaceVisualMode.EDITOR)
             assertSameImagePosition(zoomed.image, frame().image)
             assertFalse(editor.state.value.dirty)
             capture("w7-crop-zoom-cancelled")
