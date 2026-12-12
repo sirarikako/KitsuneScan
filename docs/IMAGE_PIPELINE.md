@@ -67,7 +67,9 @@ L1 原尺寸几何图 -> 解析有效配置 -> 前处理（按需放大、二值
 
 编辑器的[预览复用与所有权](ARCHITECTURE.md#像素复用与所有权)不改变正式输出。几何原图 L1 是比较原图和历史矩形取样源。AI 推理输入由现有引擎适配层准备，输出资产进入 L2。L3 使用独立的恢复参考与擦除背景，L4 才是带调整的显示图。`brushCapability` 集中判断是否具备修整条件，`PageRenderer.brushInputs` 提供实际可读参考和白底能力。
 
-## 正式图像预处理候选
+## 正式图像预处理（`engine-v1.0.0-rc5`）
+
+`external/engine` 固定引用 [Lab 冻结提交](https://github.com/sirarikako/KitsuneScan.Lab.Android/commit/4e08038e794ebd4a0a8c3ccf407dbc439ad7bac5)。实测候选、版本差异与联合真机验收证据见[验收档案](../external/engine/docs/releases/engine-v1.0.0-rc5.md)。
 
 Lab PR #35（`7ffe8c8e5d789be1b2a774729a3a870d48c75031`）提供一次性 restore。先分析独立页面的 L1。AUTO 仅对 RAW_LIKE 使用保色增强，白底、二值、证据不足和分析失败均按 NONE。分析版本、理由、请求与实际模式随结果记录。手动模式只以显式模式为准。
 

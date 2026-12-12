@@ -301,4 +301,7 @@ S17 增加模式单选及功能说明，默认 FULL（含既有用户），独�
 
 ## 预处理与通用局部修整
 
-Android 端已接入共享预处理、单页和批量选择、Room v6 以及 S36 的 KBR1、RGB、几何原图三种来源。S31 仍废止。候选 CI 见关联 PR，真机验收与引擎冻结待完成。
+Android 端已接入共享预处理、单页和批量选择、Room v6 以及 S36 的 KBR1、RGB、几何原图三种来源。S31 仍废止。
+
+- 2026-12-12，所有者确认 [主 App #56](https://github.com/sirarikako/KitsuneScan/pull/56) 联合真机验收完成。[固定签名候选 vc2851](https://github.com/sirarikako/KitsuneScan/actions/runs/48988674224) 对应 `facfd2c3ab7ff5031411fa17a508fbe83f53de3f`，通过 Room v5 → v6 覆盖安装和四分片 API 36 验证。
+- [Lab #35 候选](https://github.com/sirarikako/KitsuneScan.Lab.Android/actions/runs/48985147370) `7ffe8c8e5d789be1b2a774729a3a870d48c75031` 经 [#36 补录验收](https://github.com/sirarikako/KitsuneScan.Lab.Android/pull/36) 和冻结前等价校验，已冻结为 `engine-v1.0.0-rc5`。主 App 固定引用该 tag 对应的 `4e08038e794ebd4a0a8c3ccf407dbc439ad7bac5`，引擎构建输入仅默认版本字符串变化。
