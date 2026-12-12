@@ -245,6 +245,19 @@ class VersionHistoryAndLifecycleTest {
         }
     }
 
+    private fun awaitHistoryDeletion(removed: String, vararg retained: String) {
+        // A new history generation briefly clears every row. Check a single loaded tree.
+        val removedTag = "history-item-$removed"
+        val retainedTags = retained.map { "history-item-$it" }
+        val rows = (retainedTags + removedTag).map { hasTestTag(it) }.reduce { a, b -> a or b }
+        ui.waitUntil(15_000) {
+            val tags = ui.onAllNodes(rows).fetchSemanticsNodes().map { it.config[SemanticsProperties.TestTag] }
+            removedTag !in tags && retainedTags.all { it in tags }
+        }
+        ui.onNodeWithTag(removedTag).assertDoesNotExist()
+        retainedTags.forEach { ui.onNodeWithTag(it).assertExists() }
+    }
+
     private fun awaitEnabled(tag: String, timeoutMs: Long = 30_000) {
         try {
             ui.waitUntil(timeoutMs) {
@@ -480,9 +493,7 @@ class VersionHistoryAndLifecycleTest {
         click("editor-history")
         click("history-delete-$rev1Id")
         click("history-delete-confirm")
-        ui.waitUntil(15_000) {
-            ui.onAllNodesWithTag("history-item-$rev1Id").fetchSemanticsNodes().isEmpty()
-        }
+        awaitHistoryDeletion(rev1Id, rev2Id)
         val rendered = runBlocking { data().renderer.render(restoredSnap, RenderSpec(maxEdge = 256)) }
         try {
             assertEquals(96, rendered.width)
@@ -579,11 +590,7 @@ class VersionHistoryAndLifecycleTest {
         // Broken unused Revision 2 can still be safely removed.
         click("history-delete-$rev2Id")
         click("history-delete-confirm")
-        ui.waitUntil(15_000) {
-            ui.onAllNodesWithTag("history-item-$rev2Id").fetchSemanticsNodes().isEmpty()
-        }
-        ui.onNodeWithTag("history-item-$rev3Id").assertExists()
-        ui.onNodeWithTag("history-item-$rev1Id").assertExists()
+        awaitHistoryDeletion(rev2Id, rev3Id, rev1Id)
     }
 
     @Test
@@ -811,8 +818,6 @@ class VersionHistoryAndLifecycleTest {
         awaitTag("history-unavailable-$rev2Id", useUnmergedTree = true)
         click("history-delete-$rev2Id")
         click("history-delete-confirm")
-        ui.waitUntil(15_000) {
-            ui.onAllNodesWithTag("history-item-$rev2Id").fetchSemanticsNodes().isEmpty()
-        }
+        awaitHistoryDeletion(rev2Id, rev1Id)
     }
 }

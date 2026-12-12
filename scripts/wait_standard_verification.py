@@ -1,9 +1,7 @@
-"""Gate Standard fixed-signature APK upload on all sharded instrumentation jobs.
+"""Wait for Standard jobs before delivering APKs.
 
-`sign-and-verify` starts via native `needs: verify` in parallel with the sharded
-`instrument-standard` emulator jobs and only waits at the very end before uploading
-fixed-signature APKs. QNN retains native `needs` and never polls while holding its
-private release channel lock.
+Standard upload waits for the instrumentation shards. The parallel QNN experiment
+also requires successful Standard signing, upgrade verification and both uploads.
 """
 from __future__ import annotations
 
@@ -15,7 +13,8 @@ import time
 import urllib.error
 import urllib.request
 
-REQUIRED_INSTRUMENT_JOBS = ("instrument-standard (0)", "instrument-standard (1)")
+REQUIRED_INSTRUMENT_JOBS = tuple(f"instrument-standard ({i})" for i in range(4))
+QNN_PREREQUISITES = REQUIRED_INSTRUMENT_JOBS + ("sign-and-verify",)
 TRANSIENT_HTTP = {408, 429, 500, 502, 503, 504}
 
 
@@ -140,30 +139,37 @@ def wait_for_instrumentation(
 
         if jobs_state(resolved, required_names) == "success":
             summary = ", ".join(f"{name}={resolved[name]['id']}" for name in required_names)
-            print(f"All required Standard instrumentation shards succeeded ({summary}).", flush=True)
+            print(f"All required Standard jobs succeeded ({summary}).", flush=True)
             return {name: resolved[name]["id"] for name in required_names}
 
         pending = [
             name for name in required_names
             if resolved[name] is None or resolved[name].get("status") != "completed"
         ]
-        print(f"Waiting for Standard instrumentation shards: {', '.join(pending)}...", flush=True)
+        print(f"Waiting for Standard jobs: {', '.join(pending)}...", flush=True)
         remaining = deadline - clock()
         if remaining > 0:
             sleep(min(15, remaining))
-    raise RuntimeError("Timed out waiting for Standard instrumentation shards; APK delivery blocked")
+    raise RuntimeError("Timed out waiting for Standard jobs; APK delivery blocked")
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument(
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument(
+        "--before-qnn-signing", action="store_true",
+        help="Require all four shards and sign-and-verify before using QNN signing credentials.",
+    )
+    mode.add_argument(
         "--job",
         action="append",
         dest="jobs",
-        help="Required instrumentation job name (repeatable; defaults to both shards).",
+        help="Required instrumentation job name (repeatable; defaults to all four shards).",
     )
     args = parser.parse_args()
-    required_names = tuple(args.jobs) if args.jobs else REQUIRED_INSTRUMENT_JOBS
+    required_names = (
+        QNN_PREREQUISITES if args.before_qnn_signing else tuple(args.jobs or REQUIRED_INSTRUMENT_JOBS)
+    )
     repo = os.environ["GITHUB_REPOSITORY"]
     run_id = os.environ["GITHUB_RUN_ID"]
     attempt = int(os.environ["GITHUB_RUN_ATTEMPT"])

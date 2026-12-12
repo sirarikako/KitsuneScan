@@ -6,6 +6,7 @@ import urllib.error
 from unittest.mock import Mock
 
 from wait_standard_verification import (
+    QNN_PREREQUISITES,
     REQUIRED_INSTRUMENT_JOBS,
     find_required_job,
     github_get,
@@ -14,7 +15,8 @@ from wait_standard_verification import (
 )
 
 RUN = "/repos/test/repo/actions/runs/123"
-SHARD_0, SHARD_1 = REQUIRED_INSTRUMENT_JOBS
+TWO_SHARDS = REQUIRED_INSTRUMENT_JOBS[:2]
+SHARD_0, SHARD_1 = TWO_SHARDS
 
 
 def job(name=SHARD_0, status="completed", conclusion="success", attempt=1, job_id=7,
@@ -44,24 +46,27 @@ class Clock:
 
 class WaitStandardVerificationTest(unittest.TestCase):
     def test_jobs_state_success_pending_and_failures(self):
+        def state(jobs):
+            return jobs_state(jobs, TWO_SHARDS)
+
         self.assertEqual(
-            jobs_state({SHARD_0: job(SHARD_0), SHARD_1: job(SHARD_1, job_id=8)}),
+            state({SHARD_0: job(SHARD_0), SHARD_1: job(SHARD_1, job_id=8)}),
             "success",
         )
         self.assertEqual(
-            jobs_state({SHARD_0: job(SHARD_0), SHARD_1: None}),
+            state({SHARD_0: job(SHARD_0), SHARD_1: None}),
             "pending",
         )
         self.assertEqual(
-            jobs_state({SHARD_0: job(SHARD_0), SHARD_1: job(SHARD_1, status="in_progress", conclusion=None)}),
+            state({SHARD_0: job(SHARD_0), SHARD_1: job(SHARD_1, status="in_progress", conclusion=None)}),
             "pending",
         )
         for conclusion in ("failure", "cancelled", "skipped", "timed_out", None):
             with self.subTest(conclusion=conclusion), self.assertRaises(RuntimeError):
-                jobs_state({SHARD_0: job(SHARD_0), SHARD_1: job(SHARD_1, conclusion=conclusion)})
+                state({SHARD_0: job(SHARD_0), SHARD_1: job(SHARD_1, conclusion=conclusion)})
         # Even while shard 0 is still pending, shard 1 failing must fail fast.
         with self.assertRaisesRegex(RuntimeError, "concluded failure"):
-            jobs_state({SHARD_0: None, SHARD_1: job(SHARD_1, conclusion="failure")})
+            state({SHARD_0: None, SHARD_1: job(SHARD_1, conclusion="failure")})
 
     def test_provenance_and_listing(self):
         for invalid in (job(run_id=999), job(head_sha="wrong"), job(attempt=2)):
@@ -86,11 +91,43 @@ class WaitStandardVerificationTest(unittest.TestCase):
             with self.subTest(old=old):
                 self.assertIsNone(find_required_job(listing(old), SHARD_0, "123", "abc", 2, allow_older=True))
 
-    def wait(self, get, attempt=1, deadline=60):
+    def wait(self, get, attempt=1, deadline=60, required_names=TWO_SHARDS):
         clock = Clock()
         return wait_for_instrumentation(
-            get, RUN, "123", attempt, deadline=deadline, clock=clock.clock, sleep=clock.sleep
+            get, RUN, "123", attempt, required_names=required_names,
+            deadline=deadline, clock=clock.clock, sleep=clock.sleep,
         )
+
+    def test_default_requires_every_shard(self):
+        shards = {name: job(name, job_id=i + 10) for i, name in enumerate(REQUIRED_INSTRUMENT_JOBS)}
+        self.assertEqual(jobs_state(shards), "success")
+        del shards["instrument-standard (3)"]
+        self.assertEqual(jobs_state(shards), "pending")
+
+    def test_qnn_waits_for_standard_delivery_and_all_four_shards(self):
+        shards = [job(f"instrument-standard ({i})", job_id=10 + i) for i in range(4)]
+        signing = job("sign-and-verify", job_id=20)
+        pending = dict(signing, status="in_progress", conclusion=None)
+        get = Mock(side_effect=[
+            run(), listing(*shards, pending),
+            run(), listing(*shards, signing),
+        ])
+        resolved = self.wait(get, required_names=QNN_PREREQUISITES)
+        self.assertEqual(resolved, {j["name"]: j["id"] for j in [*shards, signing]})
+        self.assertEqual(get.call_count, 4)
+
+    def test_qnn_does_not_accept_incomplete_or_unsuccessful_standard_jobs(self):
+        jobs = [job(name, job_id=i + 10) for i, name in enumerate(QNN_PREREQUISITES)]
+        for current in jobs:
+            other = [j for j in jobs if j != current]
+            with self.subTest(missing=current["name"]), self.assertRaisesRegex(RuntimeError, "Timed out"):
+                self.wait(Mock(side_effect=[run(), listing(*other)]), deadline=15,
+                          required_names=QNN_PREREQUISITES)
+            for result in ("skipped", "cancelled", "failure", "timed_out"):
+                with self.subTest(name=current["name"], result=result):
+                    get = Mock(side_effect=[run(), listing(*other, dict(current, conclusion=result))])
+                    with self.assertRaisesRegex(RuntimeError, f"concluded {result}"):
+                        self.wait(get, required_names=QNN_PREREQUISITES)
 
     def test_current_attempt_waits_for_both_shards(self):
         get = Mock(side_effect=[
