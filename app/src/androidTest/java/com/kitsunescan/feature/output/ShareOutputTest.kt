@@ -10,7 +10,6 @@ import android.content.IntentFilter
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Color
-import android.view.inspector.WindowInspector
 import android.net.Uri
 import android.os.Bundle
 import android.provider.MediaStore
@@ -30,13 +29,12 @@ import com.kitsunescan.core.data.ScanData
 import com.kitsunescan.core.designsystem.UiPreferences
 import com.kitsunescan.engine.output.LayoutRules
 import com.kitsunescan.engine.output.PrintMode
+import com.kitsunescan.feature.awaitScreenshotFrames
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.util.UUID
 import java.util.concurrent.CopyOnWriteArrayList
-import java.util.concurrent.CountDownLatch
-import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.awaitCancellation
@@ -375,19 +373,7 @@ class ShareOutputTest {
         if (InstrumentationRegistry.getArguments().getString("comparisonScreenshots") != "true") return
         ui.waitUntil(20_000) { ui.onNodeWithTag(visibleTag).isDisplayed() }
         ui.waitForIdle()
-        // Compose semantics can precede the frame seen by UiAutomation. Include
-        // dialog windows so this also waits for the share sheet's own surface.
-        val committed = ui.runOnIdle {
-            val roots = WindowInspector.getGlobalWindowViews().filter { it.isShown && it.isHardwareAccelerated }
-            check(roots.isNotEmpty())
-            CountDownLatch(roots.size).also { latch ->
-                for (root in roots) {
-                    root.viewTreeObserver.registerFrameCommitCallback { latch.countDown() }
-                    root.invalidate()
-                }
-            }
-        }
-        check(committed.await(5, TimeUnit.SECONDS)) { "No committed frame for $name" }
+        ui.awaitScreenshotFrames(name)
         val previous = lastCapture?.let { checkNotNull(BitmapFactory.decodeFile(it.path)) }
         try {
             val folder = File(context.cacheDir, "comparison-screenshots").apply { mkdirs() }

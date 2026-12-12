@@ -222,7 +222,10 @@ class EditorLocalAiAndTouchUpTest {
         ui.waitForIdle()
         val directory = File(context.cacheDir, "comparison-screenshots").apply { mkdirs() }
         val image = if (captureComposeFrame) ui.onRoot().captureToImage().asAndroidBitmap()
-            else checkNotNull(inst.uiAutomation.takeScreenshot())
+            else {
+                ui.awaitScreenshotFrames(name)
+                checkNotNull(inst.uiAutomation.takeScreenshot())
+            }
         try {
             File(directory, "$name.png").outputStream().use { image.compress(Bitmap.CompressFormat.PNG, 100, it) }
         } finally {
@@ -736,6 +739,7 @@ class EditorLocalAiAndTouchUpTest {
         click("editor-tab-3")
         awaitEnabled("ai-run")
         ui.onNodeWithTag("editor-region-restore").assertDoesNotExist()
+        ui.onNodeWithTag("ai-run").performScrollTo().assertIsDisplayed()
         screenshot("s11-handwriting")
         click("ai-run")
         awaitEnabled("compare-local-brush", timeoutMs = 45_000)
