@@ -164,11 +164,19 @@ class PageRenderer internal constructor(private val store: AssetStore) {
     )
 
     internal suspend fun prepareBrushPreview(snapshot: RenderSnapshot, maxEdge: Int?): BrushPreview {
-        val reference = loadReference(snapshot)
         val base = renderLayers(snapshot, RenderSpec(maxEdge = maxEdge), false)
-        return BrushPreview(base, reference, snapshot.restoration?.whiteBackground?.takeIf { it in 0..255 },
-            Adjustment.parse(snapshot.adjustment?.parametersJson))
+        return try {
+            brushInputs(snapshot, base)
+        } catch (failure: Throwable) {
+            base.recycle()
+            throw failure
+        }
     }
+
+    /** Borrows an immutable L3 raster. Reference and erase data are independent of display adjustment. */
+    internal suspend fun brushInputs(snapshot: RenderSnapshot, base: Bitmap) =
+        BrushPreview(base, loadReference(snapshot), snapshot.restoration?.whiteBackground?.takeIf { it in 0..255 },
+            Adjustment.parse(snapshot.adjustment?.parametersJson))
 
     internal suspend fun brushPreviewPatch(
         preview: BrushPreview,

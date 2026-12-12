@@ -25,6 +25,10 @@ class EditorViewModel(app: Application, private val savedState: SavedStateHandle
     internal val brushPresentation get() = editor.brushPresentation
     internal var beforePreview by editor::beforePreview
     private val previews = EditorPreviewController(editor)
+    init {
+        app.registerComponentCallbacks(previews.cache)
+        viewModelScope.coroutineContext[Job]?.invokeOnCompletion { app.unregisterComponentCallbacks(previews.cache) }
+    }
     private val transactions = EditorTransactionController(editor, previews)
     private val restoration = EditorRestorationController(app, editor, previews, transactions)
     internal var beforeWrite by transactions::beforeWrite
@@ -67,13 +71,7 @@ class EditorViewModel(app: Application, private val savedState: SavedStateHandle
         else transactions.applyGeometry(edit, changed)
     }
 
-    suspend fun renderNative(snapshot: RenderSnapshot): Bitmap =
-        checkNotNull(editor.data).renderer.render(snapshot, RenderSpec(maxEdge = null))
-
-    internal suspend fun prepareGeometryPreview(snapshot: RenderSnapshot, maxEdge: Int): Bitmap {
-        editor.beforePreview(EditorPreviewStage.GEOMETRY)
-        return checkNotNull(editor.data).renderer.renderSourcePreview(snapshot, maxEdge)
-    }
+    suspend fun renderNative(snapshot: RenderSnapshot) = previews.native(snapshot)
 
     internal fun openGeometry(anchor: CanvasAnchor) {
         val current = editor.current
@@ -84,12 +82,10 @@ class EditorViewModel(app: Application, private val savedState: SavedStateHandle
         val request = geometryPreviews.begin(identity)
         editor.current = current.copy(geometryPreparing = true)
         geometryJob = editor.scope.launch {
-            var pending: Bitmap? = null
             try {
                 val start = SystemClock.elapsedRealtime()
                 val maxEdge = minOf(2560, maxOf(snapshot.sourceWidth, snapshot.sourceHeight))
-                val bitmap = prepareGeometryPreview(snapshot, maxEdge)
-                pending = bitmap
+                val bitmap = previews.source(snapshot, maxEdge)
                 currentCoroutineContext().ensureActive()
                 if (!geometryPreviews.accepts(request, editor.previewIdentity())) return@launch
                 val latest = editor.current
@@ -98,7 +94,6 @@ class EditorViewModel(app: Application, private val savedState: SavedStateHandle
                     workspace = latest.workspace.openPanel(EditorPanel.GEOMETRY),
                     geometryPreparing = false, tool = GeometryEdit(snapshot, bitmap, geometry, anchor)
                 )
-                pending = null
                 Log.d("GeometryScreen", "S06 preview prepared: ${bitmap.width}×${bitmap.height}, ${SystemClock.elapsedRealtime() - start}ms")
             } catch (e: CancellationException) {
                 throw e
@@ -109,7 +104,6 @@ class EditorViewModel(app: Application, private val savedState: SavedStateHandle
                     editor.current = latest.copy(error = true, errorMessage = null, errorNonce = latest.errorNonce + 1)
                 }
             } finally {
-                pending?.recycle()
                 if (geometryPreviews.accepts(request, editor.previewIdentity())) {
                     editor.current = editor.current.copy(geometryPreparing = false)
                 }
@@ -137,13 +131,7 @@ class EditorViewModel(app: Application, private val savedState: SavedStateHandle
         if (editor.current.cropReturn == value) editor.current = editor.current.copy(cropReturn = null)
     }
 
-    suspend fun renderFilter(snapshot: RenderSnapshot, filter: PageFilter): Bitmap {
-        val a = Adjustment.parse(snapshot.adjustment?.parametersJson).copy(filter = filter)
-        return checkNotNull(editor.data).renderer.render(
-            snapshot.copy(adjustment = AdjustmentRow("filter-preview", snapshot.page.id, a.json())),
-            RenderSpec(maxEdge = 160)
-        )
-    }
+    suspend fun renderFilter(snapshot: RenderSnapshot, filter: PageFilter) = previews.filter(snapshot, filter)
 
     internal suspend fun hasReadableBrushReference(snapshot: RenderSnapshot): Boolean =
         editor.data?.renderer?.hasReadableBrushReference(snapshot) == true
@@ -254,10 +242,7 @@ class EditorViewModel(app: Application, private val savedState: SavedStateHandle
         return true
     }
 
-    internal suspend fun prepareBrushPreview(snapshot: RenderSnapshot, maxEdge: Int?): PageRenderer.BrushPreview {
-        editor.beforePreview(if (maxEdge == null) EditorPreviewStage.BRUSH_HIGH else EditorPreviewStage.BRUSH_LOW)
-        return checkNotNull(editor.data).renderer.prepareBrushPreview(snapshot, maxEdge)
-    }
+    internal suspend fun brushImages(session: BrushSession, maxEdge: Int?) = previews.brushImages(session, maxEdge)
 
     internal suspend fun renderBrushPatch(
         preview: PageRenderer.BrushPreview,
@@ -265,25 +250,8 @@ class EditorViewModel(app: Application, private val savedState: SavedStateHandle
         area: android.graphics.Rect
     ) = checkNotNull(editor.data).renderer.brushPreviewPatch(preview, strokes, area)
 
-    internal suspend fun renderBrushOriginal(snapshot: RenderSnapshot, maxEdge: Int?): Bitmap =
-        checkNotNull(editor.data).renderer.render(snapshot.copy(restoration = null, mask = null, adjustment = null),
-            RenderSpec(maxEdge = maxEdge))
-
-    suspend fun renderComparison(
-        snapshot: RenderSnapshot,
-        candidate: RestorationCandidate
-    ): Pair<Bitmap, Bitmap> {
-        val baseline = snapshot.copy(restoration = null, mask = null)
-        val session = checkNotNull(editor.current.candidateSession)
-        check(session.result === candidate)
-        val before = renderNative(baseline.copy(adjustment = null))
-        try {
-            return before to renderNative(session.snapshot(snapshot))
-        } catch (e: Throwable) {
-            before.recycle()
-            throw e
-        }
-    }
+    suspend fun renderComparison(snapshot: RenderSnapshot, candidate: RestorationCandidate) =
+        previews.comparison(snapshot, candidate)
 
     fun open(id: String, session: String, initialAutoBinarization: Boolean? = null) {
         if (editor.id == session && editor.current.pageId == id) return

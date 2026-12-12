@@ -205,7 +205,10 @@ internal class EditorRestorationController(
     fun releaseCandidate(state: EditorState) {
         candidatePreviewJob?.cancel()
         candidatePreviewJob = null
-        state.candidate?.let(::disposeCandidate)
+        state.candidate?.let {
+            previews.cache.forgetCandidate(it.row.id)
+            disposeCandidate(it)
+        }
     }
 
     private fun disposeCandidate(candidate: RestorationCandidate) {
@@ -245,6 +248,7 @@ internal class EditorRestorationController(
         if (current.draft != session.result.draft || current.closed || current.busy) return false
         editor.brushPresentation = null
         val request = session.updating(strokes)
+        if (request.revision != session.revision) previews.cache.forgetCandidate(session.id)
         candidatePreviewJob?.cancel()
         editor.current = current.copy(
             workspace = current.workspace.closeBrush(applied = true),

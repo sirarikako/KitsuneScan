@@ -813,22 +813,16 @@ private fun CompareScreen(
     val native by key(candidate.after, editsEnabled, zoomed) {
         produceState(NativeComparison()) {
             if (zoomed && editsEnabled) {
-                var owned: Pair<Bitmap, Bitmap>? = null
-                var published = false
                 try {
-                    owned = vm.renderComparison(snapshot, candidate)
+                    val images = vm.renderComparison(snapshot, candidate)
                     currentCoroutineContext().ensureActive()
-                    value = NativeComparison(owned)
-                    published = true
+                    value = NativeComparison(images)
                 } catch (failure: CancellationException) {
                     throw failure
                 } catch (_: Exception) {
                     value = NativeComparison(failed = true)
                 } catch (_: OutOfMemoryError) {
                     value = NativeComparison(failed = true)
-                } finally {
-                    // Published frames may still be referenced by a recorded draw.
-                    if (!published) owned?.let { (a, b) -> a.recycle(); b.recycle() }
                 }
             }
         }

@@ -71,6 +71,41 @@ import kotlin.math.roundToInt
 @RunWith(AndroidJUnit4::class)
 class EditorLocalAiAndTouchUpTest {
     @Test
+    fun unchangedBrushAndCropReenterWithoutRenderingAndPhysicalSizeReusesDisplay() {
+        val page = seedAlignedRestoration()
+        openEditor(page)
+        val editor = editorViewModel()
+        val first = checkNotNull(editor.state.value.bitmap)
+        val renderer = data().renderer
+        val count = java.util.concurrent.atomic.AtomicInteger()
+        renderer.onLayerRender = { count.incrementAndGet() }
+        try {
+            repeat(2) {
+                click("editor-tab-4")
+                awaitEnabled("brush-tool-erase")
+                assertSame(first, editor.brushPresentation?.displayed?.images?.preview?.base)
+                click("brush-back")
+                awaitEnabled("editor-tab-0")
+                assertEquals(1, count.get())
+            }
+            repeat(2) {
+                click("editor-tab-0")
+                awaitEnabled("geometry-apply")
+                click("geometry-cancel")
+                awaitEnabled("editor-done")
+                assertEquals(2, count.get())
+            }
+            ui.runOnIdle { editor.physicalSize(com.kitsunescan.engine.output.MmSize(210.0, 297.0)) }
+            awaitEnabled("editor-done")
+            assertSame(first, editor.state.value.bitmap)
+            assertTrue(editor.state.value.dirty)
+            assertEquals(2, count.get())
+        } finally {
+            renderer.onLayerRender = null
+        }
+    }
+
+    @Test
     fun candidateWriteFailureShowsMessageAboveComparisonControlsAndCanRetryOnce() {
         importSyntheticModel()
         val page = seedPage()

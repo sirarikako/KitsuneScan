@@ -14,12 +14,15 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 
 internal class EditorPreviewController(private val editor: EditorSession) {
+    val cache = WorkspacePreviewCache()
+    private val renderer get() = checkNotNull(editor.data).renderer
     private val editorPreviews = PreviewRequests()
     private var previewJob: Job? = null
     var stableBitmap: Bitmap? = null
         private set
 
     fun clear() {
+        cache.clear()
         cancelPreview()
         stableBitmap = null
     }
@@ -28,6 +31,64 @@ internal class EditorPreviewController(private val editor: EditorSession) {
         editorPreviews.invalidate()
         previewJob?.cancel()
         previewJob = null
+    }
+
+    /** Validate the exact revision for publication, even when two revisions share pixel inputs. */
+    private suspend fun pixels(
+        input: RenderSnapshot,
+        spec: RenderSpec,
+        candidate: CandidateSession? = null,
+        sourceOnly: Boolean = false,
+        render: suspend () -> Bitmap = { renderer.render(input, spec) }
+    ): Bitmap {
+        val session = checkNotNull(editor.id)
+        val key = PreviewPixels.of(session, input, spec, sourceOnly, candidate)
+        return cache.borrow(key, valid = {
+            val state = editor.current
+            state.sessionId == session && state.pageId == input.page.id &&
+                state.draft?.workingRevisionId == input.revision.id && !state.closed &&
+                (candidate == null || candidate === state.candidateSession)
+        }, render = render)
+    }
+
+    suspend fun native(snapshot: RenderSnapshot) = pixels(snapshot, RenderSpec())
+
+    suspend fun source(snapshot: RenderSnapshot, maxEdge: Int): Bitmap {
+        editor.beforePreview(EditorPreviewStage.GEOMETRY)
+        return pixels(snapshot, RenderSpec(maxEdge), sourceOnly = true) {
+            renderer.renderSourcePreview(snapshot, maxEdge)
+        }
+    }
+
+    suspend fun filter(snapshot: RenderSnapshot, filter: PageFilter): Bitmap {
+        val adjustment = Adjustment.parse(snapshot.adjustment?.parametersJson).copy(filter = filter)
+        return pixels(snapshot.copy(adjustment = AdjustmentRow("filter-preview", snapshot.page.id, adjustment.json())),
+            RenderSpec(160))
+    }
+
+    private fun RenderSnapshot.original() = copy(restoration = null, mask = null, adjustment = null)
+
+    suspend fun comparison(snapshot: RenderSnapshot, candidate: RestorationCandidate): Pair<Bitmap, Bitmap> {
+        val session = checkNotNull(editor.current.candidateSession)
+        check(session.result === candidate)
+        val original = native(snapshot.original())
+        return original to pixels(session.snapshot(snapshot), RenderSpec(), session)
+    }
+
+    suspend fun brushImages(brush: BrushSession, maxEdge: Int?): BrushImages {
+        editor.beforePreview(if (maxEdge == null) EditorPreviewStage.BRUSH_HIGH else EditorPreviewStage.BRUSH_LOW)
+        if (editor.current.brushSession?.key !== brush.key) throw CancellationException("Brush closed")
+        val snapshot = brush.snapshot
+        val candidate = editor.current.candidateSession
+        val spec = RenderSpec(maxEdge)
+        // L3 is the computation base. Only an unadjusted L4 can stand in for that base.
+        val base = pixels(snapshot.copy(adjustment = null), spec, candidate)
+        val preview = renderer.brushInputs(snapshot, base)
+        val original = pixels(snapshot.original(), spec)
+        val result = if (preview.adjustment == Adjustment()) base else pixels(snapshot, spec, candidate) {
+            renderer.brushPreviewPatch(preview, emptyList(), android.graphics.Rect(0, 0, base.width, base.height))
+        }
+        return BrushImages(preview, original, result)
     }
 
     suspend fun refresh() {
@@ -52,12 +113,11 @@ internal class EditorPreviewController(private val editor: EditorSession) {
 
             editor.beforePreview(EditorPreviewStage.BITMAP)
             val rendered = try {
-                source.renderer.render(snapshot, RenderSpec(maxEdge = 1440))
+                pixels(snapshot, RenderSpec(maxEdge = 1440))
             } catch (failure: OutOfMemoryError) {
                 throw IllegalStateException("Unable to allocate editor preview", failure)
             }
             if (session != editor.id || active != editor.draft || !currentCoroutineContext().isActive) {
-                rendered.recycle()
                 currentCoroutineContext().ensureActive()
                 return
             }
@@ -118,7 +178,7 @@ internal class EditorPreviewController(private val editor: EditorSession) {
         val source = editor.data ?: return
         val snapshot = editor.current.snapshot ?: return
         val identity = editor.previewIdentity() ?: return
-        if (editor.current.busy || editor.current.closed || editor.current.candidate != null) return
+        if (editor.current.busy || editor.current.closed || editor.current.tool !is AdjustmentSession) return
         cancelPreview()
         if (Adjustment.parse(snapshot.adjustment?.parametersJson) == value) {
             editor.current = editor.current.copy(bitmap = stableBitmap, transientPreview = false)

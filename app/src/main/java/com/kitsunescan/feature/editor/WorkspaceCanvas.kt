@@ -186,7 +186,6 @@ internal fun WorkspaceCanvas(
                 try {
                     val bitmap = newestRender()
                     if (currentCoroutineContext().isActive) this.value = WorkspaceDetail(revision, bitmap)
-                    else bitmap.recycle()
                 } catch (e: CancellationException) {
                     throw e
                 } catch (_: Exception) {
