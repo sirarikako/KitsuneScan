@@ -1,8 +1,8 @@
 package com.kitsunescan.feature.editor
 
-enum class EditorPanel { MAIN, GEOMETRY, ADJUST, FILTER, AI, REGION_RESTORE, HISTORY }
+enum class EditorPanel { MAIN, GEOMETRY, ADJUST, FILTER, AI, HISTORY }
 
-internal enum class WorkspaceMode { EDIT, GEOMETRY, ADJUST, FILTER, COMPARE, BRUSH, REGION_RESTORE, HISTORY }
+internal enum class WorkspaceMode { EDIT, GEOMETRY, ADJUST, FILTER, COMPARE, BRUSH, HISTORY }
 internal enum class WorkspaceOverlay { HANDWRITING, PROCESSING }
 
 internal sealed interface WorkspaceObject {
@@ -20,14 +20,7 @@ internal data class EditorWorkspace private constructor(
 ) {
     fun openPanel(panel: EditorPanel): EditorWorkspace {
         if (mode == WorkspaceMode.BRUSH || overlay == WorkspaceOverlay.PROCESSING) return this
-        if (target is WorkspaceObject.Candidate) {
-            return when {
-                panel == EditorPanel.REGION_RESTORE && mode == WorkspaceMode.COMPARE ->
-                    EditorWorkspace(WorkspaceMode.REGION_RESTORE, target, returnTo = this)
-                panel == EditorPanel.AI && mode == WorkspaceMode.REGION_RESTORE -> checkNotNull(returnTo)
-                else -> this
-            }
-        }
+        if (target is WorkspaceObject.Candidate) return this
         return when (panel) {
             EditorPanel.MAIN -> main
             EditorPanel.AI -> main.copy(overlay = WorkspaceOverlay.HANDWRITING)
@@ -35,7 +28,6 @@ internal data class EditorWorkspace private constructor(
             EditorPanel.ADJUST -> EditorWorkspace(WorkspaceMode.ADJUST, returnTo = main)
             EditorPanel.FILTER -> EditorWorkspace(WorkspaceMode.FILTER, returnTo = main)
             EditorPanel.HISTORY -> EditorWorkspace(WorkspaceMode.HISTORY, returnTo = main)
-            EditorPanel.REGION_RESTORE -> EditorWorkspace(WorkspaceMode.REGION_RESTORE, returnTo = main)
         }
     }
 

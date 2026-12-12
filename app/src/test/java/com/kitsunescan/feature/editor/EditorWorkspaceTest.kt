@@ -28,13 +28,9 @@ class EditorWorkspaceTest {
         val compare = sheet.startProcessing().showCandidate("candidate-1")
         assertEquals(WorkspaceMode.COMPARE, compare.mode)
         assertEquals(WorkspaceObject.Candidate("candidate-1"), compare.target)
-        assertEquals(compare, compare.openPanel(EditorPanel.GEOMETRY))
-        assertEquals(compare, compare.openPanel(EditorPanel.MAIN))
-
-        val region = compare.openPanel(EditorPanel.REGION_RESTORE)
-        assertEquals(WorkspaceMode.REGION_RESTORE, region.mode)
-        assertEquals(compare.target, region.target)
-        assertEquals(compare, region.openPanel(EditorPanel.AI))
+        EditorPanel.entries.forEach { panel ->
+            assertEquals(compare, compare.openPanel(panel))
+        }
 
         val brush = compare.openBrush()
         assertEquals(WorkspaceMode.BRUSH, brush.mode)

@@ -253,6 +253,7 @@ class PhaseOneFlowTest {
             val memory = Debug.MemoryInfo().also(Debug::getMemoryInfo)
             samples.add("$screen,${SystemClock.elapsedRealtime() - readyFrom},${memory.totalPss}")
             val image = if (screen == "s11-workspace") {
+                ui.awaitScreenshotFrames(screen)
                 checkNotNull(InstrumentationRegistry.getInstrumentation().uiAutomation.takeScreenshot())
             } else {
                 ui.onRoot().captureToImage().asAndroidBitmap()

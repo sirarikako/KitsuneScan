@@ -294,24 +294,48 @@ class EditorRendererTest {
             listOf(listOf(BrushPoint(.2f, .25f), BrushPoint(.8f, .25f))))
         val erase = BrushStroke(BrushTool.ERASE, .06f, pageClip, listOf(listOf(BrushPoint(.2f, .25f))))
         val strokes = listOf(restore, erase)
-        val mask = BrushStrokes.mask(geometry.id, listOf(rect), strokes)
-        val edited = repo.saveMaskChange(base, mask, expectedRestorationId = result.id)
+        val legacy = MaskRow("legacy", geometry.id, MaskRegions.toJson(listOf(rect)))
+        val masked = repo.saveMaskChange(base, legacy, expectedRestorationId = result.id)
+        val legacySnapshot = repo.renderSnapshot(page.id, masked.workingRevisionId)
+        val preview = renderer.prepareBrushPreview(legacySnapshot, maxEdge = null)
+        val patch = try {
+            assertEquals(Color.RED, preview.base.getPixel(16, 30))
+            assertEquals(Color.GREEN, preview.base.getPixel(51, 30))
+            renderer.brushPreviewPatch(preview, strokes, android.graphics.Rect(0, 0, 80, 120))
+        } finally { preview.base.recycle() }
+        val mask = BrushStrokes.mask(geometry.id, strokes, legacy.regionsJson)
+        val edited = repo.saveMaskChange(masked, mask, expectedRestorationId = result.id)
         val resized = repo.savePhysicalSize(edited, com.kitsunescan.engine.output.MmSize(100.0, 150.0))
         val snapshot = repo.renderSnapshot(page.id, resized.workingRevisionId)
         assertEquals(snapshot.geometry.id, snapshot.restoration?.geometryId)
         assertEquals(reference.id, snapshot.restoration?.binaryReferenceAssetId)
         assertEquals(241, snapshot.restoration?.whiteBackground)
+        assertEquals(legacy.regionsJson, snapshot.mask?.regionsJson)
         assertEquals(strokes, BrushStrokes.parse(snapshot.mask?.strokesJson))
         val bitmap = renderer.render(snapshot, RenderSpec())
         try {
+            assertTrue(patch.sameAs(bitmap))
             assertEquals(Color.rgb(241, 241, 241), bitmap.getPixel(16, 30))
             assertEquals(Color.BLACK, bitmap.getPixel(25, 30))
             assertEquals(Color.WHITE, bitmap.getPixel(51, 30))
             assertEquals(Color.RED, bitmap.getPixel(10, 10))
             assertEquals(Color.GREEN, bitmap.getPixel(60, 80))
+            val png = File(root, "legacy-with-strokes.png")
+            com.kitsunescan.engine.output.ImageExporter(renderer).write(listOf(snapshot), png)
+            val exported = checkNotNull(android.graphics.BitmapFactory.decodeFile(png.path))
+            try { assertTrue(exported.sameAs(bitmap)) } finally { exported.recycle() }
         } finally {
+            patch.recycle()
             bitmap.recycle()
         }
+        val restored = repo.selectDraftRevision(resized, masked.workingRevisionId)
+        val historical = repo.renderSnapshot(page.id, restored.workingRevisionId)
+        assertEquals(legacy, historical.mask)
+        val thumbnail = renderer.render(historical, RenderSpec(maxEdge = 60))
+        try {
+            assertEquals(Color.RED, thumbnail.getPixel(8, 15))
+            assertEquals(Color.GREEN, thumbnail.getPixel(30, 40))
+        } finally { thumbnail.recycle() }
         store.discardBinaryReference(reference.id)
         assertEquals(reference.id, db.assets().get(reference.id)?.id)
         val orphan = store.ingest("BINARY_REFERENCE") { ByteArrayInputStream(packed.array()) }

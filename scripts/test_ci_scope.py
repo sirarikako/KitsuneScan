@@ -52,6 +52,12 @@ class KitsuneScanCiScopeTest(unittest.TestCase):
         self.assertTrue(editor_screen["run_android"])
         self.assertTrue(editor_screen["capture_screenshots"])
 
+        touch_up = classify_scope(
+            "pull_request",
+            ["app/src/androidTest/java/com/kitsunescan/feature/EditorLocalAiAndTouchUpTest.kt"],
+        )
+        self.assertTrue(touch_up["capture_screenshots"])
+
         unrelated_editor = classify_scope(
             "pull_request",
             ["app/src/main/java/com/kitsunescan/feature/editor/GeometryTools.kt"],

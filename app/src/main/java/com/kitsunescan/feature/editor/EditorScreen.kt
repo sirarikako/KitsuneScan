@@ -27,9 +27,7 @@ import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
@@ -91,7 +89,7 @@ fun EditorScreen(
         PreviewIdentity(session, it.page.id, it.geometry.id, it.revision.id, state.candidate?.row?.id)
     }
     val ordinaryAnchor = rememberWorkspaceAnchor(pageId, snapshot?.geometry)
-    val separateFlow = workspace.mode == WorkspaceMode.HISTORY || workspace.mode == WorkspaceMode.REGION_RESTORE
+    val separateFlow = workspace.mode == WorkspaceMode.HISTORY
     val workspaceHost = key(pageId, session, separateFlow) { rememberEditorWorkspaceHost() }
     LaunchedEffect(workspaceHost, state.geometryPreparing, workspace.mode) {
         if (!state.geometryPreparing && workspace.mode != WorkspaceMode.GEOMETRY) workspaceHost.clearCropSource()
@@ -212,60 +210,26 @@ fun EditorScreen(
             if (ordinary) ordinaryAnchor.value = anchor
         }
     } else if (workspace.target is WorkspaceObject.Candidate && candidate != null && snapshot != null) {
-        if (workspace.mode == WorkspaceMode.REGION_RESTORE) {
-            RegionRestoreScreen(
-                snapshot = snapshot.copy(restoration = null, mask = null),
-                restoration = candidate.row,
-                initialRegions = state.candidateMaskRegions,
-                initialBitmap = candidate.after,
+        compareState.SaveableStateProvider(candidate.row.id) {
+            CompareScreen(
+                snapshot = snapshot,
+                candidate = candidate,
+                busy = state.busy,
+                previewUpdating = state.candidatePreviewUpdating,
+                previewFailed = state.candidatePreviewFailed,
                 vm = vm,
-                onClose = { vm.setPanel(EditorPanel.AI) },
-                onApply = { updatedRegions ->
-                    vm.updateCandidateMaskRegions(updatedRegions)
-                    vm.setPanel(EditorPanel.AI)
+                viewportState = comparisonViewport,
+                host = workspaceHost,
+                visualIdentity = visualIdentity,
+                reject = vm::rejectCandidate,
+                openBrush = vm::openWorkspaceBrush,
+                retryPreview = vm::retryCandidatePreview,
+                apply = {
+                    ordinaryAnchor.value = comparisonViewport.value.anchor
+                    vm.applyCandidate()
                 }
             )
-        } else {
-            compareState.SaveableStateProvider(candidate.row.id) {
-                CompareScreen(
-                    snapshot = snapshot,
-                    candidate = candidate,
-                    regions = state.candidateMaskRegions,
-                    busy = state.busy,
-                    previewUpdating = state.candidatePreviewUpdating,
-                    previewFailed = state.candidatePreviewFailed,
-                    vm = vm,
-                    viewportState = comparisonViewport,
-                    host = workspaceHost,
-                    visualIdentity = visualIdentity,
-                    reject = vm::rejectCandidate,
-                    openBrush = vm::openWorkspaceBrush,
-                    openRegionRestore = { vm.setPanel(EditorPanel.REGION_RESTORE) },
-                    retryPreview = vm::retryCandidatePreview,
-                    apply = {
-                        ordinaryAnchor.value = comparisonViewport.value.anchor
-                        vm.applyCandidate()
-                    }
-                )
-            }
         }
-    } else if (workspace.mode == WorkspaceMode.REGION_RESTORE && snapshot != null && vm.hasAlignedRestoration(snapshot)) {
-        val restoration = checkNotNull(snapshot.restoration)
-        val initialRegions = remember(snapshot.mask?.id, snapshot.mask?.regionsJson) {
-            runCatching { MaskRegions.parse(snapshot.mask?.regionsJson) }.getOrDefault(emptyList())
-        }
-        RegionRestoreScreen(
-            snapshot = snapshot,
-            restoration = restoration,
-            initialRegions = initialRegions,
-            initialBitmap = editorBitmap,
-            vm = vm,
-            onClose = { vm.setPanel(EditorPanel.MAIN) },
-            onApply = { updatedRegions ->
-                vm.setPanel(EditorPanel.MAIN)
-                vm.applyEditorMaskRegions(updatedRegions)
-            }
-        )
     } else if (workspace.mode == WorkspaceMode.HISTORY && snapshot != null) {
         VersionHistoryScreen(
             snapshot = snapshot,
@@ -466,13 +430,11 @@ fun EditorScreen(
                 enabled = enabled,
                 mockAvailable = vm.mockAvailable,
                 hasActiveBatchJob = hasActiveBatchJob,
-                canRegionRestore = vm.hasAlignedRestoration(snapshot),
                 onDismiss = { vm.setPanel(EditorPanel.MAIN) },
                 onStartLocalAi = { vm.startLocalAi(it) },
                 onBinarizationChanged = vm::setSheetBinarization,
                 onOpenModels = { openSettings(SettingsStart.MODELS) },
                 onOpenLocalAiSettings = { openSettings(SettingsStart.LOCAL_AI) },
-                onOpenRegionRestore = { vm.setPanel(EditorPanel.REGION_RESTORE) },
                 onStartMock = { fail -> vm.startMock(fail) }
             )
         }
@@ -486,13 +448,11 @@ private fun AiMethodSheet(
     enabled: Boolean,
     mockAvailable: Boolean,
     hasActiveBatchJob: Boolean,
-    canRegionRestore: Boolean,
     onDismiss: () -> Unit,
     onStartLocalAi: (LocalRestorationParameters) -> Unit,
     onBinarizationChanged: (Boolean) -> Unit,
     onOpenModels: () -> Unit,
     onOpenLocalAiSettings: () -> Unit,
-    onOpenRegionRestore: () -> Unit,
     onStartMock: (Boolean) -> Unit
 ) {
     val defaultModel = state.defaultModel
@@ -501,10 +461,6 @@ private fun AiMethodSheet(
         LocalBackendChoice.NPU -> stringResource(R.string.ai_backend_npu)
         LocalBackendChoice.CPU -> stringResource(R.string.ai_backend_cpu)
     }
-    val existingRegionCount = remember(snapshot.mask?.id, snapshot.mask?.regionsJson) {
-        runCatching { MaskRegions.parse(snapshot.mask?.regionsJson).size }.getOrDefault(0)
-    }
-
     ScanSheet(onDismissRequest = onDismiss, skipPartiallyExpanded = true) {
         Column(
             Modifier
@@ -605,35 +561,6 @@ private fun AiMethodSheet(
             ) {
                 Text(stringResource(R.string.ai_start_processing))
             }
-
-            val disabledColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.38f)
-            ListItem(
-                headlineContent = { Text(stringResource(R.string.region_restore_title)) },
-                supportingContent = {
-                    Text(
-                        when {
-                            !canRegionRestore -> stringResource(R.string.region_restore_disabled_reason)
-                            existingRegionCount > 0 -> stringResource(R.string.brush_region_summary_count, existingRegionCount)
-                            else -> stringResource(R.string.brush_region_summary)
-                        }
-                    )
-                },
-                leadingContent = {
-                    ScanGlyph(ScanIcon.CROP, tint = if (canRegionRestore) LocalContentColor.current else disabledColor)
-                },
-                trailingContent = {
-                    ScanGlyph(ScanIcon.NEXT, tint = if (canRegionRestore) LocalContentColor.current else disabledColor)
-                },
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clickable(enabled = enabled && canRegionRestore, role = Role.Button, onClick = onOpenRegionRestore)
-                    .testTag("editor-region-restore"),
-                colors = ListItemDefaults.colors(
-                    containerColor = Color.Transparent,
-                    headlineColor = if (canRegionRestore) MaterialTheme.colorScheme.onSurface else disabledColor,
-                    supportingColor = if (canRegionRestore) MaterialTheme.colorScheme.onSurfaceVariant else disabledColor
-                )
-            )
 
             if (mockAvailable) {
                 HorizontalDivider()
@@ -854,7 +781,6 @@ private data class NativeComparison(val images: Pair<Bitmap, Bitmap>? = null, va
 private fun CompareScreen(
     snapshot: RenderSnapshot,
     candidate: RestorationCandidate,
-    regions: List<MaskRect>,
     busy: Boolean,
     previewUpdating: Boolean,
     previewFailed: Boolean,
@@ -864,7 +790,6 @@ private fun CompareScreen(
     visualIdentity: PreviewIdentity?,
     reject: (Boolean) -> Unit,
     openBrush: (Boolean, () -> Boolean) -> Unit,
-    openRegionRestore: () -> Unit,
     retryPreview: () -> Unit,
     apply: () -> Unit
 ) {
@@ -877,13 +802,13 @@ private fun CompareScreen(
     val editsEnabled = !previewUpdating && !previewFailed
     // Reset synchronously when the edited preview changes. The previous coroutine's
     // result may still exist until cancellation has reached the renderer.
-    val native by key(candidate.after, regions, editsEnabled, zoomed) {
+    val native by key(candidate.after, editsEnabled, zoomed) {
         produceState(NativeComparison()) {
             if (zoomed && editsEnabled) {
                 var owned: Pair<Bitmap, Bitmap>? = null
                 var published = false
                 try {
-                    owned = vm.renderComparison(snapshot, candidate, regions)
+                    owned = vm.renderComparison(snapshot, candidate)
                     currentCoroutineContext().ensureActive()
                     value = NativeComparison(owned)
                     published = true
@@ -976,15 +901,6 @@ private fun CompareScreen(
                         ScanIconButton(ScanIcon.MORE, stringResource(R.string.more_actions),
                             { moreOpen = true }, Modifier.testTag("compare-more"), visualReady && !busy && pendingExit == null)
                         DropdownMenu(expanded = moreOpen, onDismissRequest = { moreOpen = false }) {
-                            DropdownMenuItem(
-                                text = { Text(stringResource(R.string.region_restore_title)) },
-                                onClick = {
-                                    moreOpen = false
-                                    openRegionRestore()
-                                },
-                                enabled = visualReady && actionsEnabled,
-                                modifier = Modifier.testTag("compare-region-restore")
-                            )
                             DropdownMenuItem(
                                 text = { Text(stringResource(if (isMock) R.string.editor_discard else R.string.ai_compare_reprocess)) },
                                 onClick = {
@@ -1175,26 +1091,15 @@ private fun CompareScreen(
                         sliding -> stringResource(R.string.compare_split_status, beforeLabel, afterLabel)
                         else -> afterLabel
                     }
-                    Column(Modifier.weight(1f)) {
-                        val statusStyle = MaterialTheme.typography.labelMedium
-                        val statusHeight = with(LocalDensity.current) { statusStyle.lineHeight.toDp() }
-                        Text(
-                            status,
-                            modifier = Modifier.fillMaxWidth().height(statusHeight).testTag("compare-status"),
-                            autoSize = TextAutoSize.StepBased(minFontSize = 10.sp, maxFontSize = statusStyle.fontSize),
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            style = statusStyle
-                        )
-                        if (regions.isNotEmpty()) {
-                            Text(
-                                pluralStringResource(R.plurals.ai_compare_regions_badge, regions.size, regions.size),
-                                modifier = Modifier.fillMaxWidth().testTag("compare-regions-badge"),
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.primary
-                            )
-                        }
-                    }
+                    val statusStyle = MaterialTheme.typography.labelMedium
+                    Text(
+                        status,
+                        modifier = Modifier.weight(1f).testTag("compare-status"),
+                        autoSize = TextAutoSize.StepBased(minFontSize = 10.sp, maxFontSize = statusStyle.fontSize),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        style = statusStyle
+                    )
                     ComparisonActions(
                         sliding = sliding,
                         onToggleSlide = { sliding = it },
