@@ -588,8 +588,8 @@ fun DocumentScreen(
     }
     fun beginRename(doc: DocumentRow) { renameText = doc.name; renameId = doc.id }
     BackHandler(enabled = selecting || (document == null && searchOpen) || selected != null) {
-        // Only the close button dismisses selection. Dialogs handle their own back events.
-        if (!blocked && !selecting) when {
+        if (!blocked) when {
+            selecting -> exitSelection()
             document == null && searchOpen -> { searchOpen = false; search = "" }
             else -> vm.select(null)
         }

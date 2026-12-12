@@ -116,8 +116,10 @@ class DocumentHomeDetailTest {
         ui.onNodeWithTag("document-$a").performTouchInput { longClick() }
         await("home-selection-share")
         ui.onNodeWithTag("import-sources").assertDoesNotExist()
-        click("selection-close")
+        InstrumentationRegistry.getInstrumentation().sendKeyDownUpSync(android.view.KeyEvent.KEYCODE_BACK)
         await("import-sources")
+        ui.onNodeWithTag("selection-close").assertDoesNotExist()
+        ui.onNodeWithTag("documents-list").assertIsDisplayed()
     }
 
     @Test fun filteredSelectAllAndCardShareMenu() {
@@ -157,8 +159,10 @@ class DocumentHomeDetailTest {
         click("document-$first")
         ui.onNodeWithTag("home-selection-share").assertIsNotEnabled()
         InstrumentationRegistry.getInstrumentation().sendKeyDownUpSync(android.view.KeyEvent.KEYCODE_BACK)
-        click("selection-close")
         await("document-search-input")
+        ui.onNodeWithTag("selection-close").assertDoesNotExist()
+        ui.onNodeWithTag("document-search-input").assertTextContains(query)
+        ui.onNodeWithTag("document-$excluded").assertDoesNotExist()
     }
 
     @Test fun homeLastRowStaysAboveTheBarThroughoutBothStages() {
@@ -280,13 +284,17 @@ class DocumentHomeDetailTest {
         ui.onNodeWithText(zero).assertIsDisplayed()
         click("page-${pages.first()}")
         ui.onNodeWithTag("document-share").assertIsEnabled()
-        InstrumentationRegistry.getInstrumentation().sendKeyDownUpSync(android.view.KeyEvent.KEYCODE_BACK)
-        ui.onNodeWithTag("document-share").assertIsEnabled()
         click("page-${pages.first()}")
         ui.onNodeWithTag("document-share").assertIsNotEnabled()
-        click("selection-close")
+        InstrumentationRegistry.getInstrumentation().sendKeyDownUpSync(android.view.KeyEvent.KEYCODE_BACK)
         await("document-back")
         ui.onNodeWithTag("document-share").assertIsEnabled()
+        ui.onNodeWithTag("page-${pages.first()}").performSemanticsAction(SemanticsActions.OnLongClick)
+        await("selection-delete")
+        InstrumentationRegistry.getInstrumentation().sendKeyDownUpSync(android.view.KeyEvent.KEYCODE_BACK)
+        await("document-add")
+        ui.onNodeWithTag("selection-close").assertDoesNotExist()
+        ui.onNodeWithTag("page-${pages.first()}").assertIsDisplayed()
     }
 
     @Test fun detailDragAndSelectionKeepCommittedPageOrder() {
