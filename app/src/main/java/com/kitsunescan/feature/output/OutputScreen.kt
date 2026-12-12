@@ -205,7 +205,7 @@ fun OutputScreen(activity:Activity,data:ScanData,document:DocumentRow,selected:S
                         clipData=android.content.ClipData.newRawUri(target.name,uri)
                         addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
                     }
-                    activity.startActivity(Intent.createChooser(intent,null))
+                    activity.startShareChooser(intent)
                     handedOff=true
                 }else{
                     stagedPath=target.absolutePath
