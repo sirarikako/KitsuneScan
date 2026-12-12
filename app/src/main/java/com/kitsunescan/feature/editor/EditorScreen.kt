@@ -328,7 +328,7 @@ fun EditorScreen(
                     }
                 }
             },
-            canvas = {
+            canvas = { visit ->
                 if (snapshot != null && !state.previewFailed) {
                     WorkspaceCanvas(
                         revision = snapshot.revision.id,
@@ -347,8 +347,18 @@ fun EditorScreen(
                         Modifier.fillMaxSize().background(LocalCanvasTone.current.color),
                         contentAlignment = Alignment.Center
                     ) {
-                        if (state.busy) CircularProgressIndicator()
-                        else Surface {
+                        val held = visit.source
+                        if (held != null) {
+                            Canvas(Modifier.matchParentSize()) {
+                                val viewport = visit.viewport ?: return@Canvas
+                                val destination = held.image.translate(viewport.center - held.viewport.center)
+                                translate(-viewport.left, -viewport.top) { held.draw(this, destination, 1f, viewport) }
+                                visit.targetImage = destination
+                                visit.recordPlaceholder(held.reposition(destination, viewport))
+                            }
+                        }
+                        if (state.busy && held == null) CircularProgressIndicator()
+                        else if (!state.busy) Surface(Modifier.align(if (held == null) Alignment.Center else Alignment.BottomCenter)) {
                             Column(Modifier.padding(8.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                                 Text(stringResource(R.string.preview_failed))
                                 if (state.previewFailed && state.draft != null) {
@@ -443,6 +453,7 @@ fun EditorScreen(
             },
             snackbar = snack,
             canShowWithoutFrame = state.previewFailed || (snapshot == null && !state.busy),
+            keepSource = state.previewFailed,
             readyToTransition = !state.busy,
             identity = visualIdentity
         ))
@@ -1052,7 +1063,7 @@ private fun CompareScreen(
                         visit.targetImage = layout.resultPage.translate(root)
                         if (hold == null) visit.record(workspaceComparisonFrame(layout, root, size, viewport.anchor,
                             before, after, showSplit, showingOriginal, leases = leases))
-                        else visit.paintedImage = layout.resultPage.translate(root)
+                        else visit.recordPlaceholder(hold.reposition(layout.resultPage.translate(root), Rect(root, size)))
                     }
                 }
                 if (showSplit) {

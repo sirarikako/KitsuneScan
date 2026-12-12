@@ -95,6 +95,7 @@ internal class WorkspaceVisit(
     var viewport: Rect? = null
     var identity: PreviewIdentity? = null
     var record: (WorkspaceFrame) -> Unit = {}
+    var recordPlaceholder: (WorkspaceFrame) -> Unit = {}
 }
 
 private data class Chrome(val slots: WorkspaceSlots, val alpha: Float)
@@ -136,8 +137,8 @@ private class WorkspaceScene {
         val visit = WorkspaceVisit(slots.mode, previousSlots?.mode, outgoing?.frame)
         visit.identity = slots.identity
         current = visit
-        visit.record = record@ { frame ->
-            if (current !== visit) return@record
+        fun storeFrame(frame: WorkspaceFrame, ready: Boolean) {
+            if (current !== visit) return
             visit.paintedImage = frame.image
             val old = front
             if (old != null && old.frame.leases == frame.leases) {
@@ -150,8 +151,10 @@ private class WorkspaceScene {
                     old?.release()
                 } else acquired.forEach { it.release() }
             }
-            visit.imageReady = true
+            if (ready) visit.imageReady = true
         }
+        visit.record = { storeFrame(it, true) }
+        visit.recordPlaceholder = { storeFrame(it, false) }
         return visit
     }
 
@@ -247,12 +250,10 @@ private fun WorkspaceShell(scene: WorkspaceScene, slots: WorkspaceSlots) {
                     val source = visit.source
                     // Only the canvas uses a visual hold. The bars have their own slots in the shared layout.
                     if (source != null && !visit.interactive && !(visit.cropPaintsSource && progress > 0f)) {
-                        var origin by remember(visit) { mutableStateOf<Offset?>(null) }
-                        Canvas(Modifier.matchParentSize().onGloballyPositioned { origin = it.positionInRoot() }
-                            .testTag("workspace-source-frame")) {
-                            val root = origin ?: return@Canvas
+                        Canvas(Modifier.matchParentSize().testTag("workspace-source-frame")) {
+                            val viewport = visit.viewport ?: return@Canvas
+                            val root = viewport.topLeft
                             if (progress == 0f) drawRect(canvasTone)
-                            val viewport = visit.viewport ?: source.viewport
                             val clip = Rect(
                                 minOf(viewport.left, source.viewport.left), minOf(viewport.top, source.viewport.top),
                                 maxOf(viewport.right, source.viewport.right), maxOf(viewport.bottom, source.viewport.bottom)
@@ -268,8 +269,8 @@ private fun WorkspaceShell(scene: WorkspaceScene, slots: WorkspaceSlots) {
                                     val aligned = selection?.let { expandCropBounds(target, it) }
                                     if (aligned == null) source.image else
                                         rectBetween(source.image, CanvasDisplay.fit(aligned, source.image.width, source.image.height).image, progress)
-                                } else if (progress > 0f && visit.mode != WorkspaceVisualMode.CROP) {
-                                    target ?: source.image
+                                } else if (target != null && visit.mode != WorkspaceVisualMode.CROP) {
+                                    rectBetween(source.image, target, progress)
                                 } else source.image
                                 source.draw(this, destination, 1f - progress, clip)
                             }
@@ -288,6 +289,10 @@ private fun WorkspaceShell(scene: WorkspaceScene, slots: WorkspaceSlots) {
         }
     }
 }
+
+/** A visual-only copy of the last draw, remapped to a newly laid out viewport. */
+internal fun WorkspaceFrame.reposition(image: Rect, viewport: Rect) =
+    WorkspaceFrame(image, viewport, anchor, leases = leases, paint = paint)
 
 @Composable
 private fun WorkspaceChrome(

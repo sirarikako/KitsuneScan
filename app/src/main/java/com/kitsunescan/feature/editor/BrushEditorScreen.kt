@@ -195,8 +195,8 @@ internal fun BrushEditorScreen(
                                 else fallback?.let { drawBrushPage(it, rect, visible) }
                             }
                             visit.targetImage = rect
-                            visit.paintedImage = rect.takeIf { inherited != null || fallback != null }
-                            // The original borrow belongs to the waiting visit, even if its mode reverses again.
+                            if (inherited != null) visit.recordPlaceholder(inherited.reposition(rect, visible))
+                            else visit.paintedImage = rect.takeIf { fallback != null }
                         }
                     } else {
                         val tone = LocalCanvasTone.current.color

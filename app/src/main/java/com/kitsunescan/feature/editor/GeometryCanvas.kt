@@ -102,24 +102,30 @@ internal fun GeometryCanvas(bitmap: Bitmap, viewport: GeometryViewport, session:
     val margin = with(LocalDensity.current) { 24.dp.toPx() }
     val normalizedSelection = axisAlignedSelection(session.points)
         .takeIf { isCropRectangle(viewport.sourceBoundary) }
-    val latestInteractive by rememberUpdatedState(interactive)
     val entry = visit.source.takeIf { visit.fromMode == WorkspaceVisualMode.EDITOR }
     var enteredWithScale by remember(session) { mutableStateOf(false) }
     val expandedInRoot = entry?.let { source -> normalizedSelection?.let { expandCropBounds(source.image, it) } }
         ?.let { CanvasDisplay.fit(it, viewport.aspect, 1f).image }
-    LaunchedEffect(origin, measuredSize, expandedInRoot) {
-        val root = origin ?: return@LaunchedEffect
-        if (enteredWithScale || measuredSize == Size.Zero) return@LaunchedEffect
-        enteredWithScale = true
-        if (entry != null && entry.anchor.scale > 0f && expandedInRoot != null) {
-            val fit = fittedGeometryImage(measuredSize, viewport.aspect, margin)
-            if (!fit.isEmpty) {
-                zoom = (expandedInRoot.width / fit.width).coerceIn(1f, 6f)
-                val observed = CanvasDisplay(expandedInRoot).normalized(entry.viewport.center)
-                pan = Offset((.5f - observed.x) * fit.width * zoom, (.5f - observed.y) * fit.height * zoom)
-            }
-        }
+    val hasEntryScale = entry != null && entry.anchor.scale > 0f && expandedInRoot != null
+    fun inheritedViewport(canvas: Size): Pair<Float, Offset>? {
+        if (!hasEntryScale || enteredWithScale) return null
+        val expanded = checkNotNull(expandedInRoot)
+        val source = checkNotNull(entry)
+        val fit = fittedGeometryImage(canvas, viewport.aspect, margin)
+        if (fit.isEmpty) return null
+        val factor = (expanded.width / fit.width).coerceIn(1f, 6f)
+        val observed = CanvasDisplay(expanded).normalized(source.viewport.center)
+        return factor to Offset((.5f - observed.x) * fit.width * factor, (.5f - observed.y) * fit.height * factor)
     }
+    LaunchedEffect(visit.interactive, measuredSize, expandedInRoot) {
+        if (!visit.interactive || measuredSize == Size.Zero || enteredWithScale) return@LaunchedEffect
+        inheritedViewport(measuredSize)?.let { (factor, offset) ->
+            zoom = factor
+            pan = offset
+        }
+        enteredWithScale = true
+    }
+    val latestInteractive by rememberUpdatedState(interactive && (!hasEntryScale || enteredWithScale))
     SideEffect { visit.cropPaintsSource = expandedInRoot != null }
     val description = stringResource(R.string.preview)
     val magnifying = stringResource(R.string.geometry_corner_magnifying)
@@ -185,7 +191,8 @@ internal fun GeometryCanvas(bitmap: Bitmap, viewport: GeometryViewport, session:
         }) {
         Trace.beginSection("S06 draw geometry")
         try {
-            val target = geometryImageRect(size, viewport.aspect, 24.dp.toPx(), zoom, pan)
+            val inherited = inheritedViewport(size)
+            val target = geometryImageRect(size, viewport.aspect, margin, inherited?.first ?: zoom, inherited?.second ?: pan)
             val root = origin
             val expanded = root?.let { expandedInRoot?.translate(-it) }
             val image = if (expanded != null && progress < 1f) rectBetween(expanded, target, progress) else target
@@ -216,7 +223,8 @@ internal fun GeometryCanvas(bitmap: Bitmap, viewport: GeometryViewport, session:
                 val sourceBoundary = viewport.sourceBoundary.toList()
                 val frameProgress = progress
                 val entryLayer = entry.takeIf { expanded != null && normalizedSelection != null && frameProgress < 1f }
-                visit.record(WorkspaceFrame(image.translate(root), Rect(root, size), CanvasAnchor(), selected) { rect, alpha ->
+                visit.record(WorkspaceFrame(image.translate(root), Rect(root, size), CanvasAnchor(), selected,
+                    leases = entryLayer?.leases.orEmpty()) { rect, alpha ->
                     drawCache.paint.alpha = (255 * alpha).toInt()
                     try {
                         drawGeometryBitmap(bitmap, viewport.matrix, rect, drawCache)

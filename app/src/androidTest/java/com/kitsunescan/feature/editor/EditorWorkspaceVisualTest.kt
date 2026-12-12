@@ -4,11 +4,13 @@ import android.app.Application
 import android.graphics.Bitmap
 import android.graphics.Color
 import android.graphics.Paint
+import android.os.Debug
 import android.view.KeyEvent
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.MotionDurationScale
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.test.*
@@ -36,6 +38,7 @@ class EditorWorkspaceVisualTest {
     @get:Rule val ui = createComposeRule(effectContext = motion)
 
     private val inst get() = InstrumentationRegistry.getInstrumentation()
+    private val memory = mutableListOf("stage,pss_kib")
 
     private fun frame(): WorkspaceVisualBounds {
         val read = ui.onNodeWithTag("workspace-visual-canvas").fetchSemanticsNode().config[WorkspaceVisualBoundsKey]
@@ -45,6 +48,9 @@ class EditorWorkspaceVisualTest {
     private fun capture(name: String) {
         if (InstrumentationRegistry.getArguments().getString("comparisonScreenshots") != "true") return
         val directory = File(inst.targetContext.cacheDir, "comparison-screenshots").apply { mkdirs() }
+        val pss = Debug.MemoryInfo().also(Debug::getMemoryInfo).totalPss
+        memory += "$name,$pss"
+        File(directory, "w7-crop-pss.csv").writeText(memory.joinToString("\n", postfix = "\n"))
         val bitmap = ui.onRoot().captureToImage().asAndroidBitmap()
         try {
             File(directory, "$name.png").outputStream().use { check(bitmap.compress(Bitmap.CompressFormat.PNG, 100, it)) }
@@ -170,7 +176,12 @@ class EditorWorkspaceVisualTest {
             releaseLayout()
             advance(360)
             ui.onNodeWithTag("geometry-apply").assertIsEnabled().performClick()
+            ui.waitUntil(20_000) {
+                val state = editor.state.value
+                state.workspace.mode == WorkspaceMode.EDIT && !state.busy
+            }
             advance(400)
+            assertEquals(1f, frame().progress, .001f)
             assertFalse(editor.state.value.dirty)
             startCrop()
             releaseLayout()
@@ -195,6 +206,35 @@ class EditorWorkspaceVisualTest {
             ui.onNodeWithTag("editor-tab-0").assertIsEnabled()
             assertSameImagePosition(ordinary.image, frame().image)
             assertFalse(editor.state.value.dirty)
+
+            // The viewport used for re-entry comes from the high-resolution draw after zoom and pan.
+            ui.mainClock.autoAdvance = true
+            ui.runOnIdle { motion.scaleFactor = 1f }
+            ui.onNodeWithTag("editor-canvas").performTouchInput { doubleClick() }
+            ui.waitUntil(20_000) {
+                ui.onAllNodesWithTag("editor-native-1800x2400", useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty()
+            }
+            ui.onNodeWithTag("editor-canvas").performTouchInput {
+                pinch(center - Offset(24f, 0f), center + Offset(20f, 24f),
+                    center + Offset(24f, 0f), center + Offset(68f, 24f))
+            }
+            ui.mainClock.autoAdvance = false
+            val zoomed = frame()
+            assertTrue(checkNotNull(zoomed.image).width > checkNotNull(ordinary.image).width)
+            startCrop()
+            assertSameImagePosition(zoomed.image, frame().image)
+            capture("w7-crop-zoom-first-frame")
+            releaseLayout()
+            advance(360)
+            ui.onNodeWithTag("geometry-rotate").performClick()
+            advance(360)
+            ui.onNodeWithTag("editor-rotate").performClick()
+            advance(32)
+            ui.onNodeWithTag("geometry-cancel").performClick()
+            advance(400)
+            assertSameImagePosition(zoomed.image, frame().image)
+            assertFalse(editor.state.value.dirty)
+            capture("w7-crop-zoom-cancelled")
         } finally {
             ui.mainClock.autoAdvance = true
             ui.runOnIdle { editor.viewModelScope.cancel() }

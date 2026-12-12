@@ -4,7 +4,13 @@ import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
+import android.os.Debug
+import android.os.Handler
+import android.os.Looper
 import android.os.ParcelFileDescriptor
+import android.os.SystemClock
+import android.view.FrameMetrics
+import android.view.Window
 import androidx.compose.ui.geometry.Offset
 import com.kitsunescan.engine.renderer.Adjustment
 import com.kitsunescan.core.data.AdjustmentRow
@@ -1045,6 +1051,38 @@ class EditorLocalAiAndRegionRestoreTest {
         click("brush-preview-retry")
         awaitEnabled("brush-tool-erase")
         click("brush-back")
+
+        if (InstrumentationRegistry.getArguments().getString("comparisonScreenshots") == "true") {
+            val nanos = mutableListOf<Long>()
+            val listener = Window.OnFrameMetricsAvailableListener { _, metrics, _ ->
+                val duration = metrics.getMetric(FrameMetrics.TOTAL_DURATION)
+                if (duration > 0) nanos += duration
+            }
+            val directory = File(context.cacheDir, "comparison-screenshots").apply { mkdirs() }
+            val samples = mutableListOf("cycle,in_ms,out_ms,entry_pss_kib,return_pss_kib")
+            fun pss() = Debug.MemoryInfo().also(Debug::getMemoryInfo).totalPss
+            ui.runOnIdle { ui.activity.window.addOnFrameMetricsAvailableListener(listener, Handler(Looper.getMainLooper())) }
+            try {
+                repeat(6) { index ->
+                    val start = SystemClock.elapsedRealtime()
+                    click("editor-tab-4")
+                    awaitEnabled("brush-tool-erase")
+                    val elapsedIn = SystemClock.elapsedRealtime() - start
+                    val inside = pss()
+                    val leaving = SystemClock.elapsedRealtime()
+                    click("brush-back")
+                    awaitEnabled("editor-tab-4")
+                    samples += "${index + 1},$elapsedIn,${SystemClock.elapsedRealtime() - leaving},$inside,${pss()}"
+                }
+            } finally {
+                val durations = ui.runOnIdle {
+                    ui.activity.window.removeOnFrameMetricsAvailableListener(listener)
+                    nanos.toList()
+                }
+                File(directory, "w7-brush-roundtrips.csv").writeText(samples.joinToString("\n", postfix = "\n"))
+                File(directory, "w7-brush-frame-nanos.txt").writeText(durations.joinToString("\n", postfix = "\n"))
+            }
+        }
 
         click("editor-tab-3")
         click("ai-run")
