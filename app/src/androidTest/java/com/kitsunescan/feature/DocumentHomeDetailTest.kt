@@ -364,6 +364,10 @@ class DocumentHomeDetailTest {
         ui.onNodeWithText(ui.activity.getString(R.string.output_scope,1)).assertIsDisplayed()
         ui.onNodeWithTag("output-print").assertIsDisplayed()
         ui.onNodeWithTag("output-save-pdf").assertIsDisplayed()
+        ui.onNodeWithTag("output-pages").assertDoesNotExist()
+        ui.onNodeWithTag("output-original").assertDoesNotExist()
+        ui.onNodeWithTag("output-guides").assertDoesNotExist()
+        ui.onNodeWithTag("output-calibration-entry").assertDoesNotExist()
         ui.onNodeWithTag("paper-selector").performScrollTo().performClick()
         ui.onNodeWithText(ui.activity.getString(R.string.output_custom_paper)).performClick()
         ui.onNodeWithTag("paper-custom-width").assertExists()
@@ -372,6 +376,10 @@ class DocumentHomeDetailTest {
         ui.onNodeWithTag("paper-custom-width").assertDoesNotExist()
         val original=ui.activity.getString(R.string.output_mode_original)
         ui.onNodeWithText(original).performScrollTo().performClick()
+        ui.onNodeWithTag("output-original").assertExists()
+        ui.onNodeWithTag("output-manage-sizes").performScrollTo().performClick()
+        ui.onNodeWithText(ui.activity.getString(R.string.output_batch_size)).assertExists()
+        ui.onNodeWithTag("output-manage-sizes").performScrollTo().performClick()
         ui.onNodeWithTag("output-print").assertIsNotEnabled()
         ui.onNodeWithTag("output-save-pdf").assertIsNotEnabled()
         ui.onNodeWithTag("output-layout-error").performScrollTo()
@@ -386,6 +394,7 @@ class DocumentHomeDetailTest {
         ui.onNodeWithTag("output-layout-error").performScrollTo()
             .assertTextEquals(ui.activity.getString(R.string.output_too_large))
         ui.onNodeWithTag("output-print").assertIsDisplayed().assertIsNotEnabled()
+        ui.onNodeWithTag("output-more").performScrollTo().performClick()
         ui.onNodeWithTag("output-guides").performScrollTo()
         if(ui.onNodeWithTag("output-guides").fetchSemanticsNode().config[SemanticsProperties.ToggleableState]==ToggleableState.On){
             ui.onNodeWithTag("output-guides").performClick()
@@ -398,13 +407,71 @@ class DocumentHomeDetailTest {
         ui.onNodeWithTag("output-filename").assertTextContains("review-output")
     }
 
-    @Test fun calibrationFormValidatesMeasurement() {
-        val (doc, _) = seed("Calibration-"+UUID.randomUUID(), 1)
+    @Test fun compactPrintLayoutAndAdvancedControls() {
+        val (doc, _) = seed("Print-"+UUID.randomUUID(), 2)
         click("document-$doc")
         click("document-print")
+        await("paper-selector")
+        ui.onNodeWithTag("output-pages").assertExists()
+        val next = ui.onNodeWithContentDescription(ui.activity.getString(R.string.action_next))
+        val previous = ui.onNodeWithContentDescription(ui.activity.getString(R.string.action_previous))
+        previous.assertIsNotEnabled()
+        next.performScrollTo().performClick()
+        ui.onNodeWithText("2 / 2").assertIsDisplayed()
+        next.assertIsNotEnabled()
+        previous.performScrollTo().performClick()
+        ui.onNodeWithText("1 / 2").assertIsDisplayed()
+        ui.onNodeWithTag("output-mode-FIT").performScrollTo().performClick()
+        ui.onNodeWithTag("output-more").performScrollTo().assertIsDisplayed()
+        ui.onNodeWithTag("output-print").assertIsDisplayed()
+        capturePrint("s10-print")
+        ui.onNodeWithTag("output-more").performClick()
+        ui.onNodeWithTag("output-margin").performScrollTo().performTextReplacement("110")
+        ui.onNodeWithTag("output-print").assertIsNotEnabled()
+        ui.onNodeWithTag("output-margin").performTextReplacement("5")
+        ui.onNodeWithTag("output-print").assertIsEnabled()
+        ui.onNodeWithTag("output-separate").performScrollTo().performClick()
+        ui.onNodeWithTag("output-margin").assertDoesNotExist()
+        ui.onNodeWithTag("output-manual").performScrollTo().performClick()
+        ui.onNodeWithText(ui.activity.getString(R.string.output_horizontal),substring=true).performScrollTo()
+        capturePrint("s10-position")
+        ui.onNodeWithTag("output-manual").performScrollTo().performClick()
+        ui.onNodeWithText(ui.activity.getString(R.string.output_horizontal),substring=true).assertDoesNotExist()
+        ui.onNodeWithTag("output-more").performScrollTo().performClick()
+        ui.onNodeWithTag("output-guides").assertDoesNotExist()
+        ui.onNodeWithTag("output-mode-CUSTOM_SIZE").performScrollTo().performClick()
+        val width = ui.onNodeWithTag("output-custom-width")
+        val height = ui.onNodeWithTag("output-custom-height")
+        width.performScrollTo().assertTextContains("66.67")
+        height.performScrollTo().assertTextContains("100.00")
+        ui.onNodeWithTag("output-print").assertIsEnabled()
+        capturePrint("s10-custom")
+        width.performScrollTo().performTextReplacement("90")
+        ui.onNodeWithTag("output-mode-FIT").performScrollTo().performClick()
+        ui.onNodeWithTag("output-mode-CUSTOM_SIZE").performScrollTo().performClick()
+        width.assertTextContains("90")
+        height.assertTextContains("135.00")
+    }
+
+    private fun capturePrint(name: String) {
+        if (InstrumentationRegistry.getArguments().getString("comparisonScreenshots") != "true") return
+        ui.waitForIdle()
+        ui.awaitScreenshotFrames(name)
+        val bitmap = checkNotNull(InstrumentationRegistry.getInstrumentation().uiAutomation.takeScreenshot())
+        try {
+            val folder = java.io.File(ui.activity.cacheDir, "comparison-screenshots").apply { mkdirs() }
+            java.io.File(folder, "$name.png").outputStream().use {
+                check(bitmap.compress(Bitmap.CompressFormat.PNG, 100, it))
+            }
+        } finally { bitmap.recycle() }
+    }
+
+    @Test fun calibrationFormValidatesMeasurement() {
+        click("settings-open")
         await("output-calibration-entry")
         ui.onNodeWithTag("output-calibration-entry").performScrollTo().performClick()
         await("calibration-printer")
+        capturePrint("s30-calibration")
         ui.onNodeWithTag("calibration-printer").performScrollTo().performTextReplacement("CI printer")
         ui.onNodeWithTag("calibration-x").performScrollTo().performTextReplacement("98.5")
         ui.onNodeWithTag("calibration-y").performScrollTo().performTextReplacement("101")

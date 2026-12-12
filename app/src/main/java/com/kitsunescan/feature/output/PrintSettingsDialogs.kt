@@ -89,7 +89,7 @@ internal fun PresetDialog(prefs:OutputPreferences,rules:LayoutRules?,close:()->U
 
 @Composable
 internal fun CalibrationDialog(prefs:OutputPreferences,initial:LayoutRules,close:()->Unit,outputBusy:Boolean,
-    error:String?,status:String?,progress:Float,cancelOutput:()->Unit,export:(LayoutRules)->Unit,print:(LayoutRules)->Unit){
+    error:String?,status:String?,cancelOutput:()->Unit,export:(LayoutRules)->Unit,print:(LayoutRules)->Unit){
     var w by rememberSaveable{mutableStateOf(initial.paper.width.toString())}
     var h by rememberSaveable{mutableStateOf(initial.paper.height.toString())}
     var custom by rememberSaveable{mutableStateOf(matchingPaper(w,h)==null)}
@@ -111,15 +111,18 @@ internal fun CalibrationDialog(prefs:OutputPreferences,initial:LayoutRules,close
     val validMeasurement=actualX!=null&&actualY!=null&&actualX.isFinite()&&actualY.isFinite()&&actualX>0&&actualY>0
     FullOutputPage(stringResource(R.string.output_calibration),{if(ready)close()}){
         Column(Modifier.fillMaxSize().padding(16.dp).verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(8.dp)){
-            error?.let{Text(it,color=MaterialTheme.colorScheme.error)}
-            status?.let{Text(it)}
-            if(outputBusy){LinearProgressIndicator(progress={progress},modifier=Modifier.fillMaxWidth());TextButton(onClick=cancelOutput){Text(stringResource(R.string.cancel))}}
             Text(stringResource(R.string.output_paper),style=MaterialTheme.typography.titleMedium)
             PaperFields(w,h,{a,b->w=a;h=b},ready,custom,{custom=it})
             Text(stringResource(R.string.output_print_mode),style=MaterialTheme.typography.titleMedium)
             PrintMode.entries.forEach{mode->OutputRadio(stringResource(modeLabel(mode)),modeName==mode.name,ready){modeName=mode.name}}
             rules?.let{CalibrationPreview(it)}
             Text(stringResource(R.string.output_calibration_notice))
+            error?.let{Text(it,color=MaterialTheme.colorScheme.error)}
+            status?.let{Text(it)}
+            if(outputBusy){
+                LinearProgressIndicator(Modifier.fillMaxWidth())
+                TextButton(onClick=cancelOutput){Text(stringResource(R.string.cancel))}
+            }
             Row{
                 TextButton(enabled=canPrint&&ready,onClick={rules?.let(export)}){Text(stringResource(R.string.output_pdf))}
                 TextButton(enabled=canPrint&&ready,onClick={rules?.let(print)}){Text(stringResource(R.string.output_print))}
@@ -129,13 +132,13 @@ internal fun CalibrationDialog(prefs:OutputPreferences,initial:LayoutRules,close
             NumberField(x,{x=it},stringResource(R.string.output_measured_x),Modifier.testTag("calibration-x"),min=Double.MIN_VALUE,max=Double.MAX_VALUE,enabled=ready)
             NumberField(y,{y=it},stringResource(R.string.output_measured_y),Modifier.testTag("calibration-y"),min=Double.MIN_VALUE,max=Double.MAX_VALUE,enabled=ready)
             Text(stringResource(R.string.output_measured_margins))
-            Row(horizontalArrangement=Arrangement.spacedBy(8.dp)){
-                NumberField(left,{left=it},stringResource(R.string.output_left),Modifier.weight(1f),min=0.0,allowBlank=true,enabled=ready)
-                NumberField(right,{right=it},stringResource(R.string.output_right),Modifier.weight(1f),min=0.0,allowBlank=true,enabled=ready)
+            NumberFieldPair { field ->
+                NumberField(left,{left=it},stringResource(R.string.output_left),field,min=0.0,allowBlank=true,enabled=ready)
+                NumberField(right,{right=it},stringResource(R.string.output_right),field,min=0.0,allowBlank=true,enabled=ready)
             }
-            Row(horizontalArrangement=Arrangement.spacedBy(8.dp)){
-                NumberField(top,{top=it},stringResource(R.string.output_top),Modifier.weight(1f),min=0.0,allowBlank=true,enabled=ready)
-                NumberField(bottom,{bottom=it},stringResource(R.string.output_bottom),Modifier.weight(1f),min=0.0,allowBlank=true,enabled=ready)
+            NumberFieldPair { field ->
+                NumberField(top,{top=it},stringResource(R.string.output_top),field,min=0.0,allowBlank=true,enabled=ready)
+                NumberField(bottom,{bottom=it},stringResource(R.string.output_bottom),field,min=0.0,allowBlank=true,enabled=ready)
             }
             if(validMeasurement)Text(stringResource(R.string.output_calibration_error,
                 relativeCalibrationError(checkNotNull(actualX)),relativeCalibrationError(checkNotNull(actualY))),modifier=Modifier.testTag("calibration-error"))
@@ -170,7 +173,7 @@ private fun FullOutputPage(title:String,close:()->Unit,content:@Composable ()->U
     Dialog(onDismissRequest=close,properties=DialogProperties(usePlatformDefaultWidth=false)){
         Surface(Modifier.fillMaxSize()){
             Scaffold(topBar={ScanTopBar(title={Text(title)},navigationIcon={ScanIconButton(ScanIcon.BACK,stringResource(R.string.back),close)})}){padding->
-                Box(Modifier.fillMaxSize().padding(padding)){content()}
+                Box(Modifier.fillMaxSize().outputInsets(padding, WindowInsets.ime)){content()}
             }
         }
     }

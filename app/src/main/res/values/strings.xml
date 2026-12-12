@@ -109,6 +109,12 @@
     <string name="output_left">Left (mm)</string>
     <string name="output_load_edit">Load for editing</string>
     <string name="output_make_default">Make default</string>
+    <string name="output_more">More settings</string>
+    <string name="output_uniform">All margins (mm)</string>
+    <string name="output_individual">Individual margins</string>
+    <string name="output_manual">Manual position</string>
+    <string name="output_manage_sizes">Batch and document sizes</string>
+    <string name="output_fill_crop">Filling the paper may crop the image.</string>
     <string name="output_margins">Safety margins</string>
     <string name="output_measured_x">Measured horizontal 100 mm ruler</string>
     <string name="output_measured_y">Measured vertical 100 mm ruler</string>
@@ -121,6 +127,7 @@
     <string name="output_overwrite_preset">Replace existing preset?</string>
     <string name="output_paper">Output paper</string>
     <string name="output_paper_changed">Choose the same paper size in system print settings.</string>
+    <string name="output_print_paper_mismatch">Expected %1$.2f × %2$.2f mm. System selected %3$.2f × %4$.2f mm. Check paper size and orientation.</string>
     <string name="output_pdf">Save PDF</string>
     <string name="output_position">Image position within safe area</string>
     <string name="output_preset_name">Preset name</string>

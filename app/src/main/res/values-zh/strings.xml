@@ -109,6 +109,12 @@
     <string name="output_left">左边距（mm）</string>
     <string name="output_load_edit">加载后修改</string>
     <string name="output_make_default">设为默认</string>
+    <string name="output_more">更多设置</string>
+    <string name="output_uniform">四边边距（mm）</string>
+    <string name="output_individual">分别调整四边</string>
+    <string name="output_manual">手动定位</string>
+    <string name="output_manage_sizes">批量与文档原件尺寸</string>
+    <string name="output_fill_crop">填满纸张可能裁掉部分内容。</string>
     <string name="output_margins">安全边距</string>
     <string name="output_measured_x">横向 100 mm 实测值（mm）</string>
     <string name="output_measured_y">纵向 100 mm 实测值（mm）</string>
@@ -121,6 +127,7 @@
     <string name="output_overwrite_preset">覆盖已有预设？</string>
     <string name="output_paper">输出纸张</string>
     <string name="output_paper_changed">请在系统打印设置中选择相同纸张尺寸。</string>
+    <string name="output_print_paper_mismatch">需要 %1$.2f × %2$.2f mm，系统当前为 %3$.2f × %4$.2f mm。请检查纸张和方向。</string>
     <string name="output_pdf">保存 PDF</string>
     <string name="output_position">安全区域内的图像位置</string>
     <string name="output_preset_name">预设名称</string>

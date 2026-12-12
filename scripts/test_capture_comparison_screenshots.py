@@ -44,6 +44,10 @@ esac
                 for name in ("s11-handwriting.png", "s13-more.png", "reuse/editor-reuse.csv",
                              "reuse/editor-reuse-nanos.txt"):
                     self.assertIn(f"{label}/{name}", layouts)
+        for label in ("light-360dp-en", "dark-412dp-zh", "portrait-font-200"):
+            self.assertIn(f"{label}/calibration/s30-calibration.png", layouts)
+            for screen in ("s10-print", "s10-position", "s10-custom"):
+                self.assertIn(f"{label}/print/{screen}.png", layouts)
         reuse_test = "EditorLocalAiAndTouchUpTest#editorPreviewRoundTrips"
         self.assertEqual(sum(reuse_test in cmd for cmd in layout_commands), 2)
         self.assertFalse(any(reuse_test in cmd for cmd in commands))

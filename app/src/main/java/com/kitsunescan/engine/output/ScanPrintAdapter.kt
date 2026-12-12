@@ -5,17 +5,18 @@ import android.os.Bundle
 import android.os.CancellationSignal
 import android.os.ParcelFileDescriptor
 import android.print.*
+import com.kitsunescan.R
 import kotlinx.coroutines.*
 import java.io.File
-import kotlin.math.abs
-import kotlin.math.roundToInt
 
 /** System printer constraints are authoritative; never silently scale strict dimensions. */
 class ScanPrintAdapter(
     context:Context,private val name:String,private val exporter:PdfExporter,
-    private val pages:List<OutputPage>,private val calibrationRules:LayoutRules?=null
+    private val pages:List<OutputPage>,private val calibrationRules:LayoutRules?=null,
+    private val problemLabel:(LayoutProblem)->Int
 ):PrintDocumentAdapter(){
-    private val cache=context.applicationContext.cacheDir
+    private val app=context.applicationContext
+    private val cache=app.cacheDir
     private val scope=CoroutineScope(SupervisorJob()+Dispatchers.Main.immediate)
     private var writing:Job?=null
     private var margins:Margins?=null
@@ -28,10 +29,12 @@ class ScanPrintAdapter(
         if(cancellationSignal.isCanceled){callback.onLayoutCancelled();return}
         try{
             val media=checkNotNull(newAttributes.mediaSize)
-            val paper=MmSize(media.widthMils*25.4/1000,media.heightMils*25.4/1000)
-            // mil quantization is <= 0.013 mm. Do not change selected layout silently.
-            if(abs(paper.width-rules.paper.width)>.06||abs(paper.height-rules.paper.height)>.06)
-                throw LayoutException(LayoutProblem.PAPER_CHANGED)
+            val paper=rules.paper
+            if(!PrintMedia.matches(paper,media)){
+                callback.onLayoutFailed(app.getString(R.string.output_print_paper_mismatch,
+                    paper.width,paper.height,media.widthMils*25.4/1000,media.heightMils*25.4/1000))
+                return
+            }
             val m=checkNotNull(newAttributes.minMargins)
             val system=Margins(m.leftMils*25.4/1000,m.topMils*25.4/1000,m.rightMils*25.4/1000,m.bottomMils*25.4/1000)
             if(calibrationRules!=null){
@@ -44,7 +47,8 @@ class ScanPrintAdapter(
             margins=system
             callback.onLayoutFinished(PrintDocumentInfo.Builder(name).setContentType(PrintDocumentInfo.CONTENT_TYPE_DOCUMENT)
                 .setPageCount(count).build(),oldAttributes!=newAttributes)
-        }catch(e:Exception){callback.onLayoutFailed(e.message?:"Invalid print layout")}
+        }catch(e:LayoutException){callback.onLayoutFailed(app.getString(problemLabel(e.problem)))}
+        catch(_:Exception){callback.onLayoutFailed(app.getString(R.string.output_failed))}
     }
 
     override fun onWrite(ranges:Array<out PageRange>,destination:ParcelFileDescriptor,
@@ -88,8 +92,7 @@ class ScanPrintAdapter(
     override fun onFinish(){scope.cancel()}
     companion object{
         fun attributes(paper:MmSize):PrintAttributes=PrintAttributes.Builder()
-            .setMediaSize(PrintAttributes.MediaSize("KITSUNE_CUSTOM","KitsuneScan",
-                (paper.width*1000/25.4).roundToInt(),(paper.height*1000/25.4).roundToInt()))
+            .setMediaSize(PrintMedia.request(paper))
             .setMinMargins(PrintAttributes.Margins.NO_MARGINS)
             .setColorMode(PrintAttributes.COLOR_MODE_COLOR).build()
     }
