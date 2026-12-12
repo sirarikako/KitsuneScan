@@ -209,7 +209,7 @@ internal fun ColumnScope.PageList(
                     }
                     if (selecting) {
                         Checkbox(checked, onCheckedChange = null, enabled = !blocked,
-                            modifier = Modifier.align(Alignment.TopEnd).then(badge).size(24.dp))
+                            modifier = Modifier.align(Alignment.TopEnd).padding(ScanSpacing.small).size(24.dp))
                     }
                 }
             }
