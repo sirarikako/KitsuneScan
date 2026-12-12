@@ -24,7 +24,7 @@ internal fun GeometryScreen(
     busy: Boolean,
     snackbar: SnackbarHostState,
     onClose: () -> Unit,
-    host: @Composable (WorkspaceSlots) -> Unit,
+    host: EditorWorkspaceHost,
     visualIdentity: PreviewIdentity?,
     onApply: (GeometryRow, Rect?) -> Unit
 ) {

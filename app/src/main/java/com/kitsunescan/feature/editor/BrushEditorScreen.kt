@@ -59,7 +59,7 @@ internal fun BrushEditorScreen(
     vm: EditorViewModel,
     snack: SnackbarHostState,
     viewportState: MutableState<BrushViewport>,
-    host: @Composable (WorkspaceSlots) -> Unit,
+    host: EditorWorkspaceHost,
     fallback: Bitmap?,
     visualIdentity: PreviewIdentity?,
     onViewportChanged: (CanvasAnchor) -> Unit

@@ -238,12 +238,17 @@ class EditorWorkspaceVisualTest {
             ui.runOnIdle { motion.scaleFactor = 1f }
             ui.onNodeWithTag("editor-canvas").performTouchInput { doubleClick() }
             ui.waitUntil(20_000) {
-                ui.onAllNodesWithTag("editor-native-1800x2400", useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty()
+                ui.onAllNodesWithTag("editor-native-1800x2400", useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty() &&
+                    checkNotNull(frame().image).width > checkNotNull(ordinary.image).width * 1.5f
             }
+            val centered = checkNotNull(frame().image)
             ui.onNodeWithTag("editor-canvas").performTouchInput {
                 pinch(center - Offset(24f, 0f), center + Offset(20f, 24f),
                     center + Offset(24f, 0f), center + Offset(68f, 24f))
             }
+            ui.waitUntil(20_000) { checkNotNull(frame().image).left - centered.left > 8f }
+            // PixelCopy waits for the rendered pan before we pin the source at the click.
+            ui.onNodeWithTag("workspace-visual-canvas").captureToImage().asAndroidBitmap().recycle()
             ui.mainClock.autoAdvance = false
             val zoomed = frame()
             assertTrue(checkNotNull(zoomed.image).width > checkNotNull(ordinary.image).width)

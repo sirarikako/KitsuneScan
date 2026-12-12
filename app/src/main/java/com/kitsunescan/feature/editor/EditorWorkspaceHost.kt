@@ -114,11 +114,24 @@ internal val LocalWorkspaceLayoutReady = staticCompositionLocalOf<(WorkspaceVisu
 private class WorkspaceScene {
     private var front: BorrowedWorkspaceFrame? = null
     private var outgoing: BorrowedWorkspaceFrame? = null
+    private var cropSource: BorrowedWorkspaceFrame? = null
     private var current: WorkspaceVisit? = null
     var previousSlots: WorkspaceSlots? = null
     var chrome: List<Chrome> = emptyList()
     var top = 0
     var bottom by mutableIntStateOf(0)
+
+    fun pinCropSource(): CanvasAnchor? {
+        clearCropSource()
+        val source = front ?: outgoing ?: return null
+        cropSource = borrow(source.frame, source.identity)
+        return cropSource?.frame?.anchor
+    }
+
+    fun clearCropSource() {
+        cropSource?.release()
+        cropSource = null
+    }
 
     fun begin(slots: WorkspaceSlots): WorkspaceVisit {
         // The latest foreground draw already reflects the interrupted frame's position.
@@ -129,6 +142,13 @@ private class WorkspaceScene {
                 outgoing = front
             }
             front = null
+        }
+        if (slots.mode == WorkspaceVisualMode.CROP) {
+            cropSource?.let { source ->
+                outgoing?.release()
+                outgoing = source
+                cropSource = null
+            }
         }
         val stillSamePage = outgoing?.identity?.let { source ->
             slots.identity?.let { source.session == it.session && source.page == it.page } ?: true
@@ -145,11 +165,10 @@ private class WorkspaceScene {
                 old.frame = frame
                 old.identity = visit.identity
             } else {
-                val acquired = frame.leases.filter { it.acquire() }
-                if (acquired.size == frame.leases.size) {
-                    front = BorrowedWorkspaceFrame(frame, visit.identity, acquired)
+                borrow(frame, visit.identity)?.let {
+                    front = it
                     old?.release()
-                } else acquired.forEach { it.release() }
+                }
             }
             if (ready) visit.imageReady = true
         }
@@ -164,9 +183,17 @@ private class WorkspaceScene {
     }
 
     fun dispose() {
+        clearCropSource()
         settle()
         front?.release()
         front = null
+    }
+
+    private fun borrow(frame: WorkspaceFrame, identity: PreviewIdentity?): BorrowedWorkspaceFrame? {
+        val acquired = frame.leases.filter { it.acquire() }
+        if (acquired.size == frame.leases.size) return BorrowedWorkspaceFrame(frame, identity, acquired)
+        acquired.forEach { it.release() }
+        return null
     }
 }
 
@@ -175,11 +202,23 @@ internal val LocalWorkspaceVisit = staticCompositionLocalOf<WorkspaceVisit> {
 }
 
 /** The scaffold and the three layout lanes keep their composition as callers change modes. */
+internal class EditorWorkspaceHost {
+    private val scene = WorkspaceScene()
+    private val content = movableContentOf { slots: WorkspaceSlots -> WorkspaceShell(scene, slots) }
+
+    @Composable
+    operator fun invoke(slots: WorkspaceSlots) = content(slots)
+
+    fun pinCropSource() = scene.pinCropSource()
+    fun clearCropSource() = scene.clearCropSource()
+    fun dispose() = scene.dispose()
+}
+
 @Composable
-internal fun rememberEditorWorkspaceHost(): @Composable (WorkspaceSlots) -> Unit {
-    val scene = remember { WorkspaceScene() }
-    DisposableEffect(scene) { onDispose { scene.dispose() } }
-    return remember(scene) { movableContentOf { slots: WorkspaceSlots -> WorkspaceShell(scene, slots) } }
+internal fun rememberEditorWorkspaceHost(): EditorWorkspaceHost {
+    val host = remember { EditorWorkspaceHost() }
+    DisposableEffect(host) { onDispose { host.dispose() } }
+    return host
 }
 
 @Composable

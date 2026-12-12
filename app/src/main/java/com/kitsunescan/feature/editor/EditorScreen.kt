@@ -94,6 +94,9 @@ fun EditorScreen(
     val ordinaryAnchor = rememberWorkspaceAnchor(pageId, snapshot?.geometry)
     val separateFlow = workspace.mode == WorkspaceMode.HISTORY || workspace.mode == WorkspaceMode.REGION_RESTORE
     val workspaceHost = key(pageId, session, separateFlow) { rememberEditorWorkspaceHost() }
+    LaunchedEffect(workspaceHost, state.geometryPreparing, workspace.mode) {
+        if (!state.geometryPreparing && workspace.mode != WorkspaceMode.GEOMETRY) workspaceHost.clearCropSource()
+    }
     val canNavigateDraft = !state.busy && !state.geometryPreparing && !state.closed && state.candidate == null && state.draft != null
     val enabled = canNavigateDraft && snapshot != null && !state.previewFailed
     val snack = remember { SnackbarHostState() }
@@ -443,6 +446,7 @@ fun EditorScreen(
                                 }
                                 if (snapshot != null) {
                                     WorkspaceMainTools(snapshot, vm, toolEnabled, editorBitmap != null, state.busy) {
+                                        workspaceHost.pinCropSource()?.let { ordinaryAnchor.value = it }
                                         vm.openGeometry(ordinaryAnchor.value)
                                     }
                                 }
@@ -858,7 +862,7 @@ private fun CompareScreen(
     previewFailed: Boolean,
     vm: EditorViewModel,
     viewportState: MutableState<BrushViewport>,
-    host: @Composable (WorkspaceSlots) -> Unit,
+    host: EditorWorkspaceHost,
     visualIdentity: PreviewIdentity?,
     reject: (Boolean) -> Unit,
     openBrush: (Boolean, () -> Boolean) -> Unit,
