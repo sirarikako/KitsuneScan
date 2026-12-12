@@ -29,6 +29,7 @@ import com.kitsunescan.core.data.RestorationRow
 import com.kitsunescan.core.designsystem.CanvasTone
 import com.kitsunescan.feature.editor.EditorPreviewStage
 import com.kitsunescan.feature.editor.EditorViewModel
+import com.kitsunescan.feature.editor.WorkspaceVisualBoundsKey
 import com.kitsunescan.engine.renderer.BrushStrokes
 import com.kitsunescan.engine.renderer.BrushTool
 import com.kitsunescan.engine.renderer.MaskRegions
@@ -988,6 +989,68 @@ class EditorLocalAiAndRegionRestoreTest {
 
     private fun brushApplyAction(): () -> Boolean =
         checkNotNull(ui.onNodeWithTag("brush-apply").fetchSemanticsNode().config[SemanticsActions.OnClick].action)
+
+    @Test
+    fun bothBrushEntriesHoldTheirVisibleImageThroughLoadFailureRetryAndReturn() {
+        importSyntheticModel()
+        val page = seedAlignedRestoration()
+        openEditor(page)
+        val editor = editorViewModel()
+        fun frameColor(): androidx.compose.ui.graphics.Color {
+            val node = ui.onNodeWithTag("workspace-visual-canvas")
+            val semantics = node.fetchSemanticsNode()
+            val reader = semantics.config[WorkspaceVisualBoundsKey]
+            val frame = ui.runOnIdle { reader() }
+            val image = checkNotNull(frame.image).intersect(checkNotNull(frame.viewport))
+            assertTrue(image.width > 0 && image.height > 0)
+            val field = node.captureToImage().toPixelMap()
+            val x = (image.left + image.width * .72f - frame.viewport.left).toInt().coerceIn(0, field.width - 1)
+            val y = (image.top + image.height * .52f - frame.viewport.top).toInt().coerceIn(0, field.height - 1)
+            return field[x, y]
+        }
+        fun assertMatches(color: androidx.compose.ui.graphics.Color) {
+            val rendered = frameColor()
+            assertEquals(color.red, rendered.red, .09f)
+            assertEquals(color.green, rendered.green, .09f)
+            assertEquals(color.blue, rendered.blue, .09f)
+        }
+        fun keepSource(entry: String, capture: String) {
+            val original = frameColor()
+            val release = pausePreview(editor, EditorPreviewStage.BRUSH_LOW) { click(entry) }
+            awaitEnabled("brush-back")
+            ui.onNodeWithTag("brush-visual-hold").assertIsDisplayed()
+            ui.onNodeWithTag("brush-tool-erase").assertIsNotEnabled()
+            ui.onNodeWithTag("brush-apply").assertIsNotEnabled()
+            assertMatches(original)
+            screenshot(capture, captureComposeFrame = true)
+            release()
+            awaitEnabled("brush-tool-erase")
+            assertMatches(original)
+            screenshot("$capture-ready", captureComposeFrame = true)
+            click("brush-back")
+            awaitEnabled(entry)
+            assertMatches(original)
+        }
+        keepSource("editor-tab-4", "w7-brush-waiting-from-editor")
+
+        val original = frameColor()
+        editor.beforePreview = { stage ->
+            if (stage == EditorPreviewStage.BRUSH_LOW) error("Injected initial preview failure")
+        }
+        click("editor-tab-4")
+        awaitEnabled("brush-preview-retry")
+        ui.onNodeWithTag("brush-apply").assertIsNotEnabled()
+        assertMatches(original)
+        editor.beforePreview = {}
+        click("brush-preview-retry")
+        awaitEnabled("brush-tool-erase")
+        click("brush-back")
+
+        click("editor-tab-3")
+        click("ai-run")
+        awaitEnabled("compare-local-brush", timeoutMs = 45_000)
+        keepSource("compare-local-brush", "w7-brush-waiting-from-compare")
+    }
 
     @Test
     fun draftBrushWaitsForTheVisibleStrokesAcrossRotationAndAllowsApplyDuringHdLoad() {

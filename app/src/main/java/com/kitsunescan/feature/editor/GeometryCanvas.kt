@@ -15,6 +15,7 @@ import androidx.compose.foundation.gestures.calculateZoom
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -34,6 +35,7 @@ import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.drawscope.clipRect
+import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onGloballyPositioned
@@ -84,7 +86,7 @@ internal fun geometryCornerAt(position: Offset, image: Rect, points: List<Float>
 
 @Composable
 internal fun GeometryCanvas(bitmap: Bitmap, viewport: GeometryViewport, session: GeometrySession,
-    denseGrid: Boolean, valid: Boolean, interactive: Boolean, entry: CropEntry?, progress: Float,
+    denseGrid: Boolean, valid: Boolean, interactive: Boolean,
     onSelectionInRoot: (Rect?) -> Unit, modifier: Modifier = Modifier) {
     val tone = LocalCanvasTone.current.color
     val currentAspect by rememberUpdatedState(viewport.aspect)
@@ -94,19 +96,31 @@ internal fun GeometryCanvas(bitmap: Bitmap, viewport: GeometryViewport, session:
     var zoom by remember(session, session.viewportReset) { mutableStateOf(1f) }
     var pan by remember(session, session.viewportReset) { mutableStateOf(Offset.Zero) }
     var measuredSize by remember { mutableStateOf(Size.Zero) }
-    var origin by remember { mutableStateOf(Offset.Zero) }
+    var origin by remember { mutableStateOf<Offset?>(null) }
+    val visit = LocalWorkspaceVisit.current
+    val progress = visit.progress.value
     val margin = with(LocalDensity.current) { 24.dp.toPx() }
     val normalizedSelection = axisAlignedSelection(session.points)
         .takeIf { isCropRectangle(viewport.sourceBoundary) }
     val latestInteractive by rememberUpdatedState(interactive)
-    SideEffect {
-        val visible = geometryImageRect(measuredSize, viewport.aspect, margin, zoom, pan)
-        val selection = normalizedSelection?.takeUnless { visible.isEmpty }?.let {
-            val display = CanvasDisplay(visible)
-            Rect(display.screen(it.topLeft) + origin, display.screen(it.bottomRight) + origin)
+    val entry = visit.source.takeIf { visit.fromMode == WorkspaceVisualMode.EDITOR }
+    var enteredWithScale by remember(session) { mutableStateOf(false) }
+    val expandedInRoot = entry?.let { source -> normalizedSelection?.let { expandCropBounds(source.image, it) } }
+        ?.let { CanvasDisplay.fit(it, viewport.aspect, 1f).image }
+    LaunchedEffect(origin, measuredSize, expandedInRoot) {
+        val root = origin ?: return@LaunchedEffect
+        if (enteredWithScale || measuredSize == Size.Zero) return@LaunchedEffect
+        enteredWithScale = true
+        if (entry != null && entry.anchor.scale > 0f && expandedInRoot != null) {
+            val fit = fittedGeometryImage(measuredSize, viewport.aspect, margin)
+            if (!fit.isEmpty) {
+                zoom = (expandedInRoot.width / fit.width).coerceIn(1f, 6f)
+                val observed = CanvasDisplay(expandedInRoot).normalized(entry.viewport.center)
+                pan = Offset((.5f - observed.x) * fit.width * zoom, (.5f - observed.y) * fit.height * zoom)
+            }
         }
-        onSelectionInRoot(selection)
     }
+    SideEffect { visit.cropPaintsSource = expandedInRoot != null }
     val description = stringResource(R.string.preview)
     val magnifying = stringResource(R.string.geometry_corner_magnifying)
     Canvas(modifier.fillMaxSize().clipToBounds().background(tone).testTag("geometry-canvas")
@@ -172,14 +186,9 @@ internal fun GeometryCanvas(bitmap: Bitmap, viewport: GeometryViewport, session:
         Trace.beginSection("S06 draw geometry")
         try {
             val target = geometryImageRect(size, viewport.aspect, 24.dp.toPx(), zoom, pan)
-            val handoff = entry?.takeIf { progress < 1f }
-            val sourceFrame = handoff?.imageInRoot?.translate(-origin)
-            val expanded = if (sourceFrame != null && normalizedSelection != null) {
-                expandCropBounds(sourceFrame, normalizedSelection)?.let {
-                    CanvasDisplay.fit(it, viewport.aspect, 1f).image
-                }
-            } else null
-            val image = if (expanded != null) rectBetween(expanded, target, progress) else target
+            val root = origin
+            val expanded = root?.let { expandedInRoot?.translate(-it) }
+            val image = if (expanded != null && progress < 1f) rectBetween(expanded, target, progress) else target
             if (image.isEmpty) return@Canvas
             val corners = List(4) { image.project(session.points, it) }
             val lineColor = (if (valid) Color(0xFF78E3B0) else errorColor).copy(alpha = progress)
@@ -190,18 +199,45 @@ internal fun GeometryCanvas(bitmap: Bitmap, viewport: GeometryViewport, session:
             clipPath(drawCache.source) {
                 clipPath(path, clipOp = ClipOp.Difference) { drawRect(Color.Black.copy(alpha = .55f * progress)) }
             }
-            if (handoff != null && sourceFrame != null) {
-                val visibleOld = if (expanded != null && normalizedSelection != null) {
-                    val transform = CanvasDisplay(image)
-                    Rect(transform.screen(normalizedSelection.topLeft), transform.screen(normalizedSelection.bottomRight))
-                } else sourceFrame
-                drawCache.paint.alpha = (255 * (1f - progress)).toInt()
-                try {
-                    drawContext.canvas.nativeCanvas.drawBitmap(handoff.renderedPage, null,
-                        RectF(visibleOld.left, visibleOld.top, visibleOld.right, visibleOld.bottom), drawCache.paint)
-                } finally {
-                    drawCache.paint.alpha = 255
+            val imageDisplay = CanvasDisplay(image)
+            val chosen = normalizedSelection?.let {
+                Rect(imageDisplay.screen(it.topLeft), imageDisplay.screen(it.bottomRight))
+            }
+            if (entry != null && root != null && expanded != null && chosen != null && progress < 1f) {
+                translate(-root.x, -root.y) {
+                    entry.draw(this, chosen.translate(root), 1f - progress, Rect(root, size))
                 }
+            }
+            if (root != null) {
+                val selected = chosen?.translate(root)
+                visit.targetImage = target.translate(root)
+                onSelectionInRoot(selected)
+                val framePoints = session.points.toList()
+                val sourceBoundary = viewport.sourceBoundary.toList()
+                val frameProgress = progress
+                val entryLayer = entry.takeIf { expanded != null && normalizedSelection != null && frameProgress < 1f }
+                visit.record(WorkspaceFrame(image.translate(root), Rect(root, size), CanvasAnchor(), selected) { rect, alpha ->
+                    drawCache.paint.alpha = (255 * alpha).toInt()
+                    try {
+                        drawGeometryBitmap(bitmap, viewport.matrix, rect, drawCache)
+                    } finally {
+                        drawCache.paint.alpha = 255
+                    }
+                    drawCache.source.setPolygon(List(4) { rect.project(sourceBoundary, it) })
+                    drawCache.frame.setPolygon(List(4) { rect.project(framePoints, it) })
+                    clipPath(drawCache.source) {
+                        clipPath(drawCache.frame, clipOp = ClipOp.Difference) {
+                            drawRect(Color.Black.copy(alpha = .55f * alpha * frameProgress))
+                        }
+                    }
+                    if (entryLayer != null && normalizedSelection != null) {
+                        val display = CanvasDisplay(rect)
+                        val aligned = Rect(display.screen(normalizedSelection.topLeft),
+                            display.screen(normalizedSelection.bottomRight))
+                        entryLayer.draw(this, aligned, alpha * (1f - frameProgress), rect)
+                    }
+                    drawPath(drawCache.frame, lineColor.copy(alpha = alpha * frameProgress), style = Stroke(1.5.dp.toPx()))
+                })
             }
             drawPath(path, lineColor, style = Stroke(1.5.dp.toPx()))
             val divisions = if (denseGrid) 8 else 3

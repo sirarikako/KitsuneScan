@@ -1,0 +1,206 @@
+package com.kitsunescan.feature.editor
+
+import android.app.Application
+import android.graphics.Bitmap
+import android.graphics.Color
+import android.graphics.Paint
+import android.view.KeyEvent
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.ui.MotionDurationScale
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.graphics.asAndroidBitmap
+import androidx.compose.ui.test.*
+import androidx.compose.ui.test.junit4.v2.createComposeRule
+import androidx.lifecycle.SavedStateHandle
+import androidx.lifecycle.viewModelScope
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.platform.app.InstrumentationRegistry
+import com.kitsunescan.core.data.ScanData
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.runBlocking
+import org.junit.Assert.*
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import java.io.ByteArrayInputStream
+import java.io.ByteArrayOutputStream
+import java.io.File
+
+@RunWith(AndroidJUnit4::class)
+class EditorWorkspaceVisualTest {
+    private val motion = object : MotionDurationScale {
+        override var scaleFactor: Float = 1f
+    }
+    @get:Rule val ui = createComposeRule(effectContext = motion)
+
+    private val inst get() = InstrumentationRegistry.getInstrumentation()
+
+    private fun frame(): WorkspaceVisualBounds {
+        val read = ui.onNodeWithTag("workspace-visual-canvas").fetchSemanticsNode().config[WorkspaceVisualBoundsKey]
+        return ui.runOnIdle { read() }
+    }
+
+    private fun capture(name: String) {
+        if (InstrumentationRegistry.getArguments().getString("comparisonScreenshots") != "true") return
+        val directory = File(inst.targetContext.cacheDir, "comparison-screenshots").apply { mkdirs() }
+        val bitmap = ui.onRoot().captureToImage().asAndroidBitmap()
+        try {
+            File(directory, "$name.png").outputStream().use { check(bitmap.compress(Bitmap.CompressFormat.PNG, 100, it)) }
+        } finally {
+            bitmap.recycle()
+        }
+    }
+
+    private fun assertSameImagePosition(before: Rect?, after: Rect?) {
+        assertNotNull(before)
+        assertNotNull(after)
+        before!!
+        after!!
+        assertEquals(before.left, after.left, 2f)
+        assertEquals(before.top, after.top, 2f)
+        assertEquals(before.right, after.right, 2f)
+        assertEquals(before.bottom, after.bottom, 2f)
+    }
+
+    @Test
+    fun realEditorKeepsItsImageAndCoordinatesWhileCropChromeMovesBothWays() {
+        val app = inst.targetContext.applicationContext as Application
+        val source = runBlocking { ScanData.get(app) }
+        val document = runBlocking { source.documents.createDocument("Workspace visual motion") }
+        val editor = EditorViewModel(app, SavedStateHandle())
+        val layoutReady = mutableStateOf(true)
+        val page = runBlocking {
+            val bitmap = Bitmap.createBitmap(1800, 2400, Bitmap.Config.ARGB_8888)
+            val canvas = android.graphics.Canvas(bitmap)
+            canvas.drawColor(Color.WHITE)
+            val paint = Paint().apply { color = Color.rgb(32, 93, 184) }
+            canvas.drawRect(100f, 270f, 970f, 1600f, paint)
+            paint.color = Color.rgb(233, 173, 75)
+            canvas.drawRect(1080f, 520f, 1680f, 2250f, paint)
+            val image = ByteArrayOutputStream().use { bytes ->
+                try {
+                    check(bitmap.compress(Bitmap.CompressFormat.PNG, 100, bytes))
+                    bytes.toByteArray()
+                } finally {
+                    bitmap.recycle()
+                }
+            }
+            source.importer.import(document.id, "IMAGE") { ByteArrayInputStream(image) }
+            source.documents.pages(document.id).single().id
+        }
+        ui.setContent {
+            MaterialTheme {
+                CompositionLocalProvider(LocalWorkspaceLayoutReady provides { layoutReady.value }) {
+                    EditorScreen(pageId = page, session = "workspace-visual-test", close = {}, vm = editor)
+                }
+            }
+        }
+        fun awaitEnabled(tag: String) = ui.waitUntil(20_000) {
+            ui.onAllNodes(hasTestTag(tag) and isEnabled()).fetchSemanticsNodes().isNotEmpty()
+        }
+        fun advance(milliseconds: Long) = ui.mainClock.advanceTimeBy(milliseconds)
+        fun awaitCropMounted() {
+            ui.waitUntil(20_000) { editor.state.value.workspace.mode == WorkspaceMode.GEOMETRY && !editor.state.value.geometryPreparing }
+            advance(64)
+            assertEquals(WorkspaceVisualMode.CROP, frame().mode)
+        }
+        fun startCrop() {
+            ui.runOnIdle { layoutReady.value = false }
+            ui.onNodeWithTag("editor-tab-0").assertIsEnabled().performClick()
+            advance(32)
+            awaitCropMounted()
+        }
+        fun releaseLayout() = ui.runOnIdle { layoutReady.value = true }
+        fun assertBetween(a: WorkspaceVisualBounds, middle: WorkspaceVisualBounds, b: WorkspaceVisualBounds) {
+            assertTrue(middle.progress in 0.01f..0.99f)
+            assertTrue(middle.bottomHeight in (minOf(a.bottomHeight, b.bottomHeight) + 1) until maxOf(a.bottomHeight, b.bottomHeight))
+            val viewport = checkNotNull(middle.viewport)
+            assertTrue(absDifference(viewport.bottom + middle.bottomHeight, checkNotNull(a.viewport).bottom + a.bottomHeight) <= 2f)
+        }
+
+        try {
+            awaitEnabled("editor-tab-0")
+            ui.mainClock.autoAdvance = false
+            val ordinary = frame()
+            capture("w7-crop-editor-start")
+            startCrop()
+            val waiting = frame()
+            assertEquals(0f, waiting.progress, .001f)
+            assertEquals(ordinary.bottomHeight, waiting.bottomHeight)
+            assertSameImagePosition(ordinary.image, waiting.image)
+            ui.onNodeWithTag("editor-tab-0").assertIsNotEnabled()
+            ui.onNodeWithTag("geometry-apply").assertIsNotEnabled()
+            capture("w7-crop-waiting-layout")
+
+            releaseLayout()
+            advance(96)
+            val entering = frame()
+            capture("w7-crop-enter-middle")
+            advance(360)
+            val crop = frame()
+            assertBetween(ordinary, entering, crop)
+            ui.onNodeWithTag("editor-tab-0").assertDoesNotExist()
+            ui.onNodeWithTag("geometry-apply").assertIsEnabled()
+            capture("w7-crop-enter-end")
+
+            ui.runOnIdle { layoutReady.value = false }
+            ui.onNodeWithTag("geometry-cancel").performClick()
+            advance(64)
+            val returning = frame()
+            assertEquals(WorkspaceVisualMode.EDITOR, returning.mode)
+            assertSameImagePosition(crop.image, returning.image)
+            assertEquals(crop.bottomHeight, returning.bottomHeight)
+            ui.onNodeWithTag("geometry-apply").assertIsNotEnabled()
+            capture("w7-crop-return-start")
+            releaseLayout()
+            advance(96)
+            val middle = frame()
+            capture("w7-crop-return-middle")
+            advance(360)
+            val settled = frame()
+            assertBetween(crop, middle, settled)
+            assertSameImagePosition(ordinary.image, settled.image)
+            capture("w7-crop-return-end")
+
+            // Confirm equivalent geometry, then interrupt an entry before it reaches its final frame.
+            startCrop()
+            assertSameImagePosition(settled.image, frame().image)
+            releaseLayout()
+            advance(360)
+            ui.onNodeWithTag("geometry-apply").assertIsEnabled().performClick()
+            advance(400)
+            assertFalse(editor.state.value.dirty)
+            startCrop()
+            releaseLayout()
+            advance(96)
+            val interrupted = frame()
+            assertTrue(interrupted.progress in 0.01f..0.99f)
+            ui.runOnIdle { layoutReady.value = false }
+            inst.sendKeyDownUpSync(KeyEvent.KEYCODE_BACK)
+            advance(64)
+            assertEquals(WorkspaceVisualMode.EDITOR, frame().mode)
+            assertSameImagePosition(interrupted.image, frame().image)
+            releaseLayout()
+            advance(400)
+            assertSameImagePosition(ordinary.image, frame().image)
+
+            ui.runOnIdle { motion.scaleFactor = 0f }
+            startCrop()
+            releaseLayout()
+            advance(80)
+            ui.onNodeWithTag("geometry-cancel").assertIsEnabled().performClick()
+            advance(80)
+            ui.onNodeWithTag("editor-tab-0").assertIsEnabled()
+            assertSameImagePosition(ordinary.image, frame().image)
+            assertFalse(editor.state.value.dirty)
+        } finally {
+            ui.mainClock.autoAdvance = true
+            ui.runOnIdle { editor.viewModelScope.cancel() }
+            runBlocking { source.documents.deleteDocuments(setOf(document.id)) }
+        }
+    }
+
+    private fun absDifference(a: Float, b: Float) = kotlin.math.abs(a - b)
+}

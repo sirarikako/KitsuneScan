@@ -21,8 +21,11 @@ import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.pluralStringResource
@@ -85,8 +88,12 @@ fun EditorScreen(
     var sizeOpen by rememberSaveable(session) { mutableStateOf(false) }
     var pageMenu by remember { mutableStateOf(false) }
     val snapshot = state.snapshot
+    val visualIdentity = snapshot?.let {
+        PreviewIdentity(session, it.page.id, it.geometry.id, it.revision.id, state.candidate?.row?.id)
+    }
     val ordinaryAnchor = rememberWorkspaceAnchor(pageId, snapshot?.geometry)
-    var ordinaryFrame by remember(pageId) { mutableStateOf<Rect?>(null) }
+    val separateFlow = workspace.mode == WorkspaceMode.HISTORY || workspace.mode == WorkspaceMode.REGION_RESTORE
+    val workspaceHost = key(pageId, session, separateFlow) { rememberEditorWorkspaceHost() }
     val canNavigateDraft = !state.busy && !state.geometryPreparing && !state.closed && state.candidate == null && state.draft != null
     val enabled = canNavigateDraft && snapshot != null && !state.previewFailed
     val snack = remember { SnackbarHostState() }
@@ -188,7 +195,6 @@ fun EditorScreen(
     val editorBitmap = state.bitmap
     val brushSession = state.brushSession
     val geometryEdit = state.geometryEdit
-    val panelHeightHandoff = remember(session) { mutableIntStateOf(0) }
     val comparisonViewport = rememberSaveable(session, candidate?.row?.id, stateSaver = BrushViewportSaver) {
         mutableStateOf(BrushViewport(anchor = ordinaryAnchor.value))
     }
@@ -198,7 +204,8 @@ fun EditorScreen(
     if (workspace.mode == WorkspaceMode.BRUSH && brushSession != null) {
         val ordinary = brushSession.candidateId == null
         val shared = if (ordinary) ordinaryBrushViewport else comparisonViewport
-        BrushEditorScreen(brushSession, state.busy, vm, snack, shared, panelHeightHandoff) { anchor ->
+        val fallback = if (ordinary) editorBitmap else candidate?.after
+        BrushEditorScreen(brushSession, state.busy, vm, snack, shared, workspaceHost, fallback, visualIdentity) { anchor ->
             if (ordinary) ordinaryAnchor.value = anchor
         }
     } else if (workspace.target is WorkspaceObject.Candidate && candidate != null && snapshot != null) {
@@ -226,7 +233,8 @@ fun EditorScreen(
                     previewFailed = state.candidatePreviewFailed,
                     vm = vm,
                     viewportState = comparisonViewport,
-                    panelHeightHandoff = panelHeightHandoff,
+                    host = workspaceHost,
+                    visualIdentity = visualIdentity,
                     reject = vm::rejectCandidate,
                     openBrush = vm::openWorkspaceBrush,
                     openRegionRestore = { vm.setPanel(EditorPanel.REGION_RESTORE) },
@@ -266,53 +274,50 @@ fun EditorScreen(
             }
         )
     } else if (workspace.mode == WorkspaceMode.GEOMETRY && geometryEdit != null) {
-        GeometryScreen(geometryEdit, state.busy, snack, vm::closeGeometry) { geometry, selection ->
+        GeometryScreen(geometryEdit, state.busy, snack, vm::closeGeometry, workspaceHost, visualIdentity) { geometry, selection ->
             vm.applyWorkspaceGeometry(geometryEdit, geometry, selection)
         }
     } else {
         val index = state.pageIds.indexOf(pageId)
-        Scaffold(
-            topBar = {
-                ScanTopBar(
-                    title = { Text(stringResource(R.string.editor_title), maxLines = 1) },
-                    navigationIcon = {
-                        ScanIconButton(
-                            ScanIcon.BACK,
-                            stringResource(R.string.back),
-                            { back() },
-                            Modifier.testTag("editor-back"),
-                            !state.busy
-                        )
-                    },
-                    actions = {
-                        ScanIconButton(
-                            ScanIcon.UNDO,
-                            stringResource(R.string.action_undo),
-                            vm::undo,
-                            Modifier.testTag("editor-undo"),
-                            enabled && state.canUndo && mainEditor
-                        )
-                        ScanIconButton(
-                            ScanIcon.REDO,
-                            stringResource(R.string.action_redo),
-                            vm::redo,
-                            Modifier.testTag("editor-redo"),
-                            enabled && state.canRedo && mainEditor
-                        )
-                        ScanIconButton(
-                            ScanIcon.CHECK,
-                            stringResource(R.string.editor_done),
-                            { destination = null; vm.finish(true) },
-                            Modifier.testTag("editor-done"),
-                            canNavigateDraft && mainEditor
-                        )
-                    }
-                )
-            }
-        ) { padding ->
-            BoxWithConstraints(Modifier.fillMaxSize().padding(padding)) {
-                val parameterHeight = (maxHeight - 96.dp).coerceAtLeast(96.dp)
-                Column(Modifier.fillMaxSize()) {
+        workspaceHost(WorkspaceSlots(
+            mode = WorkspaceVisualMode.EDITOR,
+            top = { visualReady ->
+                Column {
+                    ScanTopBar(
+                        title = { Text(stringResource(R.string.editor_title), maxLines = 1) },
+                        navigationIcon = {
+                            ScanIconButton(
+                                ScanIcon.BACK,
+                                stringResource(R.string.back),
+                                { back() },
+                                Modifier.testTag("editor-back"),
+                                visualReady && !state.busy
+                            )
+                        },
+                        actions = {
+                            ScanIconButton(
+                                ScanIcon.UNDO,
+                                stringResource(R.string.action_undo),
+                                vm::undo,
+                                Modifier.testTag("editor-undo"),
+                                visualReady && enabled && state.canUndo && mainEditor
+                            )
+                            ScanIconButton(
+                                ScanIcon.REDO,
+                                stringResource(R.string.action_redo),
+                                vm::redo,
+                                Modifier.testTag("editor-redo"),
+                                visualReady && enabled && state.canRedo && mainEditor
+                            )
+                            ScanIconButton(
+                                ScanIcon.CHECK,
+                                stringResource(R.string.editor_done),
+                                { destination = null; vm.finish(true) },
+                                Modifier.testTag("editor-done"),
+                                visualReady && canNavigateDraft && mainEditor
+                            )
+                        }
+                    )
                     if (snapshot?.restoration?.actualBackend == "MOCK") {
                         Text(
                             stringResource(R.string.mock_applied),
@@ -321,124 +326,126 @@ fun EditorScreen(
                             style = MaterialTheme.typography.labelSmall
                         )
                     }
-                    if (snapshot != null && !state.previewFailed) {
-                        WorkspaceCanvas(
-                            revision = snapshot.revision.id,
-                            pixels = IntSize(snapshot.geometry.width, snapshot.geometry.height),
-                            anchor = ordinaryAnchor,
-                            preview = editorBitmap,
-                            busy = state.busy,
-                            transient = state.transientPreview,
-                            cropReturn = state.cropReturn,
-                            onCropReturnConsumed = vm::consumeCropReturn,
-                            onFrame = { ordinaryFrame = it },
-                            preparingCrop = state.geometryPreparing,
-                            modifier = Modifier.weight(1f).fillMaxWidth()
-                        ) { vm.renderNative(snapshot) }
-                    } else {
-                        Box(
-                            Modifier.weight(1f).fillMaxWidth().background(LocalCanvasTone.current.color),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            if (state.busy) CircularProgressIndicator()
-                            else Surface {
-                                Column(Modifier.padding(8.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                                    Text(stringResource(R.string.preview_failed))
-                                    if (state.previewFailed && state.draft != null) {
-                                        TextButton(onClick = vm::retryWorkspacePreview, modifier = Modifier.testTag("editor-preview-retry")) {
-                                            Text(retry)
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                    if (state.draft != null) {
-                        val tools = when {
-                            !state.previewFailed && workspace.mode == WorkspaceMode.ADJUST -> EditorPanel.ADJUST
-                            !state.previewFailed && workspace.mode == WorkspaceMode.FILTER -> EditorPanel.FILTER
-                            else -> EditorPanel.MAIN
-                        }
-                        WorkspacePanelHandoff(panelHeightHandoff) {
-                            WorkspaceTools(tools) { displayed, interactive ->
-                                val toolEnabled = enabled && interactive
-                                when (displayed) {
-                                    EditorPanel.ADJUST -> if (snapshot != null) AdjustmentPanel(
-                                        Adjustment.parse(snapshot.adjustment?.parametersJson),
-                                        toolEnabled,
-                                        parameterHeight,
-                                        vm,
-                                        { closePanel(true) },
-                                        { closePanel(false) }
-                                    )
-                                    EditorPanel.FILTER -> if (snapshot != null) {
-                                        FilterPanel(snapshot, toolEnabled, parameterHeight, vm) { closePanel(false) }
-                                    }
-                                    else -> {
-                                        Row(
-                                            Modifier.fillMaxWidth().heightIn(min = 48.dp).padding(horizontal = 8.dp),
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.SpaceBetween
-                                        ) {
-                                            ScanIconButton(
-                                                ScanIcon.PREVIOUS,
-                                                stringResource(R.string.action_previous),
-                                                { leave(state.pageIds.getOrNull(index - 1)) },
-                                                Modifier.testTag("editor-previous"),
-                                                canNavigateDraft && interactive && index > 0
-                                            )
-                                            Box {
-                                                TextButton(
-                                                    enabled = toolEnabled,
-                                                    onClick = { pageMenu = true },
-                                                    modifier = Modifier.testTag("editor-page-count")
-                                                ) {
-                                                    Text(
-                                                        stringResource(
-                                                            R.string.editor_page_count,
-                                                            (index + 1).coerceAtLeast(1),
-                                                            state.pageIds.size.coerceAtLeast(1)
-                                                        )
-                                                    )
-                                                }
-                                                DropdownMenu(expanded = pageMenu, onDismissRequest = { pageMenu = false }) {
-                                                    DropdownMenuItem(
-                                                        text = { Text(stringResource(R.string.output_original_size)) },
-                                                        onClick = { pageMenu = false; sizeOpen = true },
-                                                        modifier = Modifier.testTag("editor-size")
-                                                    )
-                                                    DropdownMenuItem(
-                                                        text = { Text(stringResource(R.string.history_title)) },
-                                                        onClick = { pageMenu = false; vm.setPanel(EditorPanel.HISTORY) },
-                                                        modifier = Modifier.testTag("editor-history")
-                                                    )
-                                                }
-                                            }
-                                            ScanIconButton(
-                                                ScanIcon.NEXT,
-                                                stringResource(R.string.action_next),
-                                                { leave(state.pageIds.getOrNull(index + 1)) },
-                                                Modifier.testTag("editor-next"),
-                                                canNavigateDraft && interactive && index >= 0 && index < state.pageIds.lastIndex
-                                            )
-                                        }
-                                        if (snapshot != null) {
-                                            WorkspaceMainTools(snapshot, vm, toolEnabled, editorBitmap != null, state.busy) {
-                                                vm.openGeometry(ordinaryFrame, ordinaryAnchor.value)
-                                            }
-                                        }
+                }
+            },
+            canvas = {
+                if (snapshot != null && !state.previewFailed) {
+                    WorkspaceCanvas(
+                        revision = snapshot.revision.id,
+                        pixels = IntSize(snapshot.geometry.width, snapshot.geometry.height),
+                        anchor = ordinaryAnchor,
+                        preview = editorBitmap,
+                        busy = state.busy,
+                        transient = state.transientPreview,
+                        cropReturn = state.cropReturn,
+                        onCropReturnConsumed = vm::consumeCropReturn,
+                        preparingCrop = state.geometryPreparing,
+                        modifier = Modifier.fillMaxSize()
+                    ) { vm.renderNative(snapshot) }
+                } else {
+                    Box(
+                        Modifier.fillMaxSize().background(LocalCanvasTone.current.color),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        if (state.busy) CircularProgressIndicator()
+                        else Surface {
+                            Column(Modifier.padding(8.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                                Text(stringResource(R.string.preview_failed))
+                                if (state.previewFailed && state.draft != null) {
+                                    TextButton(onClick = vm::retryWorkspacePreview, modifier = Modifier.testTag("editor-preview-retry")) {
+                                        Text(retry)
                                     }
                                 }
                             }
                         }
                     }
                 }
-                SnackbarHost(
-                    snack,
-                    Modifier.align(Alignment.BottomCenter).offset { IntOffset(0, -panelHeightHandoff.intValue) }
-                )
-            }
-        }
+            },
+            bottom = { visualReady ->
+                val parameterHeight = (maxHeight - 96.dp).coerceAtLeast(96.dp)
+                if (state.draft != null) {
+                    val tools = when {
+                        !state.previewFailed && workspace.mode == WorkspaceMode.ADJUST -> EditorPanel.ADJUST
+                        !state.previewFailed && workspace.mode == WorkspaceMode.FILTER -> EditorPanel.FILTER
+                        else -> EditorPanel.MAIN
+                    }
+                    WorkspaceTools(tools) { displayed, interactive ->
+                        val toolEnabled = visualReady && enabled && interactive
+                        when (displayed) {
+                            EditorPanel.ADJUST -> if (snapshot != null) AdjustmentPanel(
+                                Adjustment.parse(snapshot.adjustment?.parametersJson),
+                                toolEnabled,
+                                parameterHeight,
+                                vm,
+                                { closePanel(true) },
+                                { closePanel(false) }
+                            )
+                            EditorPanel.FILTER -> if (snapshot != null) {
+                                FilterPanel(snapshot, toolEnabled, parameterHeight, vm) { closePanel(false) }
+                            }
+                            else -> {
+                                Row(
+                                    Modifier.fillMaxWidth().heightIn(min = 48.dp).padding(horizontal = 8.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    ScanIconButton(
+                                        ScanIcon.PREVIOUS,
+                                        stringResource(R.string.action_previous),
+                                        { leave(state.pageIds.getOrNull(index - 1)) },
+                                        Modifier.testTag("editor-previous"),
+                                        visualReady && canNavigateDraft && interactive && index > 0
+                                    )
+                                    Box {
+                                        TextButton(
+                                            enabled = toolEnabled,
+                                            onClick = { pageMenu = true },
+                                            modifier = Modifier.testTag("editor-page-count")
+                                        ) {
+                                            Text(
+                                                stringResource(
+                                                    R.string.editor_page_count,
+                                                    (index + 1).coerceAtLeast(1),
+                                                    state.pageIds.size.coerceAtLeast(1)
+                                                )
+                                            )
+                                        }
+                                        DropdownMenu(expanded = pageMenu, onDismissRequest = { pageMenu = false }) {
+                                            DropdownMenuItem(
+                                                text = { Text(stringResource(R.string.output_original_size)) },
+                                                onClick = { pageMenu = false; sizeOpen = true },
+                                                modifier = Modifier.testTag("editor-size")
+                                            )
+                                            DropdownMenuItem(
+                                                text = { Text(stringResource(R.string.history_title)) },
+                                                onClick = { pageMenu = false; vm.setPanel(EditorPanel.HISTORY) },
+                                                modifier = Modifier.testTag("editor-history")
+                                            )
+                                        }
+                                    }
+                                    ScanIconButton(
+                                        ScanIcon.NEXT,
+                                        stringResource(R.string.action_next),
+                                        { leave(state.pageIds.getOrNull(index + 1)) },
+                                        Modifier.testTag("editor-next"),
+                                        visualReady && canNavigateDraft && interactive && index >= 0 && index < state.pageIds.lastIndex
+                                    )
+                                }
+                                if (snapshot != null) {
+                                    WorkspaceMainTools(snapshot, vm, toolEnabled, editorBitmap != null, state.busy) {
+                                        vm.openGeometry(ordinaryAnchor.value)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+            snackbar = snack,
+            canShowWithoutFrame = state.previewFailed || (snapshot == null && !state.busy),
+            readyToTransition = !state.busy,
+            identity = visualIdentity
+        ))
         if (workspace.overlay == WorkspaceOverlay.HANDWRITING && snapshot != null) {
             AiMethodSheet(
                 state = state,
@@ -840,7 +847,8 @@ private fun CompareScreen(
     previewFailed: Boolean,
     vm: EditorViewModel,
     viewportState: MutableState<BrushViewport>,
-    panelHeightHandoff: MutableIntState,
+    host: @Composable (WorkspaceSlots) -> Unit,
+    visualIdentity: PreviewIdentity?,
     reject: (Boolean) -> Unit,
     openBrush: (Boolean, () -> Boolean) -> Unit,
     openRegionRestore: () -> Unit,
@@ -930,9 +938,9 @@ private fun CompareScreen(
         )
     }
 
-    Scaffold(
-        contentWindowInsets = WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal),
-        topBar = {
+    host(WorkspaceSlots(
+        mode = WorkspaceVisualMode.COMPARE,
+        top = { visualReady ->
             ScanTopBar(
                 title = {
                     Text(
@@ -947,13 +955,13 @@ private fun CompareScreen(
                         stringResource(R.string.back),
                         { pendingExit = CompareExit.DISCARD },
                         Modifier.testTag("compare-back"),
-                        enabled = !busy
+                        enabled = visualReady && !busy
                     )
                 },
                 actions = {
                     Box {
                         ScanIconButton(ScanIcon.MORE, stringResource(R.string.more_actions),
-                            { moreOpen = true }, Modifier.testTag("compare-more"), !busy && pendingExit == null)
+                            { moreOpen = true }, Modifier.testTag("compare-more"), visualReady && !busy && pendingExit == null)
                         DropdownMenu(expanded = moreOpen, onDismissRequest = { moreOpen = false }) {
                             DropdownMenuItem(
                                 text = { Text(stringResource(R.string.region_restore_title)) },
@@ -961,7 +969,7 @@ private fun CompareScreen(
                                     moreOpen = false
                                     openRegionRestore()
                                 },
-                                enabled = actionsEnabled,
+                                enabled = visualReady && actionsEnabled,
                                 modifier = Modifier.testTag("compare-region-restore")
                             )
                             DropdownMenuItem(
@@ -976,209 +984,228 @@ private fun CompareScreen(
                     }
                 }
             )
-        }
-    ) { padding ->
-        BoxWithConstraints(Modifier.fillMaxSize().padding(padding).consumeWindowInsets(padding)) {
-            val panelHeight = maxHeight * .44f
-            Column(Modifier.fillMaxSize()) {
-                BoxWithConstraints(
-                    Modifier
-                        .weight(1f)
-                        .fillMaxWidth()
-                        .clipToBounds()
-                        .background(LocalCanvasTone.current.color)
-                        .testTag("compare-canvas")
-                        .pointerInput(candidate.row.id) {
-                            detectTransformGestures { focus, pan, scale, _ ->
-                                if (canNavigateCanvas) {
-                                    val canvas = Rect(Offset.Zero, Size(size.width.toFloat(), size.height.toFloat()))
-                                    viewport = BrushLayout(canvas, snapshot.geometry.width, snapshot.geometry.height,
-                                        viewport, margin = 8.dp.toPx()).navigate(focus, pan, scale)
-                                }
+        },
+        canvas = { visit ->
+            BoxWithConstraints(
+                Modifier
+                    .fillMaxSize()
+                    .clipToBounds()
+                    .background(LocalCanvasTone.current.color)
+                    .testTag("compare-canvas")
+                    .pointerInput(candidate.row.id) {
+                        detectTransformGestures { focus, pan, scale, _ ->
+                            if (visit.interactive && canNavigateCanvas) {
+                                val canvas = Rect(Offset.Zero, Size(size.width.toFloat(), size.height.toFloat()))
+                                viewport = BrushLayout(canvas, snapshot.geometry.width, snapshot.geometry.height,
+                                    viewport, margin = 8.dp.toPx()).navigate(focus, pan, scale)
                             }
-                        }
-                        .pointerInput(candidate.row.id) {
-                            detectTapGestures(onDoubleTap = {
-                                if (canNavigateCanvas) {
-                                    val canvas = Rect(Offset.Zero, Size(size.width.toFloat(), size.height.toFloat()))
-                                    viewport = BrushLayout(canvas, snapshot.geometry.width, snapshot.geometry.height,
-                                        viewport, margin = 8.dp.toPx()).toggleZoom()
-                                }
-                            })
-                        }
-                        .pointerInput(candidate.row.id) {
-                            // See the down after the handle, but before the tap detector consumes it.
-                            awaitEachGesture {
-                                val down = awaitFirstDown(requireUnconsumed = false)
-                                if (down.isConsumed) return@awaitEachGesture
-                                canvasOwnsTouch = true
-                                try {
-                                    do {
-                                        val event = awaitPointerEvent()
-                                    } while (event.changes.any { it.pressed })
-                                } finally {
-                                    canvasOwnsTouch = false
-                                }
-                            }
-                        },
-                    contentAlignment = Alignment.Center
-                ) {
-                    val canvas = Rect(0f, 0f, constraints.maxWidth.toFloat(), constraints.maxHeight.toFloat())
-                    val margin = with(LocalDensity.current) { 8.dp.toPx() }
-                    val layout = BrushLayout(canvas, snapshot.geometry.width, snapshot.geometry.height,
-                        viewport, showSplit, showingOriginal, margin)
-                    Canvas(Modifier.fillMaxSize()) {
-                        drawBrushPage(before, layout.resultPage, layout.originalArea)
-                        after?.let { drawBrushPage(it, layout.resultPage, layout.resultArea) }
-                        if (showSplit) {
-                            drawComparisonDivider(layout.divider, layout.slideTop, layout.slideBottom)
                         }
                     }
+                    .pointerInput(candidate.row.id) {
+                        detectTapGestures(onDoubleTap = {
+                            if (visit.interactive && canNavigateCanvas) {
+                                val canvas = Rect(Offset.Zero, Size(size.width.toFloat(), size.height.toFloat()))
+                                viewport = BrushLayout(canvas, snapshot.geometry.width, snapshot.geometry.height,
+                                    viewport, margin = 8.dp.toPx()).toggleZoom()
+                            }
+                        })
+                    }
+                    .pointerInput(candidate.row.id) {
+                        // See the down after the handle, but before the tap detector consumes it.
+                        awaitEachGesture {
+                            val down = awaitFirstDown(requireUnconsumed = false)
+                            if (down.isConsumed) return@awaitEachGesture
+                            canvasOwnsTouch = true
+                            try {
+                                do {
+                                    val event = awaitPointerEvent()
+                                } while (event.changes.any { it.pressed })
+                            } finally {
+                                canvasOwnsTouch = false
+                            }
+                        }
+                    },
+                contentAlignment = Alignment.Center
+            ) {
+                val canvas = Rect(0f, 0f, constraints.maxWidth.toFloat(), constraints.maxHeight.toFloat())
+                val margin = with(LocalDensity.current) { 8.dp.toPx() }
+                val layout = BrushLayout(canvas, snapshot.geometry.width, snapshot.geometry.height,
+                    viewport, showSplit, showingOriginal, margin)
+                var origin by remember { mutableStateOf<Offset?>(null) }
+                Canvas(Modifier.fillMaxSize().onGloballyPositioned { origin = it.positionInRoot() }) {
+                    val root = origin
+                    val hold = visit.source.takeIf { after == null && visit.fromMode == WorkspaceVisualMode.BRUSH }
+                    if (root != null && hold != null) {
+                        translate(-root.x, -root.y) {
+                            hold.draw(this, layout.resultPage.translate(root), 1f, Rect(root, size))
+                        }
+                    }
+                    drawBrushPage(before, layout.resultPage, layout.originalArea)
+                    after?.let { drawBrushPage(it, layout.resultPage, layout.resultArea) }
                     if (showSplit) {
-                        ComparisonHandle(
-                            canvas, layout.resultPage, viewportState, "compare-handle",
-                            enabled = actionsEnabled,
-                            canStartDrag = { !canvasOwnsTouch }
-                        )
+                        drawComparisonDivider(layout.divider, layout.slideTop, layout.slideBottom)
                     }
-                    if (isMock) {
-                        Surface(
-                            Modifier.align(Alignment.TopCenter).padding(ScanSpacing.small)
-                                .testTag("compare-mock-banner"),
-                            shape = MaterialTheme.shapes.small,
-                            color = MaterialTheme.colorScheme.errorContainer,
-                            contentColor = MaterialTheme.colorScheme.onErrorContainer
-                        ) {
-                            Text(stringResource(R.string.mock_notice), Modifier.padding(ScanSpacing.small),
-                                style = MaterialTheme.typography.bodySmall)
-                        }
-                    }
-                    if (previewUpdating) {
-                        Surface(
-                            Modifier.align(Alignment.Center).padding(ScanSpacing.page).testTag("compare-preview-loading"),
-                            shape = MaterialTheme.shapes.medium,
-                            tonalElevation = 4.dp
-                        ) {
-                            Row(
-                                Modifier.padding(horizontal = ScanSpacing.page, vertical = ScanSpacing.grid),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(ScanSpacing.grid)
-                            ) {
-                                CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
-                                Text(
-                                    stringResource(R.string.ai_compare_preview_updating),
-                                    style = MaterialTheme.typography.bodySmall
-                                )
-                            }
-                        }
-                    } else if (previewFailed) {
-                        Surface(
-                            Modifier.align(Alignment.Center).padding(ScanSpacing.page).testTag("compare-preview-error"),
-                            color = MaterialTheme.colorScheme.errorContainer,
-                            contentColor = MaterialTheme.colorScheme.onErrorContainer,
-                            shape = MaterialTheme.shapes.medium
-                        ) {
-                            Column(
-                                Modifier.padding(ScanSpacing.page),
-                                horizontalAlignment = Alignment.CenterHorizontally,
-                                verticalArrangement = Arrangement.spacedBy(ScanSpacing.small)
-                            ) {
-                                Text(
-                                    stringResource(R.string.ai_compare_preview_failed),
-                                    style = MaterialTheme.typography.bodySmall
-                                )
-                                TextButton(
-                                    onClick = retryPreview,
-                                    modifier = Modifier.testTag("compare-preview-retry")
-                                ) {
-                                    Text(stringResource(R.string.retry))
-                                }
-                            }
-                        }
-                    } else if (zoomed && native.images == null && editsEnabled) {
-                        Surface(Modifier.align(Alignment.BottomCenter).padding(8.dp)) {
-                            Text(
-                                stringResource(if (native.failed) R.string.editor_hd_unavailable else R.string.editor_compare_hd_pending),
-                                Modifier.padding(8.dp),
-                                style = MaterialTheme.typography.labelSmall
-                            )
-                        }
+                    if (root != null && !layout.resultPage.isEmpty) {
+                        val leases = if (native.images == null) listOfNotNull(
+                            candidate.beforeLease, candidate.afterLease.takeIf { after != null }
+                        ) else emptyList()
+                        visit.targetImage = layout.resultPage.translate(root)
+                        if (hold == null) visit.record(workspaceComparisonFrame(layout, root, size, viewport.anchor,
+                            before, after, showSplit, showingOriginal, leases = leases))
+                        else visit.paintedImage = layout.resultPage.translate(root)
                     }
                 }
-                val footer: @Composable ColumnScope.() -> Unit = {
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(ScanSpacing.small)) {
-                        FilledTonalButton(
-                            onClick = { openBrush(sliding) { pendingExit == null } },
-                            enabled = actionsEnabled && brushAvailability == BrushAccess.AVAILABLE,
-                            modifier = Modifier.weight(1f).testTag("compare-local-brush").semantics {
-                                if (brushReason != null) stateDescription = brushReason
-                            },
-                            contentPadding = PaddingValues(horizontal = ScanSpacing.small, vertical = ScanSpacing.small)
-                        ) {
-                            ComparisonActionLabel(ScanIcon.ERASER, stringResource(R.string.brush_title))
-                        }
-                        Button(
-                            onClick = apply,
-                            enabled = actionsEnabled,
-                            modifier = Modifier.weight(1f).testTag("mock-apply"),
-                            contentPadding = PaddingValues(horizontal = ScanSpacing.small, vertical = ScanSpacing.small)
-                        ) {
-                            val label = stringResource(if (isMock) R.string.mock_apply else R.string.ai_compare_apply)
-                            ComparisonActionLabel(ScanIcon.CHECK, label)
-                        }
+                if (showSplit) {
+                    ComparisonHandle(
+                        canvas, layout.resultPage, viewportState, "compare-handle",
+                        enabled = visit.interactive && actionsEnabled,
+                        canStartDrag = { !canvasOwnsTouch }
+                    )
+                }
+                if (isMock) {
+                    Surface(
+                        Modifier.align(Alignment.TopCenter).padding(ScanSpacing.small)
+                            .testTag("compare-mock-banner"),
+                        shape = MaterialTheme.shapes.small,
+                        color = MaterialTheme.colorScheme.errorContainer,
+                        contentColor = MaterialTheme.colorScheme.onErrorContainer
+                    ) {
+                        Text(stringResource(R.string.mock_notice), Modifier.padding(ScanSpacing.small),
+                            style = MaterialTheme.typography.bodySmall)
                     }
                 }
-                WorkspacePanelHandoff(panelHeightHandoff) {
-                    ComparisonPanel(panelHeight) {
+                if (previewUpdating) {
+                    Surface(
+                        Modifier.align(Alignment.Center).padding(ScanSpacing.page).testTag("compare-preview-loading"),
+                        shape = MaterialTheme.shapes.medium,
+                        tonalElevation = 4.dp
+                    ) {
                         Row(
-                            Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(ScanSpacing.small),
-                            verticalAlignment = Alignment.CenterVertically
+                            Modifier.padding(horizontal = ScanSpacing.page, vertical = ScanSpacing.grid),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(ScanSpacing.grid)
                         ) {
-                            val status = when {
-                                showingOriginal -> originalLabel
-                                sliding -> stringResource(R.string.compare_split_status, beforeLabel, afterLabel)
-                                else -> afterLabel
-                            }
-                            Column(Modifier.weight(1f)) {
-                                val statusStyle = MaterialTheme.typography.labelMedium
-                                val statusHeight = with(LocalDensity.current) { statusStyle.lineHeight.toDp() }
-                                Text(
-                                    status,
-                                    modifier = Modifier.fillMaxWidth().height(statusHeight).testTag("compare-status"),
-                                    autoSize = TextAutoSize.StepBased(minFontSize = 10.sp, maxFontSize = statusStyle.fontSize),
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                    style = statusStyle
-                                )
-                                if (regions.isNotEmpty()) {
-                                    Text(
-                                        pluralStringResource(R.plurals.ai_compare_regions_badge, regions.size, regions.size),
-                                        modifier = Modifier.fillMaxWidth().testTag("compare-regions-badge"),
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = MaterialTheme.colorScheme.primary
-                                    )
-                                }
-                            }
-                            ComparisonActions(
-                                sliding = sliding,
-                                onToggleSlide = { sliding = it },
-                                slideEnabled = actionsEnabled,
-                                originalPreview = originalPreview,
-                                originalEnabled = actionsEnabled,
-                                tagPrefix = "compare"
+                            CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
+                            Text(
+                                stringResource(R.string.ai_compare_preview_updating),
+                                style = MaterialTheme.typography.bodySmall
                             )
                         }
-                        if (brushReason != null) Text(brushReason,
-                            modifier = Modifier.testTag("compare-brush-reason"),
-                            style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        footer()
+                    }
+                } else if (previewFailed) {
+                    Surface(
+                        Modifier.align(Alignment.Center).padding(ScanSpacing.page).testTag("compare-preview-error"),
+                        color = MaterialTheme.colorScheme.errorContainer,
+                        contentColor = MaterialTheme.colorScheme.onErrorContainer,
+                        shape = MaterialTheme.shapes.medium
+                    ) {
+                        Column(
+                            Modifier.padding(ScanSpacing.page),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(ScanSpacing.small)
+                        ) {
+                            Text(
+                                stringResource(R.string.ai_compare_preview_failed),
+                                style = MaterialTheme.typography.bodySmall
+                            )
+                            TextButton(
+                                onClick = retryPreview,
+                                modifier = Modifier.testTag("compare-preview-retry")
+                            ) {
+                                Text(stringResource(R.string.retry))
+                            }
+                        }
+                    }
+                } else if (zoomed && native.images == null && editsEnabled) {
+                    Surface(Modifier.align(Alignment.BottomCenter).padding(8.dp)) {
+                        Text(
+                            stringResource(if (native.failed) R.string.editor_hd_unavailable else R.string.editor_compare_hd_pending),
+                            Modifier.padding(8.dp),
+                            style = MaterialTheme.typography.labelSmall
+                        )
                     }
                 }
             }
-        }
-    }
+
+        },
+        bottom = { visualReady ->
+            val panelHeight = maxHeight * .44f
+            val footer: @Composable ColumnScope.() -> Unit = {
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(ScanSpacing.small)) {
+                    FilledTonalButton(
+                        onClick = { openBrush(sliding) { pendingExit == null } },
+                        enabled = visualReady && actionsEnabled && brushAvailability == BrushAccess.AVAILABLE,
+                        modifier = Modifier.weight(1f).testTag("compare-local-brush").semantics {
+                            if (brushReason != null) stateDescription = brushReason
+                        },
+                        contentPadding = PaddingValues(horizontal = ScanSpacing.small, vertical = ScanSpacing.small)
+                    ) {
+                        ComparisonActionLabel(ScanIcon.ERASER, stringResource(R.string.brush_title))
+                    }
+                    Button(
+                        onClick = apply,
+                        enabled = visualReady && actionsEnabled,
+                        modifier = Modifier.weight(1f).testTag("mock-apply"),
+                        contentPadding = PaddingValues(horizontal = ScanSpacing.small, vertical = ScanSpacing.small)
+                    ) {
+                        val label = stringResource(if (isMock) R.string.mock_apply else R.string.ai_compare_apply)
+                        ComparisonActionLabel(ScanIcon.CHECK, label)
+                    }
+                }
+            }
+
+            ComparisonPanel(panelHeight) {
+                Row(
+                    Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(ScanSpacing.small),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    val status = when {
+                        showingOriginal -> originalLabel
+                        sliding -> stringResource(R.string.compare_split_status, beforeLabel, afterLabel)
+                        else -> afterLabel
+                    }
+                    Column(Modifier.weight(1f)) {
+                        val statusStyle = MaterialTheme.typography.labelMedium
+                        val statusHeight = with(LocalDensity.current) { statusStyle.lineHeight.toDp() }
+                        Text(
+                            status,
+                            modifier = Modifier.fillMaxWidth().height(statusHeight).testTag("compare-status"),
+                            autoSize = TextAutoSize.StepBased(minFontSize = 10.sp, maxFontSize = statusStyle.fontSize),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            style = statusStyle
+                        )
+                        if (regions.isNotEmpty()) {
+                            Text(
+                                pluralStringResource(R.plurals.ai_compare_regions_badge, regions.size, regions.size),
+                                modifier = Modifier.fillMaxWidth().testTag("compare-regions-badge"),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                        }
+                    }
+                    ComparisonActions(
+                        sliding = sliding,
+                        onToggleSlide = { sliding = it },
+                        slideEnabled = visualReady && actionsEnabled,
+                        originalPreview = originalPreview,
+                        originalEnabled = visualReady && actionsEnabled,
+                        tagPrefix = "compare"
+                    )
+                }
+                if (brushReason != null) Text(brushReason,
+                    modifier = Modifier.testTag("compare-brush-reason"),
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant)
+                footer()
+            }
+        },
+        canShowWithoutFrame = after == null,
+        keepSource = after == null,
+        identity = visualIdentity
+    ))
+
 }
 
 private enum class CompareExit { DISCARD, REPROCESS }

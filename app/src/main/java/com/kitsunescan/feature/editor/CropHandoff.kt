@@ -8,20 +8,12 @@ import com.kitsunescan.core.data.GeometryRow
 import com.kitsunescan.core.data.RenderSnapshot
 import com.kitsunescan.engine.renderer.Quad
 
-internal data class CropEntry(
-    val renderedPage: Bitmap,
-    val imageInRoot: Rect,
-    val anchor: CanvasAnchor
-)
-
 internal class GeometryEdit(
     val snapshot: RenderSnapshot,
     val preview: Bitmap,
     val session: GeometrySession,
-    val entry: CropEntry?
-) {
-    var animateEntry = entry != null
-}
+    val entryAnchor: CanvasAnchor
+)
 
 internal data class CropReturn(val revision: String, val from: Rect?, val anchor: CanvasAnchor)
 

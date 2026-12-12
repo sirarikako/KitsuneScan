@@ -55,6 +55,12 @@ capture_portrait 824 1760 yes zh-CN dark-412dp-zh
 adb shell wm size 720x1560
 adb shell cmd uimode night no
 adb shell cmd locale set-app-locales "$app" --user 0 --locales en-US
+capture w7-crop 'com.kitsunescan.feature.editor.EditorWorkspaceVisualTest#realEditorKeepsItsImageAndCoordinatesWhileCropChromeMovesBothWays' \
+  w7-crop-editor-start.png w7-crop-waiting-layout.png w7-crop-enter-middle.png w7-crop-enter-end.png \
+  w7-crop-return-start.png w7-crop-return-middle.png w7-crop-return-end.png
+capture w7-brush "$test_suite#bothBrushEntriesHoldTheirVisibleImageThroughLoadFailureRetryAndReturn" \
+  w7-brush-waiting-from-editor.png w7-brush-waiting-from-editor-ready.png \
+  w7-brush-waiting-from-compare.png w7-brush-waiting-from-compare-ready.png
 adb shell settings put system font_scale 2.0
 capture portrait-font-200 "$test_suite#comparisonActionsAndPanelsRemainReachable" s13-adaptive-layout.png s36-adaptive-layout.png
 capture_workspace portrait-font-200

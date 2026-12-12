@@ -136,8 +136,7 @@ internal fun ComparisonPanel(
         color = MaterialTheme.colorScheme.surfaceContainer
     ) {
         Column(
-            Modifier.windowInsetsPadding(WindowInsets.navigationBars.only(WindowInsetsSides.Bottom))
-                .verticalScroll(rememberScrollState())
+            Modifier.verticalScroll(rememberScrollState())
                 .padding(horizontal = ScanSpacing.grid, vertical = ScanSpacing.small),
             verticalArrangement = Arrangement.spacedBy(ScanSpacing.small),
             content = content
@@ -263,5 +262,33 @@ internal fun ComparisonActionLabel(icon: ScanIcon, text: String) {
         horizontalArrangement = Arrangement.spacedBy(ScanSpacing.small, Alignment.CenterHorizontally)) {
         ScanGlyph(icon)
         Text(text, textAlign = TextAlign.Center)
+    }
+}
+
+internal fun workspaceComparisonFrame(
+    layout: BrushLayout,
+    origin: Offset,
+    canvasSize: androidx.compose.ui.geometry.Size,
+    anchor: CanvasAnchor,
+    before: android.graphics.Bitmap,
+    after: android.graphics.Bitmap?,
+    split: Boolean,
+    original: Boolean,
+    patches: Collection<BrushPatch> = emptyList(),
+    leases: List<com.kitsunescan.engine.ai.ComparisonBitmapLease> = emptyList()
+): WorkspaceFrame {
+    val page = layout.resultPage
+    val fraction = ((layout.divider - page.left) / page.width).coerceIn(0f, 1f)
+    return WorkspaceFrame(page.translate(origin), Rect(origin, canvasSize), anchor, leases = leases) { rect, alpha ->
+        val x = rect.left + fraction * rect.width
+        if (original || split) {
+            val area = if (original) rect else Rect(rect.left, rect.top, x, rect.bottom)
+            drawBrushPage(before, rect, area, alpha = alpha)
+        }
+        if (!original && after != null) {
+            val area = if (split) Rect(x, rect.top, rect.right, rect.bottom) else rect
+            drawBrushPage(after, rect, area, patches, alpha)
+        }
+        if (split) drawLine(Color.White.copy(alpha = alpha), Offset(x, rect.top), Offset(x, rect.bottom), 2.dp.toPx())
     }
 }

@@ -1,9 +1,6 @@
 package com.kitsunescan.feature.editor
 
 import android.graphics.Bitmap
-import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.FastOutSlowInEasing
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectTapGestures
@@ -18,7 +15,6 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.MutableState
-import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
@@ -120,7 +116,6 @@ internal fun WorkspaceCanvas(
     transient: Boolean,
     cropReturn: CropReturn?,
     onCropReturnConsumed: (CropReturn) -> Unit,
-    onFrame: (Rect) -> Unit,
     preparingCrop: Boolean,
     modifier: Modifier = Modifier,
     render: suspend () -> Bitmap
@@ -129,17 +124,16 @@ internal fun WorkspaceCanvas(
     val margin = with(LocalDensity.current) { 8.dp.toPx() }
     val description = stringResource(R.string.preview)
     val newestRender by rememberUpdatedState(render)
-    val motion = remember(revision) { cropReturn?.takeIf { it.revision == revision } }
-    val progress = remember(revision) { Animatable(if (motion == null) 1f else 0f) }
-    var origin by remember { mutableStateOf(Offset.Zero) }
-    LaunchedEffect(motion) {
-        if (motion != null) {
-            anchor.value = motion.anchor
-            onCropReturnConsumed(motion)
-            progress.animateTo(1f, tween(280, easing = FastOutSlowInEasing))
+    val visit = LocalWorkspaceVisit.current
+    val cropReturnMotion = remember(visit, revision) { cropReturn?.takeIf { it.revision == revision } }
+    var origin by remember { mutableStateOf<Offset?>(null) }
+    LaunchedEffect(cropReturnMotion) {
+        if (cropReturnMotion != null) {
+            anchor.value = cropReturnMotion.anchor
+            onCropReturnConsumed(cropReturnMotion)
         }
     }
-    val interactive by rememberUpdatedState(progress.value == 1f && !preparingCrop)
+    val interactive by rememberUpdatedState(visit.interactive && !preparingCrop)
     BoxWithConstraints(
         modifier.clipToBounds().background(tone).testTag("editor-canvas"),
         contentAlignment = Alignment.Center
@@ -150,9 +144,12 @@ internal fun WorkspaceCanvas(
         }
         val latestLayout by rememberUpdatedState(layout)
         val display = layout.display(anchor.value)
-        val from = motion?.from?.translate(-origin)?.let { CanvasDisplay.fit(it, pixels.width.toFloat(), pixels.height.toFloat()).image }
-        val drawn = if (from != null && progress.value < 1f) rectBetween(from, display.image, progress.value) else display.image
-        SideEffect { onFrame(drawn.translate(origin)) }
+        val handoff = if (visit.fromMode == WorkspaceVisualMode.CROP)
+            cropReturnMotion?.from ?: visit.source?.selection else null
+        val from = origin?.let { root -> handoff?.translate(-root) }
+            ?.let { CanvasDisplay.fit(it, pixels.width.toFloat(), pixels.height.toFloat()).image }
+        val drawn = if (from != null && !visit.interactive)
+            rectBetween(from, display.image, visit.progress.value) else display.image
         val enlarged = display.image.width / pixels.width > layout.fitScale
         val nativeRequested = enlarged && preview != null && !transient && !busy
         // Keep a matching native layer during loading/committing and prefer the current fast preview while dragging.
@@ -202,9 +199,20 @@ internal fun WorkspaceCanvas(
                     image,
                     dstOffset = IntOffset(bounds.left.roundToInt(), bounds.top.roundToInt()),
                     dstSize = IntSize(bounds.width.roundToInt().coerceAtLeast(1), bounds.height.roundToInt().coerceAtLeast(1)),
-                    filterQuality = FilterQuality.Medium,
-                    alpha = if (motion != null && motion.from == null) .7f + .3f * progress.value else 1f
+                    filterQuality = FilterQuality.Medium
                 )
+                val root = origin
+                if (root != null && bitmap != null) {
+                    val actual = Rect(
+                        Offset(bounds.left.roundToInt().toFloat(), bounds.top.roundToInt().toFloat()),
+                        Size(bounds.width.roundToInt().coerceAtLeast(1).toFloat(),
+                            bounds.height.roundToInt().coerceAtLeast(1).toFloat())
+                    )
+                    visit.targetImage = display.image.translate(root)
+                    visit.record(WorkspaceFrame(actual.translate(root), Rect(root, size), anchor.value) { rect, alpha ->
+                        drawBrushPage(bitmap, rect, rect, alpha = alpha)
+                    })
+                }
             }
         }
         if (busy || preparingCrop) CircularProgressIndicator()

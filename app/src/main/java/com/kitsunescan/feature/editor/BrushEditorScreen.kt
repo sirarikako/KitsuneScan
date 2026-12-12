@@ -30,9 +30,12 @@ import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.drawscope.clipRect
+import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
@@ -57,7 +60,9 @@ internal fun BrushEditorScreen(
     vm: EditorViewModel,
     snack: SnackbarHostState,
     viewportState: MutableState<BrushViewport>,
-    panelHeightHandoff: MutableIntState,
+    host: @Composable (WorkspaceSlots) -> Unit,
+    fallback: Bitmap?,
+    visualIdentity: PreviewIdentity?,
     onViewportChanged: (CanvasAnchor) -> Unit
 ) {
     val snapshot = session.snapshot
@@ -91,7 +96,6 @@ internal fun BrushEditorScreen(
         vm.attachBrushPresentation(presentation)
         onDispose { vm.detachBrushPresentation(presentation) }
     }
-    SideEffect { presentation.displayed = displayed }
     val applyEnabled = vm.canApplyBrush(presentation)
     val preview = displayed?.images?.preview
     val original = displayed?.images?.original
@@ -136,9 +140,9 @@ internal fun BrushEditorScreen(
     }
 
     Box(Modifier.fillMaxSize()) {
-        Scaffold(
-            contentWindowInsets = WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal),
-            topBar = {
+        host(WorkspaceSlots(
+            mode = WorkspaceVisualMode.BRUSH,
+            top = { visualReady ->
                 ScanTopBar(
                     title = {
                         val titleStyle = LocalTextStyle.current
@@ -153,259 +157,285 @@ internal fun BrushEditorScreen(
                     },
                     navigationIcon = {
                         ScanIconButton(ScanIcon.BACK, stringResource(R.string.back), ::close,
-                            Modifier.testTag("brush-back"), !busy && active == null)
+                            Modifier.testTag("brush-back"), visualReady && !busy && active == null)
                     },
                     actions = {
                         ScanIconButton(ScanIcon.UNDO, stringResource(R.string.action_undo), vm::undoBrushStroke,
-                            Modifier.testTag("brush-undo"), historyEnabled && added.isNotEmpty())
+                            Modifier.testTag("brush-undo"), visualReady && historyEnabled && added.isNotEmpty())
                         ScanIconButton(ScanIcon.REDO, stringResource(R.string.action_redo), vm::redoBrushStroke,
-                            Modifier.testTag("brush-redo"), historyEnabled && session.undone.isNotEmpty())
+                            Modifier.testTag("brush-redo"), visualReady && historyEnabled && session.undone.isNotEmpty())
                         ScanIconButton(
                             ScanIcon.CHECK, stringResource(R.string.brush_apply), { vm.applyBrush(presentation) },
                             modifier = Modifier.testTag("brush-apply"),
-                            enabled = applyEnabled && !askExit,
+                            enabled = visualReady && applyEnabled && !askExit,
                             colors = IconButtonDefaults.iconButtonColors(contentColor = MaterialTheme.colorScheme.primary)
                         )
                     }
                 )
-            }
-        ) { padding ->
-            BoxWithConstraints(Modifier.fillMaxSize().padding(padding).consumeWindowInsets(padding)) {
-                val panelHeight = maxHeight * .47f
-                BrushEditorBody(Modifier.fillMaxSize(), snack, content = {
-                    val before = original
-                    val after = result
-                    val prepared = preview
-                    val canvas = Modifier.weight(1f).fillMaxWidth().clipToBounds().background(LocalCanvasTone.current.color)
-                    Box(canvas) {
-                        if (before == null || after == null || prepared == null) {
-                            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                                if (!failed) CircularProgressIndicator()
+            },
+            canvas = { visit ->
+                SideEffect { presentation.displayed = displayed.takeIf { visit.interactive } }
+                val before = original
+                val after = result
+                val prepared = preview
+                val canvas = Modifier.fillMaxSize().clipToBounds().background(LocalCanvasTone.current.color)
+                Box(canvas) {
+                    if (before == null || after == null || prepared == null) {
+                        val inherited = visit.source
+                        var origin by remember { mutableStateOf<Offset?>(null) }
+                        Canvas(Modifier.fillMaxSize().onGloballyPositioned { origin = it.positionInRoot() }
+                            .testTag("brush-visual-hold")) {
+                            val root = origin ?: return@Canvas
+                            val fit = WorkspaceCanvasLayout(size,
+                                Size(snapshot.geometry.width.toFloat(), snapshot.geometry.height.toFloat()), fitMargin)
+                            val rect = fit.display(viewport.anchor).image.translate(root)
+                            val visible = Rect(root, size)
+                            translate(-root.x, -root.y) {
+                                if (inherited != null) inherited.draw(this, rect, 1f, visible)
+                                else fallback?.let { drawBrushPage(it, rect, visible) }
                             }
-                        } else {
-                            val tone = LocalCanvasTone.current.color
-                            val magnifying = stringResource(R.string.brush_lens)
-                            val canRestore = prepared.reference != null
-                            val canErase = prepared.white != null
-                            BoxWithConstraints(Modifier.fillMaxSize().onSizeChanged { canvasSize = it }
-                                .testTag("brush-canvas").semantics {
-                                if (active != null) stateDescription = magnifying
-                            }.pointerInput(snapshot, busy, failed, canRestore, canErase, showSplit, showingOriginal) {
-                                var lastTapTime = 0L
-                                var lastTapPosition = Offset.Unspecified
-                                val handleRadius = 24.dp.toPx()
-                                val widthPx = snapshot.geometry.width
-                                val heightPx = snapshot.geometry.height
-                                if (busy || failed) return@pointerInput
-                                awaitEachGesture {
-                                    val down = awaitFirstDown(requireUnconsumed = false)
-                                    // A child that claims down owns the whole gesture, including any later fingers.
-                                    if (down.isConsumed) return@awaitEachGesture
-                                    val viewportRect = Rect(Offset.Zero, Size(size.width.toFloat(), size.height.toFloat()))
-                                    val margin = fitMargin
-                                    val layout = BrushLayout(viewportRect, widthPx, heightPx, viewport, showSplit, showingOriginal, margin)
-                                    val strokeWidth = width
-                                    val selected = tool?.takeIf { if (it == BrushTool.RESTORE) canRestore else canErase }
-                                    val crop = layout.clip
-                                    val drawing = selected != null && layout.resultArea.contains(down.position) && crop != null
-                                    val paths = mutableListOf<MutableList<BrushPoint>>()
-                                    var last = down.position
-                                    var moved = false
-                                    var transformed = false
-                                    var interrupted = false
-                                    var pressed = true
-                                    fun publishStroke() {
-                                        if (paths.isNotEmpty()) {
-                                            active = BrushStroke(checkNotNull(selected), strokeWidth, checkNotNull(crop), paths.map { it.toList() })
+                            visit.targetImage = rect
+                            visit.paintedImage = rect.takeIf { inherited != null || fallback != null }
+                            // The original borrow belongs to the waiting visit, even if its mode reverses again.
+                        }
+                    } else {
+                        val tone = LocalCanvasTone.current.color
+                        val magnifying = stringResource(R.string.brush_lens)
+                        val canRestore = prepared.reference != null
+                        val canErase = prepared.white != null
+                        BoxWithConstraints(Modifier.fillMaxSize().onSizeChanged { canvasSize = it }
+                            .testTag("brush-canvas").semantics {
+                            if (active != null) stateDescription = magnifying
+                        }.pointerInput(snapshot, busy, failed, visit.interactive, canRestore, canErase, showSplit, showingOriginal) {
+                            var lastTapTime = 0L
+                            var lastTapPosition = Offset.Unspecified
+                            val handleRadius = 24.dp.toPx()
+                            val widthPx = snapshot.geometry.width
+                            val heightPx = snapshot.geometry.height
+                            if (busy || failed || !visit.interactive) return@pointerInput
+                            awaitEachGesture {
+                                val down = awaitFirstDown(requireUnconsumed = false)
+                                // A child that claims down owns the whole gesture, including any later fingers.
+                                if (down.isConsumed) return@awaitEachGesture
+                                val viewportRect = Rect(Offset.Zero, Size(size.width.toFloat(), size.height.toFloat()))
+                                val margin = fitMargin
+                                val layout = BrushLayout(viewportRect, widthPx, heightPx, viewport, showSplit, showingOriginal, margin)
+                                val strokeWidth = width
+                                val selected = tool?.takeIf { if (it == BrushTool.RESTORE) canRestore else canErase }
+                                val crop = layout.clip
+                                val drawing = selected != null && layout.resultArea.contains(down.position) && crop != null
+                                val paths = mutableListOf<MutableList<BrushPoint>>()
+                                var last = down.position
+                                var moved = false
+                                var transformed = false
+                                var interrupted = false
+                                var pressed = true
+                                fun publishStroke() {
+                                    if (paths.isNotEmpty()) {
+                                        active = BrushStroke(checkNotNull(selected), strokeWidth, checkNotNull(crop), paths.map { it.toList() })
+                                    }
+                                }
+                                if (drawing) {
+                                    val point = layout.point(down.position)
+                                    cursor = point
+                                    paths.add(mutableListOf(point))
+                                    publishStroke()
+                                }
+                                down.consume()
+                                canvasOwnsTouch = true
+                                try {
+                                    while (pressed) {
+                                        val event = awaitPointerEvent()
+                                        pressed = event.changes.any { it.pressed }
+                                        val change = event.changes.firstOrNull { it.id == down.id }
+                                        if (event.changes.any { it.isConsumed }) {
+                                            interrupted = true
+                                            break
                                         }
-                                    }
-                                    if (drawing) {
-                                        val point = layout.point(down.position)
-                                        cursor = point
-                                        paths.add(mutableListOf(point))
-                                        publishStroke()
-                                    }
-                                    down.consume()
-                                    canvasOwnsTouch = true
-                                    try {
-                                        while (pressed) {
-                                            val event = awaitPointerEvent()
-                                            pressed = event.changes.any { it.pressed }
-                                            val change = event.changes.firstOrNull { it.id == down.id }
-                                            if (event.changes.any { it.isConsumed }) {
-                                                interrupted = true
-                                                break
-                                            }
-                                            if (event.changes.count { it.pressed } > 1) {
-                                                active = null
-                                                transformed = true
-                                                val focus = event.calculateCentroid(useCurrent = false)
-                                                val pan = event.calculatePan()
-                                                val base = viewport
-                                                val navigation = BrushLayout(viewportRect, widthPx, heightPx, base, margin = margin)
-                                                viewport = navigation.navigate(
-                                                    focus.takeUnless { it == Offset.Unspecified } ?: viewportRect.center,
-                                                    pan, event.calculateZoom()
-                                                )
-                                                event.changes.forEach { it.consume() }
-                                            } else if (change != null && change.position != last && !transformed) {
-                                                val delta = change.position - last
-                                                moved = moved || (change.position - down.position).getDistance() > viewConfiguration.touchSlop
-                                                when {
-                                                    drawing -> {
-                                                        val clipped = clipSegment(last, change.position, layout.resultArea)
-                                                        if (clipped != null) {
-                                                            val from = layout.point(clipped.first)
-                                                            val to = layout.point(clipped.second)
-                                                            if (!layout.resultArea.contains(last)) paths.add(mutableListOf(from))
-                                                            val path = paths.last()
-                                                            if (path.last() != to) path.add(to)
-                                                            cursor = to
-                                                            publishStroke()
-                                                        }
-                                                    }
-                                                    showingOriginal -> {
-                                                        viewport = BrushLayout(viewportRect, widthPx, heightPx, viewport, margin = margin)
-                                                            .navigate(viewportRect.center, delta, 1f)
+                                        if (event.changes.count { it.pressed } > 1) {
+                                            active = null
+                                            transformed = true
+                                            val focus = event.calculateCentroid(useCurrent = false)
+                                            val pan = event.calculatePan()
+                                            val base = viewport
+                                            val navigation = BrushLayout(viewportRect, widthPx, heightPx, base, margin = margin)
+                                            viewport = navigation.navigate(
+                                                focus.takeUnless { it == Offset.Unspecified } ?: viewportRect.center,
+                                                pan, event.calculateZoom()
+                                            )
+                                            event.changes.forEach { it.consume() }
+                                        } else if (change != null && change.position != last && !transformed) {
+                                            val delta = change.position - last
+                                            moved = moved || (change.position - down.position).getDistance() > viewConfiguration.touchSlop
+                                            when {
+                                                drawing -> {
+                                                    val clipped = clipSegment(last, change.position, layout.resultArea)
+                                                    if (clipped != null) {
+                                                        val from = layout.point(clipped.first)
+                                                        val to = layout.point(clipped.second)
+                                                        if (!layout.resultArea.contains(last)) paths.add(mutableListOf(from))
+                                                        val path = paths.last()
+                                                        if (path.last() != to) path.add(to)
+                                                        cursor = to
+                                                        publishStroke()
                                                     }
                                                 }
-                                                last = change.position
-                                                change.consume()
+                                                showingOriginal -> {
+                                                    viewport = BrushLayout(viewportRect, widthPx, heightPx, viewport, margin = margin)
+                                                        .navigate(viewportRect.center, delta, 1f)
+                                                }
                                             }
+                                            last = change.position
+                                            change.consume()
                                         }
-                                        if (drawing && !transformed && !interrupted) active?.let(vm::addBrushStroke)
-                                        if (!drawing && !moved && !transformed && !interrupted) {
-                                            if (down.uptimeMillis - lastTapTime in 1..viewConfiguration.doubleTapTimeoutMillis &&
-                                                lastTapPosition != Offset.Unspecified &&
-                                                (lastTapPosition - down.position).getDistance() < handleRadius
-                                            ) {
-                                                viewport = BrushLayout(viewportRect, widthPx, heightPx, viewport, margin = margin)
-                                                    .toggleZoom()
-                                                lastTapTime = 0L
-                                            } else {
-                                                lastTapTime = down.uptimeMillis
-                                                lastTapPosition = down.position
-                                            }
-                                        }
-                                    } finally {
-                                        canvasOwnsTouch = false
-                                        active = null
                                     }
+                                    if (drawing && !transformed && !interrupted) active?.let(vm::addBrushStroke)
+                                    if (!drawing && !moved && !transformed && !interrupted) {
+                                        if (down.uptimeMillis - lastTapTime in 1..viewConfiguration.doubleTapTimeoutMillis &&
+                                            lastTapPosition != Offset.Unspecified &&
+                                            (lastTapPosition - down.position).getDistance() < handleRadius
+                                        ) {
+                                            viewport = BrushLayout(viewportRect, widthPx, heightPx, viewport, margin = margin)
+                                                .toggleZoom()
+                                            lastTapTime = 0L
+                                        } else {
+                                            lastTapTime = down.uptimeMillis
+                                            lastTapPosition = down.position
+                                        }
+                                    }
+                                } finally {
+                                    canvasOwnsTouch = false
+                                    active = null
                                 }
-                            }) {
-                                val canvasBounds = Rect(0f, 0f, constraints.maxWidth.toFloat(), constraints.maxHeight.toFloat())
-                                val layout = BrushLayout(canvasBounds, snapshot.geometry.width, snapshot.geometry.height,
-                                    viewport, showSplit, showingOriginal, fitMargin)
-                                val target = layout.position(cursor ?: BrushPoint(.5f, .5f))
-                                val brushRadius = (active?.width ?: width) * layout.resultPage.size.minDimension / 2
-                                val area = layout.resultArea
-                                Canvas(Modifier.fillMaxSize()) {
-                                    drawBrushPage(before, layout.resultPage, layout.originalArea)
-                                    drawBrushPage(after, layout.resultPage, area, displayed.patches.values)
-                                    if (showSplit) {
-                                        drawComparisonDivider(layout.divider, layout.slideTop, layout.slideBottom)
-                                    }
-                                    if (tool != null && !area.isEmpty) {
-                                        clipRect(area.left, area.top, area.right, area.bottom) {
-                                            drawBrushOutline(target, brushRadius)
-                                        }
-                                    }
-                                }
+                            }
+                        }) {
+                            val canvasBounds = Rect(0f, 0f, constraints.maxWidth.toFloat(), constraints.maxHeight.toFloat())
+                            val layout = BrushLayout(canvasBounds, snapshot.geometry.width, snapshot.geometry.height,
+                                viewport, showSplit, showingOriginal, fitMargin)
+                            val target = layout.position(cursor ?: BrushPoint(.5f, .5f))
+                            val brushRadius = (active?.width ?: width) * layout.resultPage.size.minDimension / 2
+                            val area = layout.resultArea
+                            var origin by remember { mutableStateOf<Offset?>(null) }
+                            Canvas(Modifier.fillMaxSize().onGloballyPositioned { origin = it.positionInRoot() }) {
+                                drawBrushPage(before, layout.resultPage, layout.originalArea)
+                                drawBrushPage(after, layout.resultPage, area, displayed.patches.values)
                                 if (showSplit) {
-                                    ComparisonHandle(
-                                        canvas = canvasBounds,
-                                        page = layout.resultPage,
-                                        viewport = viewportState,
-                                        tag = "brush-compare-handle",
-                                        enabled = !busy && !failed,
-                                        canStartDrag = { !canvasOwnsTouch }
-                                    )
+                                    drawComparisonDivider(layout.divider, layout.slideTop, layout.slideBottom)
                                 }
-                                if (zoomed && (after.width < snapshot.geometry.width || after.height < snapshot.geometry.height)) {
-                                    Surface(Modifier.align(Alignment.BottomCenter).padding(ScanSpacing.small).testTag("brush-hd-pending")) {
-                                        Text(stringResource(R.string.editor_compare_hd_pending), Modifier.padding(ScanSpacing.small),
-                                            style = MaterialTheme.typography.labelSmall)
+                                val root = origin
+                                if (root != null && !layout.resultPage.isEmpty) {
+                                    visit.targetImage = layout.resultPage.translate(root)
+                                    visit.record(workspaceComparisonFrame(layout, root, size, viewport.anchor,
+                                        before, after, showSplit, showingOriginal, displayed.patches.values))
+                                }
+                                if (tool != null && !area.isEmpty) {
+                                    clipRect(area.left, area.top, area.right, area.bottom) {
+                                        drawBrushOutline(target, brushRadius)
                                     }
                                 }
                             }
-                        }
-                        if (failed) {
-                            Surface(Modifier.align(Alignment.Center)) {
-                                Column(Modifier.padding(ScanSpacing.grid), horizontalAlignment = Alignment.CenterHorizontally) {
-                                    Text(stringResource(R.string.preview_failed))
-                                    TextButton(onClick = { retry++ }, modifier = Modifier.testTag("brush-preview-retry")) {
-                                        Text(stringResource(R.string.retry))
-                                    }
+                            if (showSplit) {
+                                ComparisonHandle(
+                                    canvas = canvasBounds,
+                                    page = layout.resultPage,
+                                    viewport = viewportState,
+                                    tag = "brush-compare-handle",
+                                    enabled = visit.interactive && !busy && !failed,
+                                    canStartDrag = { !canvasOwnsTouch }
+                                )
+                            }
+                            if (zoomed && (after.width < snapshot.geometry.width || after.height < snapshot.geometry.height)) {
+                                Surface(Modifier.align(Alignment.BottomCenter).padding(ScanSpacing.small).testTag("brush-hd-pending")) {
+                                    Text(stringResource(R.string.editor_compare_hd_pending), Modifier.padding(ScanSpacing.small),
+                                        style = MaterialTheme.typography.labelSmall)
                                 }
                             }
                         }
                     }
-
-                }) {
-                    WorkspacePanelHandoff(panelHeightHandoff) {
-                        ComparisonPanel(panelHeight) {
-                            val diameter = stringResource(R.string.brush_size)
-                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(ScanSpacing.small),
-                                verticalAlignment = Alignment.CenterVertically) {
-                                val percentage = stringResource(R.string.brush_percent, width * 100f)
-                                Text(
-                                    stringResource(R.string.brush_size_status, diameter, percentage),
-                                    Modifier.weight(1f),
-                                    style = MaterialTheme.typography.labelMedium
-                                )
-                                ComparisonActions(
-                                    sliding = sliding,
-                                    onToggleSlide = { sliding = it },
-                                    slideEnabled = comparisonEnabled,
-                                    originalPreview = originalPreview,
-                                    originalEnabled = originalEnabled,
-                                    tagPrefix = "brush"
-                                )
-                            }
-                            val sliderColor = MaterialTheme.colorScheme.onSurfaceVariant
-                            Row(verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(ScanSpacing.small)) {
-                                Canvas(Modifier.size(12.dp)) { drawCircle(sliderColor, 2.dp.toPx()) }
-                                Slider(value = width, onValueChange = { width = it }, enabled = tool != null && toolsEnabled,
-                                    valueRange = 0.004f..0.12f, modifier = Modifier.weight(1f)
-                                        .semantics { contentDescription = diameter }.testTag("brush-size"))
-                                Canvas(Modifier.size(16.dp)) { drawCircle(sliderColor, 6.dp.toPx()) }
-                            }
-                            Row(horizontalArrangement = Arrangement.spacedBy(ScanSpacing.grid)) {
-                                BrushTool.entries.forEach { option ->
-                                    val restore = option == BrushTool.RESTORE
-                                    val available = if (restore) preview?.reference != null else preview?.white != null
-                                    val label = stringResource(if (restore) R.string.brush_restore else R.string.brush_erase)
-                                    val accessible = stringResource(if (restore) R.string.brush_restore_label else R.string.brush_erase_label)
-                                    Column(Modifier.weight(1f)) {
-                                        BrushToolButton(
-                                            icon = if (restore) ScanIcon.UNDO else ScanIcon.ERASER,
-                                            label = label,
-                                            onClick = {
-                                                tool = option
-                                                cursor = null
-                                            },
-                                            modifier = Modifier.fillMaxWidth().semantics { contentDescription = accessible }
-                                                .testTag("brush-tool-${option.name.lowercase()}"),
-                                            enabled = toolsEnabled && available,
-                                            selected = tool == option
-                                        )
-                                        if (preview != null && !available) Text(
-                                            stringResource(if (restore) R.string.brush_missing_reference else R.string.brush_missing_white),
-                                            style = MaterialTheme.typography.labelSmall
-                                        )
-                                    }
+                    if (failed) {
+                        Surface(Modifier.align(Alignment.BottomCenter).padding(ScanSpacing.small)) {
+                            Column(Modifier.padding(ScanSpacing.grid), horizontalAlignment = Alignment.CenterHorizontally) {
+                                Text(stringResource(R.string.preview_failed))
+                                TextButton(onClick = { retry++ }, modifier = Modifier.testTag("brush-preview-retry")) {
+                                    Text(stringResource(R.string.retry))
                                 }
                             }
-                            if (overlap) Text(stringResource(R.string.brush_overlap), style = MaterialTheme.typography.labelSmall)
-                            if (preview?.adjustment?.let { it != Adjustment() } == true) {
-                                Text(stringResource(R.string.brush_adjustment_hint), style = MaterialTheme.typography.labelSmall)
-                            }
+                        }
+                    } else if (prepared == null) {
+                        Surface(Modifier.align(Alignment.BottomCenter).padding(ScanSpacing.small)) {
+                            Text(stringResource(R.string.brush_checking_sources), Modifier.padding(8.dp),
+                                style = MaterialTheme.typography.labelSmall)
                         }
                     }
                 }
-            }
-        }
+            },
+            bottom = { visualReady ->
+                val panelHeight = maxHeight * .47f
+                ComparisonPanel(panelHeight) {
+                    val diameter = stringResource(R.string.brush_size)
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(ScanSpacing.small),
+                        verticalAlignment = Alignment.CenterVertically) {
+                        val percentage = stringResource(R.string.brush_percent, width * 100f)
+                        Text(
+                            stringResource(R.string.brush_size_status, diameter, percentage),
+                            Modifier.weight(1f),
+                            style = MaterialTheme.typography.labelMedium
+                        )
+                        ComparisonActions(
+                            sliding = sliding,
+                            onToggleSlide = { sliding = it },
+                            slideEnabled = visualReady && comparisonEnabled,
+                            originalPreview = originalPreview,
+                            originalEnabled = visualReady && originalEnabled,
+                            tagPrefix = "brush"
+                        )
+                    }
+                    val sliderColor = MaterialTheme.colorScheme.onSurfaceVariant
+                    Row(verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(ScanSpacing.small)) {
+                        Canvas(Modifier.size(12.dp)) { drawCircle(sliderColor, 2.dp.toPx()) }
+                        Slider(value = width, onValueChange = { width = it }, enabled = visualReady && tool != null && toolsEnabled,
+                            valueRange = 0.004f..0.12f, modifier = Modifier.weight(1f)
+                                .semantics { contentDescription = diameter }.testTag("brush-size"))
+                        Canvas(Modifier.size(16.dp)) { drawCircle(sliderColor, 6.dp.toPx()) }
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(ScanSpacing.grid)) {
+                        BrushTool.entries.forEach { option ->
+                            val restore = option == BrushTool.RESTORE
+                            val available = if (restore) preview?.reference != null else preview?.white != null
+                            val label = stringResource(if (restore) R.string.brush_restore else R.string.brush_erase)
+                            val accessible = stringResource(if (restore) R.string.brush_restore_label else R.string.brush_erase_label)
+                            Column(Modifier.weight(1f)) {
+                                BrushToolButton(
+                                    icon = if (restore) ScanIcon.UNDO else ScanIcon.ERASER,
+                                    label = label,
+                                    onClick = {
+                                        tool = option
+                                        cursor = null
+                                    },
+                                    modifier = Modifier.fillMaxWidth().semantics { contentDescription = accessible }
+                                        .testTag("brush-tool-${option.name.lowercase()}"),
+                                    enabled = visualReady && toolsEnabled && available,
+                                    selected = tool == option
+                                )
+                                if (preview != null && !available) Text(
+                                    stringResource(if (restore) R.string.brush_missing_reference else R.string.brush_missing_white),
+                                    style = MaterialTheme.typography.labelSmall
+                                )
+                            }
+                        }
+                    }
+                    if (overlap) Text(stringResource(R.string.brush_overlap), style = MaterialTheme.typography.labelSmall)
+                    if (preview?.adjustment?.let { it != Adjustment() } == true) {
+                        Text(stringResource(R.string.brush_adjustment_hint), style = MaterialTheme.typography.labelSmall)
+                    }
+                }
+            },
+            snackbar = snack,
+            canShowWithoutFrame = true,
+            keepSource = displayed == null,
+            identity = visualIdentity
+        ))
         val stroke = active
         val point = cursor
         if (stroke != null && point != null && result != null && canvasSize != IntSize.Zero) {
@@ -485,16 +515,17 @@ private fun BrushMagnifier(
     }
 }
 
-internal fun DrawScope.drawBrushPage(bitmap: Bitmap, page: Rect, area: Rect, patches: Collection<BrushPatch> = emptyList()) {
+internal fun DrawScope.drawBrushPage(bitmap: Bitmap, page: Rect, area: Rect,
+    patches: Collection<BrushPatch> = emptyList(), alpha: Float = 1f) {
     if (area.isEmpty) return
     clipRect(area.left, area.top, area.right, area.bottom) {
         withTransform({
             translate(page.left, page.top)
             scale(page.width / bitmap.width, page.height / bitmap.height, pivot = Offset.Zero)
         }) {
-            drawImage(bitmap.asImageBitmap())
+            drawImage(bitmap.asImageBitmap(), alpha = alpha)
             for (patch in patches) {
-                drawImage(patch.bitmap.asImageBitmap(), Offset(patch.area.left.toFloat(), patch.area.top.toFloat()))
+                drawImage(patch.bitmap.asImageBitmap(), Offset(patch.area.left.toFloat(), patch.area.top.toFloat()), alpha = alpha)
             }
         }
     }

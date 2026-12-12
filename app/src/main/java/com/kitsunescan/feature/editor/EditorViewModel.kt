@@ -171,13 +171,12 @@ class EditorViewModel(app: Application, private val savedState: SavedStateHandle
     internal suspend fun prepareGeometryPreview(snapshot: RenderSnapshot, maxEdge: Int): Bitmap =
         checkNotNull(data).renderer.renderSourcePreview(snapshot, maxEdge)
 
-    internal fun openGeometry(frame: Rect?, anchor: CanvasAnchor) {
+    internal fun openGeometry(anchor: CanvasAnchor) {
         val current = _state.value
         val snapshot = current.snapshot ?: return
-        val still = current.bitmap ?: return
+        if (current.bitmap == null) return
         val identity = previewIdentity() ?: return
         if (current.busy || current.geometryPreparing || current.workspace != EditorWorkspace.main) return
-        val entry = frame?.takeUnless { it.isEmpty }?.let { CropEntry(still, it, anchor) }
         val request = geometryPreviews.begin(identity)
         _state.value = current.copy(geometryPreparing = true)
         geometryJob = viewModelScope.launch {
@@ -193,7 +192,7 @@ class EditorViewModel(app: Application, private val savedState: SavedStateHandle
                 val geometry = GeometrySession(snapshot.geometry, snapshot.sourceWidth, snapshot.sourceHeight, snapshot.sourceGeometry)
                 _state.value = latest.copy(
                     workspace = latest.workspace.openPanel(EditorPanel.GEOMETRY),
-                    geometryEdit = GeometryEdit(snapshot, bitmap, geometry, entry)
+                    geometryEdit = GeometryEdit(snapshot, bitmap, geometry, anchor)
                 )
                 pending = null
                 Log.d("GeometryScreen", "S06 preview prepared: ${bitmap.width}×${bitmap.height}, ${SystemClock.elapsedRealtime() - start}ms")
@@ -625,7 +624,7 @@ class EditorViewModel(app: Application, private val savedState: SavedStateHandle
                     _state.value.bitmap != null && _state.value.snapshot?.revision?.id == it.workingRevisionId
                 }?.let {
                     CropReturn(it.workingRevisionId, selection, cropReturnAnchor(
-                        edit.snapshot.geometry, changed, edit.entry?.anchor ?: CanvasAnchor()
+                        edit.snapshot.geometry, changed, edit.entryAnchor
                     ))
                 }
                 _state.value = _state.value.copy(
