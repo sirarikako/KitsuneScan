@@ -3,8 +3,6 @@ package com.kitsunescan.feature.editor
 import android.graphics.Bitmap
 import android.graphics.Rect as PixelRect
 import androidx.compose.runtime.*
-import com.kitsunescan.core.data.RenderSnapshot
-import com.kitsunescan.engine.renderer.Adjustment
 import com.kitsunescan.engine.renderer.BrushStroke
 import com.kitsunescan.engine.renderer.BrushStrokes
 import com.kitsunescan.engine.renderer.PageRenderer
@@ -15,22 +13,6 @@ import kotlinx.coroutines.flow.conflate
 import kotlinx.coroutines.withContext
 
 internal class BrushImages(val preview: PageRenderer.BrushPreview, val original: Bitmap, val result: Bitmap)
-
-private suspend fun loadBrushImages(vm: EditorViewModel, snapshot: RenderSnapshot, maxEdge: Int?): BrushImages {
-    val preview = vm.prepareBrushPreview(snapshot, maxEdge)
-    var original: Bitmap? = null
-    try {
-        original = vm.renderBrushOriginal(snapshot, maxEdge)
-        val base = preview.base
-        val result = if (preview.adjustment == Adjustment()) base else
-            vm.renderBrushPatch(preview, emptyList(), PixelRect(0, 0, base.width, base.height))
-        return BrushImages(preview, original, result)
-    } catch (failure: Throwable) {
-        preview.base.recycle()
-        original?.recycle()
-        throw failure
-    }
-}
 
 internal data class BrushPatch(val area: PixelRect, val bitmap: Bitmap)
 internal data class BrushFrame(val added: List<BrushStroke>, val active: BrushStroke?) {
@@ -175,7 +157,7 @@ internal fun rememberBrushPreview(
     LaunchedEffect(key, retry) {
         if (low != null) return@LaunchedEffect
         try {
-            low = loadBrushImages(vm, snapshot, 1440)
+            low = vm.brushImages(session, 1440)
         } catch (failure: CancellationException) {
             throw failure
         } catch (_: Exception) {
@@ -189,7 +171,7 @@ internal fun rememberBrushPreview(
         val base = low?.preview?.base ?: return@LaunchedEffect
         if (base.width == snapshot.geometry.width && base.height == snapshot.geometry.height) return@LaunchedEffect
         try {
-            high = loadBrushImages(vm, snapshot, null)
+            high = vm.brushImages(session, null)
         } catch (failure: CancellationException) {
             throw failure
         } catch (_: Exception) {

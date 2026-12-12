@@ -21,7 +21,6 @@ import com.kitsunescan.core.designsystem.*
 internal fun GeometryScreen(
     edit: GeometryEdit,
     busy: Boolean,
-    snackbar: SnackbarHostState,
     onClose: () -> Unit,
     host: EditorWorkspaceHost,
     visualIdentity: PreviewIdentity?,
@@ -126,7 +125,6 @@ internal fun GeometryScreen(
                 }
             }
         },
-        snackbar = snackbar,
         identity = visualIdentity
     ))
 }

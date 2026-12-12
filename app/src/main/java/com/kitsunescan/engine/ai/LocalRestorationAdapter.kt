@@ -547,7 +547,7 @@ class LocalRestorationAdapter(
         }
     }
 
-    /** Stage an exact L1 result for S31/S36 and eventual atomic draft apply. No ORT or KBR1 rewrite. */
+    /** Stage an exact L1 result for S36 and eventual atomic draft apply. No ORT or KBR1 rewrite. */
     internal suspend fun stageRecomposition(
         candidate: com.kitsunescan.core.data.RestorationRow,
         result: com.kitsunescan.restoration.RecompositionOutput,

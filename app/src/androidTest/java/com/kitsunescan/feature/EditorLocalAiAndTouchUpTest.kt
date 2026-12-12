@@ -42,7 +42,6 @@ import com.kitsunescan.feature.editor.WorkspaceVisualBoundsKey
 import com.kitsunescan.feature.editor.WorkspaceVisualMode
 import com.kitsunescan.engine.renderer.BrushStrokes
 import com.kitsunescan.engine.renderer.BrushTool
-import com.kitsunescan.engine.renderer.MaskRegions
 import com.kitsunescan.engine.renderer.RenderSpec
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.flow.first
@@ -52,6 +51,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -66,10 +66,76 @@ import kotlin.math.roundToInt
 /**
  * End-to-end API 36 instrumentation tests for Phase 03-3:
  * S11 real Local AI entry (empty & installed), S12 progress, S13 real compare,
- * S31 rectangle region restore (from both S13 and Editor), undo/redo, and Room persistence.
+ * S36 candidate and draft touch-up, legacy masks, undo/redo, and Room persistence.
  */
 @RunWith(AndroidJUnit4::class)
-class EditorLocalAiAndRegionRestoreTest {
+class EditorLocalAiAndTouchUpTest {
+    @Test
+    fun unchangedBrushAndCropReenterWithoutRenderingAndPhysicalSizeReusesDisplay() {
+        val page = seedAlignedRestoration()
+        openEditor(page)
+        val editor = editorViewModel()
+        val first = checkNotNull(editor.state.value.bitmap)
+        val renderer = data().renderer
+        val count = java.util.concurrent.atomic.AtomicInteger()
+        renderer.onLayerRender = { count.incrementAndGet() }
+        try {
+            repeat(2) {
+                click("editor-tab-4")
+                awaitEnabled("brush-tool-erase")
+                assertSame(first, editor.brushPresentation?.displayed?.images?.preview?.base)
+                click("brush-back")
+                awaitEnabled("editor-tab-0")
+                assertEquals(1, count.get())
+            }
+            repeat(2) {
+                click("editor-tab-0")
+                awaitEnabled("geometry-apply")
+                click("geometry-cancel")
+                awaitEnabled("editor-done")
+                assertEquals(2, count.get())
+            }
+            ui.runOnIdle { editor.physicalSize(com.kitsunescan.engine.output.MmSize(210.0, 297.0)) }
+            awaitEnabled("editor-done")
+            assertSame(first, editor.state.value.bitmap)
+            assertTrue(editor.state.value.dirty)
+            assertEquals(2, count.get())
+        } finally {
+            renderer.onLayerRender = null
+        }
+    }
+
+    @Test
+    fun candidateWriteFailureShowsMessageAboveComparisonControlsAndCanRetryOnce() {
+        importSyntheticModel()
+        val page = seedPage()
+        openEditor(page)
+        click("editor-tab-3")
+        click("ai-run")
+        awaitEnabled("mock-apply", 45_000)
+        val editor = editorViewModel()
+        val candidate = checkNotNull(editor.state.value.candidate)
+        editor.beforeWrite = { throw java.io.IOException("Injected candidate write failure") }
+        click("mock-apply")
+        awaitEnabled("mock-apply")
+        val message = ui.onNodeWithText(context.getString(R.string.editor_error))
+        message.assertIsDisplayed()
+        val bottom = ui.onNodeWithTag("workspace-bottom").fetchSemanticsNode().boundsInRoot
+        assertTrue(message.fetchSemanticsNode().boundsInRoot.bottom <= bottom.top + 1f)
+        assertSame(candidate, editor.state.value.candidate)
+        assertEquals(candidate.draft, runBlocking { data().documents.beginDraft(page) })
+        editor.beforeWrite = {}
+        ui.runOnIdle {
+            editor.applyCandidate()
+            editor.applyCandidate()
+        }
+        awaitEnabled("editor-done")
+        assertNull(editor.state.value.candidate)
+        assertEquals(candidate.draft.generation + 1, editor.state.value.draft?.generation)
+        assertEquals(candidate.row.id, editor.state.value.snapshot?.restoration?.id)
+        message.assertDoesNotExist()
+    }
+
     private val motion = object : MotionDurationScale {
         override var scaleFactor = Settings.Global.getFloat(
             InstrumentationRegistry.getInstrumentation().targetContext.contentResolver,
@@ -132,7 +198,7 @@ class EditorLocalAiAndRegionRestoreTest {
     }
 
     private fun seedAlignedRestoration(hasReference: Boolean = true, white: Int? = 241,
-        markers: Boolean = false): String {
+        markers: Boolean = false, legacyRegions: String? = null): String {
         val pageId = seedPage(width = 1536, height = 896, markers = markers)
         runBlocking {
             val source = data()
@@ -152,7 +218,8 @@ class EditorLocalAiAndRegionRestoreTest {
                 UUID.randomUUID().toString(), geometry.id, snapshot.page.sourceAssetId, output.id,
                 "ci-synthetic", "1", "hash", "{}", "CPU", geometry.width, geometry.height, true, reference?.id, white
             )
-            val applied = source.documents.applyRestorationCandidate(draft, draft.workingRevisionId, row)
+            val mask = legacyRegions?.let { MaskRow(UUID.randomUUID().toString(), geometry.id, it) }
+            val applied = source.documents.applyRestorationCandidate(draft, draft.workingRevisionId, row, mask)
             source.documents.commitDraft(pageId, applied.token, applied.generation)
         }
         return pageId
@@ -201,7 +268,7 @@ class EditorLocalAiAndRegionRestoreTest {
     private fun click(tag: String, timeoutMs: Long = 30_000) {
         awaitEnabled(tag, timeoutMs)
         val node = ui.onNodeWithTag(tag)
-        if (tag in listOf("ai-run", "ai-import-model", "ai-open-settings", "editor-region-restore", "mock-run", "mock-fail") || tag.startsWith("quality-")) node.performScrollTo()
+        if (tag in listOf("ai-run", "ai-import-model", "ai-open-settings", "mock-run", "mock-fail") || tag.startsWith("quality-")) node.performScrollTo()
         node.performClick()
     }
 
@@ -222,7 +289,10 @@ class EditorLocalAiAndRegionRestoreTest {
         ui.waitForIdle()
         val directory = File(context.cacheDir, "comparison-screenshots").apply { mkdirs() }
         val image = if (captureComposeFrame) ui.onRoot().captureToImage().asAndroidBitmap()
-            else checkNotNull(inst.uiAutomation.takeScreenshot())
+            else {
+                ui.awaitScreenshotFrames(name)
+                checkNotNull(inst.uiAutomation.takeScreenshot())
+            }
         try {
             File(directory, "$name.png").outputStream().use { image.compress(Bitmap.CompressFormat.PNG, 100, it) }
         } finally {
@@ -246,7 +316,7 @@ class EditorLocalAiAndRegionRestoreTest {
         click("editor-tab-3")
         awaitTag("ai-no-model-card")
         ui.onNodeWithTag("ai-run").assertIsNotEnabled()
-        ui.onNodeWithTag("editor-region-restore").assertIsNotEnabled()
+        ui.onNodeWithTag("editor-region-restore").assertDoesNotExist()
 
         // Jump straight to S19 Model management and return directly to the open editor session.
         click("ai-import-model")
@@ -274,7 +344,7 @@ class EditorLocalAiAndRegionRestoreTest {
     }
 
     @Test
-    fun s11BalancedOnlyAndRgbResultSupportsRegionButNotBrushes() {
+    fun s11BalancedOnlyAndRgbResultHasNoLocalEdits() {
         clearAllModels()
         importSyntheticModel()
         data().aiPreferences.updatePreset(com.kitsunescan.engine.ai.QualityPreset.BALANCED) {
@@ -300,10 +370,11 @@ class EditorLocalAiAndRegionRestoreTest {
         ui.onNodeWithTag("compare-brush-reason").assertTextEquals(context.getString(R.string.brush_no_sources))
         ui.onNodeWithTag("brush-canvas").assertDoesNotExist()
         click("compare-more")
-        click("compare-region-restore")
-        click("region-add")
-        click("region-apply")
-        awaitTag("compare-regions-badge")
+        awaitEnabled("compare-reprocess")
+        ui.onNodeWithTag("compare-region-restore").assertDoesNotExist()
+        ui.onNodeWithTag("compare-regions-badge").assertDoesNotExist()
+        click("compare-reprocess")
+        click("compare-continue")
         click("mock-apply")
         awaitEnabled("editor-done")
         click("editor-done")
@@ -317,13 +388,14 @@ class EditorLocalAiAndRegionRestoreTest {
         assertEquals(false, effective.getBoolean("binarizationEnabled"))
         assertNull(row.binaryReferenceAssetId)
         assertNull(row.whiteBackground)
-        assertEquals(1, MaskRegions.parse(snapshot.mask?.regionsJson).size)
+        assertNull(snapshot.mask)
         click("page-$pageId")
         awaitEnabled("editor-done")
         ui.onNodeWithTag("editor-tab-4").assertIsDisplayed().assertIsNotEnabled()
         ui.onNodeWithTag("editor-brush-reason").assertTextEquals(context.getString(R.string.brush_no_sources))
         click("editor-tab-3")
-        awaitEnabled("editor-region-restore")
+        awaitTag("ai-local-card")
+        ui.onNodeWithTag("editor-region-restore").assertDoesNotExist()
         ui.onNodeWithTag("editor-local-brush").assertDoesNotExist()
     }
 
@@ -385,7 +457,7 @@ class EditorLocalAiAndRegionRestoreTest {
     }
 
     @Test
-    fun realLocalAiWithUnsavedDraftGeometryAndRegionRestoreCommitsCleanly() {
+    fun realLocalAiOnDraftGeometryRetriesAndCommitsAllBrushSessions() {
         clearAllModels()
         importSyntheticModel()
         val pageId = seedPage(width = 96, height = 128)
@@ -419,52 +491,52 @@ class EditorLocalAiAndRegionRestoreTest {
             .assert(SemanticsMatcher.keyIsDefined(SemanticsActions.SetProgress))
         ui.onNodeWithTag("compare-slide-toggle").assertIsOn()
 
-        // Open S31 Region Restore from S13, add 2 rects, undo 1, apply 1 rect.
-        click("compare-more")
-        click("compare-region-restore")
-        awaitTag("region-canvas")
-        ui.onNodeWithTag("region-delete").assertIsNotEnabled()
-        ui.onNodeWithTag("region-undo").assertIsNotEnabled()
-
-        click("region-add")
-        awaitEnabled("region-delete")
-        awaitEnabled("region-undo")
-        click("region-add")
-        click("region-undo")
-        click("region-apply")
-
-        // Back on S13 with region badge visible; apply result + mask atomically to draft.
-        awaitTag("compare-regions-badge")
-        click("compare-back")
-        awaitTag("compare-continue")
-        click("compare-continue")
-        ui.onNodeWithTag("compare-continue").assertDoesNotExist()
-        ui.onNodeWithTag("compare-regions-badge").assertExists()
-
-        // Put one S36 edit on top of the existing S31 rectangle before applying.
+        val editor = editorViewModel()
+        val candidateId = checkNotNull(editor.state.value.candidate).row.id
         val draftBeforeBrush = runBlocking { data().documents.beginDraft(pageId).workingRevisionId }
         click("compare-local-brush")
         awaitTag("brush-canvas")
         click("brush-slide-toggle")
         click("brush-tool-erase")
         ui.onNodeWithTag("brush-canvas").performTouchInput { click(center + Offset(18f, 0f)) }
+        editor.beforePreview = { if (it == EditorPreviewStage.CANDIDATE) error("Fail candidate refresh") }
+        click("brush-apply")
+        awaitEnabled("compare-preview-retry")
+        ui.onNodeWithTag("mock-apply").assertIsNotEnabled()
+        ui.onNodeWithTag("compare-local-brush").assertIsNotEnabled()
+        ui.runOnIdle { editor.applyCandidate() }
+        assertTrue(editor.state.value.candidatePreviewFailed)
+        val resume = pausePreview(editor, EditorPreviewStage.CANDIDATE) { click("compare-preview-retry") }
+        try {
+            ui.onNodeWithTag("mock-apply").assertIsNotEnabled()
+            ui.runOnIdle { editor.applyCandidate() }
+            assertTrue(editor.state.value.candidatePreviewUpdating)
+            assertEquals(draftBeforeBrush, runBlocking { data().documents.beginDraft(pageId).workingRevisionId })
+        } finally { resume() }
+        awaitEnabled("mock-apply")
+        click("compare-back")
+        click("compare-continue")
+        click("compare-local-brush")
+        awaitEnabled("brush-tool-restore")
+        val previous = checkNotNull(editor.state.value.brushSession).snapshot.mask
+        assertEquals("[]", previous?.regionsJson)
+        assertEquals(BrushTool.ERASE, BrushStrokes.parse(previous?.strokesJson).single().tool)
+        click("brush-slide-toggle")
+        click("brush-tool-restore")
+        ui.onNodeWithTag("brush-canvas").performTouchInput { click(center - Offset(24f, 0f)) }
         click("brush-apply")
         awaitEnabled("mock-apply")
         assertEquals(draftBeforeBrush, runBlocking { data().documents.beginDraft(pageId).workingRevisionId })
-        ui.onNodeWithTag("compare-regions-badge").assertExists()
-        // Real S13 now keeps only comparison images, never a Float32 snapshot.
-        lateinit var editor: com.kitsunescan.feature.editor.EditorViewModel
-        ui.activityRule.scenario.onActivity { activity ->
-            editor = androidx.lifecycle.ViewModelProvider(activity)["page-editor", com.kitsunescan.feature.editor.EditorViewModel::class.java]
-        }
         val finalQuality = checkNotNull(editor.state.value.candidate)
+        assertEquals(candidateId, finalQuality.row.id)
+        val preview = checkNotNull(finalQuality.after.copy(Bitmap.Config.ARGB_8888, false))
         assertNull(finalQuality.retained)
         assertNotNull(finalQuality.row.binaryReferenceAssetId)
         for (tag in listOf("compare-reference-true", "compare-preset-BALANCED",
             "compare-handwriting-threshold", "compare-quality-advanced")) {
             ui.onNodeWithTag(tag).assertDoesNotExist()
         }
-        ui.onNodeWithTag("compare-regions-badge").assertExists()
+        ui.onNodeWithTag("compare-regions-badge").assertDoesNotExist()
         click("compare-more")
         click("compare-reprocess")
         ui.onNodeWithText(context.getString(R.string.compare_reprocess_title)).assertIsDisplayed()
@@ -475,12 +547,10 @@ class EditorLocalAiAndRegionRestoreTest {
         // Still uncommitted until Done is clicked.
         assertNull(runBlocking { data().documents.renderSnapshot(pageId).restoration })
 
-        // Verify Editor S31 entry is now enabled and cancel does not mutate draft.
         click("editor-tab-3")
-        click("editor-region-restore")
-        awaitTag("region-canvas")
-        click("region-add")
-        click("region-cancel")
+        awaitTag("ai-local-card")
+        ui.onNodeWithTag("editor-region-restore").assertDoesNotExist()
+        systemBack()
         awaitEnabled("editor-done")
 
         click("editor-done")
@@ -503,15 +573,17 @@ class EditorLocalAiAndRegionRestoreTest {
         assertNotNull(mask)
         assertNotNull(mask?.strokesJson)
         assertEquals(committed.geometry.id, mask!!.geometryId)
-        val rects = MaskRegions.parse(mask.regionsJson)
-        assertEquals(1, rects.size)
+        assertEquals("[]", mask.regionsJson)
+        assertEquals(listOf(BrushTool.ERASE, BrushTool.RESTORE), BrushStrokes.parse(mask.strokesJson).map { it.tool })
 
         // Verify unified PageRenderer renders the committed geometry + real AI + L3 mask cleanly.
         val rendered = runBlocking { data().renderer.render(committed, RenderSpec(maxEdge = 256)) }
         try {
             assertEquals(96, rendered.width)
             assertEquals(96, rendered.height)
+            assertTrue(preview.sameAs(rendered))
         } finally {
+            preview.recycle()
             rendered.recycle()
         }
     }
@@ -588,13 +660,19 @@ class EditorLocalAiAndRegionRestoreTest {
     }
 
     @Test
-    fun legacyResultDisablesBothBrushesAndLeavesCandidateUnchanged() {
+    fun mockReplacementDoesNotInheritLegacyRegionsOrEnableBrushes() {
         clearAllModels()
-        val pageId = seedPage()
+        val pageId = seedAlignedRestoration(hasReference = false, white = null, legacyRegions = "[[0,0,1,1]]")
         openEditor(pageId)
+        ui.onNodeWithTag("editor-tab-4").assertIsNotEnabled()
         click("editor-tab-3")
         click("mock-run")
         awaitEnabled("mock-apply")
+        click("compare-more")
+        awaitEnabled("compare-reprocess")
+        ui.onNodeWithTag("compare-region-restore").assertDoesNotExist()
+        click("compare-reprocess")
+        click("compare-continue")
         ui.onNodeWithTag("compare-local-brush").assertIsDisplayed().assertIsNotEnabled()
         ui.onNodeWithTag("compare-brush-reason").assertTextEquals(context.getString(R.string.brush_no_sources))
         ui.onNodeWithTag("brush-canvas").assertDoesNotExist()
@@ -681,32 +759,23 @@ class EditorLocalAiAndRegionRestoreTest {
         click("compare-slide-toggle")
         ui.onNodeWithTag("compare-handle").assertIsDisplayed()
 
-        click("compare-more")
-        click("compare-region-restore")
-        click("region-add")
-        click("region-apply")
+        ui.onNodeWithTag("compare-regions-badge").assertDoesNotExist()
         awaitEnabled("compare-slide-toggle")
         val status = ui.onNodeWithTag("compare-status").assertIsDisplayed()
-        val badge = ui.onNodeWithTag("compare-regions-badge").assertIsDisplayed()
-        for (label in listOf(status, badge)) {
-            label.performSemanticsAction(SemanticsActions.GetTextLayoutResult) { readLayout ->
-                val layouts = mutableListOf<androidx.compose.ui.text.TextLayoutResult>()
-                assertTrue(readLayout(layouts))
-                val layout = layouts.single()
-                val text = layout.layoutInput.text.text
-                assertTrue("Expected all characters to be visible in \"$text\"", layout.lineCount > 0)
-                assertEquals(text, text.length, layout.getLineEnd(layout.lineCount - 1, visibleEnd = true))
-                assertTrue("Unexpected ellipsis in \"$text\"", (0 until layout.lineCount).none { layout.isLineEllipsized(it) })
-            }
+        status.performSemanticsAction(SemanticsActions.GetTextLayoutResult) { readLayout ->
+            val layouts = mutableListOf<androidx.compose.ui.text.TextLayoutResult>()
+            assertTrue(readLayout(layouts))
+            val layout = layouts.single()
+            val text = layout.layoutInput.text.text
+            assertTrue("Expected all characters to be visible in \"$text\"", layout.lineCount > 0)
+            assertEquals(text, text.length, layout.getLineEnd(layout.lineCount - 1, visibleEnd = true))
+            assertTrue("Unexpected ellipsis in \"$text\"", (0 until layout.lineCount).none { layout.isLineEllipsized(it) })
         }
-        val badgeBounds = badge.fetchSemanticsNode().boundsInRoot
-        assertTrue(status.fetchSemanticsNode().boundsInRoot.bottom <= badgeBounds.top)
-        val canvasWithBadge = ui.onNodeWithTag("compare-canvas").fetchSemanticsNode().boundsInRoot
+        assertEquals(compareCanvas, ui.onNodeWithTag("compare-canvas").fetchSemanticsNode().boundsInRoot)
         original.performSemanticsAction(SemanticsActions.OnClick)
         original.assert(originalOn)
         slide.assertIsOn().assertIsNotEnabled()
-        assertEquals(canvasWithBadge, ui.onNodeWithTag("compare-canvas").fetchSemanticsNode().boundsInRoot)
-        assertEquals(badgeBounds, badge.fetchSemanticsNode().boundsInRoot)
+        assertEquals(compareCanvas, ui.onNodeWithTag("compare-canvas").fetchSemanticsNode().boundsInRoot)
         original.performSemanticsAction(SemanticsActions.OnClick)
         original.assert(originalOff)
         slide.assertIsOn().assertIsEnabled()
@@ -735,6 +804,10 @@ class EditorLocalAiAndRegionRestoreTest {
         val pageId = seedPage()
         openEditor(pageId)
         click("editor-tab-3")
+        awaitEnabled("ai-run")
+        ui.onNodeWithTag("editor-region-restore").assertDoesNotExist()
+        ui.onNodeWithTag("ai-run").performScrollTo().assertIsDisplayed()
+        screenshot("s11-handwriting")
         click("ai-run")
         awaitEnabled("compare-local-brush", timeoutMs = 45_000)
         ui.onNodeWithTag("compare-handle").assertIsDisplayed()
@@ -780,6 +853,10 @@ class EditorLocalAiAndRegionRestoreTest {
         awaitEnabled("mock-apply")
         ui.onNodeWithTag("compare-slide-toggle").assertIsOn()
         click("compare-more")
+        awaitEnabled("compare-reprocess")
+        ui.onNodeWithTag("compare-region-restore").assertDoesNotExist()
+        ui.onNodeWithTag("compare-regions-badge").assertDoesNotExist()
+        screenshot("s13-more")
         click("compare-reprocess")
         ui.onNodeWithText(context.getString(R.string.compare_reprocess_title)).assertIsDisplayed()
         click("compare-continue")
@@ -1262,6 +1339,71 @@ class EditorLocalAiAndRegionRestoreTest {
     }
 
     @Test
+    fun editorPreviewRoundTrips() {
+        if (InstrumentationRegistry.getArguments().getString("comparisonScreenshots") != "true") return
+        importSyntheticModel()
+        val page = seedAlignedRestoration()
+        val renderer = data().renderer
+        val layers = java.util.concurrent.atomic.AtomicInteger()
+        val hd = java.util.concurrent.atomic.AtomicInteger()
+        val samples = mutableListOf("step,elapsed_ms,pss_kib,layer_renders,native_renders")
+        val nanos = mutableListOf<Long>()
+        val listener = Window.OnFrameMetricsAvailableListener { _, metrics, _ ->
+            val duration = metrics.getMetric(FrameMetrics.TOTAL_DURATION)
+            if (duration > 0) nanos += duration
+        }
+        fun measure(step: String, action: () -> Unit) {
+            val start = SystemClock.elapsedRealtime()
+            action()
+            val elapsed = SystemClock.elapsedRealtime() - start
+            val pss = Debug.MemoryInfo().also(Debug::getMemoryInfo).totalPss
+            samples += "$step,$elapsed,$pss,${layers.getAndSet(0)},${hd.getAndSet(0)}"
+        }
+        fun visit(label: String, entry: String, ready: String, back: String) {
+            repeat(3) { cycle ->
+                measure("$label-in-$cycle") { click(entry); awaitEnabled(ready) }
+                measure("$label-out-$cycle") { click(back); awaitEnabled(entry) }
+            }
+        }
+        click("document-" + checkNotNull(documentId))
+        ui.runOnIdle { ui.activity.window.addOnFrameMetricsAvailableListener(listener, Handler(Looper.getMainLooper())) }
+        renderer.onLayerRender = { spec ->
+            layers.incrementAndGet()
+            if (spec.maxEdge == null) hd.incrementAndGet()
+        }
+        try {
+            measure("open") { click("page-$page"); awaitEnabled("editor-done") }
+            visit("crop", "editor-tab-0", "geometry-apply", "geometry-cancel")
+            visit("draft", "editor-tab-4", "brush-tool-erase", "brush-back")
+            repeat(2) { cycle ->
+                measure("zoom-$cycle") {
+                    ui.onNodeWithTag("editor-canvas").performTouchInput { doubleClick() }
+                    awaitTag("editor-native-1536x896")
+                }
+                measure("fit-$cycle") {
+                    ui.onNodeWithTag("editor-canvas").performTouchInput { doubleClick() }
+                    ui.waitUntil { ui.onAllNodesWithTag("editor-native-1536x896").fetchSemanticsNodes().isEmpty() }
+                }
+            }
+            measure("process") {
+                click("editor-tab-3")
+                click("ai-run")
+                awaitEnabled("compare-local-brush", timeoutMs = 45_000)
+            }
+            visit("candidate", "compare-local-brush", "brush-tool-erase", "brush-back")
+        } finally {
+            renderer.onLayerRender = null
+            val durations = ui.runOnIdle {
+                ui.activity.window.removeOnFrameMetricsAvailableListener(listener)
+                nanos.toList()
+            }
+            val directory = File(context.cacheDir, "comparison-screenshots").apply { mkdirs() }
+            File(directory, "editor-reuse.csv").writeText(samples.joinToString("\n", postfix = "\n"))
+            File(directory, "editor-reuse-nanos.txt").writeText(durations.joinToString("\n", postfix = "\n"))
+        }
+    }
+
+    @Test
     fun draftBrushWaitsForTheVisibleStrokesAcrossRotationAndAllowsApplyDuringHdLoad() {
         val page = seedAlignedRestoration()
         openEditor(page)
@@ -1373,6 +1515,10 @@ class EditorLocalAiAndRegionRestoreTest {
         }
         awaitEnabled("mock-apply")
         assertEquals(candidateId, editor.state.value.candidate?.row?.id)
+        val edited = checkNotNull(editor.state.value.candidateSession)
+        assertEquals(2, edited.strokes.size)
+        assertEquals(1L, edited.revision)
+        assertFalse(editor.state.value.canUndo)
         assertEquals(starting, runBlocking { data().documents.beginDraft(page) })
         click("mock-apply")
         awaitEnabled("editor-undo")
@@ -1610,20 +1756,12 @@ class EditorLocalAiAndRegionRestoreTest {
     }
 
     @Test
-    fun editorDirectRegionRestoreShowsBwNoticeAndSupportsUndoRedo() {
-        clearAllModels()
-        importSyntheticModel()
-        val pageId = seedPage(width = 96, height = 96)
+    fun legacyMaskSurvivesFilterDraftBrushUndoRedoAndReopen() {
+        val regions = "[[0.25000001, 0.25, 0.75, 0.75]]"
+        val pageId = seedAlignedRestoration(legacyRegions = regions)
         openEditor(pageId)
-
-        // Apply real AI first without regions.
-        click("editor-tab-3")
-        click("ai-run")
-        awaitEnabled("mock-apply", timeoutMs = 45_000)
-        click("mock-apply")
-        awaitEnabled("editor-undo")
-
-        // Switch global L4 filter to Black & White so S31 shows the B&W grayscale warning.
+        val editor = editorViewModel()
+        val original = checkNotNull(editor.state.value.snapshot)
         click("editor-tab-2")
         click("filter-BLACK_WHITE")
         ui.waitUntil(20_000) {
@@ -1634,26 +1772,43 @@ class EditorLocalAiAndRegionRestoreTest {
         click("editor-back")
         awaitEnabled("editor-tab-3")
 
-        // Open S31 from S11, verify B&W notice, add a region, and apply directly to draft.
-        click("editor-tab-3")
-        click("editor-region-restore")
-        awaitTag("region-bw-notice")
-        click("region-add")
-        click("region-apply")
+        assertEquals(regions, editor.state.value.snapshot?.mask?.regionsJson)
+        click("editor-tab-4")
+        click("brush-tool-erase")
+        ui.onNodeWithTag("brush-canvas").performTouchInput { click(center) }
+        awaitEnabled("brush-apply")
+        ui.onNodeWithText(context.getString(R.string.brush_overlap)).assertExists()
+        click("brush-apply")
         awaitEnabled("editor-undo")
+        val edited = checkNotNull(editor.state.value.snapshot)
+        assertEquals(regions, edited.mask?.regionsJson)
+        assertEquals(BrushTool.ERASE, BrushStrokes.parse(edited.mask?.strokesJson).single().tool)
 
         // Undo and Redo the mask edit, then commit.
         click("editor-undo")
         awaitEnabled("editor-redo")
+        assertEquals(original.mask, editor.state.value.snapshot?.mask)
         click("editor-redo")
         awaitEnabled("editor-done")
+        assertEquals(edited.mask, editor.state.value.snapshot?.mask)
         click("editor-done")
         awaitEnabled("page-$pageId")
 
         val committed = runBlocking { data().documents.renderSnapshot(pageId) }
         assertNotNull(committed.restoration)
         assertEquals("CPU", committed.restoration!!.actualBackend)
-        assertNotNull(committed.mask)
-        assertEquals(1, MaskRegions.parse(committed.mask!!.regionsJson).size)
+        assertEquals(edited.adjustment, committed.adjustment)
+        assertEquals(edited.mask, committed.mask)
+        val rendered = runBlocking { data().renderer.render(committed, RenderSpec()) }
+        try {
+            assertEquals(Color.BLACK, rendered.getPixel(600, 448)) // L1 blue under B&W
+            assertEquals(Color.WHITE, rendered.getPixel(768, 448)) // overlapping erase
+            assertEquals(Color.WHITE, rendered.getPixel(200, 448)) // green AI background
+        } finally { rendered.recycle() }
+        click("page-$pageId")
+        click("editor-tab-4")
+        awaitEnabled("brush-tool-erase")
+        assertEquals(committed.mask, editorViewModel().state.value.brushSession?.snapshot?.mask)
+        ui.onNodeWithTag("brush-undo").assertIsNotEnabled()
     }
 }

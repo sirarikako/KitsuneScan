@@ -312,20 +312,8 @@
     <string name="ai_compare_after">After</string>
     <string name="ai_compare_reprocess">Reprocess</string>
     <string name="ai_compare_apply">Apply result</string>
-    <plurals name="ai_compare_regions_badge">
-        <item quantity="one">%1$d restored region</item>
-        <item quantity="other">%1$d restored regions</item>
-    </plurals>
     <string name="ai_compare_preview_updating">Updating comparison preview…</string>
     <string name="ai_compare_preview_failed">Could not refresh comparison preview. Retry before applying.</string>
-    <string name="region_restore_title">Region restore</string>
-    <string name="region_restore_entry_summary">Restore original scan pixels inside selected rectangles without re-running AI.</string>
-    <string name="region_restore_entry_count">%1$d region(s) currently restored. Tap to edit.</string>
-    <string name="region_restore_disabled_reason">Run AI restoration on this page first to restore original regions.</string>
-    <string name="region_restore_count">Restored %1$d region(s)</string>
-    <string name="region_restore_empty_hint">Tap Add to mark an area to restore from the original scan.</string>
-    <string name="region_restore_bw_notice">Global B&amp;W filter is active and may alter grayscale tones inside restored regions. You can switch filters anytime.</string>
-    <string name="region_restore_add">Add</string>
     <string name="batch_notification_channel">Batch handwriting removal</string>
     <string name="batch_notification_channel_desc">Foreground progress notifications for multi-page local AI processing</string>
     <string name="batch_notification_title">Removing handwriting…</string>
@@ -400,8 +388,6 @@
     <string name="brush_wait_for_edit">Wait for the current edit to finish.</string>
     <string name="brush_checking_sources">Checking brush sources…</string>
     <string name="brush_no_sources">No brush sources. Reprocess with binarization enabled.</string>
-    <string name="brush_region_summary">Use rectangles to restore original scan pixels</string>
-    <string name="brush_region_summary_count">Use rectangles to restore original scan pixels · %1$d</string>
     <string name="brush_original">Original</string>
     <string name="brush_result">Result</string>
     <string name="brush_restore">Restore</string>
@@ -537,7 +523,7 @@
     <string name="settings_mlkit_mode_hint">Applies the next time the ML Kit scanner opens. Returned JPEGs are processed by ML Kit; the original before processing is unavailable.</string>
     <string name="quality_balanced_only">Only Balanced is used for handwriting removal at present. The other two presets are retained for future use.</string>
     <string name="quality_binarization">Enable binarization</string>
-    <string name="quality_binarization_desc">When off, inference uses RGB without a binary reference or white background value. Local repair brushes are unavailable; region restore remains available.</string>
+    <string name="quality_binarization_desc">When off, inference uses RGB without a binary reference or white background value. Local repair brushes are unavailable.</string>
     <string name="external_import_waiting">Shared files are queued. Import will continue after you leave the current operation.</string>
     <string name="external_import_failed">Could not receive the shared files. Share supported images or one PDF and try again.</string>
     <string name="import_partial_failure">Some pages could not be imported. Successfully imported pages were kept.</string>

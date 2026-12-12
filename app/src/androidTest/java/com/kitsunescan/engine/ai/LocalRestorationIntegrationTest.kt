@@ -12,6 +12,7 @@ import com.kitsunescan.core.data.PageRow
 import com.kitsunescan.core.data.RenderSnapshot
 import com.kitsunescan.core.data.ScanDatabase
 import com.kitsunescan.core.storage.AssetStore
+import com.kitsunescan.engine.renderer.MaskRegions
 import com.kitsunescan.engine.renderer.PageRenderer
 import com.kitsunescan.engine.renderer.RenderSpec
 import com.kitsunescan.feature.importing.ImportCoordinator
@@ -256,7 +257,8 @@ class LocalRestorationIntegrationTest {
                     com.kitsunescan.engine.renderer.BrushTool.ERASE, 0.15f,
                     com.kitsunescan.engine.renderer.MaskRect(0f, 0f, 1f, 1f),
                     listOf(listOf(com.kitsunescan.engine.renderer.BrushPoint(0.75f, 0.75f))))
-                val mask = checkNotNull(com.kitsunescan.engine.renderer.BrushStrokes.mask(row.geometryId, listOf(rect), listOf(stroke)))
+                val mask = checkNotNull(com.kitsunescan.engine.renderer.BrushStrokes.mask(
+                    row.geometryId, listOf(stroke), MaskRegions.toJson(listOf(rect))))
                 for (preset in QualityPreset.entries) {
                     val base = QualityPresetConfig.factory(preset).composition.copy(handwritingThreshold = 0.6f)
                     val result = retained.recompose(base)
@@ -379,16 +381,20 @@ class LocalRestorationIntegrationTest {
                 assertFalse(json.has("binaryReference"))
                 val rect = com.kitsunescan.engine.renderer.MaskRect(0.1f, 0.1f, 0.3f, 0.3f)
                 val mask = checkNotNull(com.kitsunescan.engine.renderer.BrushStrokes.mask(
-                    candidate.row.geometryId, listOf(rect), emptyList()))
+                    candidate.row.geometryId, emptyList(), MaskRegions.toJson(listOf(rect))))
                 val applied = coordinator.apply(candidate, mask)
                 val restored = repo.renderSnapshot(page.id, applied.workingRevisionId)
                 assertEquals(candidate.row.id, restored.restoration?.id)
                 assertEquals(mask.regionsJson, restored.mask?.regionsJson)
+                val original = renderer.render(snapshot, RenderSpec())
                 val rendered = renderer.render(restored, RenderSpec(maxEdge = null))
                 try {
                     assertEquals(snapshot.geometry.width, rendered.width)
                     assertEquals(snapshot.geometry.height, rendered.height)
-                } finally { rendered.recycle() }
+                    val x = rendered.width / 5
+                    val y = rendered.height / 5
+                    assertEquals(original.getPixel(x, y), rendered.getPixel(x, y))
+                } finally { original.recycle(); rendered.recycle() }
 
                 // Commit an RGB restoration, edit L4, then return to the retained earlier version.
                 val first = repo.commitDraft(page.id, applied.token, applied.generation)
@@ -400,6 +406,7 @@ class LocalRestorationIntegrationTest {
                 repo.commitDraft(page.id, adjusted.token, adjusted.generation)
                 val filtered = repo.renderSnapshot(page.id)
                 assertEquals(candidate.row.id, filtered.restoration?.id)
+                assertEquals(mask, filtered.mask)
                 assertNotNull(filtered.adjustment)
                 val pdf = File(root, "rgb-result.pdf")
                 val output = com.kitsunescan.engine.output.OutputPage(filtered,
@@ -413,6 +420,7 @@ class LocalRestorationIntegrationTest {
                 repo.selectRevision(page.id, first.id, repo.head(page.id).generation)
                 val historical = repo.renderSnapshot(page.id)
                 assertEquals(first.id, historical.revision.id)
+                assertEquals(mask, historical.mask)
                 assertEquals(candidate.row.id, historical.restoration?.id)
                 assertNull(historical.restoration?.binaryReferenceAssetId)
                 assertNull(historical.restoration?.whiteBackground)

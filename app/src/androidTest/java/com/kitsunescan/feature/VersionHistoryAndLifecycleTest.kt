@@ -3,6 +3,8 @@ package com.kitsunescan.feature
 import android.content.ComponentCallbacks2
 import android.graphics.Bitmap
 import android.graphics.Color
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.lifecycle.ViewModelProvider
@@ -10,6 +12,11 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import com.kitsunescan.KitsuneScanApplication
 import com.kitsunescan.MainActivity
+import com.kitsunescan.R
+import com.kitsunescan.feature.editor.EditorPanel
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.withContext
 import com.kitsunescan.core.data.LocalAiPreferences
 import com.kitsunescan.core.data.ScanData
 import com.kitsunescan.feature.editor.EditorPreviewStage
@@ -39,6 +46,157 @@ import java.util.UUID
  */
 @RunWith(AndroidJUnit4::class)
 class VersionHistoryAndLifecycleTest {
+    @Test
+    fun replacingPageCancelsPendingPreviewAndRejectsLateWrite() {
+        val (document, first) = seedPage(count = 2)
+        val second = runBlocking { data().documents.pages(document).last().id }
+        lateinit var editor: EditorViewModel
+        ui.activityRule.scenario.onActivity {
+            editor = ViewModelProvider(it)["page-switch-test", EditorViewModel::class.java]
+        }
+        val entered = kotlinx.coroutines.CompletableDeferred<Unit>()
+        val cancelled = kotlinx.coroutines.CompletableDeferred<Unit>()
+        editor.beforePreview = { stage ->
+            if (stage == EditorPreviewStage.BITMAP && editor.state.value.pageId == first) {
+                entered.complete(Unit)
+                try { kotlinx.coroutines.awaitCancellation() } finally { cancelled.complete(Unit) }
+            }
+        }
+        ui.runOnIdle { editor.open(first, "page-one") }
+        ui.waitUntil(20_000) { entered.isCompleted }
+        editor.beforePreview = {}
+        ui.runOnIdle { editor.open(second, "page-two") }
+        ui.waitUntil(20_000) { cancelled.isCompleted && !editor.state.value.busy }
+        assertEquals(second, editor.state.value.snapshot?.page?.id)
+        assertNotNull(editor.state.value.bitmap)
+        val before = checkNotNull(editor.state.value.draft)
+        val writing = kotlinx.coroutines.CompletableDeferred<Unit>()
+        val release = kotlinx.coroutines.CompletableDeferred<Unit>()
+        editor.beforeWrite = {
+            writing.complete(Unit)
+            kotlinx.coroutines.withContext(kotlinx.coroutines.NonCancellable) { release.await() }
+        }
+        try {
+            ui.runOnIdle { editor.adjustment(Adjustment(brightness = 10)) }
+            ui.waitUntil(20_000) { writing.isCompleted }
+            ui.runOnIdle { editor.open(first, "page-three") }
+            ui.waitUntil(20_000) { !editor.state.value.busy && editor.state.value.bitmap != null }
+        } finally {
+            release.complete(Unit)
+        }
+        ui.waitForIdle()
+        assertEquals(first, editor.state.value.snapshot?.page?.id)
+        assertEquals(before, runBlocking { data().documents.beginDraft(second) })
+        assertFalse(editor.state.value.canUndo)
+        assertNull(editor.state.value.transactionResult)
+    }
+
+    @Test
+    fun rejectedSliderWritesRestoreValuesAndCanvasWhilePreviewRetryKeepsCommittedAdjustments() {
+        val (page, editor) = openDraftForPreviewFailure()
+        val original = checkNotNull(editor.state.value.draft)
+        val bitmap = checkNotNull(editor.state.value.bitmap)
+        click("editor-tab-1")
+        awaitEnabled("adjust-cancel")
+        val checkpoint = checkNotNull(editor.state.value.tool)
+        fun drag(label: Int) {
+            val slider = ui.onNodeWithTag("adjust-slider-$label")
+            slider.performScrollTo().performTouchInput { swipe(center, Offset(width * .8f, center.y)) }
+        }
+        fun assertSlider(label: Int, expected: Int) {
+            val slider = ui.onNodeWithTag("adjust-slider-$label")
+            val progress = slider.fetchSemanticsNode().config[SemanticsProperties.ProgressBarRangeInfo]
+            assertEquals(expected, progress.current.toInt())
+            ui.onNodeWithText(context.getString(label) + "  " + expected).assertExists()
+        }
+        var writes = 0
+        editor.beforeWrite = {
+            writes++
+            throw IOException("Rejected slider write")
+        }
+        for (label in listOf(R.string.editor_brightness, R.string.editor_contrast, R.string.editor_sharpen)) {
+            val previous = editor.state.value.errorNonce
+            drag(label)
+            ui.waitUntil(20_000) { !editor.state.value.busy && editor.state.value.errorNonce > previous }
+            assertSlider(label, 0)
+            assertSame(checkpoint, editor.state.value.tool)
+            assertSame(bitmap, editor.state.value.bitmap)
+            assertFalse(editor.state.value.transientPreview)
+            assertEquals(EditorTransactionResult.COMMIT_FAILED, editor.state.value.transactionResult)
+            assertEquals(original, runBlocking { data().documents.beginDraft(page) })
+        }
+        assertEquals(3, writes)
+        editor.beforeWrite = { writes++ }
+        drag(R.string.editor_brightness)
+        awaitEnabled("adjust-cancel")
+        val brightness = Adjustment.parse(editor.state.value.snapshot?.adjustment?.parametersJson).brightness
+        assertTrue(brightness > 0)
+        assertSlider(R.string.editor_brightness, brightness)
+        editor.beforePreview = { if (it == EditorPreviewStage.BITMAP) throw IOException("Preview refresh") }
+        drag(R.string.editor_contrast)
+        awaitEnabled("editor-preview-retry")
+        val saved = runBlocking { data().documents.beginDraft(page) }
+        val adjustment = Adjustment.parse(editor.state.value.snapshot?.adjustment?.parametersJson)
+        assertEquals(original.generation + 2, saved.generation)
+        assertEquals(brightness, adjustment.brightness)
+        assertTrue(adjustment.contrast > 0)
+        assertEquals(EditorTransactionResult.COMMITTED_PREVIEW_FAILED, editor.state.value.transactionResult)
+        editor.beforePreview = {}
+        click("editor-preview-retry")
+        awaitEnabled("adjust-cancel")
+        assertSlider(R.string.editor_brightness, brightness)
+        assertSlider(R.string.editor_contrast, adjustment.contrast)
+        assertSame(checkpoint, editor.state.value.tool)
+        assertEquals(5, writes)
+        assertEquals(saved, runBlocking { data().documents.beginDraft(page) })
+        click("adjust-cancel")
+        awaitEnabled("editor-done")
+        assertEquals(original.workingRevisionId, editor.state.value.draft?.workingRevisionId)
+        assertFalse(editor.state.value.canUndo)
+    }
+
+    @Test
+    fun adjustmentRollbackRetainsCheckpointOnFailureAndRetriesOnlyPreviewAfterCommit() {
+        val (page, editor) = openDraftForPreviewFailure()
+        val source = data()
+        val original = checkNotNull(editor.state.value.draft)
+        click("editor-tab-1")
+        awaitEnabled("adjust-cancel")
+        ui.runOnIdle { editor.adjustment(Adjustment(brightness = 10)) }
+        awaitEnabled("adjust-cancel")
+        val adjusted = checkNotNull(editor.state.value.draft)
+        assertNotEquals(original.workingRevisionId, adjusted.workingRevisionId)
+        val checkpoint = checkNotNull(editor.state.value.tool)
+        editor.beforeWrite = { throw IOException("Injected rollback failure") }
+        click("adjust-cancel")
+        awaitEnabled("adjust-cancel")
+        assertSame(checkpoint, editor.state.value.tool)
+        ui.activityRule.scenario.recreate()
+        awaitEnabled("adjust-cancel")
+        assertSame(checkpoint, editor.state.value.tool)
+        assertEquals(EditorTransactionResult.COMMIT_FAILED, editor.state.value.transactionResult)
+        assertEquals(adjusted, runBlocking { source.documents.beginDraft(page) })
+        editor.beforeWrite = {}
+        editor.beforePreview = { if (it == EditorPreviewStage.BITMAP) throw IOException("Preview after rollback") }
+        ui.runOnIdle {
+            editor.cancelAdjustmentPanel()
+            editor.cancelAdjustmentPanel()
+        }
+        awaitEnabled("editor-preview-retry")
+        val rolledBack = runBlocking { source.documents.beginDraft(page) }
+        assertNull(editor.state.value.tool)
+        assertEquals(original.workingRevisionId, rolledBack.workingRevisionId)
+        assertEquals(adjusted.generation + 1, rolledBack.generation)
+        assertEquals(EditorTransactionResult.COMMITTED_PREVIEW_FAILED, editor.state.value.transactionResult)
+        editor.beforePreview = {}
+        click("editor-preview-retry")
+        awaitEnabled("editor-done")
+        assertEquals(rolledBack, runBlocking { source.documents.beginDraft(page) })
+        assertFalse(editor.state.value.canUndo)
+        assertFalse(editor.state.value.canRedo)
+        assertEquals(EditorTransactionResult.COMMITTED, editor.state.value.transactionResult)
+    }
+
     @get:Rule val ui = createAndroidComposeRule<MainActivity>()
 
     private val inst get() = InstrumentationRegistry.getInstrumentation()
@@ -112,6 +270,133 @@ class VersionHistoryAndLifecycleTest {
         documentId?.let { id -> runCatching { d.documents.deleteDocuments(setOf(id)) } }
         clearModels()
         LocalAiPreferences(context).resetDefaults()
+    }
+
+    private fun changeBrightness(editor: EditorViewModel, brightness: Int): String {
+        ui.runOnIdle { editor.adjustment(Adjustment(brightness = brightness)) }
+        ui.waitUntil(20_000) { !editor.state.value.busy }
+        assertEquals(EditorTransactionResult.COMMITTED, editor.state.value.transactionResult)
+        return checkNotNull(editor.state.value.draft).workingRevisionId
+    }
+
+    private fun deleteInHistory(revision: String) {
+        click("editor-page-count")
+        click("editor-history")
+        click("history-delete-$revision")
+        click("history-delete-confirm")
+    }
+
+    @Test
+    fun committedDeleteSurvivesRecreationAndHistoryExitBeforeUndoPublication() {
+        val (page, editor) = openDraftForPreviewFailure()
+        val base = checkNotNull(editor.state.value.draft).workingRevisionId
+        val middle = changeBrightness(editor, 10)
+        val latest = changeBrightness(editor, 20)
+        val draft = editor.state.value.draft
+        val committed = CompletableDeferred<Unit>()
+        val release = CompletableDeferred<Unit>()
+        var writes = 0
+        editor.beforeWrite = { writes++ }
+        editor.afterHistoryDelete = {
+            committed.complete(Unit)
+            release.await()
+        }
+        try {
+            deleteInHistory(middle)
+            ui.waitUntil(20_000) { committed.isCompleted }
+            assertFalse(runBlocking { editor.loadRevisionHistory().any { it.revision.id == middle } })
+            ui.runOnIdle { editor.deleteHistoricalRevision(middle, 0) }
+            ui.activityRule.scenario.recreate()
+            click("history-back")
+            ui.runOnIdle {
+                editor.undo()
+                editor.switchToRevision(base)
+                editor.finish(false)
+                assertTrue(editor.state.value.busy)
+                assertEquals(1, writes)
+            }
+        } finally {
+            release.complete(Unit)
+        }
+        awaitEnabled("editor-undo")
+        assertEquals(1L, editor.state.value.historyGeneration)
+        assertEquals(EditorTransactionResult.COMMITTED, editor.state.value.transactionResult)
+        assertEquals(draft, runBlocking { data().documents.beginDraft(page) })
+        click("editor-undo")
+        awaitEnabled("editor-redo")
+        assertEquals(base, editor.state.value.draft?.workingRevisionId)
+        assertFalse(editor.state.value.canUndo)
+        click("editor-redo")
+        awaitEnabled("editor-undo")
+        assertEquals(latest, editor.state.value.draft?.workingRevisionId)
+    }
+
+    @Test
+    fun failedHistoryDeletePreservesRedoAndListUntilRetryCommits() {
+        val (page, editor) = openDraftForPreviewFailure()
+        val target = changeBrightness(editor, 10)
+        click("editor-undo")
+        awaitEnabled("editor-redo")
+        val draft = editor.state.value.draft
+        editor.beforeWrite = { throw IOException("Injected deletion failure") }
+        deleteInHistory(target)
+        ui.waitUntil(20_000) { !editor.state.value.busy && editor.state.value.error }
+        ui.onNodeWithText(context.getString(R.string.history_delete_failed)).assertIsDisplayed()
+        awaitEnabled("history-delete-$target")
+        assertTrue(editor.state.value.canRedo)
+        assertEquals(0L, editor.state.value.historyGeneration)
+        assertTrue(runBlocking { editor.loadRevisionHistory().any { it.revision.id == target } })
+        editor.beforeWrite = {}
+        click("history-delete-$target")
+        click("history-delete-confirm")
+        awaitTag("history-empty-notice")
+        ui.onNodeWithTag("history-item-$target").assertDoesNotExist()
+        assertFalse(editor.state.value.canRedo)
+        assertFalse(editor.state.value.canUndo)
+        assertEquals(draft, runBlocking { data().documents.beginDraft(page) })
+        click("history-back")
+        awaitEnabled("editor-done")
+        ui.onNodeWithTag("editor-redo").assertIsNotEnabled()
+    }
+
+    @Test
+    fun lateHistoryDeleteCannotPublishIntoReplacementSession() {
+        val (document, first) = seedPage(count = 2)
+        val second = runBlocking { data().documents.pages(document).last().id }
+        val editor = ui.runOnIdle {
+            ViewModelProvider(ui.activity)["history-switch-test", EditorViewModel::class.java]
+        }
+        ui.runOnIdle { editor.open(first, "first") }
+        ui.waitUntil(20_000) { !editor.state.value.busy }
+        val target = changeBrightness(editor, 10)
+        changeBrightness(editor, 20)
+        val committed = CompletableDeferred<Unit>()
+        val release = CompletableDeferred<Unit>()
+        val returned = CompletableDeferred<Unit>()
+        editor.afterHistoryDelete = {
+            committed.complete(Unit)
+            withContext(NonCancellable) { release.await() }
+            returned.complete(Unit)
+        }
+        try {
+            ui.runOnIdle {
+                editor.setPanel(EditorPanel.HISTORY)
+                editor.deleteHistoricalRevision(target, 0)
+            }
+            ui.waitUntil(20_000) { committed.isCompleted }
+            ui.runOnIdle { editor.open(second, "second") }
+            ui.waitUntil(20_000) { !editor.state.value.busy }
+        } finally {
+            release.complete(Unit)
+        }
+        ui.waitUntil(20_000) { returned.isCompleted }
+        ui.runOnIdle {
+            assertEquals(second, editor.state.value.draft?.pageId)
+            assertEquals(0L, editor.state.value.historyGeneration)
+            assertNull(editor.state.value.transactionResult)
+            assertFalse(editor.state.value.canUndo)
+            assertFalse(editor.state.value.canRedo)
+        }
     }
 
     @Test

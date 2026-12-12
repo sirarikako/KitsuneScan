@@ -16,6 +16,11 @@ import com.kitsunescan.MainActivity
 import com.kitsunescan.core.data.ScanData
 import com.kitsunescan.engine.renderer.Adjustment
 import com.kitsunescan.engine.renderer.PageFilter
+import com.kitsunescan.engine.renderer.RenderSpec
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.withContext
+import java.util.concurrent.atomic.AtomicInteger
 import com.kitsunescan.R
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -23,6 +28,9 @@ import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.ViewModelProvider
+import com.kitsunescan.feature.editor.EditorViewModel
+import kotlinx.coroutines.awaitCancellation
 import com.kitsunescan.feature.editor.CropRatio
 import com.kitsunescan.feature.editor.fittedGeometryImage
 import kotlinx.coroutines.flow.first
@@ -129,6 +137,49 @@ class PhaseOneFlowTest {
         assertEquals(120,currentWidth(page))
     }
 
+    private fun editor(): EditorViewModel = ui.runOnIdle {
+        ViewModelProvider(ui.activity)["page-editor", EditorViewModel::class.java]
+    }
+
+    @Test fun mockFailureIsVisibleInSheetAndRetryClearsIt() {
+        open(seedPage())
+        click("editor-tab-3")
+        click("mock-fail")
+        awaitEnabled("mock-run")
+        ui.onNodeWithTag("ai-feedback").assertIsDisplayed()
+            .assertTextEquals(ui.activity.getString(R.string.ai_failed_reason, "Requested mock failure"))
+        click("mock-run")
+        awaitEnabled("mock-apply")
+        ui.onNodeWithTag("ai-feedback").assertDoesNotExist()
+        click("mock-apply")
+        awaitEnabled("editor-tab-3")
+        click("editor-tab-3")
+        awaitEnabled("mock-run")
+        ui.onNodeWithTag("ai-feedback").assertDoesNotExist()
+    }
+
+    @Test fun cancellationFeedbackIsShownOnceInSheetAcrossRecreationSettingsAndDismissal() {
+        open(seedPage())
+        val editor = editor()
+        editor.beforeRestoration = { awaitCancellation() }
+        click("editor-tab-3")
+        click("mock-run")
+        click("ai-cancel")
+        awaitEnabled("mock-run")
+        val notice = ui.activity.getString(R.string.mock_cancelled)
+        ui.onNodeWithTag("ai-feedback").assertIsDisplayed().assertTextEquals(notice)
+        ui.activityRule.scenario.recreate()
+        awaitEnabled("ai-open-settings")
+        ui.onNodeWithText(notice).assertDoesNotExist()
+        ui.onNodeWithTag("ai-open-settings").performScrollTo().performClick()
+        click("settings-back")
+        awaitEnabled("ai-open-settings")
+        ui.onNodeWithText(notice).assertDoesNotExist()
+        ui.activityRule.scenario.onActivity { it.onBackPressedDispatcher.onBackPressed() }
+        awaitEnabled("editor-tab-3")
+        ui.onNodeWithText(notice).assertDoesNotExist()
+    }
+
     @Test fun mockRejectThenApplyAndCommit() {
         val page=seedPage()
         open(page)
@@ -211,6 +262,68 @@ class PhaseOneFlowTest {
         awaitEnabled("page-" + page)
     }
 
+    private fun awaitThumbnails(filters: List<PageFilter> = PageFilter.entries) {
+        ui.waitUntil(20_000) {
+            filters.all {
+                ui.onAllNodesWithTag("filter-thumbnail-$it", useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty()
+            }
+        }
+        ui.waitForIdle()
+    }
+
+    @Test fun partialThumbnailsRestartOnRevisionChangeAndReuseCompletedPixels() {
+        val page = seedPage()
+        open(page)
+        val editor = editor()
+        val renderer = data().renderer
+        val paused = AtomicInteger()
+        val renders = AtomicInteger()
+        val release = CompletableDeferred<Unit>()
+        renderer.onLayerRender = { if (it.maxEdge == 160) renders.incrementAndGet() }
+        editor.beforeFilterRender = {
+            if (it == PageFilter.GRAYSCALE || it == PageFilter.BLACK_WHITE) {
+                paused.incrementAndGet()
+                withContext(NonCancellable) { release.await() }
+            }
+        }
+        try {
+            click("editor-tab-2")
+            awaitThumbnails(listOf(PageFilter.ORIGINAL, PageFilter.ENHANCE))
+            ui.waitUntil(20_000) { paused.get() == 2 }
+            assertEquals(2, renders.get())
+            editor.beforeFilterRender = {}
+            click("filter-GRAYSCALE")
+            awaitEnabled("filter-GRAYSCALE")
+            ui.onNodeWithTag("filter-GRAYSCALE").assertIsSelected()
+            release.complete(Unit)
+            awaitThumbnails()
+            for (filter in listOf(PageFilter.ENHANCE, PageFilter.ORIGINAL, PageFilter.BLACK_WHITE)) {
+                click("filter-$filter")
+                awaitEnabled("filter-$filter")
+                ui.onNodeWithTag("filter-$filter").assertIsSelected()
+            }
+            awaitThumbnails()
+            assertEquals(4, renders.get())
+            val snapshot = checkNotNull(editor.state.value.snapshot)
+            assertEquals(PageFilter.BLACK_WHITE, Adjustment.parse(snapshot.adjustment?.parametersJson).filter)
+            val expected = runBlocking { renderer.render(snapshot, RenderSpec(1440)) }
+            try {
+                assertTrue(expected.sameAs(checkNotNull(editor.state.value.bitmap)))
+            } finally {
+                expected.recycle()
+            }
+        } finally {
+            release.complete(Unit)
+            editor.beforeFilterRender = {}
+            renderer.onLayerRender = null
+        }
+        ui.activityRule.scenario.onActivity { it.onBackPressedDispatcher.onBackPressed() }
+        click("editor-done")
+        awaitEnabled("page-$page")
+        val saved = runBlocking { data().documents.renderSnapshot(page) }
+        assertEquals(PageFilter.BLACK_WHITE, Adjustment.parse(saved.adjustment?.parametersJson).filter)
+    }
+
     @Test fun adjustmentCancelAndFilterUndoRedo() {
         val page = seedPage()
         open(page)
@@ -253,6 +366,7 @@ class PhaseOneFlowTest {
             val memory = Debug.MemoryInfo().also(Debug::getMemoryInfo)
             samples.add("$screen,${SystemClock.elapsedRealtime() - readyFrom},${memory.totalPss}")
             val image = if (screen == "s11-workspace") {
+                ui.awaitScreenshotFrames(screen)
                 checkNotNull(InstrumentationRegistry.getInstrumentation().uiAutomation.takeScreenshot())
             } else {
                 ui.onRoot().captureToImage().asAndroidBitmap()
@@ -316,6 +430,7 @@ class PhaseOneFlowTest {
             started = SystemClock.elapsedRealtime()
             click("editor-tab-2")
             awaitEnabled("filter-GRAYSCALE")
+            awaitThumbnails()
             assertCanvas()
             observe("s08-workspace", started)
             back()
