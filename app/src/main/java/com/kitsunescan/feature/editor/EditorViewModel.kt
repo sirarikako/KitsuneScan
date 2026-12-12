@@ -25,14 +25,15 @@ class EditorViewModel(app: Application, private val savedState: SavedStateHandle
     internal val brushPresentation get() = editor.brushPresentation
     internal var beforePreview by editor::beforePreview
     private val previews = EditorPreviewController(editor)
+
     init {
         app.registerComponentCallbacks(previews.cache)
         viewModelScope.coroutineContext[Job]?.invokeOnCompletion { app.unregisterComponentCallbacks(previews.cache) }
     }
+
     private val transactions = EditorTransactionController(editor, previews)
     private val restoration = EditorRestorationController(app, editor, previews, transactions)
     internal var beforeWrite by transactions::beforeWrite
-    private var openJob: Job? = null
     private var geometryJob: Job? = null
     private var brushOpenJob: Job? = null
     private val geometryPreviews = PreviewRequests()
@@ -52,7 +53,37 @@ class EditorViewModel(app: Application, private val savedState: SavedStateHandle
             autoBinarizationChoice = current.autoBinarizationChoice.takeIf { panel == EditorPanel.AI })
     }
 
-    fun endAdjustmentPanel() {
+    internal fun requestExit(session: String): DraftExit {
+        val current = editor.current
+        return when {
+            session != current.sessionId || current.busy || current.closed || current.geometryPreparing ||
+                (current.workspace != EditorWorkspace.main && !current.previewFailed) -> DraftExit.BLOCKED
+            current.draft == null -> DraftExit.CLOSE
+            current.dirty -> DraftExit.CONFIRM
+            else -> DraftExit.DISCARD
+        }
+    }
+
+    /** Full-screen tools own their own back handlers. Top and system back share this draft path. */
+    internal fun handleDraftBack(): Boolean {
+        val current = editor.current
+        when {
+            current.geometryPreparing -> cancelGeometryPreparation()
+            current.restorationRunning -> cancelRestoration()
+            current.workspace != EditorWorkspace.main && !current.previewFailed -> closePanel(cancel = true)
+            else -> return false
+        }
+        return true
+    }
+
+    internal fun closePanel(cancel: Boolean) {
+        if (editor.current.busy) return
+        if (editor.current.tool is AdjustmentSession) {
+            if (cancel) cancelAdjustmentPanel() else endAdjustmentPanel()
+        } else setPanel(EditorPanel.MAIN)
+    }
+
+    private fun endAdjustmentPanel() {
         if (editor.current.tool !is AdjustmentSession || editor.current.busy) return
         previews.cancelPreview()
         editor.current = editor.current.copy(bitmap = previews.stableBitmap, transientPreview = false,
@@ -77,7 +108,7 @@ class EditorViewModel(app: Application, private val savedState: SavedStateHandle
         val current = editor.current
         val snapshot = current.snapshot ?: return
         if (current.bitmap == null) return
-        val identity = editor.previewIdentity() ?: return
+        val identity = editor.current.previewIdentity ?: return
         if (current.busy || current.geometryPreparing || current.workspace != EditorWorkspace.main) return
         val request = geometryPreviews.begin(identity)
         editor.current = current.copy(geometryPreparing = true)
@@ -87,7 +118,7 @@ class EditorViewModel(app: Application, private val savedState: SavedStateHandle
                 val maxEdge = minOf(2560, maxOf(snapshot.sourceWidth, snapshot.sourceHeight))
                 val bitmap = previews.source(snapshot, maxEdge)
                 currentCoroutineContext().ensureActive()
-                if (!geometryPreviews.accepts(request, editor.previewIdentity())) return@launch
+                if (!geometryPreviews.accepts(request, editor.current.previewIdentity)) return@launch
                 val latest = editor.current
                 val geometry = GeometrySession(snapshot.geometry, snapshot.sourceWidth, snapshot.sourceHeight, snapshot.sourceGeometry)
                 editor.current = latest.copy(
@@ -99,12 +130,12 @@ class EditorViewModel(app: Application, private val savedState: SavedStateHandle
                 throw e
             } catch (e: Exception) {
                 Log.e("GeometryScreen", "Unable to prepare geometry preview", e)
-                if (geometryPreviews.accepts(request, editor.previewIdentity())) {
+                if (geometryPreviews.accepts(request, editor.current.previewIdentity)) {
                     val latest = editor.current
                     editor.current = latest.copy(error = true, errorMessage = null, errorNonce = latest.errorNonce + 1)
                 }
             } finally {
-                if (geometryPreviews.accepts(request, editor.previewIdentity())) {
+                if (geometryPreviews.accepts(request, editor.current.previewIdentity)) {
                     editor.current = editor.current.copy(geometryPreparing = false)
                 }
             }
@@ -137,21 +168,22 @@ class EditorViewModel(app: Application, private val savedState: SavedStateHandle
         editor.data?.renderer?.hasReadableBrushReference(snapshot) == true
 
     internal fun openWorkspaceBrush(sliding: Boolean = false, stillAllowed: () -> Boolean = { true }) {
-        val requested = editor.previewIdentity() ?: return
+        val requested = editor.current.previewIdentity ?: return
         val current = editor.current
         val snapshot = current.snapshot ?: return
         val input = current.candidate?.let { snapshot.copy(restoration = it.row) } ?: snapshot
         if (!stillAllowed() || current.busy || current.closed || current.geometryPreparing ||
             current.candidatePreviewUpdating || current.candidatePreviewFailed ||
             current.workspace.openBrush().mode != WorkspaceMode.BRUSH ||
-            current.brushSession != null || !input.hasAlignedBrushResult()) return
-        if (input.restoration?.whiteBackground?.let { it in 0..255 } == true) {
-            openBrush(sliding)
-            return
+            current.brushSession != null || current.previewFailed) return
+        when (input.brushCapability()) {
+            BrushAccess.AVAILABLE -> return openBrush(sliding)
+            BrushAccess.CHECKING -> Unit
+            else -> return
         }
         if (brushOpenJob?.isActive == true) return
         brushOpenJob = editor.scope.launch {
-            if (hasReadableBrushReference(input) && editor.previewIdentity() == requested && stillAllowed() &&
+            if (hasReadableBrushReference(input) && editor.current.previewIdentity == requested && stillAllowed() &&
                 editor.current.workspace == current.workspace) openBrush(sliding)
         }
     }
@@ -255,21 +287,18 @@ class EditorViewModel(app: Application, private val savedState: SavedStateHandle
 
     fun open(id: String, session: String, initialAutoBinarization: Boolean? = null) {
         if (editor.id == session && editor.current.pageId == id) return
-        openJob?.cancel()
         brushOpenJob?.cancel()
         cancelGeometryPreparation()
         restoration.releaseCandidate(editor.current)
-        previews.cancelPreview()
         restoration.stopObservers()
         previews.clear()
-        editor.brushPresentation = null
         transactions.clear()
         val restoredChoice = savedState.get<Boolean>("autoBinarizationChoice")
             .takeIf { savedState.get<String>("autoAiSession") == session }
         val automaticChoice = restoredChoice ?: initialAutoBinarization
         editor.saveAutoChoice(session, automaticChoice)
         editor.reset(EditorState(sessionId = session, pageId = id, pendingAutoBinarization = automaticChoice))
-        openJob = editor.scope.launch {
+        editor.scope.launch {
             try {
                 val source = ScanData.get(getApplication())
                 currentCoroutineContext().ensureActive()
@@ -297,8 +326,8 @@ class EditorViewModel(app: Application, private val savedState: SavedStateHandle
     fun previewAdjustment(value: Adjustment) = previews.previewAdjustment(value)
 
     fun adjustment(value: Adjustment) {
-        if (editor.current.workspace.mode in listOf(WorkspaceMode.EDIT, WorkspaceMode.ADJUST, WorkspaceMode.FILTER) &&
-            editor.current.workspace.overlay == null && editor.current.snapshot != null) transactions.adjustment(value)
+        if (editor.current.draftPanel in setOf(EditorPanel.ADJUST, EditorPanel.FILTER) ||
+            (editor.current.workspace == EditorWorkspace.main && editor.current.snapshot != null)) transactions.adjustment(value)
     }
 
     val mockAvailable get() = restoration.mockAvailable
@@ -307,18 +336,14 @@ class EditorViewModel(app: Application, private val savedState: SavedStateHandle
     fun startMock(fail: Boolean = false) = restoration.startMock(fail)
 
     override fun onCleared() {
-        openJob?.cancel()
         brushOpenJob?.cancel()
         cancelGeometryPreparation()
-        previews.cancelPreview()
         restoration.stopObservers()
         restoration.cancelRestoration()
         restoration.releaseCandidate(editor.current)
         previews.clear()
-        editor.brushPresentation = null
         transactions.clear()
         editor.reset(EditorState(busy = false, closed = true))
-        super.onCleared()
     }
 
     fun cancelRestoration() = restoration.cancelRestoration()

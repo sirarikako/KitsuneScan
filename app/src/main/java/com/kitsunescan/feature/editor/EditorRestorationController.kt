@@ -144,7 +144,7 @@ internal class EditorRestorationController(
         process: suspend ((RestorationEvent) -> Unit) -> RestorationCandidate
     ) {
         val current = editor.current
-        val identity = editor.previewIdentity() ?: return
+        val identity = editor.current.previewIdentity ?: return
         if (current.busy || current.closed || current.candidate != null ||
             current.workspace.overlay != WorkspaceOverlay.HANDWRITING) return
         previews.cancelPreview()
@@ -163,11 +163,11 @@ internal class EditorRestorationController(
             try {
                 val result = process { event ->
                     val run = editor.current.run
-                    if (run != null && editor.previewIdentity() == identity) {
+                    if (run != null && editor.current.previewIdentity == identity) {
                         editor.current = editor.current.copy(run = run.copy(progress = event))
                     }
                 }
-                if (!currentCoroutineContext().isActive || editor.previewIdentity() != identity) {
+                if (!currentCoroutineContext().isActive || editor.current.previewIdentity != identity) {
                     disposeCandidate(result)
                     currentCoroutineContext().ensureActive()
                     return@launch

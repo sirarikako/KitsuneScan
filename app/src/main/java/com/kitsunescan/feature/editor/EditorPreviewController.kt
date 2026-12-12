@@ -177,7 +177,7 @@ internal class EditorPreviewController(private val editor: EditorSession) {
     fun previewAdjustment(value: Adjustment) {
         val source = editor.data ?: return
         val snapshot = editor.current.snapshot ?: return
-        val identity = editor.previewIdentity() ?: return
+        val identity = editor.current.previewIdentity ?: return
         if (editor.current.busy || editor.current.closed || editor.current.tool !is AdjustmentSession) return
         cancelPreview()
         if (Adjustment.parse(snapshot.adjustment?.parametersJson) == value) {
@@ -190,7 +190,7 @@ internal class EditorPreviewController(private val editor: EditorSession) {
                 delay(80)
                 val transient = snapshot.copy(adjustment = AdjustmentRow("preview", snapshot.page.id, value.json()))
                 val bitmap = source.renderer.render(transient, RenderSpec(maxEdge = 720))
-                if (editorPreviews.accepts(request, editor.previewIdentity()) && !editor.current.busy &&
+                if (editorPreviews.accepts(request, editor.current.previewIdentity) && !editor.current.busy &&
                     currentCoroutineContext().isActive) {
                     editor.current = editor.current.copy(bitmap = bitmap, transientPreview = true)
                 } else {
@@ -199,7 +199,7 @@ internal class EditorPreviewController(private val editor: EditorSession) {
             } catch (e: CancellationException) {
                 throw e
             } catch (_: Exception) {
-                if (editorPreviews.accepts(request, editor.previewIdentity())) {
+                if (editorPreviews.accepts(request, editor.current.previewIdentity)) {
                     editor.current = editor.current.copy(bitmap = stableBitmap, transientPreview = false)
                 }
             }

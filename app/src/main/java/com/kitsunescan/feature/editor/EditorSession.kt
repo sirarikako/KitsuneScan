@@ -11,6 +11,8 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 
+internal enum class DraftExit { BLOCKED, CLOSE, CONFIRM, DISCARD }
+
 internal enum class EditorMessage { ERROR, RECOVERED, CANCELLED }
 
 internal sealed interface EditorTool
@@ -62,6 +64,15 @@ internal data class EditorState(
     val initialHandwritingHandledSession: String? = null,
     val autoBinarizationChoice: Boolean? = null
 ) {
+    val previewIdentity get() = snapshot?.let {
+        PreviewIdentity(sessionId, it.page.id, it.geometry.id, it.revision.id, candidate?.row?.id)
+    }
+    val draftPanel get() = when {
+        previewFailed -> EditorPanel.MAIN
+        workspace.mode == WorkspaceMode.ADJUST -> EditorPanel.ADJUST
+        workspace.mode == WorkspaceMode.FILTER -> EditorPanel.FILTER
+        else -> EditorPanel.MAIN
+    }
     val candidate get() = candidateSession?.result
     val candidatePreviewUpdating get() = candidateSession?.preview == CandidatePreview.UPDATING
     val candidatePreviewFailed get() = candidateSession?.preview == CandidatePreview.FAILED
@@ -69,6 +80,10 @@ internal data class EditorState(
     val brushSession get() = tool as? BrushSession
     val restorationRunning get() = workspace.overlay == WorkspaceOverlay.PROCESSING
     val canNavigateDraft get() = !busy && !geometryPreparing && !closed && workspace.target == WorkspaceObject.Draft && draft != null
+    val handlesDraftBack get() = when (workspace.mode) {
+        WorkspaceMode.EDIT, WorkspaceMode.ADJUST, WorkspaceMode.FILTER -> true
+        else -> false
+    }
     val toolsEnabled get() = canNavigateDraft && snapshot != null && !previewFailed
 
     init {
@@ -82,7 +97,7 @@ internal data class EditorState(
         if (candidateSession != null) {
             require(draft == candidateSession.result.draft)
             require(snapshot?.revision?.id == candidateSession.result.inputRevisionId)
-            require(snapshot?.geometry?.id == candidateSession.result.row.geometryId)
+            require(snapshot.geometry.id == candidateSession.result.row.geometryId)
         }
     }
 
@@ -91,7 +106,7 @@ internal data class EditorState(
 
 
 /** Main-thread owner. A page change cancels all children, including writes waiting for Room. */
-internal class EditorSession(private val parent: CoroutineScope, val savedState: SavedStateHandle) {
+internal class EditorSession(private val parent: CoroutineScope, private val savedState: SavedStateHandle) {
     private val store = MutableStateFlow(EditorState())
     val state = store.asStateFlow()
     var current: EditorState
@@ -137,11 +152,4 @@ internal class EditorSession(private val parent: CoroutineScope, val savedState:
         savedState["autoAiSession"] = session.takeIf { choice != null }
         savedState["autoBinarizationChoice"] = choice
     }
-
-    fun previewIdentity(): PreviewIdentity? {
-        val current = this.current
-        val snapshot = current.snapshot ?: return null
-        return PreviewIdentity(id, snapshot.page.id, snapshot.geometry.id, snapshot.revision.id, current.candidate?.row?.id)
-    }
-
 }

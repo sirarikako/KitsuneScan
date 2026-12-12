@@ -161,7 +161,10 @@ class PageRenderer internal constructor(private val store: AssetStore) {
         val reference: BinaryReference?,
         val white: Int?,
         val adjustment: Adjustment
-    )
+    ) {
+        val canRestore get() = reference != null
+        val canErase get() = white != null
+    }
 
     internal suspend fun prepareBrushPreview(snapshot: RenderSnapshot, maxEdge: Int?): BrushPreview {
         val base = renderLayers(snapshot, RenderSpec(maxEdge = maxEdge), false)
