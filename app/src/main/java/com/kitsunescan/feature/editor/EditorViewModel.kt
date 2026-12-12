@@ -615,6 +615,10 @@ class EditorViewModel(app: Application, private val savedState: SavedStateHandle
 
     internal fun applyWorkspaceGeometry(edit: GeometryEdit, changed: GeometryRow, selection: Rect?) {
         if (_state.value.geometryEdit !== edit) return
+        if (changed.hasEquivalentCropGeometry(edit.snapshot.geometry)) {
+            closeGeometry()
+            return
+        }
         operation { source, active ->
             val next = persistGeometry(source, active, changed)
             try {

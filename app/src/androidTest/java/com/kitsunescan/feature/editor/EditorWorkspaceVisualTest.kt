@@ -107,6 +107,16 @@ class EditorWorkspaceVisualTest {
             ui.onAllNodes(hasTestTag(tag) and isEnabled()).fetchSemanticsNodes().isNotEmpty()
         }
         fun advance(milliseconds: Long) = ui.mainClock.advanceTimeBy(milliseconds)
+        fun settleMotion(mode: WorkspaceVisualMode) {
+            repeat(34) {
+                ui.mainClock.advanceTimeByFrame()
+                val current = frame()
+                if (current.mode == mode && current.progress == 1f) return
+            }
+            val current = frame()
+            assertEquals(mode, current.mode)
+            assertEquals(1f, current.progress, .001f)
+        }
         fun awaitCropMounted() {
             ui.waitUntil(20_000) { editor.state.value.workspace.mode == WorkspaceMode.GEOMETRY && !editor.state.value.geometryPreparing }
             advance(64)
@@ -175,13 +185,21 @@ class EditorWorkspaceVisualTest {
             assertSameImagePosition(settled.image, frame().image)
             releaseLayout()
             advance(360)
+            ui.runOnIdle { layoutReady.value = false }
+            val equivalentSource = frame()
             ui.onNodeWithTag("geometry-apply").assertIsEnabled().performClick()
             ui.waitUntil(20_000) {
                 val state = editor.state.value
                 state.workspace.mode == WorkspaceMode.EDIT && !state.busy
             }
-            advance(400)
-            assertEquals(1f, frame().progress, .001f)
+            advance(64)
+            val equivalentReturn = frame()
+            assertEquals(WorkspaceVisualMode.EDITOR, equivalentReturn.mode)
+            assertEquals(0f, equivalentReturn.progress, .001f)
+            assertSameImagePosition(equivalentSource.image, equivalentReturn.image)
+            releaseLayout()
+            settleMotion(WorkspaceVisualMode.EDITOR)
+            assertSameImagePosition(ordinary.image, frame().image)
             assertFalse(editor.state.value.dirty)
             startCrop()
             releaseLayout()

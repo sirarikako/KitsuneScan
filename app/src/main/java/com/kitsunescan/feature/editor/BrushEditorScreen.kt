@@ -43,7 +43,6 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.em
@@ -447,28 +446,6 @@ internal fun BrushEditorScreen(
                 stroke.width * layout.resultPage.size.minDimension / 2
             )
         }
-    }
-}
-
-@Composable
-internal fun BrushEditorBody(
-    modifier: Modifier,
-    snackbar: SnackbarHostState,
-    content: @Composable ColumnScope.() -> Unit,
-    panel: @Composable () -> Unit
-) {
-    var panelHeight by remember { mutableIntStateOf(0) }
-    Box(modifier) {
-        Column(Modifier.fillMaxSize()) {
-            content()
-            Box(Modifier.onSizeChanged { panelHeight = it.height }) { panel() }
-        }
-        // The measured panel includes the navigation inset. Keep the Snackbar above its top
-        // and let it use the full editor body when the canvas is short.
-        SnackbarHost(
-            snackbar,
-            Modifier.align(Alignment.BottomCenter).offset { IntOffset(0, -panelHeight) }.testTag("brush-snackbar")
-        )
     }
 }
 

@@ -284,7 +284,8 @@ private fun WorkspaceShell(scene: WorkspaceScene, slots: WorkspaceSlots) {
                 }
             }
             slots.snackbar?.let {
-                SnackbarHost(it, Modifier.align(Alignment.BottomCenter).offset { IntOffset(0, -scene.bottom) })
+                SnackbarHost(it, Modifier.align(Alignment.BottomCenter).offset { IntOffset(0, -scene.bottom) }
+                    .testTag("workspace-snackbar"))
             }
         }
     }
