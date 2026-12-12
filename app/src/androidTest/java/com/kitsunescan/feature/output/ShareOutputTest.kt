@@ -144,6 +144,7 @@ class ShareOutputTest {
         prefs.setDefaultPreset(null)
         preferences.update { it.copy(homeSortByName = true) }
         try {
+            ui.activityRule.scenario.recreate()
             val (a, pages) = seed(alpha, 2)
             val (b, _) = seed(beta, 1)
             watchChooser()
