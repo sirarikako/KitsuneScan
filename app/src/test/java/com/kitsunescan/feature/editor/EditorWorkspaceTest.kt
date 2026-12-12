@@ -10,6 +10,22 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class EditorWorkspaceTest {
+    @Test fun routesCannotSkipRequiredSessionPayloadsOrStartProcessingOutsideTheSheet() {
+        val edit = EditorWorkspace.main
+        assertEquals(edit, edit.startProcessing())
+        assertEquals(edit, edit.showCandidate("unexpected"))
+        val processing = edit.openPanel(EditorPanel.AI).startProcessing()
+        assertEquals(processing, processing.startProcessing())
+        assertEquals(processing, processing.showCandidate(""))
+        listOf(edit.openBrush(), edit.openPanel(EditorPanel.GEOMETRY), edit.openPanel(EditorPanel.ADJUST),
+            processing, processing.showCandidate("candidate")).forEach { route ->
+            assertTrue(runCatching { EditorState(workspace = route) }.exceptionOrNull() is IllegalArgumentException)
+        }
+        repeat(50) {
+            assertEquals(edit, edit.openBrush().closeBrush().closeBrush())
+        }
+    }
+
     @Test fun handwritingAndProcessingKeepTheDraftAsTheTarget() {
         val edit = EditorWorkspace.main
         val sheet = edit.openPanel(EditorPanel.AI)

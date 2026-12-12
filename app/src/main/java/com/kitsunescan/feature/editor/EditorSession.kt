@@ -1,0 +1,124 @@
+package com.kitsunescan.feature.editor
+
+import android.graphics.Bitmap
+import androidx.lifecycle.SavedStateHandle
+import com.kitsunescan.core.data.*
+import com.kitsunescan.engine.ai.*
+import com.kitsunescan.engine.renderer.*
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
+
+internal sealed interface EditorTool
+
+internal data class AdjustmentSession(val revision: String, val undo: List<String>, val redo: List<String>) : EditorTool
+
+internal data class BrushSession(
+    val snapshot: RenderSnapshot,
+    val draft: EditDraftRow,
+    val candidateId: String?,
+    val initialSliding: Boolean,
+    val added: List<BrushStroke> = emptyList(),
+    val undone: List<BrushStroke> = emptyList(),
+    val key: Any = Any()
+) : EditorTool
+
+internal enum class EditorPreviewStage { SNAPSHOT, BITMAP, GEOMETRY, BRUSH_LOW, BRUSH_HIGH, BRUSH_PATCH, CANDIDATE }
+
+internal data class EditorState(
+    val sessionId: String? = null,
+    val pageId: String? = null,
+    val busy: Boolean = true,
+    val snapshot: RenderSnapshot? = null,
+    val bitmap: Bitmap? = null,
+    val transientPreview: Boolean = false,
+    val canUndo: Boolean = false,
+    val canRedo: Boolean = false,
+    val draft: EditDraftRow? = null,
+    val previewFailed: Boolean = false,
+    val recovered: Boolean = false,
+    val error: Boolean = false,
+    val errorMessage: String? = null,
+    val errorNonce: Long = 0L,
+    val closed: Boolean = false,
+    val pageIds: List<String> = emptyList(),
+    val workspace: EditorWorkspace = EditorWorkspace.main,
+    val tool: EditorTool? = null,
+    val geometryPreparing: Boolean = false,
+    val cropReturn: CropReturn? = null,
+    val transactionResult: EditorTransactionResult? = null,
+    val defaultModel: ModelPackageRow? = null,
+    val installedModelCount: Int = 0,
+    val aiParams: LocalRestorationParameters = LocalRestorationParameters(),
+    val restorationProgress: RestorationEvent? = null,
+    val restorationIsMock: Boolean = false,
+    val restorationModelName: String? = null,
+    val cancelledNonce: Long = 0L,
+    val cancelledIsMock: Boolean = false,
+    val candidate: RestorationCandidate? = null,
+    val candidatePreviewUpdating: Boolean = false,
+    val candidatePreviewFailed: Boolean = false,
+    val pendingAutoBinarization: Boolean? = null,
+    val initialHandwritingHandledSession: String? = null,
+    val autoBinarizationChoice: Boolean? = null
+) {
+    val geometryEdit get() = tool as? GeometryEdit
+    val brushSession get() = tool as? BrushSession
+    val restorationRunning get() = workspace.overlay == WorkspaceOverlay.PROCESSING
+    val canNavigateDraft get() = !busy && !geometryPreparing && !closed && workspace.target == WorkspaceObject.Draft && draft != null
+    val toolsEnabled get() = canNavigateDraft && snapshot != null && !previewFailed
+
+    init {
+        require((workspace.mode == WorkspaceMode.GEOMETRY) == (tool is GeometryEdit))
+        require((workspace.mode == WorkspaceMode.ADJUST) == (tool is AdjustmentSession))
+        require((workspace.mode == WorkspaceMode.BRUSH) == (tool is BrushSession))
+        require((workspace.target as? WorkspaceObject.Candidate)?.id == candidate?.row?.id)
+        if (tool is BrushSession) require(tool.candidateId == candidate?.row?.id)
+        require(!geometryPreparing || workspace == EditorWorkspace.main)
+        require(restorationRunning == (restorationProgress != null))
+    }
+
+    val dirty: Boolean get() = draft?.let { it.baseRevisionId != it.workingRevisionId } == true
+}
+
+
+/** Main-thread owner. A page change cancels all children, including writes waiting for Room. */
+internal class EditorSession(private val parent: CoroutineScope, val savedState: SavedStateHandle) {
+    private val store = MutableStateFlow(EditorState())
+    val state = store.asStateFlow()
+    var current: EditorState
+        get() = store.value
+        set(value) { store.value = value }
+    var draft: EditDraftRow?
+        get() = current.draft
+        set(value) { current = current.copy(draft = value) }
+    var data: ScanData? = null
+    val id get() = current.sessionId
+    var scope = childScope()
+        private set
+    var brushPresentation: BrushPresentation? = null
+    @Volatile var beforePreview: suspend (EditorPreviewStage) -> Unit = {}
+
+    private fun childScope() = CoroutineScope(parent.coroutineContext + SupervisorJob(parent.coroutineContext[Job]))
+
+    fun reset(next: EditorState) {
+        scope.coroutineContext[Job]?.cancel()
+        current = next
+        if (!next.closed) scope = childScope()
+        brushPresentation = null
+    }
+
+    fun saveAutoChoice(session: String?, choice: Boolean?) {
+        savedState["autoAiSession"] = session.takeIf { choice != null }
+        savedState["autoBinarizationChoice"] = choice
+    }
+
+    fun previewIdentity(): PreviewIdentity? {
+        val current = this.current
+        val snapshot = current.snapshot ?: return null
+        return PreviewIdentity(id, snapshot.page.id, snapshot.geometry.id, snapshot.revision.id, current.candidate?.row?.id)
+    }
+
+}

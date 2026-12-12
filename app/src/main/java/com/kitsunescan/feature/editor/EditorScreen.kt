@@ -70,6 +70,7 @@ fun EditorScreen(
     val state by vm.state.collectAsStateWithLifecycle()
     val compareState = rememberSaveableStateHolder()
     LaunchedEffect(pageId, session) { vm.open(pageId, session, initialAutoBinarization) }
+    if (state.sessionId != session || state.pageId != pageId) return
     // Consume only after this session has finished initialization. A retained VM
     // keeps the pending request through rotation; restored navigation cannot replay it.
     SideEffect {
@@ -94,8 +95,8 @@ fun EditorScreen(
     LaunchedEffect(workspaceHost, state.geometryPreparing, workspace.mode) {
         if (!state.geometryPreparing && workspace.mode != WorkspaceMode.GEOMETRY) workspaceHost.clearCropSource()
     }
-    val canNavigateDraft = !state.busy && !state.geometryPreparing && !state.closed && state.candidate == null && state.draft != null
-    val enabled = canNavigateDraft && snapshot != null && !state.previewFailed
+    val canNavigateDraft = state.canNavigateDraft
+    val enabled = state.toolsEnabled
     val snack = remember { SnackbarHostState() }
     val genericError = stringResource(R.string.editor_error)
     val recovered = stringResource(R.string.editor_recovered)
@@ -128,8 +129,7 @@ fun EditorScreen(
         if (state.busy) return
         if (workspace.mode == WorkspaceMode.ADJUST) {
             if (cancel) vm.cancelAdjustmentPanel() else vm.endAdjustmentPanel()
-        }
-        vm.setPanel(EditorPanel.MAIN)
+        } else vm.setPanel(EditorPanel.MAIN)
     }
 
     fun back() {
@@ -201,242 +201,253 @@ fun EditorScreen(
     val ordinaryBrushViewport = rememberSaveable(session, brushSession?.snapshot?.revision?.id, stateSaver = BrushViewportSaver) {
         mutableStateOf(BrushViewport(anchor = ordinaryAnchor.value))
     }
-    if (workspace.mode == WorkspaceMode.BRUSH && brushSession != null) {
-        val ordinary = brushSession.candidateId == null
-        val shared = if (ordinary) ordinaryBrushViewport else comparisonViewport
-        val fallback = if (ordinary) editorBitmap else candidate?.after
-        val fallbackLease = if (ordinary) null else candidate?.afterLease
-        BrushEditorScreen(brushSession, state.busy, vm, snack, shared, workspaceHost, fallback, fallbackLease, visualIdentity) { anchor ->
-            if (ordinary) ordinaryAnchor.value = anchor
-        }
-    } else if (workspace.target is WorkspaceObject.Candidate && candidate != null && snapshot != null) {
-        compareState.SaveableStateProvider(candidate.row.id) {
-            CompareScreen(
-                snapshot = snapshot,
-                candidate = candidate,
-                busy = state.busy,
-                previewUpdating = state.candidatePreviewUpdating,
-                previewFailed = state.candidatePreviewFailed,
-                vm = vm,
-                viewportState = comparisonViewport,
-                host = workspaceHost,
-                visualIdentity = visualIdentity,
-                reject = vm::rejectCandidate,
-                openBrush = vm::openWorkspaceBrush,
-                retryPreview = vm::retryCandidatePreview,
-                apply = {
-                    ordinaryAnchor.value = comparisonViewport.value.anchor
-                    vm.applyCandidate()
-                }
-            )
-        }
-    } else if (workspace.mode == WorkspaceMode.HISTORY && snapshot != null) {
-        VersionHistoryScreen(
-            snapshot = snapshot,
-            vm = vm,
-            onClose = { vm.setPanel(EditorPanel.MAIN) },
-            onSwitchRevision = { revisionId ->
-                vm.setPanel(EditorPanel.MAIN)
-                vm.switchToRevision(revisionId)
+    when (workspace.mode) {
+        WorkspaceMode.BRUSH -> {
+            checkNotNull(brushSession)
+            val ordinary = brushSession.candidateId == null
+            val shared = if (ordinary) ordinaryBrushViewport else comparisonViewport
+            val fallback = if (ordinary) editorBitmap else candidate?.after
+            val fallbackLease = if (ordinary) null else candidate?.afterLease
+            BrushEditorScreen(brushSession, state.busy, vm, snack, shared, workspaceHost, fallback, fallbackLease, visualIdentity) { anchor ->
+                if (ordinary) ordinaryAnchor.value = anchor
             }
-        )
-    } else if (workspace.mode == WorkspaceMode.GEOMETRY && geometryEdit != null) {
-        GeometryScreen(geometryEdit, state.busy, snack, vm::closeGeometry, workspaceHost, visualIdentity) { geometry ->
-            vm.applyWorkspaceGeometry(geometryEdit, geometry)
         }
-    } else {
-        val index = state.pageIds.indexOf(pageId)
-        workspaceHost(WorkspaceSlots(
-            mode = WorkspaceVisualMode.EDITOR,
-            top = { visualReady ->
-                Column {
-                    ScanTopBar(
-                        title = { Text(stringResource(R.string.editor_title), maxLines = 1) },
-                        navigationIcon = {
-                            ScanIconButton(
-                                ScanIcon.BACK,
-                                stringResource(R.string.back),
-                                { back() },
-                                Modifier.testTag("editor-back"),
-                                visualReady && !state.busy
-                            )
-                        },
-                        actions = {
-                            ScanIconButton(
-                                ScanIcon.UNDO,
-                                stringResource(R.string.action_undo),
-                                vm::undo,
-                                Modifier.testTag("editor-undo"),
-                                visualReady && enabled && state.canUndo && mainEditor
-                            )
-                            ScanIconButton(
-                                ScanIcon.REDO,
-                                stringResource(R.string.action_redo),
-                                vm::redo,
-                                Modifier.testTag("editor-redo"),
-                                visualReady && enabled && state.canRedo && mainEditor
-                            )
-                            ScanIconButton(
-                                ScanIcon.CHECK,
-                                stringResource(R.string.editor_done),
-                                { destination = null; vm.finish(true) },
-                                Modifier.testTag("editor-done"),
-                                visualReady && canNavigateDraft && mainEditor
-                            )
-                        }
-                    )
-                    if (snapshot?.restoration?.actualBackend == "MOCK") {
-                        Text(
-                            stringResource(R.string.mock_applied),
-                            color = MaterialTheme.colorScheme.error,
-                            modifier = Modifier.padding(horizontal = 8.dp),
-                            style = MaterialTheme.typography.labelSmall
-                        )
+        WorkspaceMode.COMPARE -> {
+            checkNotNull(candidate)
+            checkNotNull(snapshot)
+            compareState.SaveableStateProvider(candidate.row.id) {
+                CompareScreen(
+                    snapshot = snapshot,
+                    candidate = candidate,
+                    busy = state.busy,
+                    previewUpdating = state.candidatePreviewUpdating,
+                    previewFailed = state.candidatePreviewFailed,
+                    vm = vm,
+                    viewportState = comparisonViewport,
+                    host = workspaceHost,
+                    visualIdentity = visualIdentity,
+                    reject = vm::rejectCandidate,
+                    openBrush = vm::openWorkspaceBrush,
+                    retryPreview = vm::retryCandidatePreview,
+                    apply = {
+                        ordinaryAnchor.value = comparisonViewport.value.anchor
+                        vm.applyCandidate()
                     }
-                }
-            },
-            canvas = { visit ->
-                if (snapshot != null && !state.previewFailed) {
-                    WorkspaceCanvas(
-                        revision = snapshot.revision.id,
-                        pixels = IntSize(snapshot.geometry.width, snapshot.geometry.height),
-                        anchor = ordinaryAnchor,
-                        preview = editorBitmap,
-                        busy = state.busy,
-                        transient = state.transientPreview,
-                        cropReturn = state.cropReturn,
-                        onCropReturnConsumed = vm::consumeCropReturn,
-                        preparingCrop = state.geometryPreparing,
-                        modifier = Modifier.fillMaxSize()
-                    ) { vm.renderNative(snapshot) }
-                } else {
-                    Box(
-                        Modifier.fillMaxSize().background(LocalCanvasTone.current.color),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        val held = visit.source
-                        if (held != null) {
-                            Canvas(Modifier.matchParentSize()) {
-                                val viewport = visit.viewport ?: return@Canvas
-                                val destination = held.image.translate(viewport.center - held.viewport.center)
-                                visit.present(this, held.reposition(destination, viewport), ready = false)
-                            }
-                        }
-                        if (state.busy && held == null) CircularProgressIndicator()
-                        else if (!state.busy) Surface(Modifier.align(if (held == null) Alignment.Center else Alignment.BottomCenter)) {
-                            Column(Modifier.padding(8.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                                Text(stringResource(R.string.preview_failed))
-                                if (state.previewFailed && state.draft != null) {
-                                    TextButton(onClick = vm::retryWorkspacePreview, modifier = Modifier.testTag("editor-preview-retry")) {
-                                        Text(retry)
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            },
-            bottom = { visualReady ->
-                val parameterHeight = (maxHeight - 96.dp).coerceAtLeast(96.dp)
-                if (state.draft != null) {
-                    val tools = when {
-                        !state.previewFailed && workspace.mode == WorkspaceMode.ADJUST -> EditorPanel.ADJUST
-                        !state.previewFailed && workspace.mode == WorkspaceMode.FILTER -> EditorPanel.FILTER
-                        else -> EditorPanel.MAIN
-                    }
-                    WorkspaceTools(tools) { displayed, interactive ->
-                        val toolEnabled = visualReady && enabled && interactive
-                        when (displayed) {
-                            EditorPanel.ADJUST -> if (snapshot != null) AdjustmentPanel(
-                                Adjustment.parse(snapshot.adjustment?.parametersJson),
-                                toolEnabled,
-                                parameterHeight,
-                                vm,
-                                { closePanel(true) },
-                                { closePanel(false) }
-                            )
-                            EditorPanel.FILTER -> if (snapshot != null) {
-                                FilterPanel(snapshot, toolEnabled, parameterHeight, vm) { closePanel(false) }
-                            }
-                            else -> {
-                                Row(
-                                    Modifier.fillMaxWidth().heightIn(min = 48.dp).padding(horizontal = 8.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.SpaceBetween
-                                ) {
-                                    ScanIconButton(
-                                        ScanIcon.PREVIOUS,
-                                        stringResource(R.string.action_previous),
-                                        { leave(state.pageIds.getOrNull(index - 1)) },
-                                        Modifier.testTag("editor-previous"),
-                                        visualReady && canNavigateDraft && interactive && index > 0
-                                    )
-                                    Box {
-                                        TextButton(
-                                            enabled = toolEnabled,
-                                            onClick = { pageMenu = true },
-                                            modifier = Modifier.testTag("editor-page-count")
-                                        ) {
-                                            Text(
-                                                stringResource(
-                                                    R.string.editor_page_count,
-                                                    (index + 1).coerceAtLeast(1),
-                                                    state.pageIds.size.coerceAtLeast(1)
-                                                )
-                                            )
-                                        }
-                                        DropdownMenu(expanded = pageMenu, onDismissRequest = { pageMenu = false }) {
-                                            DropdownMenuItem(
-                                                text = { Text(stringResource(R.string.output_original_size)) },
-                                                onClick = { pageMenu = false; sizeOpen = true },
-                                                modifier = Modifier.testTag("editor-size")
-                                            )
-                                            DropdownMenuItem(
-                                                text = { Text(stringResource(R.string.history_title)) },
-                                                onClick = { pageMenu = false; vm.setPanel(EditorPanel.HISTORY) },
-                                                modifier = Modifier.testTag("editor-history")
-                                            )
-                                        }
-                                    }
-                                    ScanIconButton(
-                                        ScanIcon.NEXT,
-                                        stringResource(R.string.action_next),
-                                        { leave(state.pageIds.getOrNull(index + 1)) },
-                                        Modifier.testTag("editor-next"),
-                                        visualReady && canNavigateDraft && interactive && index >= 0 && index < state.pageIds.lastIndex
-                                    )
-                                }
-                                if (snapshot != null) {
-                                    WorkspaceMainTools(snapshot, vm, toolEnabled, editorBitmap != null, state.busy) {
-                                        workspaceHost.pinCropSource()?.let { ordinaryAnchor.value = it }
-                                        vm.openGeometry(ordinaryAnchor.value)
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            },
-            snackbar = snack,
-            canShowWithoutFrame = state.previewFailed || (snapshot == null && !state.busy),
-            keepSource = state.previewFailed,
-            readyToTransition = !state.busy,
-            identity = visualIdentity
-        ))
-        if (workspace.overlay == WorkspaceOverlay.HANDWRITING && snapshot != null) {
-            AiMethodSheet(
-                state = state,
+                )
+            }
+        }
+        WorkspaceMode.HISTORY -> {
+            checkNotNull(snapshot)
+            VersionHistoryScreen(
                 snapshot = snapshot,
-                enabled = enabled,
-                mockAvailable = vm.mockAvailable,
-                hasActiveBatchJob = hasActiveBatchJob,
-                onDismiss = { vm.setPanel(EditorPanel.MAIN) },
-                onStartLocalAi = { vm.startLocalAi(it) },
-                onBinarizationChanged = vm::setSheetBinarization,
-                onOpenModels = { openSettings(SettingsStart.MODELS) },
-                onOpenLocalAiSettings = { openSettings(SettingsStart.LOCAL_AI) },
-                onStartMock = { fail -> vm.startMock(fail) }
+                vm = vm,
+                onClose = { vm.setPanel(EditorPanel.MAIN) },
+                onSwitchRevision = { revisionId ->
+                    vm.setPanel(EditorPanel.MAIN)
+                    vm.switchToRevision(revisionId)
+                }
             )
+        }
+        WorkspaceMode.GEOMETRY -> {
+            checkNotNull(geometryEdit)
+            GeometryScreen(geometryEdit, state.busy, snack, vm::closeGeometry, workspaceHost, visualIdentity) { geometry ->
+                vm.applyWorkspaceGeometry(geometryEdit, geometry)
+            }
+        }
+        WorkspaceMode.EDIT, WorkspaceMode.ADJUST, WorkspaceMode.FILTER -> {
+            val index = state.pageIds.indexOf(pageId)
+            workspaceHost(WorkspaceSlots(
+                mode = WorkspaceVisualMode.EDITOR,
+                top = { visualReady ->
+                    Column {
+                        ScanTopBar(
+                            title = { Text(stringResource(R.string.editor_title), maxLines = 1) },
+                            navigationIcon = {
+                                ScanIconButton(
+                                    ScanIcon.BACK,
+                                    stringResource(R.string.back),
+                                    { back() },
+                                    Modifier.testTag("editor-back"),
+                                    visualReady && !state.busy
+                                )
+                            },
+                            actions = {
+                                ScanIconButton(
+                                    ScanIcon.UNDO,
+                                    stringResource(R.string.action_undo),
+                                    vm::undo,
+                                    Modifier.testTag("editor-undo"),
+                                    visualReady && enabled && state.canUndo && mainEditor
+                                )
+                                ScanIconButton(
+                                    ScanIcon.REDO,
+                                    stringResource(R.string.action_redo),
+                                    vm::redo,
+                                    Modifier.testTag("editor-redo"),
+                                    visualReady && enabled && state.canRedo && mainEditor
+                                )
+                                ScanIconButton(
+                                    ScanIcon.CHECK,
+                                    stringResource(R.string.editor_done),
+                                    { destination = null; vm.finish(true) },
+                                    Modifier.testTag("editor-done"),
+                                    visualReady && canNavigateDraft && mainEditor
+                                )
+                            }
+                        )
+                        if (snapshot?.restoration?.actualBackend == "MOCK") {
+                            Text(
+                                stringResource(R.string.mock_applied),
+                                color = MaterialTheme.colorScheme.error,
+                                modifier = Modifier.padding(horizontal = 8.dp),
+                                style = MaterialTheme.typography.labelSmall
+                            )
+                        }
+                    }
+                },
+                canvas = { visit ->
+                    if (snapshot != null && !state.previewFailed) {
+                        WorkspaceCanvas(
+                            revision = snapshot.revision.id,
+                            pixels = IntSize(snapshot.geometry.width, snapshot.geometry.height),
+                            anchor = ordinaryAnchor,
+                            preview = editorBitmap,
+                            busy = state.busy,
+                            transient = state.transientPreview,
+                            cropReturn = state.cropReturn,
+                            onCropReturnConsumed = vm::consumeCropReturn,
+                            preparingCrop = state.geometryPreparing,
+                            modifier = Modifier.fillMaxSize()
+                        ) { vm.renderNative(snapshot) }
+                    } else {
+                        Box(
+                            Modifier.fillMaxSize().background(LocalCanvasTone.current.color),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            val held = visit.source
+                            if (held != null) {
+                                Canvas(Modifier.matchParentSize()) {
+                                    val viewport = visit.viewport ?: return@Canvas
+                                    val destination = held.image.translate(viewport.center - held.viewport.center)
+                                    visit.present(this, held.reposition(destination, viewport), ready = false)
+                                }
+                            }
+                            if (state.busy && held == null) CircularProgressIndicator()
+                            else if (!state.busy) Surface(Modifier.align(if (held == null) Alignment.Center else Alignment.BottomCenter)) {
+                                Column(Modifier.padding(8.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                                    Text(stringResource(R.string.preview_failed))
+                                    if (state.previewFailed && state.draft != null) {
+                                        TextButton(onClick = vm::retryWorkspacePreview, modifier = Modifier.testTag("editor-preview-retry")) {
+                                            Text(retry)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                },
+                bottom = { visualReady ->
+                    val parameterHeight = (maxHeight - 96.dp).coerceAtLeast(96.dp)
+                    if (state.draft != null) {
+                        val tools = when {
+                            !state.previewFailed && workspace.mode == WorkspaceMode.ADJUST -> EditorPanel.ADJUST
+                            !state.previewFailed && workspace.mode == WorkspaceMode.FILTER -> EditorPanel.FILTER
+                            else -> EditorPanel.MAIN
+                        }
+                        WorkspaceTools(tools) { displayed, interactive ->
+                            val toolEnabled = visualReady && enabled && interactive
+                            when (displayed) {
+                                EditorPanel.ADJUST -> if (snapshot != null) AdjustmentPanel(
+                                    Adjustment.parse(snapshot.adjustment?.parametersJson),
+                                    toolEnabled,
+                                    parameterHeight,
+                                    vm,
+                                    { closePanel(true) },
+                                    { closePanel(false) }
+                                )
+                                EditorPanel.FILTER -> if (snapshot != null) {
+                                    FilterPanel(snapshot, toolEnabled, parameterHeight, vm) { closePanel(false) }
+                                }
+                                else -> {
+                                    Row(
+                                        Modifier.fillMaxWidth().heightIn(min = 48.dp).padding(horizontal = 8.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.SpaceBetween
+                                    ) {
+                                        ScanIconButton(
+                                            ScanIcon.PREVIOUS,
+                                            stringResource(R.string.action_previous),
+                                            { leave(state.pageIds.getOrNull(index - 1)) },
+                                            Modifier.testTag("editor-previous"),
+                                            visualReady && canNavigateDraft && interactive && index > 0
+                                        )
+                                        Box {
+                                            TextButton(
+                                                enabled = toolEnabled,
+                                                onClick = { pageMenu = true },
+                                                modifier = Modifier.testTag("editor-page-count")
+                                            ) {
+                                                Text(
+                                                    stringResource(
+                                                        R.string.editor_page_count,
+                                                        (index + 1).coerceAtLeast(1),
+                                                        state.pageIds.size.coerceAtLeast(1)
+                                                    )
+                                                )
+                                            }
+                                            DropdownMenu(expanded = pageMenu, onDismissRequest = { pageMenu = false }) {
+                                                DropdownMenuItem(
+                                                    text = { Text(stringResource(R.string.output_original_size)) },
+                                                    onClick = { pageMenu = false; sizeOpen = true },
+                                                    modifier = Modifier.testTag("editor-size")
+                                                )
+                                                DropdownMenuItem(
+                                                    text = { Text(stringResource(R.string.history_title)) },
+                                                    onClick = { pageMenu = false; vm.setPanel(EditorPanel.HISTORY) },
+                                                    modifier = Modifier.testTag("editor-history")
+                                                )
+                                            }
+                                        }
+                                        ScanIconButton(
+                                            ScanIcon.NEXT,
+                                            stringResource(R.string.action_next),
+                                            { leave(state.pageIds.getOrNull(index + 1)) },
+                                            Modifier.testTag("editor-next"),
+                                            visualReady && canNavigateDraft && interactive && index >= 0 && index < state.pageIds.lastIndex
+                                        )
+                                    }
+                                    if (snapshot != null) {
+                                        WorkspaceMainTools(snapshot, vm, toolEnabled, editorBitmap != null, state.busy) {
+                                            workspaceHost.pinCropSource()?.let { ordinaryAnchor.value = it }
+                                            vm.openGeometry(ordinaryAnchor.value)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                },
+                snackbar = snack,
+                canShowWithoutFrame = state.previewFailed || (snapshot == null && !state.busy),
+                keepSource = state.previewFailed,
+                readyToTransition = !state.busy,
+                identity = visualIdentity
+            ))
+            if (workspace.overlay == WorkspaceOverlay.HANDWRITING && snapshot != null) {
+                AiMethodSheet(
+                    state = state,
+                    snapshot = snapshot,
+                    enabled = enabled,
+                    mockAvailable = vm.mockAvailable,
+                    hasActiveBatchJob = hasActiveBatchJob,
+                    onDismiss = { vm.setPanel(EditorPanel.MAIN) },
+                    onStartLocalAi = { vm.startLocalAi(it) },
+                    onBinarizationChanged = vm::setSheetBinarization,
+                    onOpenModels = { openSettings(SettingsStart.MODELS) },
+                    onOpenLocalAiSettings = { openSettings(SettingsStart.LOCAL_AI) },
+                    onStartMock = { fail -> vm.startMock(fail) }
+                )
+            }
         }
     }
 }
