@@ -44,6 +44,8 @@ import com.kitsunescan.engine.renderer.BrushStrokes
 import com.kitsunescan.engine.renderer.BrushTool
 import com.kitsunescan.engine.renderer.RenderSpec
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import org.junit.After
@@ -1540,6 +1542,100 @@ class EditorLocalAiAndTouchUpTest {
         click("editor-undo")
         awaitEnabled("editor-redo")
         assertEquals(starting.workingRevisionId, editor.state.value.draft?.workingRevisionId)
+    }
+
+    @Test
+    fun candidateOomPreservesLeasesAndHistoryAcrossRetryUndoAndRedo() {
+        importSyntheticModel()
+        val page = seedPage()
+        openEditor(page)
+        val vm = editorViewModel()
+        val entry = vm.state.value
+        var inferences = 0
+        vm.beforeRestoration = { inferences++ }
+        click("editor-tab-3")
+        click("ai-run")
+        awaitEnabled("compare-local-brush", timeoutMs = 45_000)
+        val original = checkNotNull(vm.state.value.candidate)
+        click("compare-local-brush")
+        click("brush-tool-erase")
+        ui.onNodeWithTag("brush-canvas").performTouchInput { click(center) }
+        fun injectOom() {
+            vm.beforePreview = { if (it == EditorPreviewStage.CANDIDATE) throw OutOfMemoryError("Injected") }
+        }
+        fun failed(strokes: Int) {
+            awaitEnabled("compare-preview-retry")
+            ui.onNodeWithTag("mock-apply").assertIsNotEnabled()
+            ui.runOnIdle { vm.applyCandidate() }
+            assertTrue(vm.state.value.candidatePreviewFailed)
+            val current = checkNotNull(vm.state.value.candidateSession)
+            assertEquals(strokes, current.strokes.size)
+            assertEquals(strokes, current.history.past.size)
+            assertEquals(1 - strokes, current.history.future.size)
+            assertFalse(current.result.after.isRecycled)
+            assertEquals(original.row.id, current.id)
+            assertEquals(entry.draft, vm.state.value.draft)
+            assertEquals(entry.canUndo, vm.state.value.canUndo)
+            assertEquals(entry.canRedo, vm.state.value.canRedo)
+        }
+        injectOom()
+        click("brush-back")
+        failed(1)
+        val first = checkNotNull(vm.state.value.candidateSession)
+        assertSame(original, first.result)
+        vm.beforePreview = {}
+        click("compare-preview-retry")
+        awaitEnabled("mock-apply")
+        val ready = checkNotNull(vm.state.value.candidateSession)
+        assertEquals(first.history, ready.history)
+        assertEquals(first.revision, ready.revision)
+        assertEquals(first.request + 1, ready.request)
+        injectOom()
+        click("compare-undo")
+        failed(0)
+        click("compare-redo")
+        failed(1)
+        assertSame(ready.result, vm.state.value.candidate)
+        vm.beforePreview = {}
+        click("compare-undo")
+        awaitEnabled("mock-apply")
+        assertTrue(checkNotNull(vm.state.value.candidateSession).strokes.isEmpty())
+
+        val entered = CompletableDeferred<Unit>()
+        val release = CompletableDeferred<Unit>()
+        val returned = CompletableDeferred<Unit>()
+        vm.beforePreview = {
+            if (it == EditorPreviewStage.CANDIDATE) {
+                entered.complete(Unit)
+                withContext(NonCancellable) {
+                    release.await()
+                    returned.complete(Unit)
+                    throw OutOfMemoryError("Obsolete candidate")
+                }
+            }
+        }
+        try {
+            click("compare-redo")
+            ui.waitUntil(20_000) { entered.isCompleted }
+            vm.beforePreview = {}
+            click("compare-undo")
+            awaitEnabled("mock-apply")
+            val latest = checkNotNull(vm.state.value.candidateSession)
+            release.complete(Unit)
+            ui.waitUntil(20_000) { returned.isCompleted }
+            ui.waitForIdle()
+            assertSame(latest, vm.state.value.candidateSession)
+            assertFalse(vm.state.value.candidatePreviewFailed)
+            click("compare-redo")
+            awaitEnabled("mock-apply")
+            assertEquals(first.history, vm.state.value.candidateSession?.history)
+            assertEquals(1, inferences)
+            assertEquals(entry.draft, runBlocking { data().documents.beginDraft(page) })
+        } finally {
+            release.complete(Unit)
+            vm.beforePreview = {}
+            vm.beforeRestoration = {}
+        }
     }
 
     @Test

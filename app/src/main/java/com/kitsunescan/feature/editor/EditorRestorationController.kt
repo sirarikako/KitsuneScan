@@ -268,6 +268,11 @@ internal class EditorRestorationController(
             tool = null, brushExitPending = false, exitFailed = false,
             candidateSession = request
         )
+        fun failIfCurrent() {
+            if (editor.current.candidateSession === request) {
+                editor.current = editor.current.copy(candidateSession = request.copy(preview = CandidatePreview.FAILED))
+            }
+        }
         candidatePreviewJob = editor.scope.launch {
             var owned: Bitmap? = null
             try {
@@ -285,9 +290,9 @@ internal class EditorRestorationController(
             } catch (e: CancellationException) {
                 throw e
             } catch (_: Exception) {
-                if (editor.current.candidateSession === request) {
-                    editor.current = editor.current.copy(candidateSession = request.copy(preview = CandidatePreview.FAILED))
-                }
+                failIfCurrent()
+            } catch (_: OutOfMemoryError) {
+                failIfCurrent()
             } finally {
                 owned?.recycle()
             }

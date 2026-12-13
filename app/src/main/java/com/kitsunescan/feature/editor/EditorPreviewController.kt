@@ -12,6 +12,7 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 
 internal class EditorPreviewController(private val editor: EditorSession) {
     val cache = WorkspacePreviewCache()
@@ -51,7 +52,10 @@ internal class EditorPreviewController(private val editor: EditorSession) {
         }, render = render)
     }
 
-    suspend fun native(snapshot: RenderSnapshot) = pixels(snapshot, RenderSpec())
+    suspend fun native(snapshot: RenderSnapshot): Bitmap {
+        editor.beforePreview(EditorPreviewStage.NATIVE)
+        return pixels(snapshot, RenderSpec())
+    }
 
     suspend fun source(snapshot: RenderSnapshot, maxEdge: Int): Bitmap {
         editor.beforePreview(EditorPreviewStage.GEOMETRY)
@@ -191,36 +195,48 @@ internal class EditorPreviewController(private val editor: EditorSession) {
         }
     }
 
-    fun previewAdjustment(tool: ParameterEditSession) {
+    fun previewAdjustment(tool: ParameterEditSession, onReady: (() -> Unit)? = null) {
         val identity = editor.current.previewIdentity ?: return
         cancelPreview()
         if (tool.value == tool.initial) {
-            editor.current = editor.current.copy(bitmap = stableBitmap, transientPreview = false, parameterPreviewFailed = false)
+            editor.current = editor.current.copy(bitmap = stableBitmap, transientPreview = false,
+                tool = tool.copy(displayed = ParameterFrame(tool.initial, fast = false)), parameterPreviewFailed = false)
             return
         }
         val input = checkNotNull(editor.current.renderInput)
-        val fast = tool.gesture != null
+        val fast = tool.change != null
         val request = editorPreviews.begin(identity)
         editor.current = editor.current.copy(transientPreview = fast, parameterPreviewFailed = false)
         previewJob = editor.scope.launch {
-            try {
+            suspend fun render(): Bitmap {
                 if (fast) delay(8)
                 editor.beforePreview(EditorPreviewStage.PARAMETERS)
-                val bitmap = try {
-                    pixels(input, RenderSpec(maxEdge = if (fast) 720 else 1440))
-                } catch (failure: OutOfMemoryError) {
-                    throw IllegalStateException("Unable to allocate parameter preview", failure)
-                }
-                if (editorPreviews.accepts(request, editor.current.previewIdentity)) {
-                    editor.current = editor.current.copy(bitmap = bitmap)
-                }
+                return pixels(input, RenderSpec(maxEdge = if (fast) 720 else 1440))
+            }
+
+            val bitmap = try {
+                // Only an explicit retry from the exit dialog waits for an overview.
+                if (onReady == null) render() else withTimeoutOrNull(15_000) { render() }
             } catch (e: CancellationException) {
                 throw e
+            } catch (_: OutOfMemoryError) {
+                null
             } catch (_: Exception) {
-                if (!fast && editorPreviews.accepts(request, editor.current.previewIdentity)) {
-                    editor.current = editor.current.copy(parameterPreviewFailed = true)
-                }
+                null
             }
+            currentCoroutineContext().ensureActive()
+            val latest = editor.current
+            if (!editorPreviews.accepts(request, latest.previewIdentity)) return@launch
+            if (bitmap == null) {
+                if (!fast) editor.current = latest.copy(parameterPreviewFailed = true,
+                    exitFailed = latest.parameterExitPending, parameterExitPending = false)
+                return@launch
+            }
+            // Publish the raster and its actual quality/content together. A cancelled
+            // request must never label the retained frame as the new target.
+            editor.current = latest.copy(bitmap = bitmap,
+                tool = tool.copy(displayed = ParameterFrame(tool.value, fast)))
+            onReady?.invoke()
         }
     }
 }

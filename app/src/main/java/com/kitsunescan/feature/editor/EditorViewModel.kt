@@ -85,10 +85,30 @@ class EditorViewModel(app: Application, private val savedState: SavedStateHandle
 
     internal fun finishPanel() {
         val state = editor.current
-        if (state.busy) return
-        val tool = state.parameters ?: return setPanel(EditorPanel.MAIN)
-        if (tool.value == tool.initial) discardParameters()
-        else transactions.adjustment(tool.value, tool)
+        if (state.busy || state.parameterExitPending || state.exitFailed) return
+        val current = state.parameters ?: return setPanel(EditorPanel.MAIN)
+        val tool = current.finish()
+        if (tool.value == tool.initial) return discardParameters()
+        if (state.parameterPreviewFailed) {
+            editor.current = state.copy(exitFailed = true)
+            return
+        }
+        // StateFlow retains its old instance for equal values. Use the published
+        // tool for the transaction's reference check even on immediate return.
+        if (current.change != null) editor.current = state.copy(tool = tool)
+        transactions.adjustment(tool.value, checkNotNull(editor.current.parameters))
+    }
+
+    internal fun retryParameterExit() {
+        val state = editor.current
+        val tool = state.parameters ?: return
+        if (state.busy || !state.exitFailed || state.parameterExitPending) return
+        editor.current = state.copy(exitFailed = false, parameterExitPending = state.parameterPreviewFailed)
+        if (!state.parameterPreviewFailed) return finishPanel()
+        previews.previewAdjustment(tool) {
+            editor.current = editor.current.copy(parameterExitPending = false)
+            finishPanel()
+        }
     }
 
     internal fun discardParameters() {
@@ -96,11 +116,19 @@ class EditorViewModel(app: Application, private val savedState: SavedStateHandle
         previews.cancelPreview()
         editor.current = editor.current.copy(bitmap = previews.stableBitmap, transientPreview = false,
             workspace = EditorWorkspace.main, tool = null, exitFailed = false, parameterPreviewFailed = false,
+            parameterExitPending = false,
             transactionResult = EditorTransactionResult.UNCHANGED)
     }
 
     internal fun continueEditing() {
-        editor.current = editor.current.copy(exitFailed = false, brushExitPending = false)
+        val state = editor.current
+        if (state.busy) return
+        editor.current = state.copy(exitFailed = false, brushExitPending = false, parameterExitPending = false)
+        val tool = state.parameters ?: return
+        if (state.exitFailed && !state.parameterPreviewFailed &&
+            tool.displayed != ParameterFrame(tool.value, fast = false)) {
+            previews.previewAdjustment(tool)
+        }
     }
 
     fun geometry(transform: (GeometryRow) -> GeometryRow) {
@@ -353,7 +381,7 @@ class EditorViewModel(app: Application, private val savedState: SavedStateHandle
     private fun updateParameters(change: (ParameterEditSession) -> ParameterEditSession) {
         val state = editor.current
         val tool = state.parameters ?: return
-        if (state.busy || state.exitFailed) return
+        if (state.busy || state.exitFailed || state.parameterExitPending) return
         val next = change(tool)
         if (next == tool) return
         editor.current = state.copy(tool = next)
@@ -362,22 +390,28 @@ class EditorViewModel(app: Application, private val savedState: SavedStateHandle
 
     internal fun retryParameterPreview() {
         val state = editor.current
-        if (!state.busy && state.parameterPreviewFailed) state.parameters?.let(previews::previewAdjustment)
-    }
-
-    fun previewAdjustment(value: Adjustment) {
-        if (editor.current.workspace.mode == WorkspaceMode.ADJUST) {
-            updateParameters { it.copy(gesture = value.copy(filter = it.initial.filter)) }
+        if (!state.busy && !state.exitFailed && state.parameterPreviewFailed) {
+            state.parameters?.let { previews.previewAdjustment(it) }
         }
     }
 
-    internal fun finishSlider() {
-        updateParameters { it.finish() }
+    internal fun beginSlider(field: AdjustmentField, amount: Int): SliderGesture {
+        val gesture = SliderGesture(field)
+        if (editor.current.workspace.mode == WorkspaceMode.ADJUST) {
+            updateParameters { it.begin(gesture, amount) }
+        }
+        return gesture
     }
+
+    internal fun updateSlider(gesture: SliderGesture, amount: Int) =
+        updateParameters { it.update(gesture, amount) }
+
+    internal fun finishSlider(gesture: SliderGesture) =
+        updateParameters { it.end(gesture) }
 
     fun adjustment(value: Adjustment) {
         when (editor.current.workspace.mode) {
-            WorkspaceMode.ADJUST -> updateParameters { it.finish(value.copy(filter = it.initial.filter)) }
+            WorkspaceMode.ADJUST -> updateParameters { it.finish().finish(value.copy(filter = it.initial.filter)) }
             WorkspaceMode.FILTER -> updateParameters { it.finish(it.initial.copy(filter = value.filter)) }
             WorkspaceMode.EDIT -> if (editor.current.workspace == EditorWorkspace.main && editor.current.snapshot != null)
                 transactions.adjustment(value)
@@ -427,7 +461,7 @@ class EditorViewModel(app: Application, private val savedState: SavedStateHandle
 
     fun undo() {
         when {
-            editor.current.parameters != null -> updateParameters { it.copy(history = it.history.undo(), gesture = null) }
+            editor.current.parameters != null -> updateParameters { it.undo() }
             editor.current.workspace.mode == WorkspaceMode.COMPARE -> restoration.moveCandidate(false)
             editor.current.workspace == EditorWorkspace.main -> transactions.undo()
         }
@@ -435,7 +469,7 @@ class EditorViewModel(app: Application, private val savedState: SavedStateHandle
 
     fun redo() {
         when {
-            editor.current.parameters != null -> updateParameters { it.copy(history = it.history.redo(), gesture = null) }
+            editor.current.parameters != null -> updateParameters { it.redo() }
             editor.current.workspace.mode == WorkspaceMode.COMPARE -> restoration.moveCandidate(true)
             editor.current.workspace == EditorWorkspace.main -> transactions.redo()
         }

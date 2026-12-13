@@ -34,14 +34,41 @@ internal data class ToolHistory<T>(
     fun redo() = if (future.isEmpty()) this else ToolHistory(future.last(), past + listOf(value), future.dropLast(1))
 }
 
+internal enum class AdjustmentField { BRIGHTNESS, CONTRAST, SHARPEN }
+
+// Reference identity distinguishes successive drags, including on the same field.
+internal class SliderGesture(val field: AdjustmentField)
+internal data class SliderChange(val gesture: SliderGesture, val value: Adjustment)
+internal data class ParameterFrame(val value: Adjustment, val fast: Boolean)
+
 internal data class ParameterEditSession(
     val draft: EditDraftRow,
     val initial: Adjustment,
     val history: ToolHistory<Adjustment> = ToolHistory(initial),
-    val gesture: Adjustment? = null
+    val change: SliderChange? = null,
+    val displayed: ParameterFrame = ParameterFrame(initial, fast = false)
 ) : EditorTool {
-    val value get() = gesture ?: history.value
-    fun finish(next: Adjustment = value) = copy(history = history.change(next), gesture = null)
+    val value get() = change?.value ?: history.value
+
+    // Starting another drag seals the last effective value of its predecessor.
+    fun begin(gesture: SliderGesture, amount: Int) = finish()
+        .copy(change = SliderChange(gesture, value)).update(gesture, amount)
+
+    fun update(gesture: SliderGesture, amount: Int): ParameterEditSession {
+        if (change?.gesture !== gesture) return this
+        val next = when (gesture.field) {
+            AdjustmentField.BRIGHTNESS -> value.copy(brightness = amount)
+            AdjustmentField.CONTRAST -> value.copy(contrast = amount)
+            AdjustmentField.SHARPEN -> value.copy(sharpen = amount)
+        }
+        return copy(change = SliderChange(gesture, next))
+    }
+
+    fun end(gesture: SliderGesture) = if (change?.gesture === gesture) finish() else this
+    fun finish(next: Adjustment = value) = copy(history = history.change(next), change = null)
+    fun undo() = finish().let { it.copy(history = it.history.undo()) }
+    fun redo() = finish().let { it.copy(history = it.history.redo()) }
+
     fun snapshot(base: RenderSnapshot) = if (value == initial) base else
         base.copy(adjustment = AdjustmentRow("preview", draft.pageId, value.json()))
 }
@@ -56,7 +83,7 @@ internal data class BrushSession(
     val key: Any = Any()
 ) : EditorTool
 
-internal enum class EditorPreviewStage { SNAPSHOT, BITMAP, PARAMETERS, GEOMETRY, BRUSH_LOW, BRUSH_HIGH, BRUSH_PATCH, CANDIDATE }
+internal enum class EditorPreviewStage { SNAPSHOT, BITMAP, PARAMETERS, NATIVE, GEOMETRY, BRUSH_LOW, BRUSH_HIGH, BRUSH_PATCH, CANDIDATE }
 
 internal data class EditorState(
     val sessionId: String? = null,
@@ -66,6 +93,7 @@ internal data class EditorState(
     val bitmap: Bitmap? = null,
     val transientPreview: Boolean = false,
     val parameterPreviewFailed: Boolean = false,
+    val parameterExitPending: Boolean = false,
     val canUndo: Boolean = false,
     val canRedo: Boolean = false,
     val historyGeneration: Long = 0L,

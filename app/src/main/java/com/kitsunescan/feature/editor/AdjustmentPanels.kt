@@ -29,25 +29,18 @@ import kotlinx.coroutines.CancellationException
 @Composable
 internal fun AdjustmentPanel(
     value: Adjustment,
-    errorNonce: Long,
     enabled: Boolean,
     maxHeight: Dp,
     vm: EditorViewModel
 ) {
     Column(Modifier.fillMaxWidth().heightIn(max = minOf(300.dp, maxHeight)).padding(horizontal = 16.dp)) {
         Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState())) {
-            AdjustmentSlider(
-                R.string.editor_brightness, value.brightness, -100..100, enabled, errorNonce,
-                { vm.previewAdjustment(value.copy(brightness = it)) }
-            ) { vm.finishSlider() }
-            AdjustmentSlider(
-                R.string.editor_contrast, value.contrast, -100..100, enabled, errorNonce,
-                { vm.previewAdjustment(value.copy(contrast = it)) }
-            ) { vm.finishSlider() }
-            AdjustmentSlider(
-                R.string.editor_sharpen, value.sharpen, 0..100, enabled, errorNonce,
-                { vm.previewAdjustment(value.copy(sharpen = it)) }
-            ) { vm.finishSlider() }
+            AdjustmentSlider(R.string.editor_brightness, value.brightness, -100..100,
+                enabled, AdjustmentField.BRIGHTNESS, vm)
+            AdjustmentSlider(R.string.editor_contrast, value.contrast, -100..100,
+                enabled, AdjustmentField.CONTRAST, vm)
+            AdjustmentSlider(R.string.editor_sharpen, value.sharpen, 0..100,
+                enabled, AdjustmentField.SHARPEN, vm)
         }
     }
 }
@@ -58,19 +51,27 @@ private fun AdjustmentSlider(
     value: Int,
     range: IntRange,
     enabled: Boolean,
-    errorNonce: Long,
-    preview: (Int) -> Unit,
-    save: () -> Unit
+    field: AdjustmentField,
+    vm: EditorViewModel
 ) {
-    var current by remember(value, errorNonce) { mutableFloatStateOf(value.toFloat()) }
-    Text(stringResource(label) + "  " + current.toInt(), style = MaterialTheme.typography.labelMedium)
+    var gesture by remember(field) { mutableStateOf<SliderGesture?>(null) }
+    fun finish() {
+        gesture?.let(vm::finishSlider)
+        gesture = null
+    }
+    DisposableEffect(vm, field) { onDispose { finish() } }
+    Text(stringResource(label) + "  " + value, style = MaterialTheme.typography.labelMedium)
     Slider(
-        current,
-        { current = it; preview(it.toInt()) },
+        value.toFloat(),
+        { amount ->
+            val active = gesture
+            if (active == null) gesture = vm.beginSlider(field, amount.toInt())
+            else vm.updateSlider(active, amount.toInt())
+        },
         enabled = enabled,
         modifier = Modifier.testTag("adjust-slider-$label"),
         valueRange = range.first.toFloat()..range.last.toFloat(),
-        onValueChangeFinished = save
+        onValueChangeFinished = ::finish
     )
 }
 

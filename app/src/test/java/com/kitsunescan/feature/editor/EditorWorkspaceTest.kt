@@ -15,11 +15,52 @@ import com.kitsunescan.engine.renderer.Adjustment
 import com.kitsunescan.engine.renderer.PageFilter
 
 class EditorWorkspaceTest {
+    @Test fun sliderCallbacksBeforeRecompositionPreserveBothFields() {
+        val draft = EditDraftRow("page", "base", 2L, "working", "token", 3L, 0L)
+        val captured = Adjustment(filter = PageFilter.GRAYSCALE)
+        var tool = ParameterEditSession(draft, captured)
+        val brightness = SliderGesture(AdjustmentField.BRIGHTNESS)
+        val contrast = SliderGesture(AdjustmentField.CONTRAST)
+        tool = tool.begin(brightness, 35).begin(contrast, -9)
+        val beforeLateEvent = tool
+        tool = tool.end(brightness).update(brightness, 99)
+        assertTrue(tool === beforeLateEvent)
+        tool = tool.end(contrast)
+        assertEquals(captured.copy(brightness = 35, contrast = -9), tool.value)
+        assertEquals(2, tool.history.past.size)
+    }
+
+    @Test fun switchingInterruptingAndResettingDragsKeepsOrderedHistory() {
+        val draft = EditDraftRow("page", "base", 2L, "working", "token", 3L, 0L)
+        val initial = Adjustment(filter = PageFilter.ENHANCE)
+        val first = SliderGesture(AdjustmentField.BRIGHTNESS)
+        val second = SliderGesture(AdjustmentField.CONTRAST)
+        val third = SliderGesture(AdjustmentField.SHARPEN)
+        val bright = initial.copy(brightness = 17)
+        val contrasted = bright.copy(contrast = -21)
+        val sharp = contrasted.copy(sharpen = 31)
+        val tool = ParameterEditSession(draft, initial).begin(first, 17)
+            .begin(second, -21).begin(third, 29).end(second).update(third, 31)
+        assertEquals(sharp, tool.value)
+        assertEquals(listOf(initial, bright, contrasted), tool.finish().history.past)
+        val undone = tool.undo().end(third)
+        assertEquals(contrasted, undone.value)
+        assertEquals(sharp, undone.redo().value)
+        assertEquals(undone.history, undone.begin(first, 17).end(first).history)
+        val reset = tool.finish().finish(initial)
+        assertEquals(reset, reset.update(third, 70).end(third))
+        assertEquals(listOf(initial, bright, contrasted, sharp), reset.history.past)
+        val next = SliderGesture(AdjustmentField.SHARPEN)
+        assertEquals(45, reset.begin(next, 45).end(third).end(next).value.sharpen)
+    }
+
     @Test fun gesturesResetAndRedoAreLocalToOneVisit() {
         val draft = EditDraftRow("page", "base", 2L, "working", "token", 3L, 0L)
         val initial = Adjustment(filter = PageFilter.GRAYSCALE)
         var tool = ParameterEditSession(draft, initial)
-        repeat(100) { tool = tool.copy(gesture = initial.copy(brightness = it)) }
+        val gesture = SliderGesture(AdjustmentField.BRIGHTNESS)
+        tool = tool.begin(gesture, 0)
+        repeat(100) { tool = tool.update(gesture, it) }
         assertTrue(tool.history.past.isEmpty())
         tool = tool.finish()
         val bright = tool.value

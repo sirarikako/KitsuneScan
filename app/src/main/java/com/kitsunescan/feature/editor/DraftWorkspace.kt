@@ -30,10 +30,11 @@ internal fun DraftWorkspace(
     val snapshot = state.renderInput
     val parameters = state.parameters
     if (parameters != null && state.exitFailed) {
-        ToolExitDialog(R.string.tool_write_failed, vm::discardParameters, vm::continueEditing, vm::finishPanel)
+        ToolExitDialog(if (state.parameterPreviewFailed) R.string.preview_failed else R.string.tool_write_failed,
+            vm::discardParameters, vm::continueEditing, vm::retryParameterExit)
     }
     val editorBitmap = state.bitmap
-    val enabled = state.toolsEnabled
+    val enabled = state.toolsEnabled && !state.parameterExitPending
     val canNavigateDraft = state.canNavigateDraft
     val mainEditor = state.workspace == EditorWorkspace.main
     val retry = stringResource(R.string.retry)
@@ -43,13 +44,13 @@ internal fun DraftWorkspace(
         mode = WorkspaceVisualMode.EDITOR,
         top = { visualReady ->
             Column {
-                val history = parameters?.history
+                val history = parameters?.finish()?.history
                 val title = when (state.draftPanel) {
                     EditorPanel.ADJUST -> R.string.editor_adjust
                     EditorPanel.FILTER -> R.string.editor_filters
                     else -> R.string.editor_title
                 }
-                WorkspaceTopBar(title, "editor", visualReady && !state.busy, back,
+                WorkspaceTopBar(title, "editor", visualReady && !state.busy && !state.parameterExitPending, back,
                     enabled && (history?.past?.isNotEmpty() ?: (mainEditor && state.canUndo)),
                     enabled && (history?.future?.isNotEmpty() ?: (mainEditor && state.canRedo)),
                     vm::undo, vm::redo) {
@@ -81,14 +82,14 @@ internal fun DraftWorkspace(
                     pixels = IntSize(snapshot.geometry.width, snapshot.geometry.height),
                     anchor = ordinaryAnchor,
                     preview = editorBitmap,
-                    busy = state.busy,
+                    busy = state.busy || state.parameterExitPending,
                     transient = state.transientPreview,
                     cropReturn = state.cropReturn,
                     onCropReturnConsumed = vm::consumeCropReturn,
                     preparingCrop = state.geometryPreparing,
                     modifier = Modifier.fillMaxSize()
                 ) { vm.renderNative(snapshot) }
-                if (state.parameterPreviewFailed) {
+                if (state.parameterPreviewFailed && !state.exitFailed) {
                     Surface(Modifier.align(Alignment.Center)) {
                         TextButton(onClick = vm::retryParameterPreview, modifier = Modifier.testTag("parameter-preview-retry")) {
                             Text(stringResource(R.string.preview_failed) + " · " + retry)
@@ -132,7 +133,6 @@ internal fun DraftWorkspace(
                     when (displayed) {
                         EditorPanel.ADJUST -> if (snapshot != null) AdjustmentPanel(
                             Adjustment.parse(snapshot.adjustment?.parametersJson),
-                            state.errorNonce,
                             toolEnabled,
                             parameterHeight,
                             vm
