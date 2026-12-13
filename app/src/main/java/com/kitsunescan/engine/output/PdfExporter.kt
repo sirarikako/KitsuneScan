@@ -66,15 +66,14 @@ class NativePdfExporter(private val renderer:PageRenderer):PdfExporter {
     }
 
     override suspend fun calibration(rules:LayoutRules,target:File,systemMargins:Margins)=withContext(Dispatchers.IO){
-        val m=rules.margins.atLeast(systemMargins)
-        val safe=MmRect(m.left,m.top,rules.paper.width-m.right,rules.paper.height-m.bottom)
-        require(safe.width>=115 && safe.height>=115){"Calibration needs a 115 × 115 mm safe area"}
+        val layout=CalibrationLayout(rules,systemMargins)
+        require(layout.canDraw){"Calibration needs a 115 × 115 mm safe area"}
         val pdf=PdfDocument()
         try {
             val page=pdf.startPage(PdfDocument.PageInfo.Builder(PrintLayout.points(rules.paper.width).roundToInt(),
                 PrintLayout.points(rules.paper.height).roundToInt(),1).create())
             try {
-                CalibrationArtwork.draw(page.canvas,rules,systemMargins)
+                CalibrationArtwork.draw(page.canvas,layout)
             }finally{pdf.finishPage(page)}
             FileOutputStream(target).use{pdf.writeTo(it);it.fd.sync()}
         }catch(e:Throwable){target.delete();throw e}

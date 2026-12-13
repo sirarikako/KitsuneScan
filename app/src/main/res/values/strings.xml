@@ -92,7 +92,12 @@
     <string name="output_calibration">Print calibration</string>
     <string name="output_calibration_error">Relative error: horizontal %1$.2f%%; vertical %2$.2f%%</string>
     <string name="output_calibration_notice">Print at actual size. Measure both 100 mm rulers and the 50 mm square. Records do not automatically compensate printing.</string>
-    <string name="output_calibration_small">Calibration needs a safe area of at least 115 × 115 mm.</string>
+    <string name="output_calibration_small">Paper too small. Both sides must be at least 115 mm even without margins. Choose larger paper.</string>
+    <string name="output_calibration_margin_limit">Layout margins leave only %1$.2f × %2$.2f mm. Calibration requires at least 115 × 115 mm.</string>
+    <string name="output_calibration_recover">Use %1$d mm margins for this calibration only</string>
+    <string name="output_calibration_session">Using %1$d mm on all sides for this calibration. The preset is unchanged. Printer minimum margins still apply.</string>
+    <string name="output_calibration_undo">Undo margin change</string>
+    <string name="output_calibration_system_margins">Printer minimum margins leave less than 115 × 115 mm. Choose larger paper or a different printer.</string>
     <string name="output_cancelled">Output cancelled.</string>
     <string name="output_center">Center</string>
     <string name="output_clear_default">Clear default</string>

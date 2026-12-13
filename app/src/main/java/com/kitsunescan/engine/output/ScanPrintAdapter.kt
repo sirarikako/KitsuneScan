@@ -38,8 +38,10 @@ class ScanPrintAdapter(
             val m=checkNotNull(newAttributes.minMargins)
             val system=Margins(m.leftMils*25.4/1000,m.topMils*25.4/1000,m.rightMils*25.4/1000,m.bottomMils*25.4/1000)
             if(calibrationRules!=null){
-                val safe=rules.margins.atLeast(system)
-                require(rules.paper.width-safe.left-safe.right>=115&&rules.paper.height-safe.top-safe.bottom>=115)
+                if(!CalibrationLayout(rules,system).canDraw){
+                    callback.onLayoutFailed(app.getString(R.string.output_calibration_system_margins))
+                    return
+                }
             }else{
                 require(pages.none{it.snapshot.restoration?.actualBackend=="MOCK"})
                 pages.forEach{it.placement(system)}

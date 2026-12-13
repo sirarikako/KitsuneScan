@@ -55,6 +55,8 @@ capture_print() {
     s10-print.png s10-position.png s10-custom.png
   capture "$1/calibration" 'com.kitsunescan.feature.DocumentHomeDetailTest#calibrationFormValidatesMeasurement' \
     s30-calibration.png
+  capture "$1/calibration-margins" 'com.kitsunescan.feature.DocumentHomeDetailTest#calibrationMarginsAreTemporary' \
+    s30-margins.png s30-recovered.png s30-small-paper.png
 }
 
 capture_portrait() {

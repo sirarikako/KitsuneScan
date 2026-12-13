@@ -15,6 +15,8 @@ import com.kitsunescan.MainActivity
 import com.kitsunescan.R
 import com.kitsunescan.core.data.ScanData
 import com.kitsunescan.core.designsystem.UiPreferences
+import com.kitsunescan.engine.output.LayoutRules
+import com.kitsunescan.engine.output.Margins
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import org.junit.After
@@ -464,6 +466,65 @@ class DocumentHomeDetailTest {
                 check(bitmap.compress(Bitmap.CompressFormat.PNG, 100, it))
             }
         } finally { bitmap.recycle() }
+    }
+
+    @Test fun calibrationMarginsAreTemporary() {
+        val prefs = data().outputPreferences
+        val previous = prefs.defaultPreset()
+        val history = prefs.calibrations()
+        val name = "Calibration-" + UUID.randomUUID()
+        val preset = LayoutRules(margins = Margins(50.0, 50.0, 50.0, 50.0))
+        try {
+            prefs.savePreset(name, preset)
+            prefs.setDefaultPreset(name)
+            click("settings-open")
+            await("output-calibration-entry")
+            val entry = ui.onNodeWithTag("output-calibration-entry")
+            entry.performScrollTo().performClick()
+            await("calibration-limit")
+            val limit = ui.onNodeWithTag("calibration-limit")
+            val recover = ui.onNodeWithTag("calibration-recover")
+            val preview = ui.onNodeWithTag("calibration-preview")
+            val pdf = ui.onNodeWithTag("calibration-pdf")
+            val print = ui.onNodeWithTag("calibration-print")
+            limit.assertTextEquals(ui.activity.getString(R.string.output_calibration_margin_limit, 110.0, 197.0))
+            preview.assertDoesNotExist()
+            pdf.assertIsNotEnabled()
+            print.performScrollTo().assertIsNotEnabled()
+            capturePrint("s30-margins")
+            recover.performScrollTo().performClick()
+            limit.assertDoesNotExist()
+            ui.onNodeWithTag("calibration-session").assertTextEquals(
+                ui.activity.getString(R.string.output_calibration_session, 5))
+            pdf.assertIsEnabled()
+            print.performScrollTo().assertIsEnabled()
+            preview.assertIsDisplayed()
+            capturePrint("s30-recovered")
+
+            ui.onNodeWithTag("calibration-undo").performScrollTo().performClick()
+            pdf.assertIsNotEnabled()
+            recover.performScrollTo().performClick()
+            print.assertIsEnabled()
+            InstrumentationRegistry.getInstrumentation().sendKeyDownUpSync(android.view.KeyEvent.KEYCODE_BACK)
+            ui.waitUntil(10_000) { ui.onAllNodesWithTag("calibration-printer").fetchSemanticsNodes().isEmpty() }
+            entry.performScrollTo().performClick()
+            await("calibration-recover")
+            pdf.assertIsNotEnabled()
+            ui.onNodeWithTag("paper-selector").performScrollTo().performClick()
+            ui.onNodeWithText("A6").performClick()
+            limit.assertTextEquals(ui.activity.getString(R.string.output_calibration_small))
+            recover.assertDoesNotExist()
+            preview.assertDoesNotExist()
+            pdf.assertIsNotEnabled()
+            print.performScrollTo().assertIsNotEnabled()
+            capturePrint("s30-small-paper")
+            assertEquals(name, prefs.defaultPreset())
+            assertEquals(preset, prefs.presets().single { it.name == name }.rules)
+            assertEquals(history, prefs.calibrations())
+        } finally {
+            prefs.setDefaultPreset(previous)
+            prefs.deletePreset(name)
+        }
     }
 
     @Test fun calibrationFormValidatesMeasurement() {

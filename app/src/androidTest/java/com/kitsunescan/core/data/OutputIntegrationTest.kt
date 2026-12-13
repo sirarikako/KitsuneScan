@@ -183,6 +183,33 @@ class OutputIntegrationTest {
             pdf.openPage(0).use{page->assertEquals(PrintLayout.points(297.0).roundToInt(),page.width)}
         }
     }
+    @Test fun calibrationPdfUsesRecoveredMarginsAndHonorsPrinterLimits() = runBlocking {
+        val exporter = NativePdfExporter(renderer)
+        val preset = LayoutRules(margins = Margins(50.0, 50.0, 50.0, 50.0))
+        val mm = checkNotNull(CalibrationLayout(preset).recoveryMarginMm)
+        val recovered = preset.copy(margins = CalibrationLayout.uniform(mm))
+        val file = File(root, "recovered.pdf")
+        suspend fun expectBlocked(rules: LayoutRules, system: Margins = Margins()) {
+            try {
+                exporter.calibration(rules, file, system)
+                fail("Calibration should not fit")
+            } catch (_: IllegalArgumentException) {
+                assertFalse(file.exists())
+            }
+        }
+        expectBlocked(preset)
+        expectBlocked(recovered.copy(paper = Paper.A6.mm))
+        expectBlocked(recovered, Margins(left = 90.01))
+        exporter.calibration(recovered, file, Margins(left = 90.0))
+        PdfRenderer(ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY)).use { pdf ->
+            assertEquals(1, pdf.pageCount)
+            pdf.openPage(0).use { page ->
+                assertEquals(PrintLayout.points(210.0).roundToInt(), page.width)
+                assertEquals(PrintLayout.points(297.0).roundToInt(), page.height)
+            }
+        }
+    }
+
     @Test fun calibrationOptionalMarginsAndRelativeError(){
         val context=InstrumentationRegistry.getInstrumentation().targetContext
         val prefs=OutputPreferences(context)

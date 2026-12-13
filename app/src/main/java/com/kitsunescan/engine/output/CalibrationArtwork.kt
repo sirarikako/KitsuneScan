@@ -11,14 +11,10 @@ import android.graphics.RectF
 internal object CalibrationArtwork {
     private fun pt(mm:Double)=PrintLayout.points(mm).toFloat()
     private fun rect(r:MmRect)=RectF(pt(r.left),pt(r.top),pt(r.right),pt(r.bottom))
-    fun safeArea(rules:LayoutRules,systemMargins:Margins=Margins(0.0,0.0,0.0,0.0)):MmRect {
-        val m=rules.margins.atLeast(systemMargins)
-        return MmRect(m.left,m.top,rules.paper.width-m.right,rules.paper.height-m.bottom)
-    }
-    fun canDraw(rules:LayoutRules):Boolean=safeArea(rules).let{it.width>=115&&it.height>=115}
-    fun draw(c:Canvas,rules:LayoutRules,systemMargins:Margins=Margins(0.0,0.0,0.0,0.0)){
-        val safe=safeArea(rules,systemMargins)
-        require(safe.width>=115&&safe.height>=115)
+    fun draw(c:Canvas,layout:CalibrationLayout){
+        require(layout.canDraw)
+        val safe=layout.safe
+        val rules=layout.rules
         c.save()
         try {
             c.clipRect(0f,0f,pt(rules.paper.width),pt(rules.paper.height))

@@ -92,7 +92,12 @@
     <string name="output_calibration">打印校准</string>
     <string name="output_calibration_error">相对误差：横向 %1$.2f%%；纵向 %2$.2f%%</string>
     <string name="output_calibration_notice">请按实际尺寸打印，测量横纵两个 100 mm 标尺和 50 mm 方块。记录误差，不自动补偿。</string>
-    <string name="output_calibration_small">校准页需要至少 115 × 115 mm 的安全区域。</string>
+    <string name="output_calibration_small">纸张太小。即使边距为零，宽和高也必须至少为 115 mm。请选择更大的纸张。</string>
+    <string name="output_calibration_margin_limit">布局边距过大，安全区仅有 %1$.2f × %2$.2f mm。校准至少需要 115 × 115 mm。</string>
+    <string name="output_calibration_recover">仅本次校准将四边设为 %1$d mm</string>
+    <string name="output_calibration_session">本次校准四边各 %1$d mm。预设不变，打印时仍遵守打印机最小边距。</string>
+    <string name="output_calibration_undo">撤销本次边距调整</string>
+    <string name="output_calibration_system_margins">计入打印机最小边距后，安全区不足 115 × 115 mm。请换用更大的纸张或其他打印机。</string>
     <string name="output_cancelled">已取消输出。</string>
     <string name="output_center">居中</string>
     <string name="output_clear_default">取消默认</string>
