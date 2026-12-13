@@ -2,36 +2,18 @@ package com.kitsunescan.feature.documents
 
 import com.kitsunescan.engine.ai.ProcessingChoice
 import android.app.Activity
-import android.graphics.Bitmap
-import android.net.Uri
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.IntentSenderRequest
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.foundation.Image
-import androidx.compose.ui.focus.FocusRequester
-import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.platform.LocalFocusManager
-import com.kitsunescan.engine.output.Paper
-import androidx.compose.ui.semantics.*
-import androidx.compose.ui.text.style.TextOverflow
 import kotlinx.coroutines.flow.flowOf
-import java.text.DateFormat
-import java.util.Date
 import com.kitsunescan.feature.output.PhysicalSizeDialog
 import com.kitsunescan.core.data.RenderSnapshot
-import androidx.compose.foundation.combinedClickable
-import androidx.compose.foundation.ExperimentalFoundationApi
-import androidx.compose.foundation.background
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.lazy.grid.GridCells
-import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
-import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -39,16 +21,8 @@ import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.draw.clipToBounds
-import androidx.compose.ui.graphics.asImageBitmap
-import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.layout.layout
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.unit.Dp
-import androidx.compose.ui.unit.dp
 import androidx.core.content.FileProvider
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -71,16 +45,13 @@ import com.kitsunescan.feature.output.ShareSheet
 import com.kitsunescan.feature.output.loadShareContent
 import com.kitsunescan.feature.output.startShareChooser
 import com.kitsunescan.feature.output.text
-import com.kitsunescan.engine.renderer.RenderSpec
 import com.kitsunescan.core.data.BatchJobStatus
 import com.kitsunescan.core.data.DocumentRow
 import com.kitsunescan.core.data.PageRow
-import com.kitsunescan.core.data.ScanData
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 import java.io.File
 import java.util.UUID
-import kotlin.math.roundToInt
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -249,6 +220,11 @@ fun DocumentScreen(
         source.documents.observeDocuments()
     }.collectAsStateWithLifecycle(null)
     val documents = loadedDocuments.orEmpty()
+    val scrollRegistry = rememberDocumentScrollRegistry()
+    LaunchedEffect(loadedDocuments) {
+        val current = loadedDocuments ?: return@LaunchedEffect
+        scrollRegistry.pruneDocuments(current.mapTo(mutableSetOf()) { it.id })
+    }
     val document = documents.firstOrNull { it.id == selected }
     val pending by remember(source) { source.importer.observeImports() }.collectAsStateWithLifecycle(emptyList())
     val failedCount = pending.count { it.error != null }
@@ -606,268 +582,104 @@ fun DocumentScreen(
             vm.setSizes(request, size)
         }
     }
-    val searchFocus = remember { FocusRequester() }
-    LaunchedEffect(searchOpen, selecting, document?.id) {
-        if (searchOpen && !selecting && document == null) searchFocus.requestFocus()
-    }
-    Scaffold(
-        topBar = {
-            when {
-                selecting -> ScanTopBar(
-                    title = {
-                        val count = if (document == null) R.plurals.selected_documents else R.plurals.selected_pages
-                        Text(pluralStringResource(count, active.size, active.size),
-                            maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    },
-                    navigationIcon = {
-                        ScanIconButton(ScanIcon.CLOSE, stringResource(R.string.cancel),
-                            { exitSelection() }, Modifier.testTag("selection-close"), !blocked)
-                    },
-                    actions = {
-                        TextButton(
-                            onClick = {
-                                updateSelection(if (allSelected) active - selectableIds.toSet() else active + selectableIds)
-                            },
-                            modifier = Modifier.testTag("selection-all"),
-                            enabled = !blocked && selectableIds.isNotEmpty()
-                        ) {
-                            Text(stringResource(if (allSelected) R.string.selection_clear_all else R.string.selection_select_all))
-                        }
-                    })
-                document == null && searchOpen -> SearchBar(
-                    inputField = {
-                        SearchBarDefaults.InputField(query = search, onQueryChange = { search = it },
-                            onSearch = { focusManager.clearFocus() }, expanded = false, onExpandedChange = {},
-                            placeholder = { Text(stringResource(R.string.search)) },
-                            leadingIcon = { ScanIconButton(ScanIcon.BACK, stringResource(R.string.back), { searchOpen = false; search = "" }, Modifier.testTag("search-close")) },
-                            trailingIcon = { if (search.isNotEmpty()) ScanIconButton(ScanIcon.CLOSE, stringResource(R.string.clear_search), { search = "" }) },
-                            modifier = Modifier.focusRequester(searchFocus).testTag("document-search-input"))
-                    }, expanded = false, onExpandedChange = {},
-                    modifier = Modifier.statusBarsPadding().fillMaxWidth().padding(horizontal = ScanSpacing.page)) {}
-                else -> ScanTopBar(
-                    title = {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(ScanSpacing.small)
-                        ) {
-                            if (document == null) {
-                                Box(
-                                    Modifier.size(36.dp).testTag("home-brand-icon"),
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    Image(
-                                        painter = painterResource(R.drawable.ic_home_brand_foreground),
-                                        contentDescription = null,
-                                        modifier = Modifier.requiredSize(67.2.dp)
-                                    )
-                                }
-                            }
-                            Text(document?.name ?: stringResource(R.string.app_name), maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        }
-                    },
-                    navigationIcon = { if (document != null) ScanIconButton(ScanIcon.BACK, stringResource(R.string.back), { vm.select(null) }, Modifier.testTag("document-back"), !blocked) },
-                    actions = {
-                        if (document != null) DocumentMenu(blocked, menuId == document.id, { open -> menuId = document.id.takeIf { open } },
-                            { beginRename(document) }, { askDelete(setOf(document.id), true) },
-                            size = if (pages.isNotEmpty() && pageInfo.all { it != null }) ({ onlyUnknown = true; sizeOpen = true }) else null)
-                        else {
-                            ScanIconButton(ScanIcon.SEARCH, stringResource(R.string.search), { searchOpen = true }, Modifier.testTag("search-open"), !blocked)
-                            ScanIconButton(ScanIcon.SETTINGS, stringResource(R.string.settings), { settingsStart = SettingsStart.HOME.name }, Modifier.testTag("settings-open"), !blocked)
-                        }
-                    })
+    val totalRecoverableCount = recoverableScope.size + recoverableJobsScope.size
+    if (document == null) {
+        DocumentHomeScreen(
+            source = source,
+            visibleDocuments = visibleDocuments,
+            sortedDocuments = sortedDocuments,
+            grid = grid,
+            sortName = sortName,
+            gridState = scrollRegistry.homeGridState,
+            listState = scrollRegistry.homeListState,
+            blocked = blocked,
+            interactionEnabled = true,
+            selecting = selecting,
+            active = active,
+            selectableIds = selectableIds,
+            allSelected = allSelected,
+            homeControls = homeControls,
+            searchOpen = searchOpen,
+            search = search,
+            sortOpen = sortOpen,
+            menuId = menuId,
+            snack = snack,
+            pausedExternalRequests = pausedExternalRequests,
+            failedCount = failedCount,
+            runningBatchJob = runningBatchJob,
+            recoverableCount = totalRecoverableCount,
+            hasRecoverableJobs = recoverableJobsScope.isNotEmpty(),
+            onRetryExternal = vm.externalImports::retry,
+            onOpenBatchJob = { activeBatchJobId = it },
+            onOpenRecovery = { showRecovery = true },
+            onExitSelection = ::exitSelection,
+            onUpdateSelection = ::updateSelection,
+            onSearchOpenChange = { searchOpen = it },
+            onSearchChange = { search = it },
+            onSortOpenChange = { sortOpen = it },
+            onSortByNameChange = { byName -> prefs.update { it.copy(homeSortByName = byName) } },
+            onToggleGrid = { prefs.update { it.copy(homeGrid = !it.homeGrid) } },
+            onOpenSettings = { settingsStart = SettingsStart.HOME.name },
+            onMenuIdChange = { menuId = it },
+            onSelectDocument = vm::select,
+            onToggleSelection = toggle,
+            onRenameDocument = ::beginRename,
+            onShareDocuments = { openShare(it) },
+            onDeleteDocuments = { askDelete(it, true) },
+            onOpenAddSources = { requestTarget = null; showAdd = true },
+            onStartPrimaryScan = {
+                requestTarget = null
+                if (prefs.settings.scanner == ScannerChoice.GOOGLE) startScanner() else startCamera()
             }
-        },
-        snackbarHost = { SnackbarHost(snack) },
-        bottomBar = {
-            if (document != null) {
-                val canOutput = !blocked && pages.isNotEmpty() && (!selecting || active.isNotEmpty())
-                BottomAppBar {
-                    ScanTool(
-                        ScanIcon.AI,
-                        stringResource(R.string.editor_tool_ai),
-                        {
-                            batchSheetSelection = ArrayList(active)
-                            batchImportChoice = null
-                            batchSheetOpen = true
-                        },
-                        Modifier.weight(1f).testTag("document-ai"),
-                        canOutput && runningBatchJob == null
-                    )
-                    ScanTool(ScanIcon.SHARE, stringResource(R.string.output_share),
-                        { openShare(listOf(document.id), active) }, Modifier.weight(1f).testTag("document-share"), canOutput)
-                    ScanTool(ScanIcon.PRINT, stringResource(R.string.output_print), { openPrint(active) },
-                        Modifier.weight(1f).testTag("document-print"), canOutput)
-                    if (selecting) {
-                        ScanTool(ScanIcon.DELETE, stringResource(R.string.delete), { askDelete(active, false) },
-                            Modifier.weight(1f).testTag("selection-delete"), canOutput)
-                    } else {
-                        ScanTool(ScanIcon.ADD, stringResource(R.string.document_add_pages),
-                            { requestTarget = document.id; showAdd = true },
-                            Modifier.weight(1f).testTag("document-add"), !blocked, emphasized = true,
-                            compactLabel = stringResource(R.string.document_add_compact))
-                    }
-                }
-            } else {
-                val toolbarProgress = homeControls.value.coerceAtLeast(0f)
-                Box(Modifier.fillMaxWidth().windowInsetsPadding(
-                    BottomAppBarDefaults.windowInsets.only(WindowInsetsSides.Bottom)
-                )) {
-                    if (toolbarProgress > 0f) {
-                        BottomAppBar(
-                            modifier = Modifier.testTag("home-selection-toolbar").clipToBounds().layout { measurable, constraints ->
-                                val bar = measurable.measure(constraints)
-                                val height = (bar.height * toolbarProgress).roundToInt()
-                                layout(bar.width, height) { bar.placeRelative(0, 0) }
-                            },
-                            windowInsets = BottomAppBarDefaults.windowInsets.only(WindowInsetsSides.Horizontal)
-                        ) {
-                            ScanTool(ScanIcon.SHARE, stringResource(R.string.output_share),
-                                { openShare(sortedDocuments.filter { it.id in active }.map { it.id }) },
-                                Modifier.weight(1f).testTag("home-selection-share"), selecting && active.isNotEmpty() && !blocked)
-                            ScanTool(ScanIcon.DELETE, stringResource(R.string.delete), { askDelete(active, true) },
-                                Modifier.weight(1f).testTag("selection-delete"), selecting && active.isNotEmpty() && !blocked)
-                        }
-                    }
-                }
+        )
+    } else {
+        DocumentDetailScreen(
+            source = source,
+            document = document,
+            pages = pages,
+            pageInfo = pageInfo,
+            gridState = scrollRegistry.detailGridState(document.id),
+            blocked = blocked,
+            interactionEnabled = true,
+            selecting = selecting,
+            active = active,
+            selectableIds = selectableIds,
+            allSelected = allSelected,
+            menuId = menuId,
+            snack = snack,
+            pausedExternalRequests = pausedExternalRequests,
+            failedCount = failedCount,
+            runningBatchJob = runningBatchJob,
+            recoverableCount = totalRecoverableCount,
+            hasRecoverableJobs = recoverableJobsScope.isNotEmpty(),
+            hasRecoverableDrafts = recoverableScope.isNotEmpty(),
+            vm = vm,
+            onRetryExternal = vm.externalImports::retry,
+            onOpenBatchJob = { activeBatchJobId = it },
+            onOpenRecovery = { showRecovery = true },
+            onBack = { vm.select(null) },
+            onExitSelection = ::exitSelection,
+            onUpdateSelection = ::updateSelection,
+            onMenuIdChange = { menuId = it },
+            onRenameDocument = ::beginRename,
+            onDeleteDocument = { askDelete(it, true) },
+            onOpenOriginalSize = { onlyUnknown = true; sizeOpen = true },
+            onOpenBatchSheet = { selectedIds ->
+                batchSheetSelection = ArrayList(selectedIds)
+                batchImportChoice = null
+                batchSheetOpen = true
+            },
+            onSharePages = { selectedIds -> openShare(listOf(document.id), selectedIds) },
+            onPrintPages = ::openPrint,
+            onDeletePages = { selectedIds -> askDelete(selectedIds, false) },
+            onAddPages = { requestTarget = document.id; showAdd = true },
+            onToggleSelection = toggle,
+            onEditPage = { pageId ->
+                editorImportChoice = null
+                editorSession = UUID.randomUUID().toString()
+                editorPage = pageId
             }
-        },
-        floatingActionButton = {
-            val fabProgress = -homeControls.value
-            if (!blocked && document == null && fabProgress > 0f) {
-                Row(
-                    modifier = Modifier.graphicsLayer {
-                        alpha = fabProgress
-                        scaleX = fabProgress
-                        scaleY = fabProgress
-                    }.testTag("home-fabs"),
-                    horizontalArrangement = Arrangement.spacedBy(ScanSpacing.small),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    SmallFloatingActionButton(onClick = {
-                        if (!selecting) { requestTarget = null; showAdd = true }
-                    }, modifier = Modifier.minimumInteractiveComponentSize().testTag("import-sources")) {
-                        ScanGlyph(ScanIcon.IMAGES, stringResource(R.string.import_sources))
-                    }
-                    ExtendedFloatingActionButton(onClick = {
-                        if (!selecting) {
-                            requestTarget = null
-                            if (prefs.settings.scanner == ScannerChoice.GOOGLE) startScanner() else startCamera()
-                        }
-                    }, text = { Text(stringResource(R.string.scan)) }, icon = { ScanGlyph(ScanIcon.SCAN) })
-                }
-            }
-        }
-    ) { padding ->
-        Column(Modifier.fillMaxSize().padding(padding).padding(horizontal = ScanSpacing.page)) {
-            if (blocked) LinearProgressIndicator(Modifier.fillMaxWidth())
-            pausedExternalRequests.firstOrNull()?.let { request ->
-                TextButton(
-                    onClick = { vm.externalImports.retry(request) },
-                    modifier = Modifier.testTag("retry-external-import")
-                ) {
-                    Text(stringResource(R.string.external_import_retry_paused, pausedExternalRequests.size))
-                }
-            }
-            if (failedCount > 0) Text(stringResource(R.string.failed_imports, failedCount),
-                color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(vertical = ScanSpacing.small))
-            if (runningBatchJob != null && !selecting) {
-                FilledTonalButton(
-                    onClick = { activeBatchJobId = runningBatchJob.id },
-                    modifier = Modifier.fillMaxWidth().padding(bottom = ScanSpacing.small).testTag("batch-status-banner")
-                ) {
-                    Text(
-                        stringResource(
-                            R.string.batch_banner_running,
-                            runningBatchJob.documentName,
-                            runningBatchJob.completedItems + runningBatchJob.failedItems,
-                            runningBatchJob.totalItems
-                        ),
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
-            }
-            val totalRecoverableCount = recoverableScope.size + recoverableJobsScope.size
-            if (document == null && totalRecoverableCount > 0 && !selecting) {
-                FilledTonalButton(onClick = { showRecovery = true }, enabled = !blocked,
-                    modifier = Modifier.fillMaxWidth().testTag("recover-drafts")) {
-                    Text(
-                        if (recoverableJobsScope.isNotEmpty()) {
-                            stringResource(R.string.recover_center_count, totalRecoverableCount)
-                        } else {
-                            stringResource(R.string.recover_drafts_count, recoverableScope.size)
-                        }
-                    )
-                }
-            }
-            if (document == null) {
-                Row(Modifier.fillMaxWidth().heightIn(min = ScanSpacing.touch), horizontalArrangement = Arrangement.End) {
-                    if (!selecting) {
-                        Box {
-                            ScanIconButton(ScanIcon.SORT, stringResource(R.string.sort_documents), { sortOpen = true }, Modifier.testTag("sort-open"))
-                            DropdownMenu(expanded = sortOpen, onDismissRequest = { sortOpen = false }) {
-                                listOf(false to R.string.sort_recent, true to R.string.sort_name).forEach { (byName, label) ->
-                                    DropdownMenuItem(text = { Text(stringResource(label)) }, onClick = {
-                                        prefs.update { it.copy(homeSortByName = byName) }
-                                        sortOpen = false
-                                    },
-                                        leadingIcon = { if (sortName == byName) ScanGlyph(ScanIcon.CHECK) })
-                                }
-                            }
-                        }
-                        ScanIconButton(
-                            if (grid) ScanIcon.LIST else ScanIcon.GRID,
-                            stringResource(if (grid) R.string.list_view else R.string.grid_view),
-                            { prefs.update { it.copy(homeGrid = !it.homeGrid) } },
-                            Modifier.testTag("layout-toggle")
-                        )
-                    }
-                }
-                val navigation = BottomAppBarDefaults.windowInsets.asPaddingValues()
-                val contentPadding = remember(padding, navigation) {
-                    // Read Scaffold's measured inset during lazy layout. The bar takes over
-                    // the FAB space only as it rises, including when motion reverses.
-                    object : PaddingValues by PaddingValues(0.dp) {
-                        override fun calculateBottomPadding(): Dp {
-                            val bar = padding.calculateBottomPadding() - navigation.calculateBottomPadding()
-                            return (96.dp - bar.coerceAtLeast(0.dp)).coerceAtLeast(ScanSpacing.page)
-                        }
-                    }
-                }
-                DocumentList(source, visibleDocuments, blocked, search, grid, contentPadding, selecting, active, menuId, { menuId = it },
-                    select = { if (selecting) toggle(it) else vm.select(it) }, toggle = toggle,
-                    rename = ::beginRename, share = { openShare(listOf(it.id)) }, delete = { askDelete(setOf(it.id), true) })
-            } else {
-                val sizes = pageInfo.filterNotNull().map { it.geometry.physicalWidthMm to it.geometry.physicalHeightMm }.distinct()
-                val count = stringResource(R.string.page_count, pages.size)
-                val sizeText = when {
-                    pageInfo.any { it == null } -> null
-                    sizes.size > 1 -> stringResource(R.string.mixed_sizes)
-                    else -> sizes.singleOrNull()?.let { (w, h) -> if (w != null && h != null) paperLabel(w, h) else null }
-                }
-                Row(Modifier.fillMaxWidth().padding(vertical = ScanSpacing.small), verticalAlignment = Alignment.CenterVertically) {
-                    Text(if (sizeText == null) count else "$count · $sizeText",
-                        Modifier.weight(1f).testTag("detail-summary"), style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    if (recoverableScope.isNotEmpty() || recoverableJobsScope.isNotEmpty() || document.draft) {
-                        TextButton(
-                            onClick = { showRecovery = true },
-                            enabled = recoverableScope.isNotEmpty() || recoverableJobsScope.isNotEmpty(),
-                            modifier = Modifier.testTag("detail-recover")
-                        ) {
-                            Text(
-                                if (recoverableJobsScope.isNotEmpty()) stringResource(R.string.recover_center_count, totalRecoverableCount)
-                                else stringResource(R.string.import_draft)
-                            )
-                        }
-                    }
-                }
-                PageList(source, document, pages, pageInfo, blocked, selecting, active, vm, toggle) { pageId ->
-                    editorImportChoice = null
-                    editorSession = UUID.randomUUID().toString(); editorPage = pageId
-                }
-            }
-        }
+        )
     }
     // A restored selection must never temporarily become an all-pages operation.
     if (batchSheetOpen && document != null &&
@@ -918,91 +730,6 @@ fun DocumentScreen(
     }
 }
 
-private fun formatSize(value: Double) = java.text.DecimalFormat("0.##").format(value)
-
-private fun paperLabel(width: Double, height: Double): String {
-    val paper = Paper.entries.firstOrNull {
-        (kotlin.math.abs(it.mm.width - width) < .05 && kotlin.math.abs(it.mm.height - height) < .05) ||
-            (kotlin.math.abs(it.mm.height - width) < .05 && kotlin.math.abs(it.mm.width - height) < .05)
-    }
-    return paper?.name?.replace('_', ' ') ?: "${formatSize(width)} × ${formatSize(height)} mm"
-}
-
-@Composable
-private fun DocumentMenu(blocked: Boolean, open: Boolean, setOpen: (Boolean) -> Unit, rename: () -> Unit, delete: () -> Unit, size: (() -> Unit)? = null, share: (() -> Unit)? = null, shareEnabled: Boolean = true, modifier: Modifier = Modifier) {
-    Box {
-        ScanIconButton(ScanIcon.MORE, stringResource(R.string.more_actions), { setOpen(true) }, modifier, !blocked)
-        DropdownMenu(expanded = open, onDismissRequest = { setOpen(false) }) {
-            DropdownMenuItem(text = { Text(stringResource(R.string.rename)) }, onClick = { setOpen(false); rename() })
-            if (share != null) DropdownMenuItem(text = { Text(stringResource(R.string.output_share)) },
-                onClick = { setOpen(false); share() }, enabled = shareEnabled, modifier = Modifier.testTag("card-share"))
-            if (size != null) DropdownMenuItem(text = { Text(stringResource(R.string.output_original_size)) }, onClick = { setOpen(false); size() })
-            DropdownMenuItem(text = { Text(stringResource(R.string.delete)) }, onClick = { setOpen(false); delete() })
-        }
-    }
-}
-
-@Composable
-private fun DocumentList(data: ScanData, documents: List<DocumentRow>, blocked: Boolean,
-    search: String, grid: Boolean, contentPadding: PaddingValues, selecting: Boolean, active: Set<String>, menuId: String?, setMenu: (String?) -> Unit,
-    select: (String) -> Unit, toggle: (String) -> Unit, rename: (DocumentRow) -> Unit, share: (DocumentRow) -> Unit, delete: (DocumentRow) -> Unit) {
-    if (documents.isEmpty()) {
-        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-            Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(ScanSpacing.small)) {
-                ScanGlyph(ScanIcon.IMAGES, tint = MaterialTheme.colorScheme.onSurfaceVariant)
-                Text(stringResource(if (search.isBlank()) R.string.empty_documents else R.string.no_search_results))
-            }
-        }
-    } else if (grid) {
-        LazyVerticalGrid(columns = GridCells.Adaptive(144.dp), contentPadding = contentPadding,
-            horizontalArrangement = Arrangement.spacedBy(ScanSpacing.grid), verticalArrangement = Arrangement.spacedBy(ScanSpacing.grid),
-            modifier = Modifier.testTag("documents-grid")) {
-            items(documents, key = { it.id }) { doc -> DocumentCard(data, doc, blocked, doc.id in active, selecting, true, menuId == doc.id, { open -> setMenu(doc.id.takeIf { open }) }, { select(doc.id) }, { toggle(doc.id) }, { rename(doc) }, { share(doc) }, { delete(doc) }) }
-        }
-    } else {
-        LazyColumn(contentPadding = contentPadding, verticalArrangement = Arrangement.spacedBy(ScanSpacing.small), modifier = Modifier.testTag("documents-list")) {
-            items(documents, key = { it.id }) { doc -> DocumentCard(data, doc, blocked, doc.id in active, selecting, false, menuId == doc.id, { open -> setMenu(doc.id.takeIf { open }) }, { select(doc.id) }, { toggle(doc.id) }, { rename(doc) }, { share(doc) }, { delete(doc) }) }
-        }
-    }
-}
-
-@OptIn(ExperimentalFoundationApi::class)
-@Composable
-private fun DocumentCard(data: ScanData, doc: DocumentRow, blocked: Boolean, checked: Boolean,
-    selecting: Boolean, grid: Boolean, menuOpen: Boolean, setMenuOpen: (Boolean) -> Unit, click: () -> Unit, longClick: () -> Unit, rename: () -> Unit, share: () -> Unit, delete: () -> Unit) {
-    val pages by remember(data, doc.id) { data.documents.observePages(doc.id) }.collectAsStateWithLifecycle(emptyList())
-    Card(modifier = Modifier.fillMaxWidth().testTag("document-" + doc.id)
-        .semantics { if (selecting) selected = checked }
-        .combinedClickable(enabled = !blocked, onClick = click, onLongClick = longClick),
-        shape = MaterialTheme.shapes.medium,
-        colors = CardDefaults.cardColors(containerColor = if (checked) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.surfaceContainer)) {
-        val cover: @Composable (Modifier) -> Unit = { modifier ->
-            val first = pages.firstOrNull()
-            if (first != null) PageThumbnail(data, first, modifier)
-            else Box(modifier.background(MaterialTheme.colorScheme.surfaceContainerHigh), contentAlignment = Alignment.Center) { ScanGlyph(ScanIcon.IMAGES) }
-        }
-        val metadata: @Composable (Modifier) -> Unit = { modifier ->
-            Column(modifier.padding(start = 12.dp, top = 12.dp, bottom = 12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Text(doc.name, style = MaterialTheme.typography.titleMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                Text(DateFormat.getDateInstance(DateFormat.MEDIUM).format(Date(doc.modifiedAt)) + " · " + stringResource(R.string.page_count, pages.size),
-                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                if (doc.draft) Text(stringResource(R.string.import_draft), style = MaterialTheme.typography.labelSmall)
-            }
-        }
-        if (grid) Column {
-            cover(Modifier.fillMaxWidth().height(132.dp))
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                metadata(Modifier.weight(1f))
-                if (selecting) Checkbox(checked, { click() }, enabled = !blocked) else DocumentMenu(blocked, menuOpen, setMenuOpen, rename, delete, share = share, shareEnabled = pages.isNotEmpty(), modifier = Modifier.testTag("card-menu-${doc.id}"))
-            }
-        } else Row(verticalAlignment = Alignment.CenterVertically) {
-            cover(Modifier.width(88.dp).height(112.dp))
-            metadata(Modifier.weight(1f))
-            if (selecting) Checkbox(checked, { click() }, enabled = !blocked) else DocumentMenu(blocked, menuOpen, setMenuOpen, rename, delete, share = share, shareEnabled = pages.isNotEmpty(), modifier = Modifier.testTag("card-menu-${doc.id}"))
-        }
-    }
-}
-
 @Composable
 private fun DeleteConfirmation(count: Int, dismiss: () -> Unit, confirm: () -> Unit) {
     ScanDialog(onDismissRequest = dismiss,
@@ -1010,24 +737,4 @@ private fun DeleteConfirmation(count: Int, dismiss: () -> Unit, confirm: () -> U
         text = { Text(stringResource(R.string.delete_confirm, count)) },
         confirmButton = { ScanDialogAction(ScanDialogActionRole.Destructive, onClick = confirm) { Text(stringResource(R.string.delete)) } },
         dismissButton = { ScanDialogAction(ScanDialogActionRole.Secondary, onClick = dismiss) { Text(stringResource(R.string.cancel)) } })
-}
-
-@Composable
-internal fun PageThumbnail(data: ScanData, page: PageRow, modifier: Modifier) {
-    val head by remember(data,page.id) { data.documents.observeHead(page.id) }.collectAsStateWithLifecycle(null)
-    var bitmap by remember(page.id,head?.revisionId) { mutableStateOf<Bitmap?>(null) }
-    var failed by remember(page.id,head?.revisionId) { mutableStateOf(false) }
-    LaunchedEffect(data,page.id,head?.revisionId) {
-        val revision = head?.revisionId ?: return@LaunchedEffect
-        try { bitmap = data.renderer.render(data.documents.renderSnapshot(page.id,revision),RenderSpec(maxEdge=512)) }
-        catch (e: CancellationException) { throw e }
-        catch (_: Exception) { failed = true }
-    }
-    Box(modifier.background(MaterialTheme.colorScheme.surfaceContainerHigh), contentAlignment = Alignment.Center) {
-        val image = bitmap
-        if (image != null) Image(image.asImageBitmap(), contentDescription = stringResource(R.string.preview),
-            modifier = Modifier.fillMaxSize().padding(6.dp), contentScale = ContentScale.Fit)
-        else if (failed) Text(stringResource(R.string.preview_failed), color = MaterialTheme.colorScheme.onSurfaceVariant)
-        else CircularProgressIndicator(Modifier.size(24.dp))
-    }
 }

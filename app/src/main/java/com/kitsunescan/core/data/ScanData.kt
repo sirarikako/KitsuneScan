@@ -1,6 +1,7 @@
 package com.kitsunescan.core.data
 
 import android.content.Context
+import com.kitsunescan.core.imaging.PageThumbnailCache
 import com.kitsunescan.core.storage.AssetStore
 import com.kitsunescan.feature.importing.ImportCoordinator
 import com.kitsunescan.feature.importing.ExternalImportQueue
@@ -22,6 +23,7 @@ class ScanData private constructor(
     val documents: DocumentRepository,
     val importer: ImportCoordinator,
     val renderer: PageRenderer,
+    val thumbnails: PageThumbnailCache,
     val restoration: RestorationCoordinator,
     val outputPreferences: OutputPreferences,
     val aiPreferences: LocalAiPreferences,
@@ -41,13 +43,17 @@ class ScanData private constructor(
             val appContext = context.applicationContext
             val db = ScanDatabase.open(appContext)
             var localEngine: LocalRestorationAdapter? = null
+            var thumbnails: PageThumbnailCache? = null
             try {
                 val root = File(appContext.filesDir, "scan-data")
                 val store = AssetStore(db, root)
                 store.recover()
                 val outputPreferences = OutputPreferences(appContext)
                 val aiPreferences = LocalAiPreferences(appContext)
-                val repository = DocumentRepository(db, outputPreferences::documentDefault)
+                val cache = PageThumbnailCache()
+                appContext.registerComponentCallbacks(cache)
+                thumbnails = cache
+                val repository = DocumentRepository(db, outputPreferences::documentDefault, cache::evictPages)
                 val importer = ImportCoordinator(db, store, repository) { persistedDefaultFilter(appContext) }
                 val managedExternal = withContext(Dispatchers.IO) {
                     ExternalImportQueue.managedDocumentIds(appContext.filesDir)
@@ -93,6 +99,7 @@ class ScanData private constructor(
                     documents = repository,
                     importer = importer,
                     renderer = renderer,
+                    thumbnails = cache,
                     restoration = RestorationCoordinator(repository, renderer),
                     outputPreferences = outputPreferences,
                     aiPreferences = aiPreferences,
@@ -101,6 +108,7 @@ class ScanData private constructor(
                     batch = batchManager
                 ).also { instance = it }
             } catch (error: Throwable) {
+                thumbnails?.let { runCatching { appContext.unregisterComponentCallbacks(it) } }
                 runCatching { localEngine?.close() }
                 db.close()
                 throw error

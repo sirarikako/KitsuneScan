@@ -74,9 +74,13 @@ private suspend fun AwaitPointerEventScope.heldStill(down: PointerInputChange): 
 internal fun ColumnScope.PageList(
     data: ScanData, document: DocumentRow, pages: List<PageRow>, info: List<RenderSnapshot?>,
     blocked: Boolean, selecting: Boolean, active: Set<String>, vm: DocumentsViewModel,
-    toggle: (String) -> Unit, edit: (String) -> Unit
+    toggle: (String) -> Unit,
+    gridState: LazyGridState = rememberLazyGridState(),
+    interactionEnabled: Boolean = true,
+    edit: (String) -> Unit
 ) {
-    val grid = rememberLazyGridState()
+    val grid = gridState
+    val effectiveBlocked = blocked || !interactionEnabled
     val haptics = LocalHapticFeedback.current
     val ids = remember(pages) { pages.map { it.id } }
     val restored = remember(info) {
@@ -127,8 +131,8 @@ internal fun ColumnScope.PageList(
         contentPadding = PaddingValues(bottom = ScanSpacing.grid),
         horizontalArrangement = Arrangement.spacedBy(ScanSpacing.grid),
         verticalArrangement = Arrangement.spacedBy(ScanSpacing.grid),
-        modifier = Modifier.weight(1f).testTag("pages-grid").pointerInput(document.id, ids, blocked) {
-            if (blocked) return@pointerInput
+        modifier = Modifier.weight(1f).testTag("pages-grid").pointerInput(document.id, ids, effectiveBlocked) {
+            if (effectiveBlocked) return@pointerInput
             awaitEachGesture {
                 val down = awaitFirstDown(pass = PointerEventPass.Initial)
                 if (pending != null || grid.isScrollInProgress) return@awaitEachGesture
@@ -199,7 +203,7 @@ internal fun ColumnScope.PageList(
                 modifier = position.fillMaxWidth().height(160.dp).testTag("page-" + page.id)
                     .semantics {
                         if (selecting) selected = checked
-                        if (!blocked) {
+                        if (!effectiveBlocked) {
                             if (!selecting) onLongClick { selectOnHold(page.id); true }
                             customActions = buildList {
                                 if (index > 0) add(CustomAccessibilityAction(up) { vm.move(document.id, page.id, -1); true })
@@ -207,7 +211,7 @@ internal fun ColumnScope.PageList(
                             }
                         }
                     }
-                    .clickable(enabled = !blocked) { if (selecting) toggle(page.id) else edit(page.id) }
+                    .clickable(enabled = !effectiveBlocked) { if (selecting) toggle(page.id) else edit(page.id) }
             ) {
                 Box(Modifier.fillMaxSize()) {
                     PageThumbnail(data, page, Modifier.fillMaxSize())
@@ -225,7 +229,7 @@ internal fun ColumnScope.PageList(
                             tint = MaterialTheme.colorScheme.primary)
                     }
                     if (selecting) {
-                        Checkbox(checked, onCheckedChange = null, enabled = !blocked,
+                        Checkbox(checked, onCheckedChange = null, enabled = !effectiveBlocked,
                             modifier = Modifier.align(Alignment.TopEnd).padding(ScanSpacing.small).size(24.dp))
                     }
                 }
