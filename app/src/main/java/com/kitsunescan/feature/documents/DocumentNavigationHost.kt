@@ -267,7 +267,8 @@ internal fun DocumentNavigationHost(
         onTransitionStateChanged(leaving, active, kind, p)
     }
 
-    Box(modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
+    CompositionLocalProvider(LocalActiveTransitionState provides (kind to p)) {
+        Box(modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
         if (animating && leaving != null) {
             // Do not keep a closed EditorScreen composing after its VM session was cleared;
             // Editor->Settings keeps the session alive, so it can safely render as read-only underneath.
@@ -361,6 +362,7 @@ internal fun DocumentNavigationHost(
         }
 
         overlay(leaving, active, kind, p)
+        }
     }
 }
 

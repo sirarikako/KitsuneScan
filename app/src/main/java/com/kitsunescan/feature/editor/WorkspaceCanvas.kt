@@ -15,6 +15,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.MutableState
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
@@ -198,6 +199,17 @@ internal fun WorkspaceCanvas(
         }
         val native = detail.bitmap.takeIf { detail.content == content && enlarged && !transient }
         val bitmap = native ?: preview
+        val sharedTransition = com.kitsunescan.feature.documents.LocalSharedImageTransition.current
+        val (navTransitionKind, navTransitionProgress) = com.kitsunescan.feature.documents.LocalActiveTransitionState.current
+        val hiddenBySharedOverlay = sharedTransition?.isHidingPage(content.page, navTransitionKind, navTransitionProgress) == true
+        val rootOrigin = origin
+        if (sharedTransition != null && rootOrigin != null && !display.image.isEmpty) {
+            val rootImageRect = display.image.translate(rootOrigin)
+            SideEffect {
+                sharedTransition.recordEditorCanvas(content.page, rootImageRect, zoomed = enlarged)
+                sharedTransition.updateOpenTarget(content.page, rootImageRect, upgradedBitmap = bitmap)
+            }
+        }
         Canvas(
             Modifier.fillMaxSize()
                 .onGloballyPositioned { origin = it.positionInRoot() }
@@ -226,7 +238,9 @@ internal fun WorkspaceCanvas(
             if (bitmap != null && !drawn.isEmpty) {
                 val frame = WorkspaceFrame(drawn.translate(root), visible, observation,
                     content = WorkspaceContent(edited = transient), detail = bitmap.width) { rect, alpha ->
-                    drawBrushPage(bitmap, rect, rect, alpha = alpha)
+                    if (!hiddenBySharedOverlay) {
+                        drawBrushPage(bitmap, rect, rect, alpha = alpha)
+                    }
                 }
                 visit.present(this, frame, cropReturn = cropReturnMotion)
             } else if (source != null) {

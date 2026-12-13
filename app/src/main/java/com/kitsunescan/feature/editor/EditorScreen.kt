@@ -26,6 +26,7 @@ fun EditorScreen(
     initialImportChoice: ProcessingChoice? = null,
     hasActiveBatchJob: Boolean = false,
     interactionEnabled: Boolean = true,
+    onExitOutcome: (EditorExitOutcome) -> Unit = {},
     onInitialHandwritingConsumed: () -> Unit = {}
 ) {
     val state by vm.state.collectAsStateWithLifecycle()
@@ -40,7 +41,14 @@ fun EditorScreen(
         }
     }
     var destination by rememberSaveable(session) { mutableStateOf<String?>(null) }
-    LaunchedEffect(state.closed) { if (state.closed && vm.state.value.closed) close(destination) }
+    LaunchedEffect(state.closed) {
+        if (state.closed && vm.state.value.closed) {
+            if (destination == null) {
+                vm.state.value.exitOutcome?.let(onExitOutcome)
+            }
+            close(destination)
+        }
+    }
     var askExit by rememberSaveable(session) { mutableStateOf(false) }
     val workspace = state.workspace
     var sizeOpen by rememberSaveable(session) { mutableStateOf(false) }

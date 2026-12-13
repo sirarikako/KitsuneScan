@@ -13,8 +13,14 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -29,7 +35,8 @@ internal fun PageThumbnail(
     data: ScanData,
     page: PageRow,
     modifier: Modifier,
-    imageModifier: Modifier = Modifier
+    imageModifier: Modifier = Modifier,
+    registerBounds: Boolean = false
 ) {
     val spec = PageThumbnailCache.DEFAULT_SPEC
     val head by remember(data, page.id) { data.documents.observeHead(page.id) }.collectAsStateWithLifecycle(null)
@@ -88,18 +95,78 @@ internal fun PageThumbnail(
         else -> null
     }
 
+    val boundsRegistry = if (registerBounds) LocalThumbnailBoundsRegistry.current else null
+    val sharedTransition = if (registerBounds) LocalSharedImageTransition.current else null
+    val (transitionKind, transitionProgress) = if (registerBounds) LocalActiveTransitionState.current else (PageTransitionKind.NONE to 1f)
+    val hiddenByOverlay = sharedTransition?.isHidingPage(page.id, transitionKind, transitionProgress) == true
+
+    var lastContainerRect by remember(page.id) { mutableStateOf(Rect.Zero) }
+    var lastVisible by remember(page.id) { mutableStateOf(false) }
+    if (boundsRegistry != null) {
+        SideEffect {
+            if (lastVisible && !lastContainerRect.isEmpty) {
+                val imgRect = displayed?.let { computeFitImageRect(lastContainerRect, it.width, it.height) } ?: Rect.Zero
+                boundsRegistry.update(
+                    ThumbnailAnchor(
+                        pageId = page.id,
+                        revisionId = confirmedRevision ?: loadedRevision,
+                        bitmap = displayed,
+                        containerRect = lastContainerRect,
+                        imageRect = imgRect,
+                        visible = true
+                    )
+                )
+            }
+        }
+    }
+
     Box(modifier.background(MaterialTheme.colorScheme.surfaceContainerHigh), contentAlignment = Alignment.Center) {
-        if (displayed != null) {
-            Image(
-                bitmap = displayed.asImageBitmap(),
-                contentDescription = stringResource(R.string.preview),
-                modifier = Modifier.fillMaxSize().padding(6.dp).then(imageModifier),
-                contentScale = ContentScale.Fit
-            )
-        } else if (failed) {
-            Text(stringResource(R.string.preview_failed), color = MaterialTheme.colorScheme.onSurfaceVariant)
-        } else {
-            CircularProgressIndicator(Modifier.size(24.dp))
+        Box(
+            Modifier
+                .fillMaxSize()
+                .padding(6.dp)
+                .then(
+                    if (boundsRegistry != null) {
+                        Modifier.onGloballyPositioned { coords ->
+                            val container = Rect(
+                                coords.positionInRoot(),
+                                Size(coords.size.width.toFloat(), coords.size.height.toFloat())
+                            )
+                            val clipped = coords.boundsInRoot()
+                            val visible = !clipped.isEmpty && clipped.width >= 1f && clipped.height >= 1f
+                            lastContainerRect = container
+                            lastVisible = visible
+                            val imgRect = displayed?.let { computeFitImageRect(container, it.width, it.height) } ?: Rect.Zero
+                            boundsRegistry.update(
+                                ThumbnailAnchor(
+                                    pageId = page.id,
+                                    revisionId = confirmedRevision ?: loadedRevision,
+                                    bitmap = displayed,
+                                    containerRect = container,
+                                    imageRect = imgRect,
+                                    visible = visible
+                                )
+                            )
+                        }
+                    } else Modifier
+                ),
+            contentAlignment = Alignment.Center
+        ) {
+            if (displayed != null) {
+                Image(
+                    bitmap = displayed.asImageBitmap(),
+                    contentDescription = stringResource(R.string.preview),
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .graphicsLayer { alpha = if (hiddenByOverlay) 0f else 1f }
+                        .then(imageModifier),
+                    contentScale = ContentScale.Fit
+                )
+            } else if (failed) {
+                Text(stringResource(R.string.preview_failed), color = MaterialTheme.colorScheme.onSurfaceVariant)
+            } else {
+                CircularProgressIndicator(Modifier.size(24.dp))
+            }
         }
     }
 }

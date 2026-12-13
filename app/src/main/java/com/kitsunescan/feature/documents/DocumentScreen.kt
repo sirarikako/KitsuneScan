@@ -589,143 +589,215 @@ fun DocumentScreen(
             }
         }
     }
-    DocumentNavigationHost(destination = destination) { dest, interactionEnabled ->
-        when (dest) {
-            is DocumentDestination.Home -> {
-                DocumentHomeScreen(
-                    source = source,
-                    visibleDocuments = visibleDocuments,
-                    sortedDocuments = sortedDocuments,
-                    grid = grid,
-                    sortName = sortName,
-                    gridState = scrollRegistry.homeGridState,
-                    listState = scrollRegistry.homeListState,
-                    blocked = blocked,
-                    interactionEnabled = interactionEnabled,
-                    selecting = if (document == null) selecting else false,
-                    active = if (document == null) active else emptySet(),
-                    selectableIds = if (document == null) selectableIds else emptyList(),
-                    allSelected = if (document == null) allSelected else false,
-                    homeControls = homeControls,
-                    searchOpen = searchOpen,
-                    search = search,
-                    sortOpen = if (interactionEnabled) sortOpen else false,
-                    menuId = if (interactionEnabled) menuId else null,
-                    snack = snack,
-                    pausedExternalRequests = pausedExternalRequests,
-                    failedCount = failedCount,
-                    runningBatchJob = runningBatchJob,
-                    recoverableCount = recoverable.size + actionableBatchJobs.size,
-                    hasRecoverableJobs = actionableBatchJobs.isNotEmpty(),
-                    onRetryExternal = vm.externalImports::retry,
-                    onOpenBatchJob = { jobId ->
-                        batchTrigger = NavigationTrigger.USER_TAP.name
-                        activeBatchJobId = jobId
-                    },
-                    onOpenRecovery = { showRecovery = true },
-                    onExitSelection = ::exitSelection,
-                    onUpdateSelection = ::updateSelection,
-                    onSearchOpenChange = { searchOpen = it },
-                    onSearchChange = { search = it },
-                    onSortOpenChange = { sortOpen = it },
-                    onSortByNameChange = { byName -> prefs.update { it.copy(homeSortByName = byName) } },
-                    onToggleGrid = { prefs.update { it.copy(homeGrid = !it.homeGrid) } },
-                    onOpenSettings = { settingsStart = SettingsStart.HOME.name },
-                    onMenuIdChange = { menuId = it },
-                    onSelectDocument = vm::select,
-                    onToggleSelection = toggle,
-                    onRenameDocument = ::beginRename,
-                    onShareDocuments = { openShare(it) },
-                    onDeleteDocuments = { askDelete(it, true) },
-                    onOpenAddSources = { requestTarget = null; showAdd = true },
-                    onStartPrimaryScan = {
-                        requestTarget = null
-                        if (prefs.settings.scanner == ScannerChoice.GOOGLE) startScanner() else startCamera()
-                    }
-                )
+    val thumbnailRegistry = remember { ThumbnailBoundsRegistry() }
+    val sharedTransition = remember { SharedImageTransitionController() }
+    val configuration = androidx.compose.ui.platform.LocalConfiguration.current
+    LaunchedEffect(selected, configuration.orientation, configuration.screenWidthDp, configuration.screenHeightDp) {
+        thumbnailRegistry.clear()
+        sharedTransition.clearFlight()
+    }
+    LaunchedEffect(destination, document?.id) {
+        val detailId = (destination as? DocumentDestination.Detail)?.documentId ?: return@LaunchedEffect
+        val gridState = scrollRegistry.detailGridState(detailId)
+        snapshotFlow { gridState.layoutInfo.visibleItemsInfo.mapNotNull { it.key as? String }.toSet() }
+            .collect { visibleIds ->
+                if (visibleIds.isNotEmpty()) {
+                    thumbnailRegistry.retainOnly(visibleIds)
+                }
             }
-            is DocumentDestination.Detail -> {
-                val liveDoc = document?.takeIf { it.id == dest.documentId }
-                val cachedDetail = lastDetailVisual?.takeIf { it.document.id == dest.documentId }
-                val detailDoc = liveDoc ?: documents.firstOrNull { it.id == dest.documentId } ?: cachedDetail?.document
-                if (detailDoc != null) {
-                    val detailPages = if (liveDoc != null) pages else cachedDetail?.pages.orEmpty()
-                    val detailPageInfo = if (liveDoc != null) pageInfo else cachedDetail?.pageInfo.orEmpty()
-                    val detailRecoverable = recoverable.filter { it.documentId == detailDoc.id }
-                    val detailRecoverableJobs = actionableBatchJobs.filter { it.documentId == detailDoc.id }
-                    DocumentDetailScreen(
+    }
+    DisposableEffect(sharedTransition, thumbnailRegistry) {
+        onDispose {
+            sharedTransition.clearAll()
+            thumbnailRegistry.clear()
+        }
+    }
+
+    CompositionLocalProvider(
+        LocalThumbnailBoundsRegistry provides thumbnailRegistry,
+        LocalSharedImageTransition provides sharedTransition
+    ) {
+        DocumentNavigationHost(
+            destination = destination,
+            sharedImageOpenReady = sharedTransition.activeFlight?.direction == SharedImageDirection.OPEN,
+            sharedImageCloseReady = sharedTransition.activeFlight?.direction == SharedImageDirection.CLOSE,
+            onTransitionStateChanged = { _, _, kind, progress ->
+                if (progress >= 1f && kind == PageTransitionKind.NONE && sharedTransition.activeFlight != null) {
+                    sharedTransition.clearFlight()
+                }
+            },
+            overlay = { _, _, kind, progress ->
+                SharedImageOverlay(sharedTransition, kind, progress)
+            }
+        ) { dest, interactionEnabled ->
+            when (dest) {
+                is DocumentDestination.Home -> {
+                    DocumentHomeScreen(
                         source = source,
-                        document = detailDoc,
-                        pages = detailPages,
-                        pageInfo = detailPageInfo,
-                        gridState = scrollRegistry.detailGridState(detailDoc.id),
+                        visibleDocuments = visibleDocuments,
+                        sortedDocuments = sortedDocuments,
+                        grid = grid,
+                        sortName = sortName,
+                        gridState = scrollRegistry.homeGridState,
+                        listState = scrollRegistry.homeListState,
                         blocked = blocked,
                         interactionEnabled = interactionEnabled,
-                        selecting = if (liveDoc != null) selecting else false,
-                        active = if (liveDoc != null) active else emptySet(),
-                        selectableIds = if (liveDoc != null) selectableIds else emptyList(),
-                        allSelected = if (liveDoc != null) allSelected else false,
+                        selecting = if (document == null) selecting else false,
+                        active = if (document == null) active else emptySet(),
+                        selectableIds = if (document == null) selectableIds else emptyList(),
+                        allSelected = if (document == null) allSelected else false,
+                        homeControls = homeControls,
+                        searchOpen = searchOpen,
+                        search = search,
+                        sortOpen = if (interactionEnabled) sortOpen else false,
                         menuId = if (interactionEnabled) menuId else null,
                         snack = snack,
                         pausedExternalRequests = pausedExternalRequests,
                         failedCount = failedCount,
                         runningBatchJob = runningBatchJob,
-                        recoverableCount = detailRecoverable.size + detailRecoverableJobs.size,
-                        hasRecoverableJobs = detailRecoverableJobs.isNotEmpty(),
-                        hasRecoverableDrafts = detailRecoverable.isNotEmpty(),
-                        vm = vm,
+                        recoverableCount = recoverable.size + actionableBatchJobs.size,
+                        hasRecoverableJobs = actionableBatchJobs.isNotEmpty(),
                         onRetryExternal = vm.externalImports::retry,
                         onOpenBatchJob = { jobId ->
                             batchTrigger = NavigationTrigger.USER_TAP.name
                             activeBatchJobId = jobId
                         },
                         onOpenRecovery = { showRecovery = true },
-                        onBack = { vm.select(null) },
                         onExitSelection = ::exitSelection,
                         onUpdateSelection = ::updateSelection,
+                        onSearchOpenChange = { searchOpen = it },
+                        onSearchChange = { search = it },
+                        onSortOpenChange = { sortOpen = it },
+                        onSortByNameChange = { byName -> prefs.update { it.copy(homeSortByName = byName) } },
+                        onToggleGrid = { prefs.update { it.copy(homeGrid = !it.homeGrid) } },
+                        onOpenSettings = { settingsStart = SettingsStart.HOME.name },
                         onMenuIdChange = { menuId = it },
-                        onRenameDocument = ::beginRename,
-                        onDeleteDocument = { askDelete(it, true) },
-                        onOpenOriginalSize = { onlyUnknown = true; sizeOpen = true },
-                        onOpenBatchSheet = { selectedIds ->
-                            batchSheetSelection = ArrayList(selectedIds)
-                            batchImportChoice = null
-                            batchSheetOpen = true
-                        },
-                        onSharePages = { selectedIds -> openShare(listOf(detailDoc.id), selectedIds) },
-                        onPrintPages = ::openPrint,
-                        onDeletePages = { selectedIds -> askDelete(selectedIds, false) },
-                        onAddPages = { requestTarget = detailDoc.id; showAdd = true },
+                        onSelectDocument = vm::select,
                         onToggleSelection = toggle,
-                        onEditPage = { pageId ->
-                            editorImportChoice = null
-                            editorTrigger = NavigationTrigger.USER_TAP.name
-                            editorSession = UUID.randomUUID().toString()
-                            editorPage = pageId
+                        onRenameDocument = ::beginRename,
+                        onShareDocuments = { openShare(it) },
+                        onDeleteDocuments = { askDelete(it, true) },
+                        onOpenAddSources = { requestTarget = null; showAdd = true },
+                        onStartPrimaryScan = {
+                            requestTarget = null
+                            if (prefs.settings.scanner == ScannerChoice.GOOGLE) startScanner() else startCamera()
                         }
                     )
                 }
-            }
-            is DocumentDestination.Editor -> {
-                editorInterface.SaveableStateProvider(dest.sessionId) {
-                    EditorScreen(
-                        pageId = dest.pageId,
-                        session = dest.sessionId,
-                        initialImportChoice = editorImportChoice,
-                        onInitialHandwritingConsumed = { editorImportChoice = null },
-                        hasActiveBatchJob = runningBatchJob != null,
-                        interactionEnabled = interactionEnabled,
-                        close = { target ->
-                            editorInterface.removeState(dest.sessionId)
-                            editorImportChoice = null
-                            if (target != null) editorSession = UUID.randomUUID().toString()
-                            editorPage = target
-                        },
-                        openSettings = { start -> settingsStart = start.name },
-                        vm = viewModel(key = "page-editor")
-                    )
+                is DocumentDestination.Detail -> {
+                    val liveDoc = document?.takeIf { it.id == dest.documentId }
+                    val cachedDetail = lastDetailVisual?.takeIf { it.document.id == dest.documentId }
+                    val detailDoc = liveDoc ?: documents.firstOrNull { it.id == dest.documentId } ?: cachedDetail?.document
+                    if (detailDoc != null) {
+                        val detailPages = if (liveDoc != null) pages else cachedDetail?.pages.orEmpty()
+                        val detailPageInfo = if (liveDoc != null) pageInfo else cachedDetail?.pageInfo.orEmpty()
+                        val detailRecoverable = recoverable.filter { it.documentId == detailDoc.id }
+                        val detailRecoverableJobs = actionableBatchJobs.filter { it.documentId == detailDoc.id }
+                        DocumentDetailScreen(
+                            source = source,
+                            document = detailDoc,
+                            pages = detailPages,
+                            pageInfo = detailPageInfo,
+                            gridState = scrollRegistry.detailGridState(detailDoc.id),
+                            blocked = blocked,
+                            interactionEnabled = interactionEnabled,
+                            selecting = if (liveDoc != null) selecting else false,
+                            active = if (liveDoc != null) active else emptySet(),
+                            selectableIds = if (liveDoc != null) selectableIds else emptyList(),
+                            allSelected = if (liveDoc != null) allSelected else false,
+                            menuId = if (interactionEnabled) menuId else null,
+                            snack = snack,
+                            pausedExternalRequests = pausedExternalRequests,
+                            failedCount = failedCount,
+                            runningBatchJob = runningBatchJob,
+                            recoverableCount = detailRecoverable.size + detailRecoverableJobs.size,
+                            hasRecoverableJobs = detailRecoverableJobs.isNotEmpty(),
+                            hasRecoverableDrafts = detailRecoverable.isNotEmpty(),
+                            vm = vm,
+                            onRetryExternal = vm.externalImports::retry,
+                            onOpenBatchJob = { jobId ->
+                                batchTrigger = NavigationTrigger.USER_TAP.name
+                                activeBatchJobId = jobId
+                            },
+                            onOpenRecovery = { showRecovery = true },
+                            onBack = { vm.select(null) },
+                            onExitSelection = ::exitSelection,
+                            onUpdateSelection = ::updateSelection,
+                            onMenuIdChange = { menuId = it },
+                            onRenameDocument = ::beginRename,
+                            onDeleteDocument = { askDelete(it, true) },
+                            onOpenOriginalSize = { onlyUnknown = true; sizeOpen = true },
+                            onOpenBatchSheet = { selectedIds ->
+                                batchSheetSelection = ArrayList(selectedIds)
+                                batchImportChoice = null
+                                batchSheetOpen = true
+                            },
+                            onSharePages = { selectedIds -> openShare(listOf(detailDoc.id), selectedIds) },
+                            onPrintPages = ::openPrint,
+                            onDeletePages = { selectedIds -> askDelete(selectedIds, false) },
+                            onAddPages = { requestTarget = detailDoc.id; showAdd = true },
+                            onToggleSelection = toggle,
+                            onEditPage = { pageId ->
+                                val anchor = thumbnailRegistry.get(pageId)
+                                val borrowed = anchor?.bitmap?.takeUnless { it.isRecycled }
+                                    ?: source.thumbnails.peekLastKnown(pageId)?.second
+                                if (anchor != null && borrowed != null && !anchor.imageRect.isEmpty) {
+                                    sharedTransition.beginOpen(pageId, borrowed, anchor.imageRect)
+                                } else {
+                                    sharedTransition.clearFlight()
+                                }
+                                editorImportChoice = null
+                                editorTrigger = NavigationTrigger.USER_TAP.name
+                                editorSession = UUID.randomUUID().toString()
+                                editorPage = pageId
+                            }
+                        )
+                    }
                 }
-            }
+                is DocumentDestination.Editor -> {
+                    editorInterface.SaveableStateProvider(dest.sessionId) {
+                        EditorScreen(
+                            pageId = dest.pageId,
+                            session = dest.sessionId,
+                            initialImportChoice = editorImportChoice,
+                            onInitialHandwritingConsumed = { editorImportChoice = null },
+                            hasActiveBatchJob = runningBatchJob != null,
+                            interactionEnabled = interactionEnabled,
+                            onExitOutcome = { outcome ->
+                                // Only collapse when returning to a visible thumbnail in unzoomed Fit state
+                                // with a legitimate formal bitmap (never a discarded draft or cropped zoomed view).
+                                val sourceRect = sharedTransition.lastEditorImageRect
+                                val targetAnchor = thumbnailRegistry.get(outcome.pageId)
+                                val samePage = sharedTransition.lastEditorPageId == outcome.pageId
+                                val formalBitmap = outcome.formalBitmap?.takeUnless { it.isRecycled }
+                                    ?: outcome.committedRevisionId?.let { rev ->
+                                        source.thumbnails.peek(outcome.pageId, rev)
+                                    }
+                                if (!sharedTransition.lastEditorZoomed && samePage && sourceRect != null &&
+                                    targetAnchor != null && formalBitmap != null
+                                ) {
+                                    val aspectW = if (outcome.width > 0) outcome.width else formalBitmap.width
+                                    val aspectH = if (outcome.height > 0) outcome.height else formalBitmap.height
+                                    val targetRect = targetAnchor.targetRectForAspect(aspectW, aspectH)
+                                    sharedTransition.beginClose(outcome.pageId, formalBitmap, sourceRect, targetRect)
+                                } else {
+                                    sharedTransition.clearFlight()
+                                }
+                            },
+                            close = { target ->
+                                editorInterface.removeState(dest.sessionId)
+                                editorImportChoice = null
+                                if (target != null) {
+                                    sharedTransition.clearFlight()
+                                    editorSession = UUID.randomUUID().toString()
+                                }
+                                editorPage = target
+                            },
+                            openSettings = { start -> settingsStart = start.name },
+                            vm = viewModel(key = "page-editor")
+                        )
+                    }
+                }
             is DocumentDestination.Batch -> {
                 val seededJob = runningBatchJob?.takeIf { it.id == dest.jobId }
                     ?: actionableBatchJobs.firstOrNull { it.id == dest.jobId }
@@ -814,6 +886,7 @@ fun DocumentScreen(
                 }
             }
         }
+    }
     }
 
     // A restored selection must never temporarily become an all-pages operation.

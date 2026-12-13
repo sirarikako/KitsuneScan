@@ -214,7 +214,7 @@ internal fun ColumnScope.PageList(
                     .clickable(enabled = !effectiveBlocked) { if (selecting) toggle(page.id) else edit(page.id) }
             ) {
                 Box(Modifier.fillMaxSize()) {
-                    PageThumbnail(data, page, Modifier.fillMaxSize())
+                    PageThumbnail(data, page, Modifier.fillMaxSize(), registerBounds = true)
                     val badge = Modifier.padding(ScanSpacing.small)
                         .background(MaterialTheme.colorScheme.surface.copy(alpha = .9f), CircleShape)
                     Box(Modifier.align(Alignment.BottomStart).then(badge).defaultMinSize(24.dp, 24.dp),

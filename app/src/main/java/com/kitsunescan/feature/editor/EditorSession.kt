@@ -83,6 +83,16 @@ internal data class BrushSession(
     val key: Any = Any()
 ) : EditorTool
 
+data class EditorExitOutcome(
+    val pageId: String,
+    val saved: Boolean,
+    val committedRevisionId: String?,
+    val committedGeneration: Long?,
+    val width: Int,
+    val height: Int,
+    val formalBitmap: Bitmap?
+)
+
 internal enum class EditorPreviewStage { SNAPSHOT, BITMAP, PARAMETERS, NATIVE, GEOMETRY, BRUSH_LOW, BRUSH_HIGH, BRUSH_PATCH, CANDIDATE }
 
 internal data class EditorState(
@@ -103,6 +113,7 @@ internal data class EditorState(
     val message: EditorMessage? = null,
     val errorNonce: Long = 0L,
     val closed: Boolean = false,
+    val exitOutcome: EditorExitOutcome? = null,
     val pageIds: List<String> = emptyList(),
     val workspace: EditorWorkspace = EditorWorkspace.main,
     val tool: EditorTool? = null,

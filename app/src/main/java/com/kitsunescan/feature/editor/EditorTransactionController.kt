@@ -220,13 +220,47 @@ internal class EditorTransactionController(
     }
 
     fun finish(save: Boolean, stopObservers: () -> Unit) = operation { source, active ->
-        if (save && active.workingRevisionId != active.baseRevisionId) source.documents.commitDraft(active.pageId, active.token, active.generation)
-        else source.documents.discardDraft(active.pageId, active.token, active.generation)
+        val snap = editor.current.snapshot
+        val stable = previews.stableBitmap?.takeUnless { it.isRecycled }
+        val dirty = active.workingRevisionId != active.baseRevisionId
+        val outcome = if (save && dirty) {
+            val committed = source.documents.commitDraft(active.pageId, active.token, active.generation)
+            val head = runCatching { source.documents.head(active.pageId) }.getOrNull()
+            val matchingStable = stable?.takeIf { snap?.revision?.id == active.workingRevisionId }
+            EditorExitOutcome(
+                pageId = active.pageId,
+                saved = true,
+                committedRevisionId = committed.id,
+                committedGeneration = head?.generation,
+                width = snap?.geometry?.width ?: 0,
+                height = snap?.geometry?.height ?: 0,
+                formalBitmap = matchingStable
+            )
+        } else {
+            source.documents.discardDraft(active.pageId, active.token, active.generation)
+            // Never return a discarded draft bitmap as a formal visual source.
+            val matchingUnchanged = if (!dirty) stable?.takeIf { snap?.revision?.id == active.baseRevisionId } else null
+            EditorExitOutcome(
+                pageId = active.pageId,
+                saved = false,
+                committedRevisionId = active.baseRevisionId,
+                committedGeneration = active.baseGeneration,
+                width = if (!dirty) snap?.geometry?.width ?: 0 else 0,
+                height = if (!dirty) snap?.geometry?.height ?: 0 else 0,
+                formalBitmap = matchingUnchanged
+            )
+        }
         currentCoroutineContext().ensureActive()
         stopObservers()
         previews.clear()
         clear()
         editor.saveAutoChoice(editor.id, null)
-        editor.current = EditorState(sessionId = editor.id, pageId = active.pageId, busy = false, closed = true)
+        editor.current = EditorState(
+            sessionId = editor.id,
+            pageId = active.pageId,
+            busy = false,
+            closed = true,
+            exitOutcome = outcome
+        )
     }
 }
