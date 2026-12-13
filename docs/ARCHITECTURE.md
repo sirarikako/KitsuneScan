@@ -80,9 +80,9 @@ S31 已废止。S14 历史版本独立打开。工作区用 S11/S12 覆盖层处
 
 ## 页面导航宿主与正式缩略图缓存
 
-- 职责分离：`DocumentScreen` 负责业务状态、扫描导入、外部分享与任务协调；`DocumentNavigationHost` 负责页面级转场、可中断反向进度及退场交互隔离；`EditorWorkspaceHost` 继续专职编辑工作区内部模式切换；`DocumentHomeScreen` 与 `DocumentDetailScreen` 拆分 S01/S04 视觉结构并通过 `DocumentScrollRegistry` 保留首页网格/列表及按 `documentId` 的详情滚动位置（随文档删除及时清理）。
-- `PageThumbnailCache`（由 `ScanData` 持有并注册 `ComponentCallbacks2`）独立于 `WorkspacePreviewCache`，仅缓存已提交正式版本的 `pageId + revisionId + RenderSpec` 缩略图，按实际字节数 LRU 限制（默认 `min(24 MiB, maxHeap / 8)`），支持同键并发合并、低内存清理、删除页面清理索引与缓存，淘汰仅断引用不 `recycle`，迟到渲染结果不得覆盖已推进的正式版本；`observeHead()` 初值为 null 时仅借用最近已知版本作临时视觉来源，草稿与 AI 候选不得写入正式缩略图缓存。
+- 职责分离：`DocumentScreen` 负责业务状态、扫描导入、外部分享与任务协调；`DocumentNavigationHost` 通过单一 keyed slot 循环保留页面从 `active → outgoing` 转换期间的 Composition 身份与已加载封面，并对离场编辑器使用只读 `EditorExitBackdrop`（不重新挂载已关闭 `EditorScreen` 或重复 `SaveableStateProvider`）；快速反向从上一帧实际位移/透明度续播；`EditorWorkspaceHost` 继续专职编辑工作区内部模式切换；`DocumentHomeScreen` 与 `DocumentDetailScreen` 通过 `DocumentScrollRegistry` 与 `DocumentCoverRegistry` 保留滚动位置、已确认封面与页数（区分未加载与确认空文档，随文档删除清理）。
+- `PageThumbnailCache`（由 `ScanData` 持有并注册 `ComponentCallbacks2`）独立于 `WorkspacePreviewCache`，仅缓存已提交正式版本的 `pageId + revisionId + RenderSpec` 缩略图，按实际字节数 LRU 限制（默认 `min(24 MiB, maxHeap / 8)`），并对版本索引设上限裁剪；通过不可分割的 `ThumbnailVisual` 将 Bitmap 与其真实渲染版本及 `confirmed` 状态绑定，新版本加载失败时显式展示失败态而非持续用旧图冒充；保存退出时仅通过 `putFormalDownscaled` 将完整正式结果缩放到目标 512px 规格写入缓存。
 - `BatchUiSnapshotCache` 缓存 S12 最近有效任务与逐页快照供后台恢复首帧复用，实时 Room 订阅仍为权威来源，拒绝过期时间戳与跨任务污染；S12 关闭前仅对可见及相邻已完成页做有界（220ms）缩略图预热。
-- `ThumbnailBoundsRegistry` 与 `SharedImageTransitionController` 仅在 S04 采集真实 `ContentScale.Fit` 图像矩形，转场飞行期间隐藏底层源/目标图片避免重影；编辑器退出由 `EditorTransactionController.finish()` 在清理会话前生成只读 `EditorExitOutcome`，区分保存、无修改与放弃草稿，动画不延迟事务或资源释放，结束/中断/配置变化/销毁即释放借用引用。
-- S13 应用候选成功后，`EditorRestorationController` 在清理候选前经 `WorkspacePreviewCache.promoteCandidate` 按完整 `PreviewPixels` 像素等价性将就绪候选高清图晋升至新草稿键；`EditorWorkspaceHost` 仅在 `COMPARE → EDITOR` 且 `resultPixels` 完全匹配时移交纯结果光栅（不含原图、分隔线或手柄），放弃候选或像素输入不一致时绝不复用。
+- `ThumbnailBoundsRegistry`（按 `layoutEpoch` 校验返回后真实坐标）与 `SharedImageTransitionController` 采用显式阶段机（`WAITING_FOR_TARGET_LAYOUT → FLYING → WAITING_FOR_TARGET_READY → HANDED_OFF / DEGRADED`）：不猜测屏幕百分比目标矩形，动画结束后在目标就绪前保持合法图像（有界等待），仅在版本与几何比例兼容时原位升级为 1440px；外层共享覆盖隐藏仅作用于 `Canvas` 呈现层 `graphicsLayer`，绝不捕获进 `WorkspaceFrame` 绘制闭包以彻底隔离内外动画。
+- S13 应用候选时，`EditorTransactionController.applyCandidate` 将数据库提交后的真实目标快照校验回调 `onApplied(persistedSnapshot)` 与 `clearCandidate()` 严格分离：仅在 Room 接受写入且像素输入完全匹配时晋升候选高清缓存，冲突（`EditConflictException`）、放弃或像素不匹配绝不晋升，缓存提升失败不影响 `COMMITTED` 事务语义。
 
