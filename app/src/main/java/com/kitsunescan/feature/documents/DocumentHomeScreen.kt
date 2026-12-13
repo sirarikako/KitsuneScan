@@ -52,6 +52,7 @@ internal fun DocumentHomeScreen(
     sortName: Boolean,
     gridState: LazyGridState,
     listState: LazyListState,
+    coverRegistry: DocumentCoverRegistry = remember { DocumentCoverRegistry() },
     blocked: Boolean,
     interactionEnabled: Boolean,
     selecting: Boolean,
@@ -354,6 +355,7 @@ internal fun DocumentHomeScreen(
                 grid = grid,
                 gridState = gridState,
                 listState = listState,
+                coverRegistry = coverRegistry,
                 contentPadding = contentPadding,
                 selecting = selecting,
                 active = active,
@@ -409,6 +411,7 @@ private fun DocumentList(
     grid: Boolean,
     gridState: LazyGridState,
     listState: LazyListState,
+    coverRegistry: DocumentCoverRegistry,
     contentPadding: PaddingValues,
     selecting: Boolean,
     active: Set<String>,
@@ -438,7 +441,7 @@ private fun DocumentList(
         ) {
             items(documents, key = { it.id }) { doc ->
                 DocumentCard(
-                    data, doc, blocked, doc.id in active, selecting, true,
+                    data, doc, coverRegistry, blocked, doc.id in active, selecting, true,
                     menuId == doc.id, { open -> setMenu(doc.id.takeIf { open }) },
                     { select(doc.id) }, { toggle(doc.id) }, { rename(doc) }, { share(doc) }, { delete(doc) }
                 )
@@ -453,7 +456,7 @@ private fun DocumentList(
         ) {
             items(documents, key = { it.id }) { doc ->
                 DocumentCard(
-                    data, doc, blocked, doc.id in active, selecting, false,
+                    data, doc, coverRegistry, blocked, doc.id in active, selecting, false,
                     menuId == doc.id, { open -> setMenu(doc.id.takeIf { open }) },
                     { select(doc.id) }, { toggle(doc.id) }, { rename(doc) }, { share(doc) }, { delete(doc) }
                 )
@@ -467,6 +470,7 @@ private fun DocumentList(
 private fun DocumentCard(
     data: ScanData,
     doc: DocumentRow,
+    coverRegistry: DocumentCoverRegistry,
     blocked: Boolean,
     checked: Boolean,
     selecting: Boolean,
@@ -479,7 +483,19 @@ private fun DocumentCard(
     share: () -> Unit,
     delete: () -> Unit
 ) {
-    val pages by remember(data, doc.id) { data.documents.observePages(doc.id) }.collectAsStateWithLifecycle(emptyList())
+    val livePages by remember(data, doc.id) { data.documents.observePages(doc.id) }
+        .collectAsStateWithLifecycle(initialValue = null)
+    if (livePages != null) {
+        SideEffect { coverRegistry.update(doc.id, livePages!!) }
+    }
+    val cachedCover = coverRegistry.get(doc.id)
+    val effectiveCoverPage = livePages?.firstOrNull() ?: if (livePages == null) cachedCover?.firstPage else null
+    val effectivePageCount = livePages?.size ?: cachedCover?.pageCount
+    val confirmedEmpty = when {
+        livePages != null -> livePages!!.isEmpty()
+        cachedCover != null -> cachedCover.pageCount == 0
+        else -> false
+    }
     Card(
         modifier = Modifier.fillMaxWidth().testTag("document-" + doc.id)
             .semantics { if (selecting) selected = checked }
@@ -490,35 +506,48 @@ private fun DocumentCard(
         )
     ) {
         val cover: @Composable (Modifier) -> Unit = { modifier ->
-            val first = pages.firstOrNull()
-            if (first != null) PageThumbnail(data, first, modifier)
-            else Box(modifier.background(MaterialTheme.colorScheme.surfaceContainerHigh), contentAlignment = Alignment.Center) {
-                ScanGlyph(ScanIcon.IMAGES)
+            when {
+                effectiveCoverPage != null -> PageThumbnail(data, effectiveCoverPage, modifier)
+                confirmedEmpty -> Box(
+                    modifier
+                        .background(MaterialTheme.colorScheme.surfaceContainerHigh)
+                        .testTag("document-cover-empty-${doc.id}"),
+                    contentAlignment = Alignment.Center
+                ) {
+                    ScanGlyph(ScanIcon.IMAGES)
+                }
+                else -> Box(
+                    modifier
+                        .background(MaterialTheme.colorScheme.surfaceContainerHigh)
+                        .testTag("document-cover-loading-${doc.id}")
+                )
             }
         }
         val metadata: @Composable (Modifier) -> Unit = { modifier ->
             Column(modifier.padding(start = 12.dp, top = 12.dp, bottom = 12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Text(doc.name, style = MaterialTheme.typography.titleMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                val dateText = DateFormat.getDateInstance(DateFormat.MEDIUM).format(Date(doc.modifiedAt))
                 Text(
-                    DateFormat.getDateInstance(DateFormat.MEDIUM).format(Date(doc.modifiedAt)) + " · " + stringResource(R.string.page_count, pages.size),
+                    if (effectivePageCount != null) "$dateText · ${stringResource(R.string.page_count, effectivePageCount)}" else dateText,
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
                 if (doc.draft) Text(stringResource(R.string.import_draft), style = MaterialTheme.typography.labelSmall)
             }
         }
+        val shareEnabled = (effectivePageCount ?: 0) > 0
         if (grid) Column {
             cover(Modifier.fillMaxWidth().height(132.dp))
             Row(verticalAlignment = Alignment.CenterVertically) {
                 metadata(Modifier.weight(1f))
                 if (selecting) Checkbox(checked, { click() }, enabled = !blocked)
-                else DocumentMenu(blocked, menuOpen, setMenuOpen, rename, delete, share = share, shareEnabled = pages.isNotEmpty(), modifier = Modifier.testTag("card-menu-${doc.id}"))
+                else DocumentMenu(blocked, menuOpen, setMenuOpen, rename, delete, share = share, shareEnabled = shareEnabled, modifier = Modifier.testTag("card-menu-${doc.id}"))
             }
         } else Row(verticalAlignment = Alignment.CenterVertically) {
             cover(Modifier.width(88.dp).height(112.dp))
             metadata(Modifier.weight(1f))
             if (selecting) Checkbox(checked, { click() }, enabled = !blocked)
-            else DocumentMenu(blocked, menuOpen, setMenuOpen, rename, delete, share = share, shareEnabled = pages.isNotEmpty(), modifier = Modifier.testTag("card-menu-${doc.id}"))
+            else DocumentMenu(blocked, menuOpen, setMenuOpen, rename, delete, share = share, shareEnabled = shareEnabled, modifier = Modifier.testTag("card-menu-${doc.id}"))
         }
     }
 }

@@ -647,6 +647,7 @@ fun DocumentScreen(
                         sortName = sortName,
                         gridState = scrollRegistry.homeGridState,
                         listState = scrollRegistry.homeListState,
+                        coverRegistry = scrollRegistry.coverRegistry,
                         blocked = blocked,
                         interactionEnabled = interactionEnabled,
                         selecting = if (document == null) selecting else false,

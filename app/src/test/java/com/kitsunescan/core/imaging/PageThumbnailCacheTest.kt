@@ -208,4 +208,38 @@ class PageThumbnailCacheTest {
         assertFalse(cache.putConfirmed(PageThumbnailKey("p1", "draft-rev"), FakeRaster("draft", 100), generation = null))
         assertTrue(cache.putConfirmed(PageThumbnailKey("p1", "rev-2"), FakeRaster("formal", 100), generation = 2L))
     }
+
+    @Test
+    fun peekLastKnownWithHeadPreservesActualCachedRevisionIdentity() = runTest {
+        val cache = store(maxBytes = 1024, scope = backgroundScope)
+        val r1 = FakeRaster("rev-1-pixels", 100)
+        cache.putConfirmed(PageThumbnailKey("p1", "rev-1"), r1, generation = 1L)
+
+        val lastKnown = cache.peekLastKnownWithHead("p1")
+        assertNotNull(lastKnown)
+        assertEquals("rev-1", lastKnown?.first?.revisionId)
+        assertEquals(1L, lastKnown?.first?.generation)
+        assertSame(r1, lastKnown?.second)
+
+        // When head advances to rev-2 (not yet cached), peekLastKnownWithHead does NOT mislabel r1 as rev-2.
+        cache.recordConfirmedHead("p1", "rev-2", generation = 2L)
+        assertNull(cache.peekLastKnownWithHead("p1"))
+    }
+
+    @Test
+    fun headIndexPrunesInactiveEntriesBeyondCapacity() = runTest {
+        val cache = RevisionThumbnailStore<FakeRaster>(
+            maxBytes = 1024,
+            sizeOf = { it.bytes },
+            isAlive = { !it.recycled.get() },
+            scope = backgroundScope,
+            maxHeadIndexEntries = 4
+        )
+        for (i in 1..10) {
+            cache.recordConfirmedHead("page-$i", "rev-$i", generation = 1L)
+        }
+        // Oldest inactive heads were pruned while most recent remain.
+        assertNull(cache.confirmedHead("page-1"))
+        assertNotNull(cache.confirmedHead("page-10"))
+    }
 }

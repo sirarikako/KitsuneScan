@@ -23,6 +23,20 @@ internal data class ConfirmedPageHead(
     val generation: Long
 )
 
+/**
+ * Indivisible thumbnail visual identity binding a Bitmap to its actual rendered revision.
+ * A last-known visual carries [confirmed] == false and its own true [revisionId], preventing
+ * an older bitmap from ever being mislabeled as a newer confirmed revision.
+ */
+internal data class ThumbnailVisual(
+    val pageId: String,
+    val revisionId: String,
+    val generation: Long?,
+    val spec: RenderSpec,
+    val bitmap: Bitmap,
+    val confirmed: Boolean
+)
+
 internal data class ThumbnailCacheStats(
     val hits: Long,
     val misses: Long,
@@ -48,14 +62,15 @@ internal class RevisionThumbnailStore<T : Any>(
     private val maxBytes: Long,
     private val sizeOf: (T) -> Long,
     private val isAlive: (T) -> Boolean = { true },
-    private val scope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val scope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.IO),
+    private val maxHeadIndexEntries: Int = 512
 ) {
     private class Entry<T : Any>(val value: T, val bytes: Long)
 
     private val lock = Any()
     private val entries = LinkedHashMap<PageThumbnailKey, Entry<T>>(32, 0.75f, true)
     private val inFlight = mutableMapOf<PageThumbnailKey, Deferred<T>>()
-    private val confirmedHeads = mutableMapOf<String, ConfirmedPageHead>()
+    private val confirmedHeads = LinkedHashMap<String, ConfirmedPageHead>(32, 0.75f, true)
     private val pageEpochs = mutableMapOf<String, Long>()
     private var currentBytes = 0L
     private var globalEpoch = 0L
@@ -70,6 +85,7 @@ internal class RevisionThumbnailStore<T : Any>(
             val existing = confirmedHeads[pageId]
             if (existing == null || generation >= existing.generation) {
                 confirmedHeads[pageId] = ConfirmedPageHead(revisionId, generation)
+                pruneHeadIndexLocked()
             }
         }
     }
@@ -103,6 +119,34 @@ internal class RevisionThumbnailStore<T : Any>(
             }
             head.revisionId to entry.value
         }
+
+    internal fun peekLastKnownWithHead(pageId: String, spec: RenderSpec = PageThumbnailCache.DEFAULT_SPEC): Pair<ConfirmedPageHead, T>? =
+        synchronized(lock) {
+            val head = confirmedHeads[pageId] ?: return null
+            val key = PageThumbnailKey(pageId, head.revisionId, spec)
+            val entry = entries[key] ?: return null
+            if (!isAlive(entry.value)) {
+                removeEntryLocked(key)
+                return null
+            }
+            head to entry.value
+        }
+
+    private fun pruneHeadIndexLocked() {
+        if (confirmedHeads.size <= maxHeadIndexEntries) return
+        val activePages = buildSet {
+            entries.keys.forEach { add(it.pageId) }
+            inFlight.keys.forEach { add(it.pageId) }
+        }
+        val iterator = confirmedHeads.entries.iterator()
+        while (confirmedHeads.size > maxHeadIndexEntries && iterator.hasNext()) {
+            val eldest = iterator.next()
+            if (eldest.key !in activePages) {
+                iterator.remove()
+                pageEpochs.remove(eldest.key)
+            }
+        }
+    }
 
     /**
      * Inserts a verified formal-revision thumbnail directly into the cache (for example,
@@ -315,8 +359,37 @@ class PageThumbnailCache internal constructor(
     internal fun peek(pageId: String, revisionId: String, spec: RenderSpec = DEFAULT_SPEC): Bitmap? =
         store.peek(PageThumbnailKey(pageId, revisionId, spec))
 
+    internal fun peekVisual(
+        pageId: String,
+        revisionId: String,
+        generation: Long? = null,
+        spec: RenderSpec = DEFAULT_SPEC
+    ): ThumbnailVisual? {
+        val bmp = peek(pageId, revisionId, spec) ?: return null
+        return ThumbnailVisual(
+            pageId = pageId,
+            revisionId = revisionId,
+            generation = generation ?: store.confirmedHead(pageId)?.takeIf { it.revisionId == revisionId }?.generation,
+            spec = spec,
+            bitmap = bmp,
+            confirmed = true
+        )
+    }
+
     internal fun peekLastKnown(pageId: String, spec: RenderSpec = DEFAULT_SPEC): Pair<String, Bitmap>? =
         store.peekLastKnown(pageId, spec)
+
+    internal fun peekLastKnownVisual(pageId: String, spec: RenderSpec = DEFAULT_SPEC): ThumbnailVisual? {
+        val (head, bmp) = store.peekLastKnownWithHead(pageId, spec) ?: return null
+        return ThumbnailVisual(
+            pageId = pageId,
+            revisionId = head.revisionId,
+            generation = head.generation,
+            spec = spec,
+            bitmap = bmp,
+            confirmed = false
+        )
+    }
 
     internal fun putConfirmed(
         pageId: String,

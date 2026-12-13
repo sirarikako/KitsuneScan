@@ -28,6 +28,7 @@ import com.kitsunescan.R
 import com.kitsunescan.core.data.PageRow
 import com.kitsunescan.core.data.ScanData
 import com.kitsunescan.core.imaging.PageThumbnailCache
+import com.kitsunescan.core.imaging.ThumbnailVisual
 import kotlinx.coroutines.CancellationException
 
 @Composable
@@ -43,57 +44,73 @@ internal fun PageThumbnail(
     val confirmedRevision = head?.revisionId
     val confirmedGeneration = head?.generation
 
-    // Synchronous cache lookup avoids a loading spinner flash when re-entering composition
-    // with an unchanged committed revision. When observeHead has not emitted yet (head == null),
-    // borrow the last-known committed revision only as a temporary visual source.
-    val immediateBitmap = remember(data, page.id, confirmedRevision) {
+    // Synchronous cache lookup binds every bitmap to its true revision identity via ThumbnailVisual.
+    // A last-known visual carries confirmed == false and its own older revisionId so it never
+    // masquerades as a newer confirmed revision.
+    val immediateVisual = remember(data, page.id, confirmedRevision, confirmedGeneration) {
         if (confirmedRevision != null) {
-            data.thumbnails.peek(page.id, confirmedRevision, spec)
-                ?: data.thumbnails.peekLastKnown(page.id, spec)?.second
+            data.thumbnails.peekVisual(page.id, confirmedRevision, confirmedGeneration, spec)
+                ?: data.thumbnails.peekLastKnownVisual(page.id, spec)
         } else {
-            data.thumbnails.peekLastKnown(page.id, spec)?.second
+            data.thumbnails.peekLastKnownVisual(page.id, spec)
         }
     }
 
-    var loadedRevision by remember(data, page.id) { mutableStateOf<String?>(null) }
-    var loadedBitmap by remember(data, page.id) { mutableStateOf<Bitmap?>(null) }
-    var failed by remember(data, page.id, confirmedRevision) { mutableStateOf(false) }
+    var loadedVisual by remember(data, page.id) { mutableStateOf<ThumbnailVisual?>(null) }
+    var failedRevision by remember(data, page.id) { mutableStateOf<String?>(null) }
 
     LaunchedEffect(data, page.id, confirmedRevision, confirmedGeneration) {
         val revision = confirmedRevision ?: return@LaunchedEffect
         val generation = confirmedGeneration ?: return@LaunchedEffect
         data.thumbnails.recordConfirmedHead(page.id, revision, generation)
-        val cached = data.thumbnails.peek(page.id, revision, spec)
+        val cached = data.thumbnails.peekVisual(page.id, revision, generation, spec)
         if (cached != null) {
-            loadedRevision = revision
-            loadedBitmap = cached
-            failed = false
+            loadedVisual = cached
+            failedRevision = null
             return@LaunchedEffect
         }
-        failed = false
+        failedRevision = null
         try {
             val rendered = data.thumbnails.load(page.id, revision, generation, spec) {
                 data.renderer.render(data.documents.renderSnapshot(page.id, revision), spec)
             }
-            loadedRevision = revision
-            loadedBitmap = rendered
-            failed = false
+            loadedVisual = ThumbnailVisual(
+                pageId = page.id,
+                revisionId = revision,
+                generation = generation,
+                spec = spec,
+                bitmap = rendered,
+                confirmed = true
+            )
+            failedRevision = null
         } catch (e: CancellationException) {
             throw e
         } catch (_: Exception) {
-            if (loadedRevision != revision) {
-                loadedBitmap = null
-                failed = true
+            if (loadedVisual?.revisionId != revision) {
+                loadedVisual = null
+                failedRevision = revision
+            }
+        } catch (_: OutOfMemoryError) {
+            if (loadedVisual?.revisionId != revision) {
+                loadedVisual = null
+                failedRevision = revision
             }
         }
     }
 
-    val displayed = when {
-        confirmedRevision != null && loadedRevision == confirmedRevision && loadedBitmap?.isRecycled == false -> loadedBitmap
-        immediateBitmap?.isRecycled == false -> immediateBitmap
-        loadedBitmap?.isRecycled == false -> loadedBitmap
+    val loadFailed = confirmedRevision != null && failedRevision == confirmedRevision
+    // When loading the latest confirmed revision has explicitly failed, do NOT fall back indefinitely
+    // to a stale last-known bitmap; surface the explicit failure state instead.
+    val displayedVisual = when {
+        loadFailed -> null
+        confirmedRevision != null &&
+            loadedVisual?.revisionId == confirmedRevision &&
+            loadedVisual?.bitmap?.isRecycled == false -> loadedVisual
+        immediateVisual?.bitmap?.isRecycled == false -> immediateVisual
+        loadedVisual?.bitmap?.isRecycled == false -> loadedVisual
         else -> null
     }
+    val displayed = displayedVisual?.bitmap
 
     val boundsRegistry = if (registerBounds) LocalThumbnailBoundsRegistry.current else null
     val sharedTransition = if (registerBounds) LocalSharedImageTransition.current else null
@@ -101,19 +118,22 @@ internal fun PageThumbnail(
 
     var lastContainerRect by remember(page.id) { mutableStateOf(Rect.Zero) }
     var lastVisible by remember(page.id) { mutableStateOf(false) }
-    val targetReadyForClose = confirmedRevision != null && loadedRevision == confirmedRevision && displayed != null
+    val targetReadyForClose = confirmedRevision != null &&
+        displayedVisual != null &&
+        displayedVisual.confirmed &&
+        displayedVisual.revisionId == confirmedRevision
     if (boundsRegistry != null) {
         SideEffect {
             if (lastVisible && !lastContainerRect.isEmpty) {
                 val imgRect = displayed?.let { computeFitImageRect(lastContainerRect, it.width, it.height) } ?: Rect.Zero
                 val anchor = ThumbnailAnchor(
                     pageId = page.id,
-                    revisionId = confirmedRevision ?: loadedRevision,
+                    revisionId = displayedVisual?.revisionId,
                     bitmap = displayed,
                     containerRect = lastContainerRect,
                     imageRect = imgRect,
                     visible = true,
-                    confirmed = targetReadyForClose
+                    confirmed = displayedVisual?.confirmed == true
                 )
                 boundsRegistry.update(anchor)
                 val flight = sharedTransition?.activeFlight
@@ -124,7 +144,7 @@ internal fun PageThumbnail(
                         targetRect = targetRect,
                         anchorEpoch = boundsRegistry.currentEpoch,
                         targetThumbnailReady = targetReadyForClose &&
-                            (flight.sourceRevisionId == null || confirmedRevision == flight.sourceRevisionId)
+                            (flight.sourceRevisionId == null || displayedVisual.revisionId == flight.sourceRevisionId)
                     )
                 }
             }
@@ -150,12 +170,12 @@ internal fun PageThumbnail(
                             val imgRect = displayed?.let { computeFitImageRect(container, it.width, it.height) } ?: Rect.Zero
                             val anchor = ThumbnailAnchor(
                                 pageId = page.id,
-                                revisionId = confirmedRevision ?: loadedRevision,
+                                revisionId = displayedVisual?.revisionId,
                                 bitmap = displayed,
                                 containerRect = container,
                                 imageRect = imgRect,
                                 visible = visible,
-                                confirmed = targetReadyForClose
+                                confirmed = displayedVisual?.confirmed == true
                             )
                             boundsRegistry.update(anchor)
                             val flight = sharedTransition?.activeFlight
@@ -166,7 +186,7 @@ internal fun PageThumbnail(
                                     targetRect = targetRect,
                                     anchorEpoch = boundsRegistry.currentEpoch,
                                     targetThumbnailReady = targetReadyForClose &&
-                                        (flight.sourceRevisionId == null || confirmedRevision == flight.sourceRevisionId)
+                                        (flight.sourceRevisionId == null || displayedVisual?.revisionId == flight.sourceRevisionId)
                                 )
                             }
                         }
@@ -184,7 +204,7 @@ internal fun PageThumbnail(
                         .then(imageModifier),
                     contentScale = ContentScale.Fit
                 )
-            } else if (failed) {
+            } else if (loadFailed) {
                 Text(stringResource(R.string.preview_failed), color = MaterialTheme.colorScheme.onSurfaceVariant)
             } else {
                 CircularProgressIndicator(Modifier.size(24.dp))
