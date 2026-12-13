@@ -528,7 +528,7 @@ private fun DocumentCard(
                 Text(doc.name, style = MaterialTheme.typography.titleMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
                 val dateText = DateFormat.getDateInstance(DateFormat.MEDIUM).format(Date(doc.modifiedAt))
                 Text(
-                    if (effectivePageCount != null) "$dateText · ${stringResource(R.string.page_count, effectivePageCount)}" else dateText,
+                    if (effectivePageCount != null) "$dateText · ${stringResource(R.string.page_count, effectivePageCount)}" else "$dateText · —",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )

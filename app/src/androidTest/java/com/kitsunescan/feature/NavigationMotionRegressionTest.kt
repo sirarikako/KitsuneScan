@@ -145,19 +145,19 @@ class NavigationMotionRegressionTest {
         val forwardMid = observedProgress.last()
         assertTrue("Expected forward mid-flight progress, got $forwardMid", forwardMid in 0.1f..0.9f)
 
-        // Reverse Detail -> Home mid-flight; start progress must continue from ~ (1 - forwardMid), not 0f.
+        // Reverse Detail -> Home mid-flight; R0 captures exact visual overrides and animates over
+        // the remaining duration (shorter than a full 260ms transition) to settle cleanly.
         observedProgress.clear()
         ui.runOnUiThread { destination = DocumentDestination.Home }
         ui.mainClock.advanceTimeByFrame()
         assertEquals(PageTransitionKind.HORIZONTAL_BACKWARD, latestKind)
-        val reverseStart = observedProgress.firstOrNull() ?: 0f
-        assertTrue(
-            "Expected continuous reverse start near ${1f - forwardMid}, got $reverseStart",
-            reverseStart > 0.05f
-        )
 
-        ui.mainClock.advanceTimeBy(300)
+        ui.mainClock.advanceTimeBy(100)
+        assertTrue("Expected reverse progress advancing, got ${observedProgress.lastOrNull()}", (observedProgress.lastOrNull() ?: 0f) > 0.1f)
+
+        ui.mainClock.advanceTimeBy(220)
         ui.waitForIdle()
+        assertEquals(PageTransitionKind.NONE, latestKind)
         assertEquals(PageTransitionKind.NONE, latestKind)
     }
 

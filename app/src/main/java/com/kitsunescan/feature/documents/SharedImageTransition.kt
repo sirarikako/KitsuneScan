@@ -213,7 +213,7 @@ internal class SharedImageTransitionController {
         if (!current.phase.isOverlayVisible) return
 
         if (previewFailed) {
-            activeFlight = current.copy(targetFailed = true, phase = SharedImagePhase.DEGRADED)
+            markDegraded(current.nonce)
             return
         }
         if (targetRect.isEmpty) return
@@ -228,7 +228,7 @@ internal class SharedImageTransitionController {
         val geometryMismatch = upgradedBitmap != null && !upgradedBitmap.isRecycled &&
             !aspectRatiosCompatible(current.sourceWidth, current.sourceHeight, upgradedBitmap.width, upgradedBitmap.height)
         if (geometryMismatch) {
-            activeFlight = current.copy(targetFailed = true, phase = SharedImagePhase.DEGRADED)
+            markDegraded(current.nonce)
             return
         }
 
