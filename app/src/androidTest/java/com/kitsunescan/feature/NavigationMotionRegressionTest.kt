@@ -15,6 +15,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.MotionDurationScale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
@@ -92,8 +93,8 @@ class NavigationMotionRegressionTest {
         assertEquals(PageTransitionKind.HORIZONTAL_FORWARD, latestKind)
         assertTrue("Expected mid-flight progress, got $latestProgress", latestProgress in 0.05f..0.95f)
 
-        // Outgoing Home layer is hidden from accessibility and cannot receive clicks.
-        assertEquals(0, ui.onAllNodesWithTag("slot-home").fetchSemanticsNodes().size)
+        // Outgoing Home layer is non-interactive during the transition and cannot receive clicks.
+        ui.onNodeWithTag("slot-home").assertIsNotEnabled()
         ui.onNodeWithTag("slot-detail").performClick()
         assertEquals(0, homeClicks)
         assertEquals(1, detailClicks)

@@ -269,15 +269,13 @@ internal fun DocumentNavigationHost(
 
     CompositionLocalProvider(LocalActiveTransitionState provides (kind to p)) {
         Box(modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
-        if (animating && leaving != null) {
-            // Do not keep a closed EditorScreen composing after its VM session was cleared;
-            // Editor->Settings keeps the session alive, so it can safely render as read-only underneath.
-            val canComposeLeaving = !(leaving is DocumentDestination.Editor && active !is DocumentDestination.Settings)
+            val canComposeLeaving = animating && leaving != null &&
+                !(leaving is DocumentDestination.Editor && active !is DocumentDestination.Settings)
             val leavingOnTop = kind == PageTransitionKind.HORIZONTAL_BACKWARD ||
                 kind == PageTransitionKind.VERTICAL_COLLAPSE ||
                 kind == PageTransitionKind.SHARED_IMAGE_CLOSE
 
-            if (canComposeLeaving) {
+            if (canComposeLeaving && leaving != null) {
                 key(leaving.identityKey) {
                     Box(
                         Modifier
@@ -317,35 +315,43 @@ internal fun DocumentNavigationHost(
                 }
             }
 
+            // Always keep the active destination in the same structural slot so completing
+            // a transition never tears down or recreates the active screen or its saved state.
             key(active.identityKey) {
                 Box(
                     Modifier
                         .fillMaxSize()
-                        .zIndex(if (leavingOnTop) 0f else 1f)
+                        .zIndex(if (animating && leavingOnTop) 0f else 1f)
                         .graphicsLayer {
-                            when (kind) {
-                                PageTransitionKind.HORIZONTAL_FORWARD -> {
-                                    translationX = size.width * ScanMotion.horizontalShiftFraction * (1f - p)
-                                    alpha = p.coerceIn(0f, 1f)
+                            if (animating) {
+                                when (kind) {
+                                    PageTransitionKind.HORIZONTAL_FORWARD -> {
+                                        translationX = size.width * ScanMotion.horizontalShiftFraction * (1f - p)
+                                        alpha = p.coerceIn(0f, 1f)
+                                    }
+                                    PageTransitionKind.HORIZONTAL_BACKWARD -> {
+                                        translationX = -size.width * (ScanMotion.horizontalShiftFraction * 0.4f) * (1f - p)
+                                        alpha = 1f
+                                    }
+                                    PageTransitionKind.VERTICAL_EXPAND -> {
+                                        translationY = size.height * ScanMotion.verticalShiftFraction * (1f - p)
+                                        alpha = p.coerceIn(0f, 1f)
+                                    }
+                                    PageTransitionKind.VERTICAL_COLLAPSE -> {
+                                        alpha = 1f
+                                    }
+                                    PageTransitionKind.SHARED_IMAGE_OPEN -> {
+                                        alpha = p.coerceIn(0f, 1f)
+                                    }
+                                    PageTransitionKind.SHARED_IMAGE_CLOSE -> {
+                                        alpha = 1f
+                                    }
+                                    PageTransitionKind.NONE -> Unit
                                 }
-                                PageTransitionKind.HORIZONTAL_BACKWARD -> {
-                                    translationX = -size.width * (ScanMotion.horizontalShiftFraction * 0.4f) * (1f - p)
-                                    alpha = 1f
-                                }
-                                PageTransitionKind.VERTICAL_EXPAND -> {
-                                    translationY = size.height * ScanMotion.verticalShiftFraction * (1f - p)
-                                    alpha = p.coerceIn(0f, 1f)
-                                }
-                                PageTransitionKind.VERTICAL_COLLAPSE -> {
-                                    alpha = 1f
-                                }
-                                PageTransitionKind.SHARED_IMAGE_OPEN -> {
-                                    alpha = p.coerceIn(0f, 1f)
-                                }
-                                PageTransitionKind.SHARED_IMAGE_CLOSE -> {
-                                    alpha = 1f
-                                }
-                                PageTransitionKind.NONE -> Unit
+                            } else {
+                                translationX = 0f
+                                translationY = 0f
+                                alpha = 1f
                             }
                         }
                         .background(MaterialTheme.colorScheme.background)
@@ -353,15 +359,8 @@ internal fun DocumentNavigationHost(
                     content(active, true)
                 }
             }
-        } else {
-            key(active.identityKey) {
-                Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
-                    content(active, true)
-                }
-            }
-        }
 
-        overlay(leaving, active, kind, p)
+            overlay(leaving, active, kind, p)
         }
     }
 }
