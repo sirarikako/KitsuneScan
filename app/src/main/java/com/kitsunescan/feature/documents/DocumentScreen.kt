@@ -736,9 +736,8 @@ fun DocumentScreen(
                             onToggleSelection = toggle,
                             onEditPage = { pageId ->
                                 val nextSession = UUID.randomUUID().toString()
-                                val anchor = thumbnailRegistry.get(pageId)
+                                val anchor = thumbnailRegistry.getFresh(pageId, thumbnailRegistry.currentEpoch)?.takeIf { it.confirmed }
                                 val borrowed = anchor?.bitmap?.takeUnless { it.isRecycled }
-                                    ?: source.thumbnails.peekLastKnown(pageId)?.second
                                 if (anchor != null && borrowed != null && !anchor.imageRect.isEmpty) {
                                     sharedTransition.beginOpen(
                                         pageId = pageId,
@@ -776,17 +775,14 @@ fun DocumentScreen(
                                 val committedRev = outcome.committedRevisionId
                                 val formalBitmap = outcome.formalBitmap?.takeUnless { it.isRecycled }
                                 // Seed the 512px formal thumbnail cache on saved commit (downscaled, never raw 1440px).
-                                val seededThumb = if (outcome.saved && committedRev != null && formalBitmap != null) {
+                                if (outcome.saved && committedRev != null && formalBitmap != null) {
                                     source.thumbnails.putFormalDownscaled(
                                         pageId = outcome.pageId,
                                         revisionId = committedRev,
                                         formalBitmap = formalBitmap,
                                         generation = outcome.committedGeneration
                                     )
-                                } else null
-                                val formalThumbReady = seededThumb != null ||
-                                    (committedRev != null && source.thumbnails.peek(outcome.pageId, committedRev) != null)
-
+                                }
                                 // Require the returning Detail grid to publish a fresh post-return anchor at nextEpoch.
                                 if (!sharedTransition.lastEditorZoomed && samePage && sourceRect != null &&
                                     formalBitmap != null && document != null
@@ -798,8 +794,7 @@ fun DocumentScreen(
                                         documentId = document.id,
                                         committedRevisionId = committedRev,
                                         minAnchorEpoch = nextEpoch,
-                                        verifiedTargetRect = null,
-                                        targetReady = formalThumbReady
+                                        editorSessionId = dest.sessionId
                                     )
                                 } else {
                                     sharedTransition.clearFlight()

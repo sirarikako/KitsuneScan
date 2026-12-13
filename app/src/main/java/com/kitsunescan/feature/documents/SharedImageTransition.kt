@@ -85,8 +85,9 @@ internal class ThumbnailBoundsRegistry {
     }
 
     fun update(anchor: ThumbnailAnchor) {
+        if (anchor.layoutEpoch != currentEpoch) return
         if (anchor.visible && !anchor.containerRect.isEmpty) {
-            anchors[anchor.pageId] = anchor.copy(layoutEpoch = currentEpoch)
+            anchors[anchor.pageId] = anchor
         } else {
             anchors.remove(anchor.pageId)
         }
@@ -143,10 +144,11 @@ internal data class SharedImageFlight(
     val progress: Animatable<Float, androidx.compose.animation.core.AnimationVector1D> = Animatable(0f),
     val duration: Int = ScanMotion.sharedImageMillis,
     val phase: SharedImagePhase = SharedImagePhase.WAITING_FOR_TARGET_LAYOUT,
-    val targetReady: Boolean = false,
-    val targetFailed: Boolean = false,
+    val targetBitmap: Bitmap? = null,
     val minAnchorEpoch: Long = 0L
-)
+) {
+    val targetReady get() = targetRect != null && targetBitmap?.isRecycled == false
+}
 
 @Stable
 internal class SharedImageTransitionController {
@@ -178,7 +180,7 @@ internal class SharedImageTransitionController {
         editorSessionId: String? = null,
         sourceRevisionId: String? = null
     ) {
-        if (bitmap.isRecycled || sourceRect.isEmpty) {
+        if (sourceRevisionId == null || documentId == null || editorSessionId == null || bitmap.isRecycled || sourceRect.isEmpty) {
             clearFlight()
             return
         }
@@ -207,37 +209,23 @@ internal class SharedImageTransitionController {
         revisionId: String? = null,
         upgradedBitmap: Bitmap? = null,
         previewReady: Boolean = upgradedBitmap != null,
-        previewFailed: Boolean = false
+        previewFailed: Boolean = false,
+        documentId: String,
+        observed: SharedImageFlight
     ) {
         val current = activeFlight ?: return
         if (current.direction != SharedImageDirection.OPEN || current.pageId != pageId) return
-        if (current.editorSessionId != null && editorSessionId != null && current.editorSessionId != editorSessionId) return
-        if (!current.phase.isOverlayVisible) return
-
-        if (previewFailed) {
-            markDegraded(current.nonce)
-            return
+        if (observed !== current || current.documentId != documentId || current.editorSessionId != editorSessionId) return
+        if (previewFailed || targetRect.isEmpty) return markDegraded(current.nonce)
+        val ready = upgradedBitmap?.takeIf { previewReady && !it.isRecycled }
+        if (ready != null && (revisionId == null || revisionId != current.sourceRevisionId ||
+                !aspectRatiosCompatible(current.sourceWidth, current.sourceHeight, ready.width, ready.height))) {
+            return markDegraded(current.nonce)
         }
-        if (targetRect.isEmpty) return
-
-        // Only upgrade 512px -> 1440px in-place when revision identity (if known) and aspect ratio match.
-        val revisionMatches = current.sourceRevisionId == null || revisionId == null || current.sourceRevisionId == revisionId
-        val validUpgrade = upgradedBitmap?.takeUnless { it.isRecycled }?.takeIf { bmp ->
-            revisionMatches && aspectRatiosCompatible(current.sourceWidth, current.sourceHeight, bmp.width, bmp.height)
-        }
-        // If a restored draft has a different revision or geometry, degrade cleanly instead of
-        // pretending the old thumbnail is a resolution upgrade of the draft.
-        val geometryMismatch = upgradedBitmap != null && !upgradedBitmap.isRecycled &&
-            !aspectRatiosCompatible(current.sourceWidth, current.sourceHeight, upgradedBitmap.width, upgradedBitmap.height)
-        if (geometryMismatch) {
-            markDegraded(current.nonce)
-            return
-        }
-
-        retarget(current, targetRect, previewReady && validUpgrade != null, validUpgrade ?: current.bitmap)
+        retarget(current, targetRect, ready, ready ?: current.bitmap)
     }
 
-    private fun retarget(current: SharedImageFlight, rect: Rect, ready: Boolean, bitmap: Bitmap) {
+    private fun retarget(current: SharedImageFlight, rect: Rect, ready: Bitmap?, bitmap: Bitmap) {
         val old = current.targetRect
         val moved = old == null || maxOf(
             abs(old.left - rect.left), abs(old.top - rect.top),
@@ -253,8 +241,8 @@ internal class SharedImageTransitionController {
                 .roundToInt().coerceAtLeast(1),
             phase = SharedImagePhase.FLYING,
             bitmap = bitmap,
-            targetReady = ready
-        ) else current.copy(bitmap = bitmap, targetReady = ready)
+            targetBitmap = ready
+        ) else current.copy(bitmap = bitmap, targetBitmap = ready)
     }
 
     fun recordEditorCanvas(pageId: String, imageRect: Rect, zoomed: Boolean) {
@@ -272,20 +260,18 @@ internal class SharedImageTransitionController {
         documentId: String? = null,
         committedRevisionId: String? = null,
         minAnchorEpoch: Long = 0L,
-        verifiedTargetRect: Rect? = null,
-        targetReady: Boolean = false
+        editorSessionId: String
     ) {
-        if (bitmap.isRecycled || sourceRect.isEmpty) {
+        if (committedRevisionId == null || documentId == null || bitmap.isRecycled || sourceRect.isEmpty) {
             clearFlight()
             return
         }
         lastDrawnRect = sourceRect
-        val hasMeasuredTarget = verifiedTargetRect != null && !verifiedTargetRect.isEmpty
         activeFlight = SharedImageFlight(
             nonce = nextNonce++,
             documentId = documentId,
             pageId = pageId,
-            editorSessionId = null,
+            editorSessionId = editorSessionId,
             direction = SharedImageDirection.CLOSE,
             sourceRevisionId = committedRevisionId,
             sourceWidth = bitmap.width,
@@ -293,9 +279,7 @@ internal class SharedImageTransitionController {
             bitmap = bitmap,
             sourceRect = sourceRect,
             segmentStartRect = sourceRect,
-            targetRect = verifiedTargetRect?.takeUnless { it.isEmpty },
-            phase = if (hasMeasuredTarget) SharedImagePhase.FLYING else SharedImagePhase.WAITING_FOR_TARGET_LAYOUT,
-            targetReady = targetReady,
+            targetRect = null,
             minAnchorEpoch = minAnchorEpoch
         )
     }
@@ -304,14 +288,23 @@ internal class SharedImageTransitionController {
         pageId: String,
         targetRect: Rect,
         anchorEpoch: Long,
-        targetThumbnailReady: Boolean
+        documentId: String,
+        observed: SharedImageFlight,
+        headRevision: String?,
+        visual: com.kitsunescan.core.imaging.ThumbnailVisual?,
+        failed: Boolean
     ) {
         val current = activeFlight ?: return
-        if (current.direction != SharedImageDirection.CLOSE || current.pageId != pageId) return
-        if (!current.phase.isOverlayVisible || targetRect.isEmpty) return
-        if (anchorEpoch < current.minAnchorEpoch) return
-
-        retarget(current, targetRect, targetThumbnailReady, current.bitmap)
+        if (current !== observed || current.direction != SharedImageDirection.CLOSE ||
+            current.documentId != documentId || current.pageId != pageId || anchorEpoch < current.minAnchorEpoch) return
+        if (failed || targetRect.isEmpty || anchorEpoch != current.minAnchorEpoch ||
+            (headRevision != null && headRevision != current.sourceRevisionId)) return markDegraded(current.nonce)
+        val ready = visual?.takeIf {
+            it.pageId == pageId && it.confirmed && it.revisionId == current.sourceRevisionId &&
+                headRevision == it.revisionId && !it.bitmap.isRecycled &&
+                aspectRatiosCompatible(current.sourceWidth, current.sourceHeight, it.bitmap.width, it.bitmap.height)
+        }?.bitmap
+        retarget(current, targetRect, ready, current.bitmap)
     }
 
     fun recordDrawnRect(segment: SharedImageFlight, rect: Rect) {
@@ -326,7 +319,7 @@ internal class SharedImageTransitionController {
 
     fun markHandedOff(segment: SharedImageFlight) {
         val current = activeFlight ?: return
-        if (current.progress !== segment.progress || current.phase != SharedImagePhase.WAITING_FOR_TARGET_READY ||
+        if (current !== segment || current.phase != SharedImagePhase.WAITING_FOR_TARGET_READY ||
             !current.targetReady || current.bitmap.isRecycled) return
         clearFlight()
     }
@@ -409,8 +402,9 @@ internal fun SharedImageOverlay(
         }
     }
 
-    LaunchedEffect(flight.progress, flight.phase, flight.targetReady) {
+    LaunchedEffect(flight) {
         if (flight.phase == SharedImagePhase.WAITING_FOR_TARGET_READY && flight.targetReady) {
+            withFrameNanos { }
             controller.markHandedOff(flight)
         }
     }

@@ -406,6 +406,7 @@ class NavigationMotionRegressionTest {
         // Target layout arrives (preview still loading).
         ui.runOnUiThread {
             controller.updateOpenTarget(
+                observed = controller.activeFlight!!, documentId = "doc-1",
                 pageId = "p1",
                 targetRect = targetRect,
                 editorSessionId = "s1",
@@ -424,6 +425,7 @@ class NavigationMotionRegressionTest {
         // Formal 1440px preview arrives -> upgrades and hands off cleanly.
         ui.runOnUiThread {
             controller.updateOpenTarget(
+                observed = controller.activeFlight!!, documentId = "doc-1",
                 pageId = "p1",
                 targetRect = targetRect,
                 editorSessionId = "s1",
@@ -440,7 +442,7 @@ class NavigationMotionRegressionTest {
         // Preview failure immediately degrades and releases hiding so error/retry UI is shown.
         ui.runOnUiThread {
             controller.beginOpen("p1", thumb, sourceRect, "doc-1", "s2", "rev-1")
-            controller.updateOpenTarget("p1", targetRect, "s2", "rev-1", previewReady = false, previewFailed = true)
+            controller.updateOpenTarget("p1", targetRect, "s2", "rev-1", previewReady = false, previewFailed = true, observed = controller.activeFlight!!, documentId = "doc-1")
         }
         ui.mainClock.advanceTimeBy(50L)
         ui.waitForIdle()

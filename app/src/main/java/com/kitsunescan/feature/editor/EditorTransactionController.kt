@@ -242,17 +242,18 @@ internal class EditorTransactionController(
 
     fun finish(save: Boolean, stopObservers: () -> Unit) = operation { source, active ->
         val snap = editor.current.snapshot
-        val stable = previews.stableBitmap?.takeUnless { it.isRecycled }
+        val stable = previews.verifiedBitmap(editor.id, active.pageId, active.workingRevisionId)
+            ?.takeIf { it === editor.current.bitmap }
         val dirty = active.workingRevisionId != active.baseRevisionId
         val outcome = if (save && dirty) {
             val committed = source.documents.commitDraft(active.pageId, active.token, active.generation)
-            val head = runCatching { source.documents.head(active.pageId) }.getOrNull()
+            check(committed.id == active.workingRevisionId)
             val matchingStable = stable?.takeIf { snap?.revision?.id == active.workingRevisionId }
             EditorExitOutcome(
                 pageId = active.pageId,
                 saved = true,
                 committedRevisionId = committed.id,
-                committedGeneration = head?.generation,
+                committedGeneration = active.baseGeneration + 1,
                 width = snap?.geometry?.width ?: 0,
                 height = snap?.geometry?.height ?: 0,
                 formalBitmap = matchingStable

@@ -79,6 +79,8 @@ internal fun DraftWorkspace(
             if (snapshot != null && !state.previewFailed) {
                 WorkspaceCanvas(
                     revision = snapshot.revision.id,
+                    documentId = snapshot.page.documentId,
+                    verified = vm.verifiedPreview(state),
                     content = PreviewPixels.of(checkNotNull(state.sessionId), snapshot, RenderSpec()),
                     pixels = IntSize(snapshot.geometry.width, snapshot.geometry.height),
                     anchor = ordinaryAnchor,

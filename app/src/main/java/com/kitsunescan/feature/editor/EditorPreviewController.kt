@@ -19,13 +19,17 @@ internal class EditorPreviewController(private val editor: EditorSession) {
     private val renderer get() = checkNotNull(editor.data).renderer
     private val editorPreviews = PreviewRequests()
     private var previewJob: Job? = null
-    var stableBitmap: Bitmap? = null
-        private set
+    private data class StablePreview(val session: String, val page: String, val revision: String, val bitmap: Bitmap)
+    private var stable: StablePreview? = null
+    val stableBitmap: Bitmap? get() = stable?.bitmap
+
+    fun verifiedBitmap(session: String?, page: String?, revision: String?): Bitmap? =
+        stable?.takeIf { it.session == session && it.page == page && it.revision == revision && !it.bitmap.isRecycled }?.bitmap
 
     fun clear() {
         cache.clear()
         cancelPreview()
-        stableBitmap = null
+        stable = null
     }
 
     fun cancelPreview() {
@@ -143,7 +147,7 @@ internal class EditorPreviewController(private val editor: EditorSession) {
                 currentCoroutineContext().ensureActive()
                 return
             }
-            stableBitmap = rendered
+            stable = StablePreview(checkNotNull(session), snapshot.page.id, snapshot.revision.id, rendered)
             // Initial load and retry share this publication point. A failed preview
             // must leave the automatic sheet request (including NONE) pending.
             val ready = editor.current.copy(bitmap = rendered, previewFailed = false, error = false)
@@ -158,7 +162,7 @@ internal class EditorPreviewController(private val editor: EditorSession) {
             throw e
         } catch (e: Exception) {
             if (session == editor.id && active == editor.draft) {
-                stableBitmap = null
+                stable = null
                 val current = editor.current
                 editor.current = current.copy(
                     snapshot = current.snapshot?.takeIf { it.revision.id == active.workingRevisionId },

@@ -475,6 +475,16 @@ class EditorViewModel(app: Application, private val savedState: SavedStateHandle
         }
     }
 
+    internal fun verifiedPreview(state: EditorState) =
+        previews.verifiedBitmap(state.sessionId, state.pageId, state.snapshot?.revision?.id)
+            ?.takeIf { it === state.bitmap && !state.transientPreview }
+
+    internal fun releaseExitOutcome(session: String) {
+        if (editor.current.sessionId == session && editor.current.closed) {
+            editor.current = editor.current.copy(exitOutcome = null)
+        }
+    }
+
     fun finish(save: Boolean) {
         if (editor.current.workspace == EditorWorkspace.main || editor.current.previewFailed) {
             transactions.finish(save, restoration::stopObservers)

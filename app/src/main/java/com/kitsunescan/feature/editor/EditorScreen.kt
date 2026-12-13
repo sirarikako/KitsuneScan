@@ -56,6 +56,7 @@ fun EditorScreen(
             if (destination == null) {
                 vm.state.value.exitOutcome?.let(onExitOutcome)
             }
+            vm.releaseExitOutcome(session)
             close(destination)
         }
     }

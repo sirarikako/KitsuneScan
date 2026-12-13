@@ -118,6 +118,8 @@ private data class WorkspaceDetail(val content: PreviewPixels? = null, val bitma
 
 @Composable
 internal fun WorkspaceCanvas(
+    documentId: String,
+    verified: Bitmap?,
     revision: String,
     content: PreviewPixels,
     pixels: IntSize,
@@ -203,18 +205,22 @@ internal fun WorkspaceCanvas(
         val bitmap = native ?: preview
         val sharedTransition = com.kitsunescan.feature.documents.LocalSharedImageTransition.current
         val hiddenBySharedOverlay = sharedTransition?.isHidingPage(content.page) == true
+        val observed = sharedTransition?.activeFlight
         val rootOrigin = origin
         if (sharedTransition != null && rootOrigin != null && !display.image.isEmpty) {
             val rootImageRect = display.image.translate(rootOrigin)
             SideEffect {
                 sharedTransition.recordEditorCanvas(content.page, rootImageRect, zoomed = enlarged)
-                sharedTransition.updateOpenTarget(
+                if (observed != null) sharedTransition.updateOpenTarget(
+                    observed = observed,
+                    documentId = documentId,
+                    editorSessionId = content.session,
                     pageId = content.page,
                     targetRect = rootImageRect,
                     revisionId = revision,
-                    upgradedBitmap = bitmap,
-                    previewReady = bitmap != null && !busy,
-                    previewFailed = !busy && bitmap == null
+                    upgradedBitmap = verified,
+                    previewReady = verified != null && bitmap === verified && !busy && visit.interactive,
+                    previewFailed = !busy && (verified == null || enlarged || transient)
                 )
             }
         }

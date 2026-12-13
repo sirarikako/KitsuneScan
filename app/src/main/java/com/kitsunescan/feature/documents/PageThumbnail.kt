@@ -116,37 +116,35 @@ internal fun PageThumbnail(
     val sharedTransition = if (registerBounds) LocalSharedImageTransition.current else null
     val hiddenByOverlay = sharedTransition?.isHidingPage(page.id) == true
 
-    var lastContainerRect by remember(page.id) { mutableStateOf(Rect.Zero) }
-    var lastVisible by remember(page.id) { mutableStateOf(false) }
-    val targetReadyForClose = confirmedRevision != null &&
-        displayedVisual != null &&
-        displayedVisual.confirmed &&
-        displayedVisual.revisionId == confirmedRevision
-    if (boundsRegistry != null) {
+    val epoch = boundsRegistry?.currentEpoch ?: 0L
+    val observed = sharedTransition?.activeFlight?.takeIf {
+        it.direction == SharedImageDirection.CLOSE && it.pageId == page.id && it.documentId == page.documentId
+    }
+    // A retained cell must actually be placed again after the return. Never stamp
+    // coordinates remembered before navigation with the new epoch.
+    var measured by remember(page.id, epoch) { mutableStateOf<Rect?>(null) }
+    DisposableEffect(boundsRegistry, page.id, epoch) {
+        onDispose { boundsRegistry?.remove(page.id) }
+    }
+    DisposableEffect(observed?.nonce) {
+        onDispose {
+            if (observed != null) sharedTransition?.markDegraded(observed.nonce)
+        }
+    }
+    val container = measured
+    if (boundsRegistry != null && container != null) {
         SideEffect {
-            if (lastVisible && !lastContainerRect.isEmpty) {
-                val imgRect = displayed?.let { computeFitImageRect(lastContainerRect, it.width, it.height) } ?: Rect.Zero
-                val anchor = ThumbnailAnchor(
-                    pageId = page.id,
-                    revisionId = displayedVisual?.revisionId,
-                    bitmap = displayed,
-                    containerRect = lastContainerRect,
-                    imageRect = imgRect,
-                    visible = true,
-                    confirmed = displayedVisual?.confirmed == true
+            val confirmed = displayedVisual?.confirmed == true && confirmedRevision == displayedVisual.revisionId &&
+                displayedVisual.generation == confirmedGeneration
+            val imgRect = displayed?.let { computeFitImageRect(container, it.width, it.height) } ?: Rect.Zero
+            val anchor = ThumbnailAnchor(page.id, displayedVisual?.revisionId, displayed, container, imgRect,
+                visible = !container.isEmpty, confirmed = confirmed, layoutEpoch = epoch)
+            boundsRegistry.update(anchor)
+            if (observed != null) {
+                sharedTransition?.updateCloseTarget(
+                    page.id, if (confirmed) imgRect else anchor.targetRectForAspect(observed.sourceWidth, observed.sourceHeight),
+                    epoch, page.documentId, observed, confirmedRevision, displayedVisual.takeIf { confirmed }, loadFailed
                 )
-                boundsRegistry.update(anchor)
-                val flight = sharedTransition?.activeFlight
-                if (flight != null && flight.direction == SharedImageDirection.CLOSE && flight.pageId == page.id) {
-                    val targetRect = anchor.targetRectForAspect(flight.sourceWidth, flight.sourceHeight)
-                    sharedTransition.updateCloseTarget(
-                        pageId = page.id,
-                        targetRect = targetRect,
-                        anchorEpoch = boundsRegistry.currentEpoch,
-                        targetThumbnailReady = targetReadyForClose &&
-                            (flight.sourceRevisionId == null || displayedVisual.revisionId == flight.sourceRevisionId)
-                    )
-                }
             }
         }
     }
@@ -165,30 +163,7 @@ internal fun PageThumbnail(
                             )
                             val clipped = coords.boundsInRoot()
                             val visible = !clipped.isEmpty && clipped.width >= 1f && clipped.height >= 1f
-                            lastContainerRect = container
-                            lastVisible = visible
-                            val imgRect = displayed?.let { computeFitImageRect(container, it.width, it.height) } ?: Rect.Zero
-                            val anchor = ThumbnailAnchor(
-                                pageId = page.id,
-                                revisionId = displayedVisual?.revisionId,
-                                bitmap = displayed,
-                                containerRect = container,
-                                imageRect = imgRect,
-                                visible = visible,
-                                confirmed = displayedVisual?.confirmed == true
-                            )
-                            boundsRegistry.update(anchor)
-                            val flight = sharedTransition?.activeFlight
-                            if (visible && flight != null && flight.direction == SharedImageDirection.CLOSE && flight.pageId == page.id) {
-                                val targetRect = anchor.targetRectForAspect(flight.sourceWidth, flight.sourceHeight)
-                                sharedTransition.updateCloseTarget(
-                                    pageId = page.id,
-                                    targetRect = targetRect,
-                                    anchorEpoch = boundsRegistry.currentEpoch,
-                                    targetThumbnailReady = targetReadyForClose &&
-                                        (flight.sourceRevisionId == null || displayedVisual?.revisionId == flight.sourceRevisionId)
-                                )
-                            }
+                            measured = if (visible) container else Rect.Zero
                         }
                     } else Modifier
                 ),
@@ -204,6 +179,8 @@ internal fun PageThumbnail(
                         .then(imageModifier),
                     contentScale = ContentScale.Fit
                 )
+            } else if (hiddenByOverlay) {
+                // The flight owns these pixels until the target is drawable.
             } else if (loadFailed) {
                 Text(stringResource(R.string.preview_failed), color = MaterialTheme.colorScheme.onSurfaceVariant)
             } else {

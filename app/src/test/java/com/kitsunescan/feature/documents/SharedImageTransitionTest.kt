@@ -92,7 +92,7 @@ class SharedImageTransitionTest {
         // Stale pre-editor anchor is rejected until post-return layout publishes a fresh measurement.
         assertNull(registry.getFresh("p1", minEpoch = nextEpoch))
 
-        registry.update(ThumbnailAnchor("p1", "r2", null, rect, rect, visible = true, confirmed = true))
+        registry.update(ThumbnailAnchor("p1", "r2", null, rect, rect, visible = true, confirmed = true, layoutEpoch = nextEpoch))
         val fresh = registry.getFresh("p1", minEpoch = nextEpoch)
         assertNotNull(fresh)
         assertEquals("r2", fresh?.revisionId)
