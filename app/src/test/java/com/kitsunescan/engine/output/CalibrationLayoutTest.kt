@@ -28,6 +28,24 @@ class CalibrationLayoutTest {
         }
     }
 
+    @Test fun swappingDecimalMarginsPreservesThe115mmBoundaryOnBothAxes() {
+        for ((a, b) in listOf(47.2 to 47.8, 47.8 to 47.2)) {
+            val portrait = LayoutRules(paper = Paper.A4.mm, margins = Margins(left = a, right = b))
+            val landscape = LayoutRules(paper = Paper.A4.mm.landscape(), margins = Margins(top = a, bottom = b))
+            for (rules in listOf(portrait, landscape)) {
+                val layout = CalibrationLayout(rules)
+                assertEquals(115.0, minOf(layout.safe.width, layout.safe.height), 1e-12)
+                assertTrue("Expected 115 mm for $rules", layout.canDraw)
+                assertNull(layout.recoveryMarginMm)
+            }
+            // Reject 114.99 mm and a genuine shortfall that displays as 115.00 mm.
+            for (extra in listOf(0.01, 0.001)) {
+                assertFalse(CalibrationLayout(portrait, Margins(right = b + extra)).canDraw)
+                assertFalse(CalibrationLayout(landscape, Margins(bottom = b + extra)).canDraw)
+            }
+        }
+    }
+
     @Test fun exactly115OnEachAxisFitsButNeitherAxisMayFallShort() {
         val exact = LayoutRules(paper = MmSize(125.0, 125.0))
         assertTrue(CalibrationLayout(exact).canDraw)
