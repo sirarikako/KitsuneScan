@@ -144,7 +144,8 @@ internal fun WorkspaceCanvas(
             showCropHint = true
         }
     }
-    val interactive by rememberUpdatedState(visit.interactive && !preparingCrop)
+    val handoffActive = com.kitsunescan.feature.documents.LocalNavigationHandoffActive.current
+    val interactive by rememberUpdatedState(visit.interactive && !preparingCrop && !handoffActive)
     BoxWithConstraints(
         modifier.clipToBounds().background(tone).testTag("editor-canvas"),
         contentAlignment = Alignment.Center

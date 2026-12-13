@@ -1,19 +1,34 @@
 package com.kitsunescan.feature.documents
 
+import android.graphics.Bitmap
 import androidx.compose.animation.core.Animatable
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.MotionDurationScale
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.hideFromAccessibility
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
 import com.kitsunescan.core.designsystem.ScanMotion
 import com.kitsunescan.feature.settings.SettingsStart
@@ -83,6 +98,111 @@ internal enum class PageTransitionKind {
     VERTICAL_COLLAPSE,
     SHARED_IMAGE_OPEN,
     SHARED_IMAGE_CLOSE
+}
+
+/**
+ * Actual rendered transform/opacity of a navigation layer, used so mid-flight interruptions
+ * and reversals continue smoothly from the exact last displayed visual state.
+ */
+internal data class NavigationLayerVisual(
+    val txFraction: Float = 0f,
+    val tyFraction: Float = 0f,
+    val alpha: Float = 1f
+)
+
+internal fun lerpNavigationVisual(
+    start: NavigationLayerVisual,
+    end: NavigationLayerVisual,
+    fraction: Float
+): NavigationLayerVisual {
+    val t = fraction.coerceIn(0f, 1f)
+    return NavigationLayerVisual(
+        txFraction = start.txFraction + (end.txFraction - start.txFraction) * t,
+        tyFraction = start.tyFraction + (end.tyFraction - start.tyFraction) * t,
+        alpha = (start.alpha + (end.alpha - start.alpha) * t).coerceIn(0f, 1f)
+    )
+}
+
+internal fun defaultLayerEndpoints(
+    kind: PageTransitionKind,
+    isLeaving: Boolean
+): Pair<NavigationLayerVisual, NavigationLayerVisual> {
+    val resting = NavigationLayerVisual(0f, 0f, 1f)
+    val h = ScanMotion.horizontalShiftFraction
+    val v = ScanMotion.verticalShiftFraction
+    return if (isLeaving) {
+        val end = when (kind) {
+            PageTransitionKind.HORIZONTAL_FORWARD -> NavigationLayerVisual(txFraction = -h * 0.4f, alpha = 1f)
+            PageTransitionKind.HORIZONTAL_BACKWARD -> NavigationLayerVisual(txFraction = h, alpha = 0f)
+            PageTransitionKind.VERTICAL_EXPAND -> NavigationLayerVisual(alpha = 1f)
+            PageTransitionKind.VERTICAL_COLLAPSE -> NavigationLayerVisual(tyFraction = v, alpha = 0f)
+            PageTransitionKind.SHARED_IMAGE_OPEN -> NavigationLayerVisual(alpha = 1f)
+            PageTransitionKind.SHARED_IMAGE_CLOSE -> NavigationLayerVisual(alpha = 0f)
+            PageTransitionKind.NONE -> resting
+        }
+        resting to end
+    } else {
+        val start = when (kind) {
+            PageTransitionKind.HORIZONTAL_FORWARD -> NavigationLayerVisual(txFraction = h, alpha = 0f)
+            PageTransitionKind.HORIZONTAL_BACKWARD -> NavigationLayerVisual(txFraction = -h * 0.4f, alpha = 1f)
+            PageTransitionKind.VERTICAL_EXPAND -> NavigationLayerVisual(tyFraction = v, alpha = 0f)
+            PageTransitionKind.VERTICAL_COLLAPSE -> NavigationLayerVisual(alpha = 1f)
+            PageTransitionKind.SHARED_IMAGE_OPEN -> NavigationLayerVisual(alpha = 0f)
+            PageTransitionKind.SHARED_IMAGE_CLOSE -> NavigationLayerVisual(alpha = 1f)
+            PageTransitionKind.NONE -> resting
+        }
+        start to resting
+    }
+}
+
+internal fun computeLayerVisual(
+    kind: PageTransitionKind,
+    isLeaving: Boolean,
+    progress: Float,
+    startOverride: NavigationLayerVisual? = null
+): NavigationLayerVisual {
+    if (kind == PageTransitionKind.NONE) return NavigationLayerVisual()
+    val (defaultStart, end) = defaultLayerEndpoints(kind, isLeaving)
+    return lerpNavigationVisual(startOverride ?: defaultStart, end, progress)
+}
+
+/**
+ * Read-only visual snapshot of an exiting Editor screen so the outgoing transition
+ * never re-mounts a closed EditorScreen or duplicates SaveableStateProvider.
+ */
+internal data class EditorExitVisualSnapshot(
+    val pageId: String,
+    val bitmap: Bitmap?,
+    val imageRect: Rect?,
+    val canvasTone: Color,
+    val surfaceColor: Color,
+    val zoomed: Boolean
+)
+
+internal data class NavigationLayerEntry(
+    val destination: DocumentDestination,
+    val isLeaving: Boolean
+)
+
+/**
+ * Builds the live composable layer list rendered through a single keyed loop.
+ * Outgoing Editor destinations are excluded here and rendered by [EditorExitBackdrop] instead.
+ */
+internal fun buildNavigationLayers(
+    active: DocumentDestination,
+    leaving: DocumentDestination?,
+    animating: Boolean
+): List<NavigationLayerEntry> {
+    if (!animating || leaving == null || leaving.identityKey == active.identityKey) {
+        return listOf(NavigationLayerEntry(active, isLeaving = false))
+    }
+    if (leaving is DocumentDestination.Editor) {
+        return listOf(NavigationLayerEntry(active, isLeaving = false))
+    }
+    return listOf(
+        NavigationLayerEntry(leaving, isLeaving = true),
+        NavigationLayerEntry(active, isLeaving = false)
+    )
 }
 
 internal fun classifyNavigationTransition(
@@ -155,10 +275,18 @@ internal fun isReversePair(previous: PageTransitionKind, next: PageTransitionKin
         (previous == PageTransitionKind.SHARED_IMAGE_CLOSE && next == PageTransitionKind.SHARED_IMAGE_OPEN)
 
 /**
+ * Signals to the active destination that a cross-page shared image handoff is still in flight,
+ * allowing safe cancellation/back while temporarily gating canvas-mutating tools and gestures.
+ */
+internal val LocalNavigationHandoffActive = compositionLocalOf { false }
+
+/**
  * Page-level navigation transition host.
  *
  * Responsibilities:
  * - Owns page-level transition progress, interruption/reversal continuity, and opaque layering.
+ * - Preserves live Composition identity across active -> outgoing transitions via a single keyed slot loop.
+ * - Renders read-only [EditorExitBackdrop] for exiting editors without re-mounting closed sessions.
  * - Isolates pointer input, semantics, and back handling so only the active target page is interactive.
  * - Never owns business transactions, ViewModel lifecycles, or editor-internal workspace transitions.
  */
@@ -168,6 +296,8 @@ internal fun DocumentNavigationHost(
     modifier: Modifier = Modifier,
     sharedImageOpenReady: Boolean = false,
     sharedImageCloseReady: Boolean = false,
+    sharedHandoffActive: Boolean = false,
+    editorExitSnapshot: EditorExitVisualSnapshot? = null,
     onTransitionStateChanged: (from: DocumentDestination?, to: DocumentDestination, kind: PageTransitionKind, progress: Float) -> Unit = { _, _, _, _ -> },
     overlay: @Composable BoxScope.(from: DocumentDestination?, to: DocumentDestination, kind: PageTransitionKind, progress: Float) -> Unit = { _, _, _, _ -> },
     content: @Composable (destination: DocumentDestination, interactionEnabled: Boolean) -> Unit
@@ -179,6 +309,8 @@ internal fun DocumentNavigationHost(
     var transitionNonce by remember { mutableIntStateOf(0) }
     var startedNonce by remember { mutableIntStateOf(0) }
     var pendingStartProgress by remember { mutableFloatStateOf(1f) }
+    var activeStartVisual by remember { mutableStateOf<NavigationLayerVisual?>(null) }
+    var leavingStartVisual by remember { mutableStateOf<NavigationLayerVisual?>(null) }
 
     // Synchronously capture destination changes during composition so the first frame after
     // a navigation never flashes the new destination at progress == 1f before animation starts.
@@ -197,6 +329,18 @@ internal fun DocumentNavigationHost(
             previousOutgoing.identityKey == destination.identityKey &&
             isReversePair(previousKind, nextKind) &&
             currentEffectiveProgress < 1f
+
+        if (reversing) {
+            // Capture the exact last displayed visual state of each layer before swapping roles
+            // so asymmetric parallax/alpha curves continue with zero visual discontinuity.
+            val prevActiveVisual = computeLayerVisual(previousKind, isLeaving = false, progress = currentEffectiveProgress, startOverride = activeStartVisual)
+            val prevLeavingVisual = computeLayerVisual(previousKind, isLeaving = true, progress = currentEffectiveProgress, startOverride = leavingStartVisual)
+            leavingStartVisual = prevActiveVisual
+            activeStartVisual = prevLeavingVisual
+        } else {
+            leavingStartVisual = null
+            activeStartVisual = null
+        }
 
         val startProgress = when {
             nextKind == PageTransitionKind.NONE -> 1f
@@ -229,6 +373,8 @@ internal fun DocumentNavigationHost(
             startedNonce = nonce
             outgoing = null
             transitionKind = PageTransitionKind.NONE
+            activeStartVisual = null
+            leavingStartVisual = null
             return@LaunchedEffect
         }
         val scale = coroutineContext[MotionDurationScale]?.scaleFactor ?: 1f
@@ -237,9 +383,15 @@ internal fun DocumentNavigationHost(
             startedNonce = nonce
             outgoing = null
             transitionKind = PageTransitionKind.NONE
+            activeStartVisual = null
+            leavingStartVisual = null
             return@LaunchedEffect
         }
-        progress.snapTo(start)
+        // When reversing from captured visual overrides, animate over [0f -> 1f] for the remaining
+        // duration so lerpNavigationVisual smoothly finishes from the exact captured state.
+        val hasVisualOverrides = activeStartVisual != null || leavingStartVisual != null
+        val animStart = if (hasVisualOverrides) 0f else start
+        progress.snapTo(animStart)
         startedNonce = nonce
         val fullDuration = transitionDurationMillis(kind)
         val remainingDuration = (fullDuration * (1f - start)).roundToInt().coerceAtLeast(1)
@@ -254,11 +406,14 @@ internal fun DocumentNavigationHost(
             if (transitionNonce == nonce && progress.value >= 0.999f) {
                 outgoing = null
                 transitionKind = PageTransitionKind.NONE
+                activeStartVisual = null
+                leavingStartVisual = null
             }
         }
     }
 
-    val p = if (startedNonce == transitionNonce) progress.value else pendingStartProgress
+    val hasVisualOverrides = activeStartVisual != null || leavingStartVisual != null
+    val p = if (startedNonce == transitionNonce) progress.value else if (hasVisualOverrides) 0f else pendingStartProgress
     val leaving = outgoing
     val kind = transitionKind
     val animating = leaving != null && p < 1f && kind != PageTransitionKind.NONE
@@ -267,102 +422,125 @@ internal fun DocumentNavigationHost(
         onTransitionStateChanged(leaving, active, kind, p)
     }
 
-    CompositionLocalProvider(LocalActiveTransitionState provides (kind to p)) {
-        Box(modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
-            // Never re-mount EditorScreen in the outgoing slot: closed editors have already
-            // cleared their VM session, and Editor->Settings must let SaveableStateProvider
-            // save its exact viewport/zoom state once without a second leaving composition overwriting it.
-            val canComposeLeaving = animating && leaving !is DocumentDestination.Editor
-            val leavingOnTop = kind == PageTransitionKind.HORIZONTAL_BACKWARD ||
-                kind == PageTransitionKind.VERTICAL_COLLAPSE ||
-                kind == PageTransitionKind.SHARED_IMAGE_CLOSE
+    val leavingOnTop = kind == PageTransitionKind.HORIZONTAL_BACKWARD ||
+        kind == PageTransitionKind.VERTICAL_COLLAPSE ||
+        kind == PageTransitionKind.SHARED_IMAGE_CLOSE
 
-            if (canComposeLeaving) {
-                key(leaving.identityKey) {
+    val layers = buildNavigationLayers(active, leaving, animating)
+
+    CompositionLocalProvider(
+        LocalActiveTransitionState provides (kind to p),
+        LocalNavigationHandoffActive provides sharedHandoffActive
+    ) {
+        Box(modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
+            // Render both outgoing and active destinations inside a single keyed loop so moving a
+            // page from active -> outgoing preserves its Composition, remember states, and loaded covers.
+            for (layer in layers) {
+                key(layer.destination.identityKey) {
+                    val layerVisual = if (animating) {
+                        computeLayerVisual(
+                            kind = kind,
+                            isLeaving = layer.isLeaving,
+                            progress = p,
+                            startOverride = if (layer.isLeaving) leavingStartVisual else activeStartVisual
+                        )
+                    } else {
+                        NavigationLayerVisual()
+                    }
+                    val z = when {
+                        !animating -> 1f
+                        layer.isLeaving -> if (leavingOnTop) 1f else 0f
+                        else -> if (leavingOnTop) 0f else 1f
+                    }
                     Box(
                         Modifier
                             .fillMaxSize()
-                            .zIndex(if (leavingOnTop) 1f else 0f)
+                            .zIndex(z)
                             .graphicsLayer {
-                                when (kind) {
-                                    PageTransitionKind.HORIZONTAL_FORWARD -> {
-                                        translationX = -size.width * (ScanMotion.horizontalShiftFraction * 0.4f) * p
-                                        alpha = 1f
-                                    }
-                                    PageTransitionKind.HORIZONTAL_BACKWARD -> {
-                                        translationX = size.width * ScanMotion.horizontalShiftFraction * p
-                                        alpha = (1f - p).coerceIn(0f, 1f)
-                                    }
-                                    PageTransitionKind.VERTICAL_EXPAND -> {
-                                        alpha = 1f
-                                    }
-                                    PageTransitionKind.VERTICAL_COLLAPSE -> {
-                                        translationY = size.height * ScanMotion.verticalShiftFraction * p
-                                        alpha = (1f - p).coerceIn(0f, 1f)
-                                    }
-                                    PageTransitionKind.SHARED_IMAGE_OPEN -> {
-                                        alpha = 1f
-                                    }
-                                    PageTransitionKind.SHARED_IMAGE_CLOSE -> {
-                                        alpha = (1f - p).coerceIn(0f, 1f)
-                                    }
-                                    PageTransitionKind.NONE -> Unit
-                                }
+                                translationX = size.width * layerVisual.txFraction
+                                translationY = size.height * layerVisual.tyFraction
+                                alpha = layerVisual.alpha
                             }
                             .background(MaterialTheme.colorScheme.background)
-                            .navigationLayerDisabled()
+                            .then(if (layer.isLeaving) Modifier.navigationLayerDisabled() else Modifier)
                     ) {
-                        content(leaving, false)
+                        content(layer.destination, !layer.isLeaving)
                     }
                 }
             }
 
-            // Always keep the active destination in the same structural slot so completing
-            // a transition never tears down or recreates the active screen or its saved state.
-            key(active.identityKey) {
-                Box(
-                    Modifier
+            // Read-only visual backdrop for an exiting Editor so closed sessions are never re-mounted
+            // while still preserving opaque editor chrome + canvas continuity during exit.
+            if (animating && leaving is DocumentDestination.Editor && editorExitSnapshot != null) {
+                val leavingVisual = computeLayerVisual(
+                    kind = kind,
+                    isLeaving = true,
+                    progress = p,
+                    startOverride = leavingStartVisual
+                )
+                EditorExitBackdrop(
+                    snapshot = editorExitSnapshot,
+                    hideImage = kind == PageTransitionKind.SHARED_IMAGE_CLOSE,
+                    modifier = Modifier
                         .fillMaxSize()
-                        .zIndex(if (animating && leavingOnTop) 0f else 1f)
+                        .zIndex(if (leavingOnTop) 1f else 0f)
                         .graphicsLayer {
-                            if (animating) {
-                                when (kind) {
-                                    PageTransitionKind.HORIZONTAL_FORWARD -> {
-                                        translationX = size.width * ScanMotion.horizontalShiftFraction * (1f - p)
-                                        alpha = p.coerceIn(0f, 1f)
-                                    }
-                                    PageTransitionKind.HORIZONTAL_BACKWARD -> {
-                                        translationX = -size.width * (ScanMotion.horizontalShiftFraction * 0.4f) * (1f - p)
-                                        alpha = 1f
-                                    }
-                                    PageTransitionKind.VERTICAL_EXPAND -> {
-                                        translationY = size.height * ScanMotion.verticalShiftFraction * (1f - p)
-                                        alpha = p.coerceIn(0f, 1f)
-                                    }
-                                    PageTransitionKind.VERTICAL_COLLAPSE -> {
-                                        alpha = 1f
-                                    }
-                                    PageTransitionKind.SHARED_IMAGE_OPEN -> {
-                                        alpha = p.coerceIn(0f, 1f)
-                                    }
-                                    PageTransitionKind.SHARED_IMAGE_CLOSE -> {
-                                        alpha = 1f
-                                    }
-                                    PageTransitionKind.NONE -> Unit
-                                }
-                            } else {
-                                translationX = 0f
-                                translationY = 0f
-                                alpha = 1f
-                            }
+                            translationX = size.width * leavingVisual.txFraction
+                            translationY = size.height * leavingVisual.tyFraction
+                            alpha = leavingVisual.alpha
                         }
-                        .background(MaterialTheme.colorScheme.background)
-                ) {
-                    content(active, true)
-                }
+                        .navigationLayerDisabled()
+                )
             }
 
             overlay(leaving, active, kind, p)
+        }
+    }
+}
+
+@Composable
+internal fun EditorExitBackdrop(
+    snapshot: EditorExitVisualSnapshot,
+    hideImage: Boolean,
+    modifier: Modifier = Modifier
+) {
+    val bmp = snapshot.bitmap?.takeUnless { it.isRecycled }
+    val image = remember(bmp) { bmp?.asImageBitmap() }
+    Box(
+        modifier
+            .background(snapshot.canvasTone)
+            .testTag("editor-exit-backdrop")
+    ) {
+        if (!hideImage && image != null && snapshot.imageRect != null && !snapshot.imageRect.isEmpty) {
+            val rect = snapshot.imageRect
+            Canvas(Modifier.fillMaxSize()) {
+                drawImage(
+                    image = image,
+                    dstOffset = IntOffset(rect.left.roundToInt(), rect.top.roundToInt()),
+                    dstSize = IntSize(
+                        rect.width.roundToInt().coerceAtLeast(1),
+                        rect.height.roundToInt().coerceAtLeast(1)
+                    ),
+                    alpha = 1f
+                )
+            }
+        }
+        Column(Modifier.fillMaxSize()) {
+            Box(
+                Modifier
+                    .fillMaxWidth()
+                    .background(snapshot.surfaceColor)
+                    .statusBarsPadding()
+                    .height(64.dp)
+            )
+            Spacer(Modifier.weight(1f))
+            Box(
+                Modifier
+                    .fillMaxWidth()
+                    .background(snapshot.surfaceColor)
+                    .navigationBarsPadding()
+                    .height(80.dp)
+            )
         }
     }
 }
@@ -375,3 +553,4 @@ private fun Modifier.navigationLayerDisabled(): Modifier =
             }
         }
     }
+

@@ -34,7 +34,8 @@ internal fun DraftWorkspace(
             vm::discardParameters, vm::continueEditing, vm::retryParameterExit)
     }
     val editorBitmap = state.bitmap
-    val enabled = state.toolsEnabled && !state.parameterExitPending
+    val handoffActive = com.kitsunescan.feature.documents.LocalNavigationHandoffActive.current
+    val enabled = state.toolsEnabled && !state.parameterExitPending && !handoffActive
     val canNavigateDraft = state.canNavigateDraft
     val mainEditor = state.workspace == EditorWorkspace.main
     val retry = stringResource(R.string.retry)

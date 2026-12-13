@@ -102,4 +102,61 @@ class DocumentNavigationTransitionTest {
         assertEquals(ScanMotion.sharedImageMillis, transitionDurationMillis(PageTransitionKind.SHARED_IMAGE_OPEN))
         assertEquals(0, transitionDurationMillis(PageTransitionKind.NONE))
     }
+
+    @Test
+    fun buildNavigationLayersKeepsActiveAndLeavingInSingleListAndExcludesEditor() {
+        val settled = buildNavigationLayers(active = detailA, leaving = home, animating = false)
+        assertEquals(1, settled.size)
+        assertEquals(detailA, settled.single().destination)
+        assertFalse(settled.single().isLeaving)
+
+        val transitioning = buildNavigationLayers(active = detailA, leaving = home, animating = true)
+        assertEquals(2, transitioning.size)
+        assertEquals(home, transitioning[0].destination)
+        assertTrue(transitioning[0].isLeaving)
+        assertEquals(detailA, transitioning[1].destination)
+        assertFalse(transitioning[1].isLeaving)
+
+        // Exiting Editor is excluded from live composable layers (rendered by EditorExitBackdrop).
+        val exitingEditor = buildNavigationLayers(active = detailA, leaving = editorTap, animating = true)
+        assertEquals(1, exitingEditor.size)
+        assertEquals(detailA, exitingEditor.single().destination)
+        assertFalse(exitingEditor.single().isLeaving)
+    }
+
+    @Test
+    fun reversalContinuesFromExactLastDisplayedVisualState() {
+        val midProgress = 0.4f
+        val forwardActiveAtMid = computeLayerVisual(PageTransitionKind.HORIZONTAL_FORWARD, isLeaving = false, progress = midProgress)
+        val forwardLeavingAtMid = computeLayerVisual(PageTransitionKind.HORIZONTAL_FORWARD, isLeaving = true, progress = midProgress)
+
+        // When reversing mid-flight (HORIZONTAL_FORWARD -> HORIZONTAL_BACKWARD), roles swap:
+        // previous active becomes new leaving, previous leaving becomes new active.
+        val reversedLeavingAtStart = computeLayerVisual(
+            kind = PageTransitionKind.HORIZONTAL_BACKWARD,
+            isLeaving = true,
+            progress = 0f,
+            startOverride = forwardActiveAtMid
+        )
+        val reversedActiveAtStart = computeLayerVisual(
+            kind = PageTransitionKind.HORIZONTAL_BACKWARD,
+            isLeaving = false,
+            progress = 0f,
+            startOverride = forwardLeavingAtMid
+        )
+        assertEquals(forwardActiveAtMid.txFraction, reversedLeavingAtStart.txFraction, 1e-5f)
+        assertEquals(forwardActiveAtMid.alpha, reversedLeavingAtStart.alpha, 1e-5f)
+        assertEquals(forwardLeavingAtMid.txFraction, reversedActiveAtStart.txFraction, 1e-5f)
+        assertEquals(forwardLeavingAtMid.alpha, reversedActiveAtStart.alpha, 1e-5f)
+
+        // At completion (progress == 1f), both reach their exact target endpoints.
+        val reversedActiveAtEnd = computeLayerVisual(
+            kind = PageTransitionKind.HORIZONTAL_BACKWARD,
+            isLeaving = false,
+            progress = 1f,
+            startOverride = forwardLeavingAtMid
+        )
+        assertEquals(0f, reversedActiveAtEnd.txFraction, 1e-5f)
+        assertEquals(1f, reversedActiveAtEnd.alpha, 1e-5f)
+    }
 }

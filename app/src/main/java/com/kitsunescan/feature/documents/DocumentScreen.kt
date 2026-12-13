@@ -591,10 +591,14 @@ fun DocumentScreen(
     }
     val thumbnailRegistry = remember { ThumbnailBoundsRegistry() }
     val sharedTransition = remember { SharedImageTransitionController() }
+    var editorExitSnapshot by remember { mutableStateOf<EditorExitVisualSnapshot?>(null) }
+    val editorCanvasTone = com.kitsunescan.core.designsystem.LocalCanvasTone.current.color
+    val editorSurfaceColor = MaterialTheme.colorScheme.surface
     val configuration = androidx.compose.ui.platform.LocalConfiguration.current
     LaunchedEffect(selected, configuration.orientation, configuration.screenWidthDp, configuration.screenHeightDp) {
         thumbnailRegistry.clear()
         sharedTransition.clearFlight()
+        editorExitSnapshot = null
     }
     LaunchedEffect(destination, document?.id) {
         val detailId = (destination as? DocumentDestination.Detail)?.documentId ?: return@LaunchedEffect
@@ -610,6 +614,7 @@ fun DocumentScreen(
         onDispose {
             sharedTransition.clearAll()
             thumbnailRegistry.clear()
+            editorExitSnapshot = null
         }
     }
 
@@ -621,9 +626,12 @@ fun DocumentScreen(
             destination = destination,
             sharedImageOpenReady = sharedTransition.activeFlight?.direction == SharedImageDirection.OPEN,
             sharedImageCloseReady = sharedTransition.activeFlight?.direction == SharedImageDirection.CLOSE,
+            sharedHandoffActive = sharedTransition.activeFlight != null,
+            editorExitSnapshot = editorExitSnapshot,
             onTransitionStateChanged = { _, _, kind, progress ->
-                if (progress >= 1f && kind == PageTransitionKind.NONE && sharedTransition.activeFlight != null) {
-                    sharedTransition.clearFlight()
+                if (progress >= 1f && kind == PageTransitionKind.NONE) {
+                    if (sharedTransition.activeFlight != null) sharedTransition.clearFlight()
+                    if (editorExitSnapshot != null) editorExitSnapshot = null
                 }
             },
             overlay = { _, _, kind, progress ->
@@ -773,6 +781,14 @@ fun DocumentScreen(
                                     ?: outcome.committedRevisionId?.let { rev ->
                                         source.thumbnails.peek(outcome.pageId, rev)
                                     }
+                                editorExitSnapshot = EditorExitVisualSnapshot(
+                                    pageId = outcome.pageId,
+                                    bitmap = formalBitmap,
+                                    imageRect = sourceRect.takeIf { samePage },
+                                    canvasTone = editorCanvasTone,
+                                    surfaceColor = editorSurfaceColor,
+                                    zoomed = sharedTransition.lastEditorZoomed
+                                )
                                 if (!sharedTransition.lastEditorZoomed && samePage && sourceRect != null &&
                                     targetAnchor != null && formalBitmap != null
                                 ) {
