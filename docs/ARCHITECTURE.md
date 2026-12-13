@@ -77,3 +77,12 @@ S31 已废止。S14 历史版本独立打开。工作区用 S11/S12 覆盖层处
 ## 预处理与通用局部修整
 
 预览像素身份含几何来源、两类参照 ID、白底及含填色的笔迹。发布仍校验会话和工作版本。编辑器借用原图对照作为 L1，正式渲染在覆盖前读取 L1，禁止在渲染锁内重入。S13 确认前只改候选，S36 普通应用沿用单次草稿事务。
+
+## 页面导航宿主与正式缩略图缓存
+
+- 职责分离：`DocumentScreen` 负责业务状态、扫描导入、外部分享与任务协调；`DocumentNavigationHost` 负责页面级转场、可中断反向进度及退场交互隔离；`EditorWorkspaceHost` 继续专职编辑工作区内部模式切换；`DocumentHomeScreen` 与 `DocumentDetailScreen` 拆分 S01/S04 视觉结构并通过 `DocumentScrollRegistry` 保留首页网格/列表及按 `documentId` 的详情滚动位置（随文档删除及时清理）。
+- `PageThumbnailCache`（由 `ScanData` 持有并注册 `ComponentCallbacks2`）独立于 `WorkspacePreviewCache`，仅缓存已提交正式版本的 `pageId + revisionId + RenderSpec` 缩略图，按实际字节数 LRU 限制（默认 `min(24 MiB, maxHeap / 8)`），支持同键并发合并、低内存清理、删除页面清理索引与缓存，淘汰仅断引用不 `recycle`，迟到渲染结果不得覆盖已推进的正式版本；`observeHead()` 初值为 null 时仅借用最近已知版本作临时视觉来源，草稿与 AI 候选不得写入正式缩略图缓存。
+- `BatchUiSnapshotCache` 缓存 S12 最近有效任务与逐页快照供后台恢复首帧复用，实时 Room 订阅仍为权威来源，拒绝过期时间戳与跨任务污染；S12 关闭前仅对可见及相邻已完成页做有界（220ms）缩略图预热。
+- `ThumbnailBoundsRegistry` 与 `SharedImageTransitionController` 仅在 S04 采集真实 `ContentScale.Fit` 图像矩形，转场飞行期间隐藏底层源/目标图片避免重影；编辑器退出由 `EditorTransactionController.finish()` 在清理会话前生成只读 `EditorExitOutcome`，区分保存、无修改与放弃草稿，动画不延迟事务或资源释放，结束/中断/配置变化/销毁即释放借用引用。
+- S13 应用候选成功后，`EditorRestorationController` 在清理候选前经 `WorkspacePreviewCache.promoteCandidate` 按完整 `PreviewPixels` 像素等价性将就绪候选高清图晋升至新草稿键；`EditorWorkspaceHost` 仅在 `COMPARE → EDITOR` 且 `resultPixels` 完全匹配时移交纯结果光栅（不含原图、分隔线或手柄），放弃候选或像素输入不一致时绝不复用。
+

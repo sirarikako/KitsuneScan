@@ -326,3 +326,14 @@ Android 端已接入共享预处理、单页和批量选择、Room v6 以及 S36
 - [Android #300（固定签名 vc3001）](https://github.com/sirarikako/KitsuneScan/actions/runs/49056062055) 完成 API 36 四分片回归、覆盖安装及 Standard 与私有 QNN 交付，[正式引擎检查](https://github.com/sirarikako/KitsuneScan/actions/runs/49056062027)通过。Room v6 与 `engine-v1.0.0-rc5` 不变。
 - 2026-12-13，所有者确认 `abd3e463bbfbbec3dd5e3082dd06fce4f5b83d9a` 的真机验收和独立 Review 通过。P2 校准临时恢复边距与 P3 安全区 115 mm 临界值精度问题均已修复并复核。本次未记录打印机实测误差数值。
 - 随后同步包含 #60、#57、#59 的 main，保留分享选择器修复、编辑器与批量去手写改动、文档预览与排序功能。
+
+## 第二次统一动效专项：页面导航与预览连续性（P0–P4，[PR #63](https://github.com/sirarikako/KitsuneScan/pull/63)）
+
+- 设计与 Android 实现已同步（P0–P4 均在同一功能分支 `feat/unified-page-navigation-motion` 分阶段提交）：
+  - **P0**：新增进程级正式缩略图缓存 `PageThumbnailCache`（按字节数 LRU、并发合并、低内存与删页清理、区分已确认与最近已知版本），新增 `DocumentScrollRegistry` 保留 S01/S04 滚动位置，拆分 `DocumentHomeScreen` 与 `DocumentDetailScreen` 并保留 `HomeSelectionMotion` 与页序拖拽。
+  - **P1**：`ScanMotion` 集中管理页面/批处理/共享图/状态条时长与位移，新增 `DocumentNavigationHost` 统一承载 S01/S04/S05/S12/打印导出/设置转场与退场交互隔离；`OutputScreen` 打印模式立即按窗口约束预留预览区并支持同版本缩略图临时回退与明确失败提示。
+  - **P2**：S11 启动批处理进入启动中防重提交态并协调收起与 S12 展开，新增 `BatchUiSnapshotCache` 避免后台恢复首帧闪烁，`BatchStatusBanner` 采用 180ms 高度与淡入淡出动画，S12 退出前对可见已完成页执行有界（220ms）缩略图预热。
+  - **P3**：新增 `ThumbnailBoundsRegistry`、`SharedImageTransitionController` 与 `SharedImageOverlay`，采集 S04 真实 Fit 图像矩形实现 300ms 不透明无重影展开与缩回；通过 `EditorExitOutcome` 严格区分保存、无修改、放弃草稿、放大态与非可见页降级。
+  - **P4**：新增 `WorkspacePreviewCache.promoteCandidate` 及 `EditorWorkspaceHost` 纯结果帧像素等价交接，S13 应用候选后返回放大态 S05 可直接复用高清结果且不携带原图/分隔线/手柄，放弃候选绝不复用。
+- Room v6、`engine-v1.0.0-rc5`、打印物理尺寸计算、草稿提交与批量任务生命周期均未变更。自动测试、完整 CI 及固定签名 APK 交付见 [PR #63](https://github.com/sirarikako/KitsuneScan/pull/63)；S25 真机视觉与帧率验收待用户完成。
+

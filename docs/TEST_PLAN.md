@@ -151,3 +151,20 @@ S25 1200 万像素目标：冷启动 <=20s、复用 <=12s、采样 PSS 尽量 <=
 ## 预处理与通用局部修整
 
 验证 Room 5→6 原位升级、两种旧布尔值和未完成任务。合成页混合批次验证 AUTO 独立决策、配置冻结、仅缩放无参照、RGB PNG、KBR1、损坏时拒绝重放。比较 S36 分块、原尺寸、撤销重做、历史、图库、快捷分享、PDF 和打印。真机检查保色、同色印刷误删、细线、阴影、倍率对齐、连续高分辨率内存、耗时和取消。
+
+## 页面导航动效与预览连续性（P0–P4）
+
+- **JVM 单元测试**：
+  - `PageThumbnailCacheTest`：缓存命中不重渲染、版本变更更新、按字节数 LRU 淘汰不 `recycle`、同键并发合并、迟到结果拒写、删除页面清理索引与缓存、低内存清理、渲染失败不缓存且可重试、未验证/旧代次 `putConfirmed` 拒绝。
+  - `DocumentScrollRegistryTest`：按 `documentId` 保留详情滚动状态与删除文档清理。
+  - `DocumentNavigationTransitionTest`：S01/S04、打印/导出、设置、S12 批处理、S05 入口触发源（缩略图点击 / 扫后自动交接 / 恢复中心 / 翻页 / 重建）及反向配对与时长分类。
+  - `BatchUiSnapshotCacheTest`：有效快照保留、过期更新与跨任务/陈旧进度拒绝。
+  - `SharedImageTransitionTest`：横/竖图真实 Fit 矩形、矩形插值、裁剪/旋转后新比例目标矩形重算、离开视口裁减。
+  - `PreviewPixelsTest`：候选与已应用草稿 `withoutCandidate()` 像素等价性验证，以及放弃草稿/参数变化/结果资产变化的严格拒绝。
+- **API 36 Compose UI / 仪器测试（`NavigationMotionRegressionTest` 及既有回归）**：
+  - 可控 Compose 时钟与 `MotionDurationScale` 验证 `DocumentNavigationHost` 正常转场、中途反向连续性、零动画缩放立即完成、以及退场层交互与无障碍语义隔离。
+  - `BatchStatusBanner` 出现/消失状态切换与 `WorkspacePreviewCache.promoteCandidate` 真实 Bitmap 晋升/放弃隔离验证。
+  - 既有 `DocumentHomeDetailTest`、`BatchProcessingUiTest`、`OutputInsetsTest`、`PhaseOneFlowTest`、`PostScanHandoffTest`、`EditorLocalAiAndTouchUpTest`、`VersionHistoryAndLifecycleTest` 四分片全量回归。
+- **S25 真机验收项**：
+  - 覆盖 S01 ↔ S04 滑动与滚动保持、S04 ↔ S05 缩略图展开/缩回（含横向/纵向、保存/放弃、裁剪旋转后比例变化、翻页后退出、不在视口、放大态退出）、S11 → S12 启动与后台状态条/恢复/完成返回、S05 → S13 → S05（含放大态与滑动对照开启时应用/放弃）高清连续性、打印页稳定占位、系统动画关闭（0×）、深浅主题与 200% 字体。
+
