@@ -140,6 +140,8 @@ internal data class SharedImageFlight(
     val segmentStartRect: Rect,
     val targetRect: Rect?,
     val targetVersion: Int = 0,
+    val progress: Animatable<Float, androidx.compose.animation.core.AnimationVector1D> = Animatable(0f),
+    val duration: Int = ScanMotion.sharedImageMillis,
     val phase: SharedImagePhase = SharedImagePhase.WAITING_FOR_TARGET_LAYOUT,
     val targetReady: Boolean = false,
     val targetFailed: Boolean = false,
@@ -232,28 +234,27 @@ internal class SharedImageTransitionController {
             return
         }
 
-        val nextBitmap = validUpgrade ?: current.bitmap
-        val targetChanged = current.targetRect != null && current.targetRect != targetRect
-        val nextStart = if (targetChanged) (lastDrawnRect ?: current.segmentStartRect) else current.segmentStartRect
-        val nextTargetVersion = if (targetChanged) current.targetVersion + 1 else current.targetVersion
-        val nextPhase = when (current.phase) {
-            SharedImagePhase.WAITING_FOR_TARGET_LAYOUT -> SharedImagePhase.FLYING
-            else -> current.phase
-        }
-        val nextReady = current.targetReady || (previewReady && upgradedBitmap != null && !upgradedBitmap.isRecycled)
+        retarget(current, targetRect, previewReady && validUpgrade != null, validUpgrade ?: current.bitmap)
+    }
 
-        if (current.targetRect != targetRect || current.bitmap !== nextBitmap ||
-            current.phase != nextPhase || current.targetReady != nextReady
-        ) {
-            activeFlight = current.copy(
-                segmentStartRect = nextStart,
-                targetRect = targetRect,
-                targetVersion = nextTargetVersion,
-                bitmap = nextBitmap,
-                phase = nextPhase,
-                targetReady = nextReady
-            )
-        }
+    private fun retarget(current: SharedImageFlight, rect: Rect, ready: Boolean, bitmap: Bitmap) {
+        val old = current.targetRect
+        val moved = old == null || maxOf(
+            abs(old.left - rect.left), abs(old.top - rect.top),
+            abs(old.right - rect.right), abs(old.bottom - rect.bottom)
+        ) > 0.5f
+        // Publish endpoints and a fresh zero-valued clock in the same snapshot write.
+        activeFlight = if (moved) current.copy(
+            targetVersion = current.targetVersion + 1,
+            segmentStartRect = lastDrawnRect ?: current.sourceRect,
+            targetRect = rect,
+            progress = Animatable(0f),
+            duration = (ScanMotion.sharedImageMillis * (1f - current.progress.value).coerceIn(0.25f, 1f))
+                .roundToInt().coerceAtLeast(1),
+            phase = SharedImagePhase.FLYING,
+            bitmap = bitmap,
+            targetReady = ready
+        ) else current.copy(bitmap = bitmap, targetReady = ready)
     }
 
     fun recordEditorCanvas(pageId: String, imageRect: Rect, zoomed: Boolean) {
@@ -310,43 +311,24 @@ internal class SharedImageTransitionController {
         if (!current.phase.isOverlayVisible || targetRect.isEmpty) return
         if (anchorEpoch < current.minAnchorEpoch) return
 
-        val targetChanged = current.targetRect != null && current.targetRect != targetRect
-        val nextStart = if (targetChanged) (lastDrawnRect ?: current.segmentStartRect) else current.segmentStartRect
-        val nextTargetVersion = if (targetChanged) current.targetVersion + 1 else current.targetVersion
-        val nextPhase = when (current.phase) {
-            SharedImagePhase.WAITING_FOR_TARGET_LAYOUT -> SharedImagePhase.FLYING
-            else -> current.phase
-        }
-        val nextReady = current.targetReady || targetThumbnailReady
-
-        if (current.targetRect != targetRect || current.phase != nextPhase || current.targetReady != nextReady) {
-            activeFlight = current.copy(
-                segmentStartRect = nextStart,
-                targetRect = targetRect,
-                targetVersion = nextTargetVersion,
-                phase = nextPhase,
-                targetReady = nextReady
-            )
-        }
+        retarget(current, targetRect, targetThumbnailReady, current.bitmap)
     }
 
-    fun recordDrawnRect(rect: Rect) {
-        if (!rect.isEmpty) {
-            lastDrawnRect = rect
-        }
+    fun recordDrawnRect(segment: SharedImageFlight, rect: Rect) {
+        if (activeFlight?.progress === segment.progress && !rect.isEmpty) lastDrawnRect = rect
     }
 
-    fun markWaitingForReady(nonce: Long) {
+    fun markWaitingForReady(segment: SharedImageFlight) {
         val current = activeFlight ?: return
-        if (current.nonce != nonce || current.phase != SharedImagePhase.FLYING) return
+        if (current.progress !== segment.progress || current.phase != SharedImagePhase.FLYING) return
         activeFlight = current.copy(phase = SharedImagePhase.WAITING_FOR_TARGET_READY)
     }
 
-    fun markHandedOff(nonce: Long) {
+    fun markHandedOff(segment: SharedImageFlight) {
         val current = activeFlight ?: return
-        if (current.nonce != nonce) return
-        activeFlight = null
-        lastDrawnRect = null
+        if (current.progress !== segment.progress || current.phase != SharedImagePhase.WAITING_FOR_TARGET_READY ||
+            !current.targetReady || current.bitmap.isRecycled) return
+        clearFlight()
     }
 
     fun markDegraded(nonce: Long? = null) {
@@ -393,7 +375,12 @@ internal fun SharedImageOverlay(
     val flight = controller.activeFlight ?: return
     if (!flight.phase.isOverlayVisible || flight.bitmap.isRecycled) return
 
-    val flightProgress = remember(flight.nonce) { Animatable(0f) }
+    // Retargeting must never renew the transaction deadline.
+    LaunchedEffect(flight.nonce) {
+        kotlinx.coroutines.delay(SHARED_IMAGE_READY_WAIT_MS + ScanMotion.sharedImageMillis +
+            if (flight.direction == SharedImageDirection.OPEN) SHARED_IMAGE_LAYOUT_WAIT_MS else SHARED_IMAGE_CLOSE_LAYOUT_WAIT_MS)
+        controller.markDegraded(flight.nonce)
+    }
 
     // Phase 1: Bounded wait for real measured target rect (no screen-percentage guessing).
     LaunchedEffect(flight.nonce) {
@@ -415,68 +402,40 @@ internal fun SharedImageOverlay(
         }
     }
 
-    // Phase 2: Animate from segmentStartRect -> measured targetRect; retarget cleanly if targetVersion changes.
-    LaunchedEffect(flight.nonce, flight.targetRect != null, flight.targetVersion) {
-        val current = controller.activeFlight ?: return@LaunchedEffect
-        if (current.nonce != flight.nonce || current.targetRect == null) return@LaunchedEffect
-        if (current.phase != SharedImagePhase.FLYING) return@LaunchedEffect
-
-        val scale = coroutineContext[MotionDurationScale]?.scaleFactor ?: 1f
-        if (scale == 0f) {
-            flightProgress.snapTo(1f)
-            controller.markWaitingForReady(current.nonce)
-            return@LaunchedEffect
-        }
-        val remainingFraction = if (current.targetVersion > 0) (1f - flightProgress.value).coerceIn(0.25f, 1f) else 1f
-        flightProgress.snapTo(0f)
-        val duration = (ScanMotion.sharedImageMillis * remainingFraction).roundToInt().coerceAtLeast(1)
-        flightProgress.animateTo(1f, ScanMotion.sharedImageTween(duration))
-        controller.markWaitingForReady(current.nonce)
-    }
-
-    // Phase 3: Hold at targetRect until target preview/thumbnail is genuinely ready (bounded).
-    LaunchedEffect(flight.nonce, flight.phase) {
-        val current = controller.activeFlight ?: return@LaunchedEffect
-        if (current.nonce != flight.nonce || current.phase != SharedImagePhase.WAITING_FOR_TARGET_READY) return@LaunchedEffect
-        if (current.targetReady) {
-            controller.markHandedOff(current.nonce)
-            return@LaunchedEffect
-        }
-        val settled = withTimeoutOrNull(SHARED_IMAGE_READY_WAIT_MS) {
-            snapshotFlow { controller.activeFlight }.first { latest ->
-                latest == null || latest.nonce != current.nonce ||
-                    latest.targetReady || latest.targetFailed ||
-                    latest.phase == SharedImagePhase.DEGRADED
-            }
-        }
-        if (settled != null && settled.nonce == current.nonce && settled.targetReady && !settled.targetFailed) {
-            controller.markHandedOff(current.nonce)
-        } else {
-            // Bounded fallback: release overlay so normal loading/error UI is never permanently hidden.
-            controller.markDegraded(current.nonce)
+    LaunchedEffect(flight.progress) {
+        if (flight.phase == SharedImagePhase.FLYING) {
+            flight.progress.animateTo(1f, ScanMotion.sharedImageTween(flight.duration))
+            controller.markWaitingForReady(flight)
         }
     }
 
-    val image = remember(flight.bitmap) { flight.bitmap.asImageBitmap() }
+    LaunchedEffect(flight.progress, flight.phase, flight.targetReady) {
+        if (flight.phase == SharedImagePhase.WAITING_FOR_TARGET_READY && flight.targetReady) {
+            controller.markHandedOff(flight)
+        }
+    }
+
     Canvas(
         modifier
             .fillMaxSize()
             .zIndex(2f)
             .testTag("shared-image-overlay")
     ) {
+        val flight = controller.activeFlight ?: return@Canvas
+        if (flight.bitmap.isRecycled) return@Canvas
         val currentRect = when (flight.phase) {
             SharedImagePhase.WAITING_FOR_TARGET_LAYOUT -> flight.sourceRect
             SharedImagePhase.FLYING -> {
                 val target = flight.targetRect ?: flight.sourceRect
-                lerpRect(flight.segmentStartRect, target, flightProgress.value)
+                lerpRect(flight.segmentStartRect, target, flight.progress.value)
             }
             SharedImagePhase.WAITING_FOR_TARGET_READY -> flight.targetRect ?: flight.sourceRect
             SharedImagePhase.HANDED_OFF, SharedImagePhase.DEGRADED -> Rect.Zero
         }
         if (!currentRect.isEmpty) {
-            controller.recordDrawnRect(currentRect)
+            controller.recordDrawnRect(flight, currentRect)
             drawImage(
-                image = image,
+                image = flight.bitmap.asImageBitmap(),
                 dstOffset = IntOffset(currentRect.left.roundToInt(), currentRect.top.roundToInt()),
                 dstSize = IntSize(
                     currentRect.width.roundToInt().coerceAtLeast(1),
