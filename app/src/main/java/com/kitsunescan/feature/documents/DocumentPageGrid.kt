@@ -44,12 +44,6 @@ private class PageDrag(
         pages.toMutableList().apply { add(target, removeAt(start)) }
 }
 
-// Keep the current slot and offset when the first visible page changes position,
-// both during preview and when a cancelled or rejected move restores the old order.
-private fun LazyGridState.keepViewport() {
-    requestScrollToItem(firstVisibleItemIndex, firstVisibleItemScrollOffset)
-}
-
 // Slot indices stay in document order even while the pages occupying those slots change.
 private fun LazyGridState.updateTarget(drag: PageDrag) {
     val center = drag.topLeft + drag.centerOffset
@@ -58,7 +52,8 @@ private fun LazyGridState.updateTarget(drag: PageDrag) {
         (itemCenter - center).getDistanceSquared()
     } ?: return
     if (nearest.index == drag.target) return
-    keepViewport()
+    // Moving the first visible key must not pull the viewport along with it.
+    requestScrollToItem(firstVisibleItemIndex, firstVisibleItemScrollOffset)
     drag.target = nearest.index
 }
 
@@ -92,9 +87,22 @@ internal fun ColumnScope.PageList(
     var drag by remember(document.id, ids) { mutableStateOf<PageDrag?>(null) }
     // Keep the final layout until Room publishes its new order, or the operation fails.
     var pending by remember(document.id, ids) { mutableStateOf<List<PageRow>?>(null) }
+    var rollbackViewport by remember(document.id, ids) { mutableStateOf<Pair<Int, Int>?>(null) }
+    fun preserveViewportOnRollback() {
+        rollbackViewport = grid.firstVisibleItemIndex to grid.firstVisibleItemScrollOffset
+    }
     val held = drag
     val displayed = pending ?: remember(pages, held, held?.target) {
         held?.preview(pages) ?: pages
+    }
+
+    // A scroll request made in the gesture callback can be consumed by a final measure
+    // of the preview. Apply it with the restored order, before the grid measures it.
+    rollbackViewport?.let { (index, offset) ->
+        SideEffect {
+            grid.requestScrollToItem(index, offset)
+            rollbackViewport = null
+        }
     }
 
     LaunchedEffect(held, held?.moving) {
@@ -148,7 +156,7 @@ internal fun ColumnScope.PageList(
                             if (current.moving && current.target != current.start) {
                                 pending = current.preview(pages)
                                 vm.reorder(document.id, id, ids[current.target], ids) {
-                                    grid.keepViewport()
+                                    preserveViewportOnRollback()
                                     pending = null
                                 }
                             }
@@ -162,7 +170,7 @@ internal fun ColumnScope.PageList(
                         grid.updateTarget(current)
                     }
                 } finally {
-                    if (pending == null && current.target != current.start) grid.keepViewport()
+                    if (pending == null && current.target != current.start) preserveViewportOnRollback()
                     drag = null
                 }
             }
