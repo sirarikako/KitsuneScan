@@ -53,10 +53,7 @@ import com.kitsunescan.engine.renderer.*
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun BrushEditorScreen(
-    session: BrushSession,
-    busy: Boolean,
-    pending: Boolean,
-    exitFailed: Boolean,
+    state: EditorState,
     vm: EditorViewModel,
     viewportState: MutableState<BrushViewport>,
     host: EditorWorkspaceHost,
@@ -65,6 +62,10 @@ internal fun BrushEditorScreen(
     visualIdentity: PreviewIdentity?,
     onViewportChanged: (CanvasAnchor) -> Unit
 ) {
+    val session = checkNotNull(state.brushSession)
+    val busy = state.busy
+    val pending = state.brushExitPending
+    val exitFailed = state.exitFailed
     val snapshot = session.snapshot
     var viewport by viewportState
     SideEffect { onViewportChanged(viewport.anchor) }
@@ -137,7 +138,7 @@ internal fun BrushEditorScreen(
         vm.failBrushExit()
     }
     if (exitFailed) {
-        ToolExitDialog(if (vm.state.value.transactionResult == EditorTransactionResult.COMMIT_FAILED)
+        ToolExitDialog(if (state.transactionResult == EditorTransactionResult.COMMIT_FAILED)
             R.string.tool_write_failed else R.string.preview_failed, vm::closeBrush, vm::continueEditing, {
                 if (!applyEnabled) retry++
                 vm.requestBrushExit(session.key)

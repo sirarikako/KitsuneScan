@@ -155,7 +155,7 @@ fun EditorScreen(
             val shared = if (ordinary) ordinaryBrushViewport else comparisonViewport
             val fallback = if (ordinary) editorBitmap else candidate?.after
             val fallbackLease = if (ordinary) null else candidate?.afterLease
-            BrushEditorScreen(brushSession, state.busy, state.brushExitPending, state.exitFailed, vm, shared, workspaceHost, fallback, fallbackLease, visualIdentity) { anchor ->
+            BrushEditorScreen(state, vm, shared, workspaceHost, fallback, fallbackLease, visualIdentity) { anchor ->
                 if (ordinary) ordinaryAnchor.value = anchor
             }
         }
