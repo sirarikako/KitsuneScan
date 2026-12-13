@@ -34,7 +34,27 @@ data class BatchLiveProgress(
     val tileCompleted: Int = 0,
     val tileTotal: Int = 0,
     val stage: BatchStage = BatchStage.PREPARING
-)
+) {
+    val processedItems get() = completedItems + failedItems
+
+    // Counts and tile events must come from the same page. Saving follows the last tile.
+    val overallFraction: Float get() {
+        val page = when {
+            stage == BatchStage.SAVING -> 1f
+            stage == BatchStage.INFERRING && tileTotal > 0 -> (tileCompleted.toFloat() / tileTotal).coerceIn(0f, 1f)
+            else -> 0f
+        }
+        return ((processedItems + page) / totalItems.coerceAtLeast(1)).coerceIn(0f, 1f)
+    }
+}
+
+/** Room can publish the next count before the live page changes, or lag behind the last callback. */
+internal fun ProcessingJobRow.overallProgress(live: BatchLiveProgress?, previous: Float): Float {
+    val persisted = ((completedItems + failedItems).toFloat() / totalItems.coerceAtLeast(1)).coerceIn(0f, 1f)
+    if (status != BatchJobStatus.RUNNING) return persisted
+    val current = live?.takeIf { it.jobId == id }?.overallFraction ?: 0f
+    return maxOf(persisted, current, previous)
+}
 
 /**
  * Durable multi-page batch restoration queue manager.

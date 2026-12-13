@@ -99,7 +99,14 @@ internal class EditorPreviewController(private val editor: EditorSession) {
         if (editor.current.brushSession?.key !== brush.key || editor.current.candidateSession !== candidate) {
             throw CancellationException("Brush changed")
         }
-        return BrushImages(preview, original, result)
+        // Only a reduced overview uses the ink-preserving thumbnail. A native input stays packed
+        // until the lens requests its visible pixels, even on a small page that already fits.
+        val reference = preview.reference
+        val input = if (reference is BrushReference.Packed && maxEdge != null &&
+            (base.width != reference.data.width || base.height != reference.data.height)) {
+            BrushReference.Raster(renderer.renderBinaryPreview(reference.data, maxEdge))
+        } else reference
+        return BrushImages(preview, original, result, input)
     }
 
     suspend fun refresh() {
