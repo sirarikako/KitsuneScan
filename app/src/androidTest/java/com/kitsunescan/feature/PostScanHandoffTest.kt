@@ -151,6 +151,9 @@ class PostScanHandoffTest {
         selectMode("NONE")
         ui.waitUntil(10_000) { !data().aiPreferences.current.binarizationEnabled }
         back()
+        ui.waitUntil(10_000) {
+            ui.onAllNodesWithTag("paper-mode").fetchSemanticsNodes().isEmpty()
+        }
         awaitEnabled("editor-done")
         back()
         awaitEnabled("document-ai")

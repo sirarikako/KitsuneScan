@@ -272,12 +272,12 @@ internal fun DocumentNavigationHost(
             // Never re-mount EditorScreen in the outgoing slot: closed editors have already
             // cleared their VM session, and Editor->Settings must let SaveableStateProvider
             // save its exact viewport/zoom state once without a second leaving composition overwriting it.
-            val canComposeLeaving = animating && leaving != null && leaving !is DocumentDestination.Editor
+            val canComposeLeaving = animating && leaving !is DocumentDestination.Editor
             val leavingOnTop = kind == PageTransitionKind.HORIZONTAL_BACKWARD ||
                 kind == PageTransitionKind.VERTICAL_COLLAPSE ||
                 kind == PageTransitionKind.SHARED_IMAGE_CLOSE
 
-            if (canComposeLeaving && leaving != null) {
+            if (canComposeLeaving) {
                 key(leaving.identityKey) {
                     Box(
                         Modifier
