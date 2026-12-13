@@ -36,7 +36,7 @@ internal fun DraftWorkspace(
     val editorBitmap = state.bitmap
     val handoffActive = com.kitsunescan.feature.documents.LocalNavigationHandoffActive.current
     val enabled = state.toolsEnabled && !state.parameterExitPending && !handoffActive
-    val canNavigateDraft = state.canNavigateDraft
+    val canNavigateDraft = state.canNavigateDraft && !handoffActive
     val mainEditor = state.workspace == EditorWorkspace.main
     val retry = stringResource(R.string.retry)
     var pageMenu by remember { mutableStateOf(false) }

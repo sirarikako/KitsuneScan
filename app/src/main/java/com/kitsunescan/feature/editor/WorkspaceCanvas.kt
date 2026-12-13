@@ -204,13 +204,16 @@ internal fun WorkspaceCanvas(
         val native = detail.bitmap.takeIf { detail.content == content && enlarged && !transient }
         val bitmap = native ?: preview
         val sharedTransition = com.kitsunescan.feature.documents.LocalSharedImageTransition.current
-        val hiddenBySharedOverlay = sharedTransition?.isHidingPage(content.page) == true
         val observed = sharedTransition?.activeFlight
+        val hiddenBySharedOverlay = observed != null && observed.pageId == content.page &&
+            observed.documentId == documentId && observed.editorSessionId == content.session
         val rootOrigin = origin
         if (sharedTransition != null && rootOrigin != null && !display.image.isEmpty) {
             val rootImageRect = display.image.translate(rootOrigin)
             SideEffect {
-                sharedTransition.recordEditorCanvas(content.page, rootImageRect, zoomed = enlarged)
+                if (!busy && visit.interactive) {
+                    sharedTransition.recordEditorCanvas(content.session, content.page, rootImageRect, enlarged, bitmap)
+                }
                 if (observed != null) sharedTransition.updateOpenTarget(
                     observed = observed,
                     documentId = documentId,

@@ -32,7 +32,16 @@ fun EditorScreen(
     val state by vm.state.collectAsStateWithLifecycle()
     val compareState = rememberSaveableStateHolder()
     LaunchedEffect(pageId, session) { vm.open(pageId, session, initialImportChoice) }
-    if (state.sessionId != session || state.pageId != pageId) return
+    val controller = com.kitsunescan.feature.documents.LocalSharedImageTransition.current
+    val opening = controller?.activeFlight?.takeIf { it.editorSessionId == session && it.pageId == pageId }
+    var pendingBack by remember(session) { mutableStateOf(false) }
+    if (state.sessionId != session || state.pageId != pageId) {
+        BackHandler(enabled = interactionEnabled) { pendingBack = true }
+        return
+    }
+    LaunchedEffect(opening?.nonce, state.previewFailed) {
+        if (state.previewFailed && opening != null) controller?.markDegraded(opening.nonce)
+    }
     // Consume only after this session has finished initialization. A retained VM
     // keeps the pending request through rotation; restored navigation cannot replay it.
     SideEffect {
@@ -73,7 +82,7 @@ fun EditorScreen(
     LaunchedEffect(workspaceHost, state.geometryPreparing, workspace.mode) {
         if (!state.geometryPreparing && workspace.mode != WorkspaceMode.GEOMETRY) workspaceHost.clearCropSource()
     }
-    val enabled = state.toolsEnabled
+    val enabled = state.toolsEnabled && opening == null
     val message = state.message
     if (message != null && !message.inSheet && workspace.overlay == null) {
         val text = stringResource(message.text)
@@ -105,9 +114,19 @@ fun EditorScreen(
     fun back() {
         // Duplicate callbacks from a departing panel must not also exit its parent.
         if (workspace != vm.state.value.workspace) return
+        if (opening != null && state.busy) {
+            pendingBack = true
+            return
+        }
         if (!vm.handleDraftBack()) leave(null)
     }
 
+    LaunchedEffect(pendingBack, state.busy) {
+        if (pendingBack && !state.busy) {
+            pendingBack = false
+            back()
+        }
+    }
     BackHandler(enabled = interactionEnabled && state.handlesDraftBack) {
         back()
     }

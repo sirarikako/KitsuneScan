@@ -596,6 +596,16 @@ fun DocumentScreen(
         thumbnailRegistry.clear()
         sharedTransition.clearFlight()
     }
+    LaunchedEffect(destination, sharedTransition.activeFlight?.nonce) {
+        val flight = sharedTransition.activeFlight ?: return@LaunchedEffect
+        val valid = when (flight.direction) {
+            SharedImageDirection.OPEN -> destination is DocumentDestination.Editor &&
+                destination.sessionId == flight.editorSessionId && destination.pageId == flight.pageId
+            SharedImageDirection.CLOSE -> destination is DocumentDestination.Detail &&
+                destination.documentId == flight.documentId
+        }
+        if (!valid) sharedTransition.markDegraded(flight.nonce)
+    }
     LaunchedEffect(destination, document?.id) {
         val detailId = (destination as? DocumentDestination.Detail)?.documentId ?: return@LaunchedEffect
         val gridState = scrollRegistry.detailGridState(detailId)
@@ -770,8 +780,12 @@ fun DocumentScreen(
                             onExitOutcome = { outcome ->
                                 // Re-verify post-return target geometry against a fresh layout epoch.
                                 val nextEpoch = thumbnailRegistry.advanceEpoch()
-                                val sourceRect = sharedTransition.lastEditorImageRect
-                                val samePage = sharedTransition.lastEditorPageId == outcome.pageId
+                                val interrupted = sharedTransition.activeFlight?.takeIf {
+                                    it.direction == SharedImageDirection.OPEN && it.editorSessionId == dest.sessionId &&
+                                        it.pageId == outcome.pageId && it.sourceRevisionId == outcome.committedRevisionId
+                                }
+                                val sourceRect = if (interrupted != null) sharedTransition.lastDrawnRect
+                                    else sharedTransition.lastEditorImageRect
                                 val committedRev = outcome.committedRevisionId
                                 val formalBitmap = outcome.formalBitmap?.takeUnless { it.isRecycled }
                                 // Seed the 512px formal thumbnail cache on saved commit (downscaled, never raw 1440px).
@@ -784,8 +798,9 @@ fun DocumentScreen(
                                     )
                                 }
                                 // Require the returning Detail grid to publish a fresh post-return anchor at nextEpoch.
-                                if (!sharedTransition.lastEditorZoomed && samePage && sourceRect != null &&
-                                    formalBitmap != null && document != null
+                                if (!sharedTransition.lastEditorZoomed && sourceRect != null &&
+                                    formalBitmap != null && document != null && document.id == dest.sourceDocumentId &&
+                                    sharedTransition.matchesCanvas(dest.sessionId, outcome.pageId, formalBitmap)
                                 ) {
                                     sharedTransition.beginClose(
                                         pageId = outcome.pageId,
@@ -801,6 +816,9 @@ fun DocumentScreen(
                                 }
                             },
                             close = { target ->
+                                if (sharedTransition.activeFlight?.direction == SharedImageDirection.OPEN) {
+                                    sharedTransition.clearFlight()
+                                }
                                 editorInterface.removeState(dest.sessionId)
                                 editorImportChoice = null
                                 if (target != null) {

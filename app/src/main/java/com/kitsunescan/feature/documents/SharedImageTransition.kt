@@ -160,6 +160,13 @@ internal class SharedImageTransitionController {
     var lastDrawnRect: Rect? = null
         private set
 
+    var lastEditorSessionId: String? = null
+        private set
+    private var lastCanvasBitmap = java.lang.ref.WeakReference<Bitmap>(null)
+
+    fun matchesCanvas(session: String, page: String, bitmap: Bitmap) =
+        session == lastEditorSessionId && page == lastEditorPageId && lastCanvasBitmap.get() === bitmap
+
     var lastEditorPageId by mutableStateOf<String?>(null)
         private set
 
@@ -245,8 +252,10 @@ internal class SharedImageTransitionController {
         ) else current.copy(bitmap = bitmap, targetBitmap = ready)
     }
 
-    fun recordEditorCanvas(pageId: String, imageRect: Rect, zoomed: Boolean) {
+    fun recordEditorCanvas(session: String, pageId: String, imageRect: Rect, zoomed: Boolean, bitmap: Bitmap?) {
         if (!imageRect.isEmpty) {
+            lastEditorSessionId = session
+            lastCanvasBitmap = java.lang.ref.WeakReference<Bitmap>(bitmap)
             lastEditorPageId = pageId
             lastEditorImageRect = imageRect
             lastEditorZoomed = zoomed
@@ -344,6 +353,8 @@ internal class SharedImageTransitionController {
     fun clearAll() {
         activeFlight = null
         lastDrawnRect = null
+        lastCanvasBitmap.clear()
+        lastEditorSessionId = null
         lastEditorPageId = null
         lastEditorImageRect = null
         lastEditorZoomed = false
