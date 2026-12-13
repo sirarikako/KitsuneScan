@@ -92,7 +92,12 @@
     <string name="output_calibration">Print calibration</string>
     <string name="output_calibration_error">Relative error: horizontal %1$.2f%%; vertical %2$.2f%%</string>
     <string name="output_calibration_notice">Print at actual size. Measure both 100 mm rulers and the 50 mm square. Records do not automatically compensate printing.</string>
-    <string name="output_calibration_small">Calibration needs a safe area of at least 115 × 115 mm.</string>
+    <string name="output_calibration_small">Paper too small. Both sides must be at least 115 mm even without margins. Choose larger paper.</string>
+    <string name="output_calibration_margin_limit">Layout margins leave only %1$.2f × %2$.2f mm. Calibration requires at least 115 × 115 mm.</string>
+    <string name="output_calibration_recover">Use %1$d mm margins for this calibration only</string>
+    <string name="output_calibration_session">Using %1$d mm on all sides for this calibration. The preset is unchanged. Printer minimum margins still apply.</string>
+    <string name="output_calibration_undo">Undo margin change</string>
+    <string name="output_calibration_system_margins">Printer minimum margins leave less than 115 × 115 mm. Choose larger paper or a different printer.</string>
     <string name="output_cancelled">Output cancelled.</string>
     <string name="output_center">Center</string>
     <string name="output_clear_default">Clear default</string>
@@ -109,6 +114,12 @@
     <string name="output_left">Left (mm)</string>
     <string name="output_load_edit">Load for editing</string>
     <string name="output_make_default">Make default</string>
+    <string name="output_more">More settings</string>
+    <string name="output_uniform">All margins (mm)</string>
+    <string name="output_individual">Individual margins</string>
+    <string name="output_manual">Manual position</string>
+    <string name="output_manage_sizes">Batch and document sizes</string>
+    <string name="output_fill_crop">Filling the paper may crop the image.</string>
     <string name="output_margins">Safety margins</string>
     <string name="output_measured_x">Measured horizontal 100 mm ruler</string>
     <string name="output_measured_y">Measured vertical 100 mm ruler</string>
@@ -121,6 +132,7 @@
     <string name="output_overwrite_preset">Replace existing preset?</string>
     <string name="output_paper">Output paper</string>
     <string name="output_paper_changed">Choose the same paper size in system print settings.</string>
+    <string name="output_print_paper_mismatch">Expected %1$.2f × %2$.2f mm. System selected %3$.2f × %4$.2f mm. Check paper size and orientation.</string>
     <string name="output_pdf">Save PDF</string>
     <string name="output_position">Image position within safe area</string>
     <string name="output_preset_name">Preset name</string>

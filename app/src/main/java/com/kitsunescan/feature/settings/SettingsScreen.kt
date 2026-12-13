@@ -28,6 +28,7 @@ import com.kitsunescan.core.data.ScanData
 import com.kitsunescan.core.designsystem.*
 import com.kitsunescan.engine.renderer.PageFilter
 import com.kitsunescan.feature.quality.QualityPresetSettingsContent
+import com.kitsunescan.feature.output.CalibrationOutput
 import kotlinx.coroutines.launch
 
 enum class SettingsStart { HOME, LOCAL_AI, MODELS }
@@ -55,6 +56,7 @@ fun SettingsScreen(activity: Activity, start: SettingsStart = SettingsStart.HOME
     var selectedModelId by rememberSaveable(start) { mutableStateOf<String?>(null) }
     var scanData by remember { mutableStateOf<ScanData?>(null) }
     val page = SettingsPage.valueOf(pageName)
+    var calibration by rememberSaveable { mutableStateOf(false) }
 
     LaunchedEffect(activity) {
         scanData = runCatching { ScanData.get(activity.applicationContext) }.getOrNull()
@@ -80,6 +82,9 @@ fun SettingsScreen(activity: Activity, start: SettingsStart = SettingsStart.HOME
         }
     }
     BackHandler { back() }
+    if (calibration) scanData?.let { data ->
+        CalibrationOutput(activity, data) { calibration = false }
+    }
     Scaffold(
         snackbarHost = { SnackbarHost(snackbarHostState) },
         topBar = {
@@ -118,6 +123,13 @@ fun SettingsScreen(activity: Activity, start: SettingsStart = SettingsStart.HOME
                             { modelsReturnPage = SettingsPage.HOME.name; navigate(SettingsPage.MODELS) },
                             Modifier.testTag("settings-models"),
                             stringResource(R.string.settings_models_summary))
+                        SettingsGroup(stringResource(R.string.output_title))
+                        SettingsEntry(ScanIcon.PRINT, stringResource(R.string.output_calibration),
+                            { calibration = true }, Modifier.testTag("output-calibration-entry"))
+                        if (calibration && scanData == null) {
+                            Text(stringResource(R.string.output_failed), Modifier.padding(horizontal = 16.dp),
+                                color = MaterialTheme.colorScheme.error)
+                        }
                         SettingsGroup(stringResource(R.string.settings_other))
                         SettingsEntry(ScanIcon.INFO, stringResource(R.string.settings_about),
                             { navigate(SettingsPage.ABOUT) })

@@ -8,6 +8,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
@@ -17,6 +18,18 @@ import com.kitsunescan.core.designsystem.ScanDialogAction
 import com.kitsunescan.core.designsystem.ScanDialogActionRole
 import com.kitsunescan.engine.output.*
 import kotlin.math.abs
+
+@Composable
+internal fun NumberFieldPair(fields: @Composable (Modifier) -> Unit) {
+    BoxWithConstraints(Modifier.fillMaxWidth()) {
+        val spacing = Arrangement.spacedBy(8.dp)
+        if (maxWidth < 288.dp * LocalDensity.current.fontScale) {
+            Column(verticalArrangement = spacing) { fields(Modifier.fillMaxWidth()) }
+        } else {
+            Row(horizontalArrangement = spacing) { fields(Modifier.weight(1f)) }
+        }
+    }
+}
 
 @Composable
 internal fun NumberField(value:String,change:(String)->Unit,label:String,modifier:Modifier=Modifier,min:Double=1.0,max:Double=2000.0,allowBlank:Boolean=false,enabled:Boolean=true){

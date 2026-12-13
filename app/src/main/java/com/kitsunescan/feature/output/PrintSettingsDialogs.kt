@@ -89,12 +89,18 @@ internal fun PresetDialog(prefs:OutputPreferences,rules:LayoutRules?,close:()->U
 
 @Composable
 internal fun CalibrationDialog(prefs:OutputPreferences,initial:LayoutRules,close:()->Unit,outputBusy:Boolean,
-    error:String?,status:String?,progress:Float,cancelOutput:()->Unit,export:(LayoutRules)->Unit,print:(LayoutRules)->Unit){
+    error:String?,status:String?,cancelOutput:()->Unit,export:(LayoutRules)->Unit,print:(LayoutRules)->Unit){
     var w by rememberSaveable{mutableStateOf(initial.paper.width.toString())}
     var h by rememberSaveable{mutableStateOf(initial.paper.height.toString())}
     var custom by rememberSaveable{mutableStateOf(matchingPaper(w,h)==null)}
     var modeName by rememberSaveable{mutableStateOf(initial.mode.name)}
-    val rules=runCatching{initial.copy(paper=MmSize(w.toDouble(),h.toDouble()),mode=PrintMode.valueOf(modeName))}.getOrNull()
+    var sessionMargin by rememberSaveable { mutableStateOf<Int?>(null) }
+    val paper = runCatching { MmSize(w.toDouble(), h.toDouble()) }.getOrNull()
+    val rules = paper?.let {
+        initial.copy(paper = it, mode = PrintMode.valueOf(modeName),
+            margins = sessionMargin?.let { mm -> CalibrationLayout.uniform(mm) } ?: initial.margins)
+    }
+    val layout = rules?.let { CalibrationLayout(it) }
     val scope=rememberCoroutineScope()
     var printer by rememberSaveable{mutableStateOf("")}
     var x by rememberSaveable{mutableStateOf("100")}
@@ -106,36 +112,41 @@ internal fun CalibrationDialog(prefs:OutputPreferences,initial:LayoutRules,close
     var busy by remember{mutableStateOf(false)}
     var failed by remember{mutableStateOf(false)}
     val actualX=x.toDoubleOrNull();val actualY=y.toDoubleOrNull()
-    val canPrint=rules!=null&&CalibrationArtwork.canDraw(rules)
+    val canPrint=layout?.canDraw==true
     val ready=!busy&&!outputBusy
     val validMeasurement=actualX!=null&&actualY!=null&&actualX.isFinite()&&actualY.isFinite()&&actualX>0&&actualY>0
     FullOutputPage(stringResource(R.string.output_calibration),{if(ready)close()}){
         Column(Modifier.fillMaxSize().padding(16.dp).verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(8.dp)){
-            error?.let{Text(it,color=MaterialTheme.colorScheme.error)}
-            status?.let{Text(it)}
-            if(outputBusy){LinearProgressIndicator(progress={progress},modifier=Modifier.fillMaxWidth());TextButton(onClick=cancelOutput){Text(stringResource(R.string.cancel))}}
             Text(stringResource(R.string.output_paper),style=MaterialTheme.typography.titleMedium)
             PaperFields(w,h,{a,b->w=a;h=b},ready,custom,{custom=it})
             Text(stringResource(R.string.output_print_mode),style=MaterialTheme.typography.titleMedium)
             PrintMode.entries.forEach{mode->OutputRadio(stringResource(modeLabel(mode)),modeName==mode.name,ready){modeName=mode.name}}
-            rules?.let{CalibrationPreview(it)}
-            Text(stringResource(R.string.output_calibration_notice))
-            Row{
-                TextButton(enabled=canPrint&&ready,onClick={rules?.let(export)}){Text(stringResource(R.string.output_pdf))}
-                TextButton(enabled=canPrint&&ready,onClick={rules?.let(print)}){Text(stringResource(R.string.output_print))}
+            CalibrationMargins(layout, sessionMargin, ready) { sessionMargin = it }
+            if (layout != null && layout.canDraw) {
+                CalibrationPreview(layout)
+                Text(stringResource(R.string.output_calibration_notice))
             }
-            if(!canPrint)Text(stringResource(R.string.output_calibration_small),color=MaterialTheme.colorScheme.error)
+            error?.let{Text(it,color=MaterialTheme.colorScheme.error)}
+            status?.let{Text(it)}
+            if(outputBusy){
+                LinearProgressIndicator(Modifier.fillMaxWidth())
+                TextButton(onClick=cancelOutput){Text(stringResource(R.string.cancel))}
+            }
+            Row{
+                TextButton(modifier=Modifier.testTag("calibration-pdf"),enabled=canPrint&&ready,onClick={rules?.let(export)}){Text(stringResource(R.string.output_pdf))}
+                TextButton(modifier=Modifier.testTag("calibration-print"),enabled=canPrint&&ready,onClick={rules?.let(print)}){Text(stringResource(R.string.output_print))}
+            }
             OutlinedTextField(printer,{printer=it},label={Text(stringResource(R.string.output_printer))},singleLine=true,enabled=ready,modifier=Modifier.fillMaxWidth().testTag("calibration-printer"))
             NumberField(x,{x=it},stringResource(R.string.output_measured_x),Modifier.testTag("calibration-x"),min=Double.MIN_VALUE,max=Double.MAX_VALUE,enabled=ready)
             NumberField(y,{y=it},stringResource(R.string.output_measured_y),Modifier.testTag("calibration-y"),min=Double.MIN_VALUE,max=Double.MAX_VALUE,enabled=ready)
             Text(stringResource(R.string.output_measured_margins))
-            Row(horizontalArrangement=Arrangement.spacedBy(8.dp)){
-                NumberField(left,{left=it},stringResource(R.string.output_left),Modifier.weight(1f),min=0.0,allowBlank=true,enabled=ready)
-                NumberField(right,{right=it},stringResource(R.string.output_right),Modifier.weight(1f),min=0.0,allowBlank=true,enabled=ready)
+            NumberFieldPair { field ->
+                NumberField(left,{left=it},stringResource(R.string.output_left),field,min=0.0,allowBlank=true,enabled=ready)
+                NumberField(right,{right=it},stringResource(R.string.output_right),field,min=0.0,allowBlank=true,enabled=ready)
             }
-            Row(horizontalArrangement=Arrangement.spacedBy(8.dp)){
-                NumberField(top,{top=it},stringResource(R.string.output_top),Modifier.weight(1f),min=0.0,allowBlank=true,enabled=ready)
-                NumberField(bottom,{bottom=it},stringResource(R.string.output_bottom),Modifier.weight(1f),min=0.0,allowBlank=true,enabled=ready)
+            NumberFieldPair { field ->
+                NumberField(top,{top=it},stringResource(R.string.output_top),field,min=0.0,allowBlank=true,enabled=ready)
+                NumberField(bottom,{bottom=it},stringResource(R.string.output_bottom),field,min=0.0,allowBlank=true,enabled=ready)
             }
             if(validMeasurement)Text(stringResource(R.string.output_calibration_error,
                 relativeCalibrationError(checkNotNull(actualX)),relativeCalibrationError(checkNotNull(actualY))),modifier=Modifier.testTag("calibration-error"))
@@ -170,27 +181,58 @@ private fun FullOutputPage(title:String,close:()->Unit,content:@Composable ()->U
     Dialog(onDismissRequest=close,properties=DialogProperties(usePlatformDefaultWidth=false)){
         Surface(Modifier.fillMaxSize()){
             Scaffold(topBar={ScanTopBar(title={Text(title)},navigationIcon={ScanIconButton(ScanIcon.BACK,stringResource(R.string.back),close)})}){padding->
-                Box(Modifier.fillMaxSize().padding(padding)){content()}
+                Box(Modifier.fillMaxSize().outputInsets(padding, WindowInsets.ime)){content()}
             }
         }
     }
 }
 
 @Composable
-private fun CalibrationPreview(rules:LayoutRules){
-    Canvas(Modifier.fillMaxWidth().height(260.dp).background(Color(0xFF383838)).padding(8.dp)){
+private fun CalibrationMargins(
+    layout: CalibrationLayout?, sessionMargin: Int?, enabled: Boolean, change: (Int?) -> Unit
+) {
+    if (layout == null) {
+        Text(stringResource(R.string.output_invalid_fields), color = MaterialTheme.colorScheme.error)
+        return
+    }
+    if (!layout.canDraw) {
+        val reason = if (layout.paperTooSmall) stringResource(R.string.output_calibration_small)
+        else stringResource(R.string.output_calibration_margin_limit,
+            layout.safe.width.coerceAtLeast(0.0), layout.safe.height.coerceAtLeast(0.0))
+        Text(reason, Modifier.testTag("calibration-limit"), color = MaterialTheme.colorScheme.error)
+        layout.recoveryMarginMm?.let { mm ->
+            OutlinedButton(onClick = { change(mm) }, enabled = enabled,
+                modifier = Modifier.testTag("calibration-recover")) {
+                Text(stringResource(R.string.output_calibration_recover, mm))
+            }
+        }
+    }
+    if (sessionMargin != null) {
+        Text(stringResource(R.string.output_calibration_session, sessionMargin),
+            Modifier.testTag("calibration-session"), style = MaterialTheme.typography.bodyMedium)
+        TextButton(onClick = { change(null) }, enabled = enabled,
+            modifier = Modifier.testTag("calibration-undo")) {
+            Text(stringResource(R.string.output_calibration_undo))
+        }
+    }
+}
+
+@Composable
+private fun CalibrationPreview(layout:CalibrationLayout){
+    val rules=layout.rules
+    Canvas(Modifier.fillMaxWidth().height(260.dp).testTag("calibration-preview").background(Color(0xFF383838)).padding(8.dp)){
         val w=PrintLayout.points(rules.paper.width).toFloat()
         val h=PrintLayout.points(rules.paper.height).toFloat()
         val scale=minOf(size.width/w,size.height/h)
         val o=Offset((size.width-w*scale)/2,(size.height-h*scale)/2)
         drawRect(Color.White,o,Size(w*scale,h*scale))
-        if(CalibrationArtwork.canDraw(rules))drawIntoCanvas{canvas->
+        drawIntoCanvas{canvas->
             val native=canvas.nativeCanvas
             native.save()
             try{
                 native.translate(o.x,o.y)
                 native.scale(scale,scale)
-                CalibrationArtwork.draw(native,rules)
+                CalibrationArtwork.draw(native,layout)
             }finally{native.restore()}
         }
     }
