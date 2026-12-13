@@ -1,6 +1,8 @@
 package com.kitsunescan.feature.output
 
+import android.app.Activity
 import android.content.ClipData
+import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
@@ -15,6 +17,7 @@ import com.kitsunescan.engine.output.NativePdfExporter
 import com.kitsunescan.engine.output.OutputPage
 import com.kitsunescan.engine.renderer.PageRenderer
 import com.kitsunescan.engine.renderer.RenderSpec
+import com.kitsunescan.feature.importing.ExternalShareActivity
 import java.io.File
 import java.io.OutputStream
 import kotlinx.coroutines.currentCoroutineContext
@@ -98,6 +101,11 @@ internal suspend fun prepareSharedFiles(
     }
     val uris = files.map { FileProvider.getUriForFile(context, context.packageName + ".camera", it) }
     return shareIntent(if (action == ShareAction.PDF) "application/pdf" else "image/png", uris)
+}
+
+internal fun Activity.startShareChooser(intent: Intent) {
+    val receiver = ComponentName(this, ExternalShareActivity::class.java)
+    startActivity(Intent.createChooser(intent, null).putExtra(Intent.EXTRA_EXCLUDE_COMPONENTS, arrayOf(receiver)))
 }
 
 internal fun shareIntent(mime: String, uris: List<Uri>): Intent {

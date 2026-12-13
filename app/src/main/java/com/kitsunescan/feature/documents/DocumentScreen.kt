@@ -2,7 +2,6 @@ package com.kitsunescan.feature.documents
 
 import com.kitsunescan.engine.ai.ProcessingChoice
 import android.app.Activity
-import android.content.Intent
 import android.graphics.Bitmap
 import android.net.Uri
 import androidx.activity.compose.BackHandler
@@ -82,6 +81,7 @@ import com.kitsunescan.feature.output.ShareContent
 import com.kitsunescan.feature.output.ShareController
 import com.kitsunescan.feature.output.ShareSheet
 import com.kitsunescan.feature.output.loadShareContent
+import com.kitsunescan.feature.output.startShareChooser
 import com.kitsunescan.feature.output.text
 import com.kitsunescan.engine.renderer.RenderSpec
 import com.kitsunescan.core.data.BatchJobStatus
@@ -516,7 +516,7 @@ fun DocumentScreen(
         if (shareState.close) closeShare()
         vm.share.takeHandoff()?.let { handoff ->
             try {
-                activity.startActivity(Intent.createChooser(handoff.intent, null))
+                activity.startShareChooser(handoff.intent)
                 closeShare()
             } catch (error: Exception) {
                 vm.share.launchFailed(handoff, error)
