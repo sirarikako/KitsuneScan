@@ -41,6 +41,16 @@ fun EditorScreen(
         }
     }
     var destination by rememberSaveable(session) { mutableStateOf<String?>(null) }
+    val exit = com.kitsunescan.feature.documents.LocalEditorExit.current
+    fun finishEditor(save: Boolean) {
+        exit?.frozen = true
+        vm.finish(save)
+        if (!vm.state.value.busy && !vm.state.value.closed) exit?.frozen = false
+    }
+    SideEffect {
+        if (state.closed) exit?.frozen = true
+        else if (!state.busy && state.error) exit?.frozen = false
+    }
     LaunchedEffect(state.closed) {
         if (state.closed && vm.state.value.closed) {
             if (destination == null) {
@@ -76,14 +86,17 @@ fun EditorScreen(
     fun leave(target: String?) {
         when (vm.requestExit(session)) {
             DraftExit.BLOCKED -> return
-            DraftExit.CLOSE -> close(target)
+            DraftExit.CLOSE -> {
+                exit?.frozen = true
+                close(target)
+            }
             DraftExit.CONFIRM -> {
                 destination = target
                 askExit = true
             }
             DraftExit.DISCARD -> {
                 destination = target
-                vm.finish(false)
+                finishEditor(false)
             }
         }
     }
@@ -115,7 +128,7 @@ fun EditorScreen(
             confirmButton = {
                 ScanDialogActionRow {
                     ScanDialogAction(ScanDialogActionRole.Destructive,
-                        onClick = { askExit = false; vm.finish(false) },
+                        onClick = { askExit = false; finishEditor(false) },
                         modifier = Modifier.testTag("editor-discard")
                     ) { Text(stringResource(R.string.editor_discard)) }
                     ScanDialogAction(ScanDialogActionRole.Secondary,
@@ -123,7 +136,7 @@ fun EditorScreen(
                         modifier = Modifier.testTag("editor-continue")
                     ) { Text(stringResource(R.string.editor_continue)) }
                     ScanDialogAction(ScanDialogActionRole.Primary,
-                        onClick = { askExit = false; vm.finish(true) },
+                        onClick = { askExit = false; finishEditor(true) },
                         modifier = Modifier.testTag("editor-save")
                     ) { Text(stringResource(R.string.save)) }
                 }
@@ -217,7 +230,7 @@ fun EditorScreen(
         WorkspaceMode.EDIT, WorkspaceMode.ADJUST, WorkspaceMode.FILTER -> {
             DraftWorkspace(state, vm, workspaceHost, ordinaryAnchor, visualIdentity,
                 leave = ::leave, back = ::back,
-                onDone = { destination = null; vm.finish(true) },
+                onDone = { destination = null; finishEditor(true) },
                 onSize = { sizeOpen = true })
             if (workspace.overlay == WorkspaceOverlay.HANDWRITING && snapshot != null) {
                 val feedback = remember(session, message) { vm.pendingMessage(state)?.takeIf { it.inSheet } }

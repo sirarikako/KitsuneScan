@@ -30,7 +30,6 @@ import com.kitsunescan.engine.renderer.RenderSpec
 import com.kitsunescan.feature.batch.BatchStatusBanner
 import com.kitsunescan.feature.documents.DocumentDestination
 import com.kitsunescan.feature.documents.DocumentNavigationHost
-import com.kitsunescan.feature.documents.EditorExitVisualSnapshot
 import com.kitsunescan.feature.documents.NavigationTrigger
 import com.kitsunescan.feature.documents.PageTransitionKind
 import com.kitsunescan.feature.documents.SharedImageOverlay
@@ -343,22 +342,11 @@ class NavigationMotionRegressionTest {
         val editorDest = DocumentDestination.Editor("p1", "s1", "doc-1", NavigationTrigger.USER_TAP)
         var destination by mutableStateOf<DocumentDestination>(editorDest)
         val editorCompositionsWhileLeaving = AtomicInteger(0)
-        val exitBitmap = Bitmap.createBitmap(32, 48, Bitmap.Config.ARGB_8888).apply { eraseColor(Color.WHITE) }
-        val exitSnapshot = EditorExitVisualSnapshot(
-            pageId = "p1",
-            bitmap = exitBitmap,
-            imageRect = Rect(20f, 40f, 220f, 340f),
-            canvasTone = ComposeColor.DarkGray,
-            surfaceColor = ComposeColor.Black,
-            zoomed = false
-        )
-
         ui.mainClock.autoAdvance = false
         ui.setContent {
             MaterialTheme {
                 DocumentNavigationHost(
                     destination = destination,
-                    editorExitSnapshot = exitSnapshot
                 ) { dest, interactionEnabled ->
                     if (dest is DocumentDestination.Editor && !interactionEnabled) {
                         editorCompositionsWhileLeaving.incrementAndGet()
@@ -379,7 +367,6 @@ class NavigationMotionRegressionTest {
         ui.mainClock.advanceTimeBy(320L)
         ui.waitForIdle()
         assertEquals(0, ui.onAllNodesWithTag("editor-exit-backdrop").fetchSemanticsNodes().size)
-        exitBitmap.recycle()
     }
 
     @Test

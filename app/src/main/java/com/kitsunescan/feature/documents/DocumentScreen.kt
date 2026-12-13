@@ -591,14 +591,10 @@ fun DocumentScreen(
     }
     val thumbnailRegistry = remember { ThumbnailBoundsRegistry() }
     val sharedTransition = remember { SharedImageTransitionController() }
-    var editorExitSnapshot by remember { mutableStateOf<EditorExitVisualSnapshot?>(null) }
-    val editorCanvasTone = com.kitsunescan.core.designsystem.LocalCanvasTone.current.color
-    val editorSurfaceColor = MaterialTheme.colorScheme.surface
     val configuration = androidx.compose.ui.platform.LocalConfiguration.current
     LaunchedEffect(selected, configuration.orientation, configuration.screenWidthDp, configuration.screenHeightDp) {
         thumbnailRegistry.clear()
         sharedTransition.clearFlight()
-        editorExitSnapshot = null
     }
     LaunchedEffect(destination, document?.id) {
         val detailId = (destination as? DocumentDestination.Detail)?.documentId ?: return@LaunchedEffect
@@ -614,7 +610,6 @@ fun DocumentScreen(
         onDispose {
             sharedTransition.clearAll()
             thumbnailRegistry.clear()
-            editorExitSnapshot = null
         }
     }
 
@@ -627,12 +622,6 @@ fun DocumentScreen(
             sharedImageOpenReady = sharedTransition.activeFlight?.direction == SharedImageDirection.OPEN,
             sharedImageCloseReady = sharedTransition.activeFlight?.direction == SharedImageDirection.CLOSE,
             sharedHandoffActive = sharedTransition.isHandoffActive,
-            editorExitSnapshot = editorExitSnapshot,
-            onTransitionStateChanged = { _, _, kind, progress ->
-                if (progress >= 1f && kind == PageTransitionKind.NONE && editorExitSnapshot != null) {
-                    editorExitSnapshot = null
-                }
-            },
             overlay = { _, _, _, _ ->
                 SharedImageOverlay(sharedTransition)
             }
@@ -786,9 +775,6 @@ fun DocumentScreen(
                                 val samePage = sharedTransition.lastEditorPageId == outcome.pageId
                                 val committedRev = outcome.committedRevisionId
                                 val formalBitmap = outcome.formalBitmap?.takeUnless { it.isRecycled }
-                                    ?: committedRev?.let { rev ->
-                                        source.thumbnails.peek(outcome.pageId, rev)
-                                    }
                                 // Seed the 512px formal thumbnail cache on saved commit (downscaled, never raw 1440px).
                                 val seededThumb = if (outcome.saved && committedRev != null && formalBitmap != null) {
                                     source.thumbnails.putFormalDownscaled(
@@ -801,14 +787,6 @@ fun DocumentScreen(
                                 val formalThumbReady = seededThumb != null ||
                                     (committedRev != null && source.thumbnails.peek(outcome.pageId, committedRev) != null)
 
-                                editorExitSnapshot = EditorExitVisualSnapshot(
-                                    pageId = outcome.pageId,
-                                    bitmap = formalBitmap,
-                                    imageRect = sourceRect.takeIf { samePage },
-                                    canvasTone = editorCanvasTone,
-                                    surfaceColor = editorSurfaceColor,
-                                    zoomed = sharedTransition.lastEditorZoomed
-                                )
                                 // Require the returning Detail grid to publish a fresh post-return anchor at nextEpoch.
                                 if (!sharedTransition.lastEditorZoomed && samePage && sourceRect != null &&
                                     formalBitmap != null && document != null

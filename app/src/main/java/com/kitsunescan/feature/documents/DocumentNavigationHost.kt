@@ -1,34 +1,27 @@
 package com.kitsunescan.feature.documents
 
-import android.graphics.Bitmap
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.graphics.layer.GraphicsLayer
+import androidx.compose.ui.graphics.layer.drawLayer
+import androidx.compose.ui.graphics.rememberGraphicsLayer
+import com.kitsunescan.core.designsystem.LocalCanvasTone
 import androidx.compose.animation.core.Animatable
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.navigationBarsPadding
-import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.MotionDurationScale
 import androidx.compose.ui.geometry.Rect
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.hideFromAccessibility
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.unit.IntOffset
-import androidx.compose.ui.unit.IntSize
-import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
 import com.kitsunescan.core.designsystem.ScanMotion
 import com.kitsunescan.feature.settings.SettingsStart
@@ -170,14 +163,12 @@ internal fun computeLayerVisual(
  * Read-only visual snapshot of an exiting Editor screen so the outgoing transition
  * never re-mounts a closed EditorScreen or duplicates SaveableStateProvider.
  */
-internal data class EditorExitVisualSnapshot(
-    val pageId: String,
-    val bitmap: Bitmap?,
-    val imageRect: Rect?,
-    val canvasTone: Color,
-    val surfaceColor: Color,
-    val zoomed: Boolean
-)
+internal class EditorExitVisualSnapshot(val layer: GraphicsLayer) {
+    var frozen by mutableStateOf(false)
+    var recorded = false
+}
+
+internal val LocalEditorExit = staticCompositionLocalOf<EditorExitVisualSnapshot?> { null }
 
 internal data class NavigationLayerEntry(
     val destination: DocumentDestination,
@@ -297,7 +288,6 @@ internal fun DocumentNavigationHost(
     sharedImageOpenReady: Boolean = false,
     sharedImageCloseReady: Boolean = false,
     sharedHandoffActive: Boolean = false,
-    editorExitSnapshot: EditorExitVisualSnapshot? = null,
     onTransitionStateChanged: (from: DocumentDestination?, to: DocumentDestination, kind: PageTransitionKind, progress: Float) -> Unit = { _, _, _, _ -> },
     overlay: @Composable BoxScope.(from: DocumentDestination?, to: DocumentDestination, kind: PageTransitionKind, progress: Float) -> Unit = { _, _, _, _ -> },
     content: @Composable (destination: DocumentDestination, interactionEnabled: Boolean) -> Unit
@@ -426,6 +416,15 @@ internal fun DocumentNavigationHost(
         kind == PageTransitionKind.VERTICAL_COLLAPSE ||
         kind == PageTransitionKind.SHARED_IMAGE_CLOSE
 
+    // The recording belongs to the host, so disposal of the editor cannot dispose it.
+    val editor = active as? DocumentDestination.Editor
+        ?: (leaving as? DocumentDestination.Editor)?.takeIf { animating }
+    val editorExitSnapshot = editor?.let {
+        key(it.identityKey) {
+            val recording = rememberGraphicsLayer()
+            remember(recording) { EditorExitVisualSnapshot(recording) }
+        }
+    }
     val layers = buildNavigationLayers(active, leaving, animating)
 
     CompositionLocalProvider(
@@ -464,7 +463,19 @@ internal fun DocumentNavigationHost(
                             .background(MaterialTheme.colorScheme.background)
                             .then(if (layer.isLeaving) Modifier.navigationLayerDisabled() else Modifier)
                     ) {
-                        content(layer.destination, !layer.isLeaving)
+                        if (layer.destination is DocumentDestination.Editor && editorExitSnapshot != null) {
+                            CompositionLocalProvider(LocalEditorExit provides editorExitSnapshot) {
+                                Box(Modifier.fillMaxSize().drawWithContent {
+                                    if (!editorExitSnapshot.frozen || !editorExitSnapshot.recorded) {
+                                        editorExitSnapshot.layer.record { this@drawWithContent.drawContent() }
+                                        editorExitSnapshot.recorded = true
+                                    }
+                                    drawLayer(editorExitSnapshot.layer)
+                                }) { content(layer.destination, true) }
+                            }
+                        } else {
+                            content(layer.destination, !layer.isLeaving)
+                        }
                     }
                 }
             }
@@ -480,7 +491,8 @@ internal fun DocumentNavigationHost(
                 )
                 EditorExitBackdrop(
                     snapshot = editorExitSnapshot,
-                    hideImage = kind == PageTransitionKind.SHARED_IMAGE_CLOSE,
+                    mask = if (kind == PageTransitionKind.SHARED_IMAGE_CLOSE)
+                        LocalSharedImageTransition.current?.lastEditorImageRect else null,
                     modifier = Modifier
                         .fillMaxSize()
                         .zIndex(if (leavingOnTop) 1f else 0f)
@@ -501,47 +513,14 @@ internal fun DocumentNavigationHost(
 @Composable
 internal fun EditorExitBackdrop(
     snapshot: EditorExitVisualSnapshot,
-    hideImage: Boolean,
+    mask: Rect?,
     modifier: Modifier = Modifier
 ) {
-    val bmp = snapshot.bitmap?.takeUnless { it.isRecycled }
-    val image = remember(bmp) { bmp?.asImageBitmap() }
-    Box(
-        modifier
-            .background(snapshot.canvasTone)
-            .testTag("editor-exit-backdrop")
-    ) {
-        if (!hideImage && image != null && snapshot.imageRect != null && !snapshot.imageRect.isEmpty) {
-            val rect = snapshot.imageRect
-            Canvas(Modifier.fillMaxSize()) {
-                drawImage(
-                    image = image,
-                    dstOffset = IntOffset(rect.left.roundToInt(), rect.top.roundToInt()),
-                    dstSize = IntSize(
-                        rect.width.roundToInt().coerceAtLeast(1),
-                        rect.height.roundToInt().coerceAtLeast(1)
-                    ),
-                    alpha = 1f
-                )
-            }
-        }
-        Column(Modifier.fillMaxSize()) {
-            Box(
-                Modifier
-                    .fillMaxWidth()
-                    .background(snapshot.surfaceColor)
-                    .statusBarsPadding()
-                    .height(64.dp)
-            )
-            Spacer(Modifier.weight(1f))
-            Box(
-                Modifier
-                    .fillMaxWidth()
-                    .background(snapshot.surfaceColor)
-                    .navigationBarsPadding()
-                    .height(80.dp)
-            )
-        }
+    val tone = LocalCanvasTone.current.color
+    Canvas(modifier.testTag("editor-exit-backdrop")) {
+        if (snapshot.recorded) drawLayer(snapshot.layer)
+        // Only the complete, unzoomed formal page may leave the recorded canvas.
+        if (mask != null) drawRect(tone, mask.topLeft, mask.size)
     }
 }
 
