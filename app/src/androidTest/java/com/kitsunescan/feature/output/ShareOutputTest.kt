@@ -2,6 +2,7 @@ package com.kitsunescan.feature.output
 
 import android.app.Activity
 import android.app.Instrumentation
+import android.content.ComponentName
 import android.content.ContentResolver
 import android.content.ContentUris
 import android.content.ContentValues
@@ -30,6 +31,7 @@ import com.kitsunescan.core.designsystem.UiPreferences
 import com.kitsunescan.engine.output.LayoutRules
 import com.kitsunescan.engine.output.PrintMode
 import com.kitsunescan.feature.awaitScreenshotFrames
+import com.kitsunescan.feature.importing.ExternalShareActivity
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import java.io.File
@@ -128,7 +130,10 @@ class ShareOutputTest {
 
     private fun takeShare(expectedCount: Int, mime: String): List<Uri> {
         ui.waitUntil(20_000) { captured.isNotEmpty() }
-        val intent = checkNotNull(captured.removeAt(0).getParcelableExtra(Intent.EXTRA_INTENT, Intent::class.java))
+        val chooserIntent = captured.removeAt(0)
+        val excluded = chooserIntent.getParcelableArrayExtra(Intent.EXTRA_EXCLUDE_COMPONENTS, ComponentName::class.java)
+        assertEquals(listOf(ComponentName(context, ExternalShareActivity::class.java)), excluded?.toList())
+        val intent = checkNotNull(chooserIntent.getParcelableExtra(Intent.EXTRA_INTENT, Intent::class.java))
         assertEquals(mime, intent.type)
         assertTrue(intent.flags and Intent.FLAG_GRANT_READ_URI_PERMISSION != 0)
         val streams = if (expectedCount == 1) {
@@ -194,6 +199,11 @@ class ShareOutputTest {
             assertEquals("KitsuneScan.pdf", pdf.lastPathSegment)
             val descriptor = checkNotNull(context.contentResolver.openFileDescriptor(pdf, "r"))
             android.graphics.pdf.PdfRenderer(descriptor).use { assertEquals(3, it.pageCount) }
+
+            click("home-selection-share")
+            click("share-files")
+            click("output-share")
+            assertEquals("KitsuneScan.pdf", takeShare(1, "application/pdf").single().lastPathSegment)
         } finally {
             prefs.setDefaultPreset(priorPreset)
             preferences.update { it.copy(homeSortByName = priorSort) }

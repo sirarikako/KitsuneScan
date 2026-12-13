@@ -13,6 +13,8 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import com.kitsunescan.R
+import com.kitsunescan.core.designsystem.ScanGlyph
+import com.kitsunescan.core.designsystem.ScanIcon
 import com.kitsunescan.core.designsystem.ScanSpacing
 import com.kitsunescan.engine.ai.*
 import com.kitsunescan.restoration.*
@@ -148,20 +150,35 @@ internal fun QualitySheetControls(
 ): LocalRestorationParameters {
     val options = parameters.paper
     var expanded by remember { mutableStateOf(false) }
-    Box {
-        Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("paper-mode")
+    Row(
+        Modifier.fillMaxWidth().heightIn(min = ScanSpacing.touch).testTag("paper-mode")
             .clickable(enabled = enabled, role = Role.Button) { expanded = true },
-            verticalAlignment = Alignment.CenterVertically) {
-            Text(stringResource(R.string.paper_mode), Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
-            Text(stringResource(choice.mode.labelId()), Modifier.weight(1f, fill = false).testTag("paper-current"),
-                style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
-            Text(" ▾", color = MaterialTheme.colorScheme.primary)
-        }
-        DropdownMenu(expanded, onDismissRequest = { expanded = false }) {
-            listOf(PaperMode.AUTO, PaperMode.COLOR_ENHANCEMENT, PaperMode.GAUSSIAN_BINARY, PaperMode.NONE).forEach { mode ->
-                DropdownMenuItem(text = { Text(stringResource(mode.labelId())) },
-                    onClick = { expanded = false; onChoiceChanged(choice.copy(mode = mode)) },
-                    modifier = Modifier.testTag("paper-" + mode.name))
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(stringResource(R.string.paper_mode), Modifier.weight(1f, fill = false), style = MaterialTheme.typography.bodyMedium)
+        Box(Modifier.weight(1f, fill = false)) {
+            val colors = MaterialTheme.colorScheme
+            Surface(
+                shape = MaterialTheme.shapes.small,
+                color = colors.primaryContainer,
+                contentColor = colors.onPrimaryContainer
+            ) {
+                Row(Modifier.heightIn(min = 40.dp).padding(horizontal = 12.dp, vertical = 6.dp),
+                    horizontalArrangement = Arrangement.spacedBy(ScanSpacing.small),
+                    verticalAlignment = Alignment.CenterVertically) {
+                    Text(stringResource(choice.mode.labelId()), Modifier.weight(1f, fill = false).testTag("paper-current"),
+                        style = MaterialTheme.typography.labelLarge)
+                    ScanGlyph(ScanIcon.EXPAND_MORE)
+                }
+            }
+            DropdownMenu(expanded, onDismissRequest = { expanded = false }) {
+                listOf(PaperMode.AUTO, PaperMode.COLOR_ENHANCEMENT, PaperMode.GAUSSIAN_BINARY, PaperMode.NONE).forEach { mode ->
+                    DropdownMenuItem(text = { Text(stringResource(mode.labelId())) },
+                        trailingIcon = { if (choice.mode == mode) ScanGlyph(ScanIcon.CHECK) },
+                        onClick = { expanded = false; onChoiceChanged(choice.copy(mode = mode)) },
+                        modifier = Modifier.testTag("paper-" + mode.name))
+                }
             }
         }
     }

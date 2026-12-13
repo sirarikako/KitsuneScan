@@ -3,11 +3,18 @@ package com.kitsunescan.feature.editor
 import android.graphics.Bitmap
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
@@ -95,13 +102,13 @@ internal fun FilterPanel(
 ) {
     val value = Adjustment.parse(snapshot.adjustment?.parametersJson)
     val labels = listOf(R.string.editor_original, R.string.editor_enhance, R.string.editor_gray, R.string.editor_bw)
-    Column(Modifier.fillMaxWidth().padding(8.dp)) {
+    Column(Modifier.fillMaxWidth().heightIn(max = maxHeight).verticalScroll(rememberScrollState()).padding(8.dp)) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             Text(stringResource(R.string.editor_filters), Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
             ScanIconButton(ScanIcon.CHECK, stringResource(R.string.editor_done), close, enabled = enabled)
         }
         Row(
-            Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+            Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).selectableGroup(),
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             PageFilter.entries.forEachIndexed { i, filter ->
@@ -115,25 +122,35 @@ internal fun FilterPanel(
                         catch (_: Exception) { this.value = null }
                     }
                 }
-                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                val selected = value.filter == filter
+                val name = stringResource(labels[i])
+                val colors = MaterialTheme.colorScheme
+                val shape = MaterialTheme.shapes.small
+                Column(horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(ScanSpacing.small)) {
                     Box(
-                        Modifier.size(width = 72.dp, height = (maxHeight - 110.dp).coerceIn(0.dp, 84.dp))
-                            .background(LocalCanvasTone.current.color),
+                        Modifier.size(width = 72.dp, height = (maxHeight - 100.dp).coerceIn(ScanSpacing.touch, 84.dp))
+                            .clip(shape).background(LocalCanvasTone.current.color)
+                            .then(if (selected) Modifier.border(3.dp, colors.primary, shape) else Modifier)
+                            .testTag("filter-${filter.name}")
+                            .semantics { contentDescription = name }
+                            .selectable(selected, enabled = enabled, role = Role.RadioButton) {
+                                vm.adjustment(value.copy(filter = filter))
+                            },
                         contentAlignment = Alignment.Center
                     ) {
                         thumb?.let {
                             Image(it.asImageBitmap(), null, Modifier.fillMaxSize()
                                 .testTag("filter-thumbnail-${filter.name}"), contentScale = ContentScale.Fit)
                         }
+                        if (selected) {
+                            Box(Modifier.align(Alignment.TopEnd).background(colors.primary, MaterialTheme.shapes.extraSmall)) {
+                                ScanGlyph(ScanIcon.CHECK, tint = colors.onPrimary)
+                            }
+                        }
                     }
-                    FilterChip(
-                        selected = value.filter == filter,
-                        enabled = enabled,
-                        onClick = { vm.adjustment(value.copy(filter = filter)) },
-                        modifier = Modifier.testTag("filter-${filter.name}"),
-                        label = { Text(stringResource(labels[i])) },
-                        leadingIcon = if (value.filter == filter) { { ScanGlyph(ScanIcon.CHECK) } } else null
-                    )
+                    Text(name, Modifier.clearAndSetSemantics {}, style = MaterialTheme.typography.labelLarge,
+                        color = if (selected) colors.primary else colors.onSurfaceVariant)
                 }
             }
         }

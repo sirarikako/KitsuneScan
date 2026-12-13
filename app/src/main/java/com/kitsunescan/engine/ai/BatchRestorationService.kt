@@ -156,7 +156,6 @@ class BatchRestorationService : Service() {
     }
 
     private fun buildProgressNotification(progress: BatchLiveProgress): Notification {
-        val processed = progress.completedItems + progress.failedItems
         val text = if (progress.stage == BatchStage.INFERRING && progress.tileTotal > 0) {
             getString(
                 R.string.batch_notification_page_tile,
@@ -168,20 +167,13 @@ class BatchRestorationService : Service() {
         } else {
             getString(R.string.batch_notification_page, progress.currentIndex, progress.totalItems)
         }
-        val indeterminate = progress.totalItems <= 0 || (processed == 0 && progress.tileTotal <= 0)
-        val max = if (progress.tileTotal > 0) progress.totalItems * 100 else progress.totalItems.coerceAtLeast(1)
-        val current = if (progress.tileTotal > 0) {
-            (processed * 100 + (progress.tileCompleted * 100 / progress.tileTotal.coerceAtLeast(1))).coerceIn(0, max)
-        } else {
-            processed.coerceIn(0, max)
-        }
         return NotificationCompat.Builder(this, NOTIFICATION_CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_scan_ai)
             .setContentTitle(getString(R.string.batch_notification_title_doc, progress.documentName))
             .setContentText(text)
             .setOngoing(true)
             .setOnlyAlertOnce(true)
-            .setProgress(max, current, indeterminate)
+            .setProgress(10_000, (progress.overallFraction * 10_000).toInt(), false)
             .setContentIntent(openJobPendingIntent(progress.jobId))
             .addAction(0, getString(R.string.cancel), cancelJobPendingIntent(progress.jobId))
             .build()

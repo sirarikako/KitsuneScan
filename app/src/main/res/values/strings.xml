@@ -441,7 +441,8 @@
     <string name="compare_reprocess_message">Reprocessing will discard this result and its local edits.</string>
     <string name="compare_mock_discard_title">Discard the mock result?</string>
     <string name="compare_mock_discard_message">The mock result and its local edits will be discarded.</string>
-    <string name="brush_lens">Brush magnifier</string>
+    <string name="brush_no_input">Input unavailable</string>
+    <string name="brush_lens">Brush magnifiers, AI input on the left and result on the right</string>
     <string name="quality_settings_title">Handwriting removal presets</string>
     <string name="quality_mode_title">Processing mode</string>
     <string name="quality_preserve">Preserve content</string>
