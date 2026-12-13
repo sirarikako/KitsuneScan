@@ -282,24 +282,12 @@ internal fun DocumentHomeScreen(
                     modifier = Modifier.padding(vertical = ScanSpacing.small)
                 )
             }
-            if (runningBatchJob != null && !selecting) {
-                FilledTonalButton(
-                    onClick = { if (interactionEnabled) onOpenBatchJob(runningBatchJob.id) },
-                    enabled = interactionEnabled,
-                    modifier = Modifier.fillMaxWidth().padding(bottom = ScanSpacing.small).testTag("batch-status-banner")
-                ) {
-                    Text(
-                        stringResource(
-                            R.string.batch_banner_running,
-                            runningBatchJob.documentName,
-                            runningBatchJob.completedItems + runningBatchJob.failedItems,
-                            runningBatchJob.totalItems
-                        ),
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
-            }
+            com.kitsunescan.feature.batch.BatchStatusBanner(
+                runningBatchJob = runningBatchJob,
+                visible = !selecting,
+                interactionEnabled = interactionEnabled,
+                onOpenBatchJob = onOpenBatchJob
+            )
             if (recoverableCount > 0 && !selecting) {
                 FilledTonalButton(
                     onClick = onOpenRecovery,

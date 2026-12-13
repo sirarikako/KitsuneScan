@@ -187,24 +187,12 @@ internal fun DocumentDetailScreen(
                     modifier = Modifier.padding(vertical = ScanSpacing.small)
                 )
             }
-            if (runningBatchJob != null && !selecting) {
-                FilledTonalButton(
-                    onClick = { if (interactionEnabled) onOpenBatchJob(runningBatchJob.id) },
-                    enabled = interactionEnabled,
-                    modifier = Modifier.fillMaxWidth().padding(bottom = ScanSpacing.small).testTag("batch-status-banner")
-                ) {
-                    Text(
-                        stringResource(
-                            R.string.batch_banner_running,
-                            runningBatchJob.documentName,
-                            runningBatchJob.completedItems + runningBatchJob.failedItems,
-                            runningBatchJob.totalItems
-                        ),
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
-            }
+            com.kitsunescan.feature.batch.BatchStatusBanner(
+                runningBatchJob = runningBatchJob,
+                visible = !selecting,
+                interactionEnabled = interactionEnabled,
+                onOpenBatchJob = onOpenBatchJob
+            )
             val sizes = pageInfo.filterNotNull().map { it.geometry.physicalWidthMm to it.geometry.physicalHeightMm }.distinct()
             val count = stringResource(R.string.page_count, pages.size)
             val sizeText = when {

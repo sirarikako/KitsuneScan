@@ -238,6 +238,9 @@ fun DocumentScreen(
     var batchSheetSelection by rememberSaveable { mutableStateOf(arrayListOf<String>()) }
     var activeBatchJobId by rememberSaveable { mutableStateOf<String?>(null) }
     var batchTrigger by rememberSaveable { mutableStateOf(NavigationTrigger.RESTORED.name) }
+    val batchSnapshots = remember { com.kitsunescan.feature.batch.BatchUiSnapshotCache() }
+    var batchLaunching by remember { mutableStateOf(false) }
+    var batchNotice by remember { mutableStateOf<String?>(null) }
     val recoverable by remember(source) { source.documents.observeRecoverableDrafts() }.collectAsStateWithLifecycle(emptyList())
     val activeOrInterruptedJobs by remember(source) { source.batch.observeActiveOrInterruptedJobs() }.collectAsStateWithLifecycle(emptyList())
     val runningBatchJob = remember(activeOrInterruptedJobs) {
@@ -724,11 +727,63 @@ fun DocumentScreen(
                 }
             }
             is DocumentDestination.Batch -> {
+                val seededJob = runningBatchJob?.takeIf { it.id == dest.jobId }
+                    ?: actionableBatchJobs.firstOrNull { it.id == dest.jobId }
                 BatchProgressScreen(
                     activity = activity,
                     source = source,
                     jobId = dest.jobId,
                     interactionEnabled = interactionEnabled,
+                    snapshotCache = batchSnapshots,
+                    initialJob = seededJob,
+                    initialNotice = batchNotice,
+                    onNoticeConsumed = { batchNotice = null },
+                    onPrepareClose = { closingJob, closingItems ->
+                        val docId = closingJob?.documentId
+                        if (docId != null && docId == document?.id) {
+                            val completedIds = closingItems
+                                .filter { it.status == com.kitsunescan.core.data.BatchItemStatus.COMPLETED }
+                                .mapTo(mutableSetOf()) { it.pageId }
+                            if (completedIds.isNotEmpty()) {
+                                val gridState = scrollRegistry.detailGridState(docId)
+                                val visibleKeys = gridState.layoutInfo.visibleItemsInfo
+                                    .mapNotNull { it.key as? String }
+                                    .toSet()
+                                val docPages = pages
+                                val windowIds = if (visibleKeys.isNotEmpty()) {
+                                    val indices = docPages.indices.filter { docPages[it].id in visibleKeys }
+                                    val minIdx = ((indices.minOrNull() ?: 0) - 2).coerceAtLeast(0)
+                                    val maxIdx = ((indices.maxOrNull() ?: 0) + 2).coerceAtMost(docPages.lastIndex)
+                                    (minIdx..maxIdx).map { docPages[it].id }.filter { it in completedIds }
+                                } else {
+                                    docPages.take(6).map { it.id }.filter { it in completedIds }
+                                }
+                                if (windowIds.isNotEmpty()) {
+                                    kotlinx.coroutines.withTimeoutOrNull(220L) {
+                                        kotlinx.coroutines.coroutineScope {
+                                            for (pageId in windowIds) {
+                                                launch(kotlinx.coroutines.Dispatchers.IO) {
+                                                    runCatching {
+                                                        val head = source.documents.head(pageId)
+                                                        source.thumbnails.load(
+                                                            pageId = pageId,
+                                                            revisionId = head.revisionId,
+                                                            generation = head.generation
+                                                        ) {
+                                                            source.renderer.render(
+                                                                source.documents.renderSnapshot(pageId, head.revisionId),
+                                                                com.kitsunescan.core.imaging.PageThumbnailCache.DEFAULT_SPEC
+                                                            )
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    },
                     onClose = { activeBatchJobId = null }
                 )
             }
@@ -776,17 +831,22 @@ fun DocumentScreen(
             isSelectionScope = selectedIds.isNotEmpty(),
             draftCountInScope = draftCountInScope,
             hasActiveBatchJob = runningBatchJob != null,
+            launching = batchLaunching,
             importChoice = batchImportChoice,
             onChoiceChanged = { choice ->
                 if (batchImportChoice != null) batchImportChoice = choice
                 else source.aiPreferences.setChoice(choice)
             },
-            onDismiss = { batchSheetOpen = false; batchImportChoice = null },
-            onOpenSettings = { start -> settingsStart = start.name },
+            onDismiss = {
+                if (!batchLaunching) {
+                    batchSheetOpen = false
+                    batchImportChoice = null
+                }
+            },
+            onOpenSettings = { start -> if (!batchLaunching) settingsStart = start.name },
             onStartBatch = { params ->
-                batchSheetOpen = false
-                batchImportChoice = null
-                exitSelection()
+                if (batchLaunching) return@BatchAiSheet
+                batchLaunching = true
                 scope.launch {
                     try {
                         val job = source.batch.createJob(
@@ -794,16 +854,30 @@ fun DocumentScreen(
                             selectedPageIds = selectedIds.takeIf { it.isNotEmpty() },
                             parameters = params
                         )
+                        val initialItems = runCatching { source.batch.getItems(job.id) }.getOrDefault(emptyList())
                         val launched = source.batch.launchJobInForeground(activity, job.id)
+                        val latestJob = runCatching { source.batch.getJob(job.id) }.getOrNull() ?: job
+                        batchSnapshots.update(latestJob, initialItems)
+                        // Coordinate S11 collapse, multi-selection exit, and S12 vertical expand together
+                        // so S04 does not flash between S11 dismissal and S12 entry.
                         batchTrigger = NavigationTrigger.USER_TAP.name
-                        activeBatchJobId = job.id
                         if (launched.isFailure) {
-                            snack.showSnackbar(fgsStartFailedText)
+                            batchNotice = fgsStartFailedText
                         }
+                        activeBatchJobId = job.id
+                        batchSheetOpen = false
+                        batchImportChoice = null
+                        exitSelection()
                     } catch (error: com.kitsunescan.engine.ai.InferencePixelLimitException) {
+                        batchSheetOpen = false
+                        batchImportChoice = null
                         snack.showSnackbar(batchScaleLimitText)
                     } catch (_: Exception) {
+                        batchSheetOpen = false
+                        batchImportChoice = null
                         snack.showSnackbar(batchStartFailedText)
+                    } finally {
+                        batchLaunching = false
                     }
                 }
             }

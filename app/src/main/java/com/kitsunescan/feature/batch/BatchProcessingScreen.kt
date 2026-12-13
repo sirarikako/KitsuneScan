@@ -45,6 +45,7 @@ internal fun BatchAiSheet(
     isSelectionScope: Boolean,
     draftCountInScope: Int,
     hasActiveBatchJob: Boolean,
+    launching: Boolean = false,
     importChoice: ProcessingChoice?,
     onChoiceChanged: (ProcessingChoice) -> Unit,
     onDismiss: () -> Unit,
@@ -62,7 +63,7 @@ internal fun BatchAiSheet(
         LocalBackendChoice.CPU -> stringResource(R.string.ai_backend_cpu)
     }
 
-    ScanSheet(onDismissRequest = onDismiss, skipPartiallyExpanded = true) {
+    ScanSheet(onDismissRequest = { if (!launching) onDismiss() }, skipPartiallyExpanded = true) {
         Column(
             Modifier
                 .fillMaxWidth()
@@ -121,6 +122,7 @@ internal fun BatchAiSheet(
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                         FilledTonalButton(
+                            enabled = !launching,
                             onClick = { onOpenSettings(SettingsStart.MODELS) },
                             modifier = Modifier.testTag("batch-ai-import-model")
                         ) {
@@ -131,19 +133,19 @@ internal fun BatchAiSheet(
             }
 
             val taskParams = QualitySheetControls(aiParams,
-                importChoice ?: aiParams.choice, onChoiceChanged)
+                importChoice ?: aiParams.choice, onChoiceChanged, enabled = !launching)
             SettingsEntry(
                 icon = ScanIcon.SETTINGS,
                 title = stringResource(R.string.ai_processing_settings),
                 summary = stringResource(R.string.ai_processing_summary, backendLabel),
-                onClick = { onOpenSettings(SettingsStart.LOCAL_AI) },
+                onClick = { if (!launching) onOpenSettings(SettingsStart.LOCAL_AI) },
                 modifier = Modifier.testTag("batch-ai-open-settings")
             )
 
             Row(
                 Modifier
                     .fillMaxWidth()
-                    .clickable(role = Role.Checkbox) { autoApplyConfirmed = !autoApplyConfirmed }
+                    .clickable(enabled = !launching, role = Role.Checkbox) { autoApplyConfirmed = !autoApplyConfirmed }
                     .padding(vertical = 4.dp)
                     .testTag("batch-auto-apply-row"),
                 verticalAlignment = Alignment.Top,
@@ -152,6 +154,7 @@ internal fun BatchAiSheet(
                 Checkbox(
                     checked = autoApplyConfirmed,
                     onCheckedChange = null,
+                    enabled = !launching,
                     modifier = Modifier.testTag("batch-auto-apply-checkbox")
                 )
                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
@@ -188,10 +191,17 @@ internal fun BatchAiSheet(
             }
 
             Button(
-                enabled = defaultModel != null && totalTargetPages > 0 && autoApplyConfirmed && !hasActiveBatchJob,
+                enabled = !launching && defaultModel != null && totalTargetPages > 0 && autoApplyConfirmed && !hasActiveBatchJob,
                 onClick = { onStartBatch(taskParams) },
                 modifier = Modifier.fillMaxWidth().testTag("batch-ai-start")
             ) {
+                if (launching) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(18.dp).testTag("batch-ai-launching"),
+                        strokeWidth = 2.dp
+                    )
+                    Spacer(Modifier.width(ScanSpacing.small))
+                }
                 Text(stringResource(R.string.batch_start_button, totalTargetPages))
             }
         }
@@ -209,18 +219,58 @@ internal fun BatchProgressScreen(
     source: ScanData,
     jobId: String,
     interactionEnabled: Boolean = true,
+    snapshotCache: BatchUiSnapshotCache? = null,
+    initialJob: ProcessingJobRow? = null,
+    initialNotice: String? = null,
+    onNoticeConsumed: () -> Unit = {},
+    onPrepareClose: (suspend (ProcessingJobRow?, List<ProcessingJobItemRow>) -> Unit)? = null,
     onClose: () -> Unit
 ) {
     val scope = rememberCoroutineScope()
     val snackbarHostState = remember { SnackbarHostState() }
     val fgsStartFailedText = stringResource(R.string.batch_fgs_start_failed)
-    val job by remember(source, jobId) { source.batch.observeJob(jobId) }.collectAsStateWithLifecycle(null)
-    val items by remember(source, jobId) { source.batch.observeItems(jobId) }.collectAsStateWithLifecycle(emptyList())
-    val liveProgress by remember(source) { source.batch.liveProgress }.collectAsStateWithLifecycle(null)
+    val cachedSnapshot = remember(snapshotCache, jobId) { snapshotCache?.get(jobId) }
+    val seededJob = cachedSnapshot?.job ?: initialJob?.takeIf { it.id == jobId }
+    val seededItems = cachedSnapshot?.items.orEmpty()
+    val liveJob by remember(source, jobId) { source.batch.observeJob(jobId) }.collectAsStateWithLifecycle(seededJob)
+    val liveItems by remember(source, jobId) { source.batch.observeItems(jobId) }.collectAsStateWithLifecycle(seededItems)
+    val liveProgress by remember(source) { source.batch.liveProgress }.collectAsStateWithLifecycle(cachedSnapshot?.liveProgress)
+    val job = liveJob ?: seededJob
+    val items = if (liveItems.isNotEmpty()) liveItems else seededItems
     var askCancel by remember(jobId) { mutableStateOf(false) }
     var actionBusy by remember(jobId) { mutableStateOf(false) }
+    var closing by remember(jobId) { mutableStateOf(false) }
 
-    BackHandler(enabled = interactionEnabled) { onClose() }
+    LaunchedEffect(snapshotCache, job, items, liveProgress) {
+        val current = job ?: return@LaunchedEffect
+        snapshotCache?.update(current, items, liveProgress)
+    }
+
+    LaunchedEffect(initialNotice) {
+        if (!initialNotice.isNullOrBlank()) {
+            onNoticeConsumed()
+            snackbarHostState.showSnackbar(initialNotice)
+        }
+    }
+
+    fun requestClose() {
+        if (closing || !interactionEnabled) return
+        val prepare = onPrepareClose
+        if (prepare == null) {
+            onClose()
+            return
+        }
+        closing = true
+        scope.launch {
+            try {
+                runCatching { prepare(job, items) }
+            } finally {
+                onClose()
+            }
+        }
+    }
+
+    BackHandler(enabled = interactionEnabled && !closing) { requestClose() }
 
     if (askCancel && job != null) {
         ScanDialog(
@@ -262,8 +312,9 @@ internal fun BatchProgressScreen(
                     ScanIconButton(
                         ScanIcon.BACK,
                         stringResource(R.string.back),
-                        onClose,
-                        Modifier.testTag("batch-back")
+                        ::requestClose,
+                        Modifier.testTag("batch-back"),
+                        enabled = interactionEnabled && !closing
                     )
                 }
             )
@@ -446,13 +497,14 @@ internal fun BatchProgressScreen(
                 when {
                     isRunning -> {
                         OutlinedButton(
-                            onClick = onClose,
+                            enabled = !closing,
+                            onClick = ::requestClose,
                             modifier = Modifier.weight(1f).testTag("batch-background")
                         ) {
                             Text(stringResource(R.string.batch_run_background))
                         }
                         Button(
-                            enabled = !actionBusy,
+                            enabled = !actionBusy && !closing,
                             onClick = { askCancel = true },
                             modifier = Modifier.weight(1f).testTag("batch-cancel")
                         ) {
@@ -461,14 +513,14 @@ internal fun BatchProgressScreen(
                     }
                     isPaused -> {
                         OutlinedButton(
-                            enabled = !actionBusy,
+                            enabled = !actionBusy && !closing,
                             onClick = { askCancel = true },
                             modifier = Modifier.weight(1f).testTag("batch-cancel")
                         ) {
                             Text(stringResource(R.string.batch_cancel_remaining))
                         }
                         Button(
-                            enabled = !actionBusy,
+                            enabled = !actionBusy && !closing,
                             onClick = {
                                 actionBusy = true
                                 scope.launch {
@@ -491,13 +543,14 @@ internal fun BatchProgressScreen(
                     }
                     isRetryable -> {
                         OutlinedButton(
-                            onClick = onClose,
+                            enabled = !closing,
+                            onClick = ::requestClose,
                             modifier = Modifier.weight(1f).testTag("batch-close")
                         ) {
                             Text(stringResource(R.string.close))
                         }
                         Button(
-                            enabled = !actionBusy,
+                            enabled = !actionBusy && !closing,
                             onClick = {
                                 actionBusy = true
                                 scope.launch {
@@ -520,7 +573,8 @@ internal fun BatchProgressScreen(
                     }
                     else -> {
                         Button(
-                            onClick = onClose,
+                            enabled = !closing,
+                            onClick = ::requestClose,
                             modifier = Modifier.fillMaxWidth().testTag("batch-close")
                         ) {
                             Text(stringResource(R.string.editor_done))
