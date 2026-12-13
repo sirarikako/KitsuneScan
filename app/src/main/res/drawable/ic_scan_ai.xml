@@ -1,4 +1,7 @@
-<!-- Material Icons (Google), Apache-2.0; image/auto_fix_high/materialicons/24px.svg -->
-<vector xmlns:android="http://schemas.android.com/apk/res/android" android:width="24dp" android:height="24dp" android:viewportWidth="24" android:viewportHeight="24">
-    <path android:fillColor="#FF000000" android:pathData="M7.5 5.6L10 7 8.6 4.5 10 2 7.5 3.4 5 2l1.4 2.5L5 7zm12 9.8L17 14l1.4 2.5L17 19l2.5-1.4L22 19l-1.4-2.5L22 14zM22 2l-2.5 1.4L17 2l1.4 2.5L17 7l2.5-1.4L22 7l-1.4-2.5zm-7.63 5.29c-.39-.39-1.02-.39-1.41 0L1.29 18.96c-.39.39-.39 1.02 0 1.41l2.34 2.34c.39.39 1.02.39 1.41 0L16.7 11.05c.39-.39.39-1.02 0-1.41l-2.33-2.35zm-1.03 5.49l-2.12-2.12 2.44-2.44 2.12 2.12-2.44 2.44z"/>
+<!-- KitsuneScan original: three filled, curved four-point AI sparkles. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp" android:height="24dp"
+    android:viewportWidth="24" android:viewportHeight="24">
+    <path android:fillColor="#FF000000"
+        android:pathData="M9,5.5 C10.1,10 12,11.9 16.5,13 C12,14.1 10.1,16 9,20.5 C7.9,16 6,14.1 1.5,13 C6,11.9 7.9,10 9,5.5 Z M18,1.5 C18.6,4.1 19.4,4.9 22,5.5 C19.4,6.1 18.6,6.9 18,9.5 C17.4,6.9 16.6,6.1 14,5.5 C16.6,4.9 17.4,4.1 18,1.5 Z M19.3,14.3 C19.8,16.4 20.4,17 22.5,17.5 C20.4,18 19.8,18.6 19.3,20.7 C18.8,18.6 18.2,18 16.1,17.5 C18.2,17 18.8,16.4 19.3,14.3 Z" />
 </vector>
