@@ -13,6 +13,7 @@ import androidx.test.platform.app.InstrumentationRegistry
 import com.kitsunescan.KitsuneScanApplication
 import com.kitsunescan.MainActivity
 import com.kitsunescan.R
+import com.kitsunescan.feature.editor.AdjustmentField
 import com.kitsunescan.feature.editor.EditorPanel
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.NonCancellable
@@ -23,6 +24,7 @@ import com.kitsunescan.feature.editor.EditorPreviewStage
 import com.kitsunescan.feature.editor.EditorTransactionResult
 import com.kitsunescan.feature.editor.EditorViewModel
 import com.kitsunescan.engine.output.MmSize
+import com.kitsunescan.engine.renderer.PageFilter
 import com.kitsunescan.engine.renderer.Adjustment
 import com.kitsunescan.engine.renderer.RenderSpec
 import kotlinx.coroutines.flow.first
@@ -91,14 +93,253 @@ class VersionHistoryAndLifecycleTest {
         assertNull(editor.state.value.transactionResult)
     }
 
+    @Test fun continueAfterFailedAdjustmentWriteRestoresCancelledPreview() =
+        verifyCancelledPreviewRecovery(filter = false)
+
+    @Test fun continueAfterFailedFilterWriteRestoresCancelledPreview() =
+        verifyCancelledPreviewRecovery(filter = true)
+
+    private fun verifyCancelledPreviewRecovery(filter: Boolean) {
+        val (page, vm) = openDraftForPreviewFailure(Color.BLUE)
+        ui.runOnIdle { vm.adjustment(Adjustment(contrast = 5)) }
+        click("editor-undo")
+        awaitEnabled("editor-redo")
+        val entry = vm.state.value
+        val count = runBlocking { vm.loadRevisionHistory().size }
+        click(if (filter) "editor-tab-2" else "editor-tab-1")
+        awaitEnabled(if (filter) "filter-GRAYSCALE" else "adjust-slider-" + R.string.editor_brightness)
+        val started = CompletableDeferred<Unit>()
+        val release = CompletableDeferred<Unit>()
+        val late = CompletableDeferred<Unit>()
+        val resume = CompletableDeferred<Unit>()
+        val target = if (filter) Adjustment(filter = PageFilter.GRAYSCALE) else Adjustment(brightness = 45)
+        var writes = 0
+        vm.beforeWrite = { writes++; throw IOException("Reject draft") }
+        vm.beforePreview = { stage ->
+            if (stage == EditorPreviewStage.PARAMETERS) {
+                started.complete(Unit)
+                withContext(NonCancellable) {
+                    release.await()
+                    late.complete(Unit)
+                    throw IOException("Stale failure")
+                }
+            }
+        }
+        try {
+            ui.runOnIdle { vm.adjustment(target) }
+            ui.waitUntil(20_000) { started.isCompleted }
+            val tool = checkNotNull(vm.state.value.parameters)
+            assertEquals(target, tool.value)
+            assertEquals(listOf(Adjustment()), tool.history.past)
+            click("editor-back")
+            awaitEnabled("tool-continue")
+            assertEquals(EditorTransactionResult.COMMIT_FAILED, vm.state.value.transactionResult)
+            vm.beforePreview = { if (it == EditorPreviewStage.PARAMETERS) resume.await() }
+            click("tool-continue")
+            assertSame(entry.bitmap, vm.state.value.bitmap)
+            assertEquals(tool.history, vm.state.value.parameters?.history)
+            resume.complete(Unit)
+            ui.waitUntil(20_000) { vm.state.value.parameters?.displayed?.value == target }
+            val recovered = checkNotNull(vm.state.value.bitmap)
+            assertFalse(recovered.sameAs(checkNotNull(entry.bitmap)))
+            val expected = runBlocking { data().renderer.render(checkNotNull(vm.state.value.renderInput), RenderSpec(1440)) }
+            try { assertTrue(expected.sameAs(recovered)) } finally { expected.recycle() }
+            release.complete(Unit)
+            ui.waitUntil(20_000) { late.isCompleted }
+            ui.waitForIdle()
+            assertSame(recovered, vm.state.value.bitmap)
+            assertFalse(vm.state.value.parameterPreviewFailed)
+            assertEquals(tool.history, vm.state.value.parameters?.history)
+            assertEquals(entry.canUndo, vm.state.value.canUndo)
+            assertTrue(vm.state.value.canRedo)
+            assertEquals(1, writes)
+            assertEquals(entry.draft, runBlocking { data().documents.beginDraft(page) })
+            assertEquals(count, runBlocking { vm.loadRevisionHistory().size })
+        } finally {
+            resume.complete(Unit)
+            release.complete(Unit)
+            vm.beforeWrite = {}
+            vm.beforePreview = {}
+        }
+    }
+
+    @Test fun failedOverviewExitRetriesUntilReadyAndCommitsOnlyOnce() {
+        val (page, vm) = openDraftForPreviewFailure()
+        val before = checkNotNull(vm.state.value.draft)
+        val count = runBlocking { vm.loadRevisionHistory().size }
+        var writes = 0
+        var failures = 0
+        vm.beforeWrite = { writes++ }
+        vm.beforePreview = {
+            if (it == EditorPreviewStage.PARAMETERS) {
+                failures++
+                throw IOException("Failed overview")
+            }
+        }
+        click("editor-tab-2")
+        click("filter-GRAYSCALE")
+        awaitEnabled("parameter-preview-retry")
+        click("editor-back")
+        click("tool-continue")
+        awaitEnabled("parameter-preview-retry")
+        assertEquals(PageFilter.GRAYSCALE, vm.state.value.parameters?.value?.filter)
+        ui.runOnIdle { vm.handleDraftBack() }
+        click("tool-retry")
+        awaitEnabled("tool-retry")
+        assertEquals(2, failures)
+        assertEquals(0, writes)
+        assertEquals(before, runBlocking { data().documents.beginDraft(page) })
+        val release = CompletableDeferred<Unit>()
+        var retries = 0
+        vm.beforePreview = { if (it == EditorPreviewStage.PARAMETERS) { retries++; release.await() } }
+        try {
+            click("tool-retry")
+            ui.runOnIdle {
+                vm.retryParameterExit()
+                vm.handleDraftBack()
+                vm.undo()
+            }
+            assertTrue(vm.state.value.parameterExitPending)
+            assertEquals(1, retries)
+            assertEquals(0, writes)
+        } finally { release.complete(Unit) }
+        awaitEnabled("editor-done")
+        assertEquals(1, writes)
+        assertEquals(count + 1, runBlocking { vm.loadRevisionHistory().size })
+        assertEquals(before.generation + 1, vm.state.value.draft?.generation)
+        assertEquals(PageFilter.GRAYSCALE, Adjustment.parse(vm.state.value.snapshot?.adjustment?.parametersJson).filter)
+    }
+
+    @Test fun failedOverviewCanDiscardOrChangeTargetAndHdFailureDoesNotBlockExit() {
+        val (page, vm) = openDraftForPreviewFailure()
+        ui.runOnIdle { vm.adjustment(Adjustment(contrast = 4)) }
+        click("editor-undo")
+        awaitEnabled("editor-redo")
+        val before = checkNotNull(vm.state.value.draft)
+        vm.beforePreview = { if (it == EditorPreviewStage.PARAMETERS) error("Failed target") }
+        repeat(3) { step ->
+            click("editor-tab-2")
+            click("filter-GRAYSCALE")
+            awaitEnabled("parameter-preview-retry")
+            when (step) {
+                0 -> {
+                    click("editor-back")
+                    click("tool-discard")
+                }
+                1 -> {
+                    click("editor-undo")
+                    click("editor-back")
+                }
+                else -> {
+                    vm.beforePreview = { if (it == EditorPreviewStage.NATIVE) error("Optional HD") }
+                    click("filter-ENHANCE")
+                    ui.onNodeWithTag("editor-canvas").performTouchInput { doubleClick() }
+                    ui.waitUntil(20_000) {
+                        ui.onAllNodesWithText(context.getString(R.string.editor_hd_unavailable)).fetchSemanticsNodes().isNotEmpty()
+                    }
+                    assertFalse(vm.state.value.parameterPreviewFailed)
+                    click("editor-back")
+                }
+            }
+            awaitEnabled("editor-done")
+            if (step < 2) {
+                assertTrue(vm.state.value.canRedo)
+                assertEquals(before, runBlocking { data().documents.beginDraft(page) })
+            }
+        }
+        assertEquals(before.generation + 1, vm.state.value.draft?.generation)
+        assertFalse(vm.state.value.canRedo)
+    }
+
+    @Test fun immediateExitSealsLastSliderValueAndContinueReusesMatchingFrame() {
+        val (_, vm) = openDraftForPreviewFailure()
+        click("editor-tab-1")
+        awaitEnabled("adjust-slider-" + R.string.editor_brightness)
+        val target = Adjustment(brightness = -35, contrast = 12, sharpen = 55)
+        vm.beforeWrite = { throw IOException("Rejected") }
+        ui.runOnIdle {
+            val old = vm.beginSlider(AdjustmentField.BRIGHTNESS, -35)
+            vm.beginSlider(AdjustmentField.CONTRAST, 12)
+            val last = vm.beginSlider(AdjustmentField.SHARPEN, 52)
+            vm.finishSlider(old)
+            vm.updateSlider(last, 55)
+            vm.handleDraftBack()
+            vm.finishSlider(last)
+        }
+        awaitEnabled("tool-continue")
+        val tool = checkNotNull(vm.state.value.parameters)
+        assertEquals(target, tool.value)
+        assertNull(tool.change)
+        assertEquals(listOf(Adjustment(), Adjustment(brightness = -35), target.copy(sharpen = 0)), tool.history.past)
+        click("tool-continue")
+        ui.waitUntil(20_000) { vm.state.value.parameters?.displayed?.let { !it.fast && it.value == target } == true }
+        val frame = vm.state.value.bitmap
+        var requests = 0
+        vm.beforePreview = { if (it == EditorPreviewStage.PARAMETERS) requests++ }
+        click("editor-back")
+        click("tool-continue")
+        assertSame(frame, vm.state.value.bitmap)
+        assertEquals(0, requests)
+        vm.beforeWrite = {}
+        click("editor-back")
+        awaitEnabled("editor-done")
+        assertEquals(target, Adjustment.parse(vm.state.value.snapshot?.adjustment?.parametersJson))
+    }
+
     @Test
-    fun rejectedSliderWritesRestoreValuesAndCanvasWhilePreviewRetryKeepsCommittedAdjustments() {
+    fun lateParameterPreviewCannotPublishAfterUndoRetryOrExit() {
+        val (page, vm) = openDraftForPreviewFailure()
+        val entry = checkNotNull(vm.state.value.draft)
+        val original = checkNotNull(vm.state.value.bitmap)
+        val started = CompletableDeferred<Unit>()
+        val release = CompletableDeferred<Unit>()
+        val completed = CompletableDeferred<Unit>()
+        click("editor-tab-2")
+        awaitEnabled("filter-ENHANCE")
+        vm.beforePreview = {
+            if (it == EditorPreviewStage.PARAMETERS) {
+                started.complete(Unit)
+                withContext(NonCancellable) {
+                    release.await()
+                    completed.complete(Unit)
+                }
+            }
+        }
+        try {
+            click("filter-ENHANCE")
+            ui.waitUntil(20_000) { started.isCompleted }
+            click("editor-undo")
+            assertSame(original, vm.state.value.bitmap)
+            vm.beforePreview = { if (it == EditorPreviewStage.PARAMETERS) throw IOException("Preview failure") }
+            click("filter-BLACK_WHITE")
+            awaitEnabled("parameter-preview-retry")
+            assertSame(original, vm.state.value.bitmap)
+            vm.beforePreview = {}
+            click("parameter-preview-retry")
+            ui.waitUntil(20_000) { vm.state.value.bitmap !== original }
+            assertEquals(entry, runBlocking { data().documents.beginDraft(page) })
+            val rendered = checkNotNull(vm.state.value.bitmap)
+            click("editor-back")
+            awaitEnabled("editor-done")
+            release.complete(Unit)
+            ui.waitUntil(20_000) { completed.isCompleted }
+            ui.waitForIdle()
+            assertSame(rendered, vm.state.value.bitmap)
+            assertEquals(entry.generation + 1, vm.state.value.draft?.generation)
+            assertEquals(PageFilter.BLACK_WHITE, Adjustment.parse(vm.state.value.snapshot?.adjustment?.parametersJson).filter)
+        } finally {
+            release.complete(Unit)
+            vm.beforePreview = {}
+        }
+    }
+
+    @Test
+    fun sliderHistoryStaysInMemoryAndPreviewRetryKeepsOneCommittedAdjustment() {
         val (page, editor) = openDraftForPreviewFailure()
         val original = checkNotNull(editor.state.value.draft)
         val bitmap = checkNotNull(editor.state.value.bitmap)
         click("editor-tab-1")
-        awaitEnabled("adjust-cancel")
-        val checkpoint = checkNotNull(editor.state.value.tool)
+        awaitEnabled("adjust-slider-" + R.string.editor_brightness)
         fun drag(label: Int) {
             val slider = ui.onNodeWithTag("adjust-slider-$label")
             slider.performScrollTo().performTouchInput { swipe(center, Offset(width * .8f, center.y)) }
@@ -109,92 +350,152 @@ class VersionHistoryAndLifecycleTest {
             assertEquals(expected, progress.current.toInt())
             ui.onNodeWithText(context.getString(label) + "  " + expected).assertExists()
         }
+        val count = runBlocking { editor.loadRevisionHistory().size }
         var writes = 0
-        editor.beforeWrite = {
-            writes++
-            throw IOException("Rejected slider write")
-        }
-        for (label in listOf(R.string.editor_brightness, R.string.editor_contrast, R.string.editor_sharpen)) {
-            val previous = editor.state.value.errorNonce
-            drag(label)
-            ui.waitUntil(20_000) { !editor.state.value.busy && editor.state.value.errorNonce > previous }
-            assertSlider(label, 0)
-            assertSame(checkpoint, editor.state.value.tool)
-            assertSame(bitmap, editor.state.value.bitmap)
-            assertFalse(editor.state.value.transientPreview)
-            assertEquals(EditorTransactionResult.COMMIT_FAILED, editor.state.value.transactionResult)
-            assertEquals(original, runBlocking { data().documents.beginDraft(page) })
-        }
-        assertEquals(3, writes)
         editor.beforeWrite = { writes++ }
-        drag(R.string.editor_brightness)
-        awaitEnabled("adjust-cancel")
-        val brightness = Adjustment.parse(editor.state.value.snapshot?.adjustment?.parametersJson).brightness
-        assertTrue(brightness > 0)
-        assertSlider(R.string.editor_brightness, brightness)
+        for (label in listOf(R.string.editor_brightness, R.string.editor_contrast, R.string.editor_sharpen)) {
+            drag(label)
+            awaitEnabled("editor-undo")
+            click("editor-undo")
+            assertSlider(label, 0)
+            assertEquals(original, runBlocking { data().documents.beginDraft(page) })
+            click("editor-redo")
+        }
+        val parameters = checkNotNull(editor.state.value.parameters)
+        assertEquals(3, parameters.history.past.size)
+        assertTrue(parameters.value.brightness > 0 && parameters.value.contrast > 0 && parameters.value.sharpen > 0)
+        assertEquals(count, runBlocking { editor.loadRevisionHistory().size })
+        assertEquals(0, writes)
+        repeat(3) { click("editor-undo") }
+        assertSame(bitmap, editor.state.value.bitmap)
+        ui.onNodeWithTag("editor-undo").assertIsNotEnabled()
+        repeat(3) { click("editor-redo") }
         editor.beforePreview = { if (it == EditorPreviewStage.BITMAP) throw IOException("Preview refresh") }
-        drag(R.string.editor_contrast)
+        click("editor-back")
         awaitEnabled("editor-preview-retry")
         val saved = runBlocking { data().documents.beginDraft(page) }
-        val adjustment = Adjustment.parse(editor.state.value.snapshot?.adjustment?.parametersJson)
-        assertEquals(original.generation + 2, saved.generation)
-        assertEquals(brightness, adjustment.brightness)
-        assertTrue(adjustment.contrast > 0)
+        assertEquals(original.generation + 1, saved.generation)
         assertEquals(EditorTransactionResult.COMMITTED_PREVIEW_FAILED, editor.state.value.transactionResult)
         editor.beforePreview = {}
         click("editor-preview-retry")
-        awaitEnabled("adjust-cancel")
-        assertSlider(R.string.editor_brightness, brightness)
-        assertSlider(R.string.editor_contrast, adjustment.contrast)
-        assertSame(checkpoint, editor.state.value.tool)
-        assertEquals(5, writes)
-        assertEquals(saved, runBlocking { data().documents.beginDraft(page) })
-        click("adjust-cancel")
         awaitEnabled("editor-done")
+        assertEquals(parameters.value, Adjustment.parse(editor.state.value.snapshot?.adjustment?.parametersJson))
+        assertEquals(1, writes)
+        assertEquals(count + 1, runBlocking { editor.loadRevisionHistory().size })
+        assertEquals(saved, runBlocking { data().documents.beginDraft(page) })
+        click("editor-undo")
+        awaitEnabled("editor-redo")
         assertEquals(original.workingRevisionId, editor.state.value.draft?.workingRevisionId)
         assertFalse(editor.state.value.canUndo)
     }
 
     @Test
-    fun adjustmentRollbackRetainsCheckpointOnFailureAndRetriesOnlyPreviewAfterCommit() {
+    fun adjustmentWriteFailureRetainsSessionAcrossRotationAndRetriesOnlyPreviewAfterCommit() {
         val (page, editor) = openDraftForPreviewFailure()
         val source = data()
         val original = checkNotNull(editor.state.value.draft)
         click("editor-tab-1")
-        awaitEnabled("adjust-cancel")
-        ui.runOnIdle { editor.adjustment(Adjustment(brightness = 10)) }
-        awaitEnabled("adjust-cancel")
-        val adjusted = checkNotNull(editor.state.value.draft)
-        assertNotEquals(original.workingRevisionId, adjusted.workingRevisionId)
+        awaitEnabled("adjust-slider-" + R.string.editor_brightness)
+        editor.beforeWrite = { throw IOException("Injected failure") }
+        ui.runOnIdle {
+            editor.adjustment(Adjustment(brightness = 10))
+            editor.handleDraftBack()
+            editor.handleDraftBack()
+        }
+        awaitEnabled("tool-retry")
         val checkpoint = checkNotNull(editor.state.value.tool)
-        editor.beforeWrite = { throw IOException("Injected rollback failure") }
-        click("adjust-cancel")
-        awaitEnabled("adjust-cancel")
-        assertSame(checkpoint, editor.state.value.tool)
         ui.activityRule.scenario.recreate()
-        awaitEnabled("adjust-cancel")
+        awaitEnabled("tool-retry")
         assertSame(checkpoint, editor.state.value.tool)
         assertEquals(EditorTransactionResult.COMMIT_FAILED, editor.state.value.transactionResult)
-        assertEquals(adjusted, runBlocking { source.documents.beginDraft(page) })
+        assertEquals(original, runBlocking { source.documents.beginDraft(page) })
         editor.beforeWrite = {}
-        editor.beforePreview = { if (it == EditorPreviewStage.BITMAP) throw IOException("Preview after rollback") }
-        ui.runOnIdle {
-            editor.cancelAdjustmentPanel()
-            editor.cancelAdjustmentPanel()
-        }
+        editor.beforePreview = { if (it == EditorPreviewStage.BITMAP) throw IOException("Preview after commit") }
+        click("tool-retry")
         awaitEnabled("editor-preview-retry")
-        val rolledBack = runBlocking { source.documents.beginDraft(page) }
+        val adjusted = runBlocking { source.documents.beginDraft(page) }
         assertNull(editor.state.value.tool)
-        assertEquals(original.workingRevisionId, rolledBack.workingRevisionId)
-        assertEquals(adjusted.generation + 1, rolledBack.generation)
+        assertNotEquals(original.workingRevisionId, adjusted.workingRevisionId)
+        assertEquals(original.generation + 1, adjusted.generation)
         assertEquals(EditorTransactionResult.COMMITTED_PREVIEW_FAILED, editor.state.value.transactionResult)
         editor.beforePreview = {}
         click("editor-preview-retry")
         awaitEnabled("editor-done")
-        assertEquals(rolledBack, runBlocking { source.documents.beginDraft(page) })
-        assertFalse(editor.state.value.canUndo)
+        assertEquals(adjusted, runBlocking { source.documents.beginDraft(page) })
+        assertTrue(editor.state.value.canUndo)
         assertFalse(editor.state.value.canRedo)
         assertEquals(EditorTransactionResult.COMMITTED, editor.state.value.transactionResult)
+    }
+
+    @Test
+    fun equalAndAbandonedSessionsPreservePageRedoAndRepeatedVisitsAreSeparate() {
+        val (page, vm) = openDraftForPreviewFailure()
+        fun versions() = runBlocking { vm.loadRevisionHistory().size }
+        val count = versions()
+        val head = runBlocking { data().documents.current(page) }
+        repeat(2) { visit ->
+            click("editor-tab-1")
+            awaitEnabled("adjust-slider-" + R.string.editor_brightness)
+            ui.onNodeWithTag("editor-undo").assertIsNotEnabled()
+            ui.runOnIdle {
+                val gesture = vm.beginSlider(AdjustmentField.BRIGHTNESS, 0)
+                repeat(20) { vm.updateSlider(gesture, it) }
+                vm.updateSlider(gesture, visit + 21)
+                vm.finishSlider(gesture)
+                assertEquals(1, vm.state.value.parameters?.history?.past?.size)
+                vm.handleDraftBack()
+                vm.handleDraftBack()
+            }
+            awaitEnabled("editor-done")
+            assertEquals(count + visit + 1, versions())
+        }
+        click("editor-undo")
+        awaitEnabled("editor-redo")
+        val entry = checkNotNull(vm.state.value.draft)
+        val initial = Adjustment(brightness = 21)
+        assertEquals(initial, Adjustment.parse(vm.state.value.snapshot?.adjustment?.parametersJson))
+        repeat(5) { step ->
+            click("editor-tab-2")
+            awaitEnabled("filter-GRAYSCALE")
+            ui.onNodeWithTag("editor-undo").assertIsNotEnabled()
+            if (step != 0) {
+                click("filter-GRAYSCALE")
+                click("filter-ENHANCE")
+                click("filter-ENHANCE")
+                assertEquals(2, vm.state.value.parameters?.history?.past?.size)
+                assertEquals(initial.copy(filter = PageFilter.ENHANCE), vm.state.value.parameters?.value)
+            }
+            assertEquals(count + 2, versions())
+            when (step) {
+                1 -> repeat(2) { click("editor-undo") }
+                2 -> click("filter-ORIGINAL")
+                3 -> vm.beforeWrite = { throw IOException("Discard") }
+            }
+            click("editor-back")
+            if (step == 3) {
+                awaitEnabled("tool-discard")
+                click("tool-discard")
+                vm.beforeWrite = {}
+            }
+            awaitEnabled("editor-done")
+            if (step < 4) {
+                assertEquals(entry, runBlocking { data().documents.beginDraft(page) })
+                assertTrue(vm.state.value.canRedo)
+            }
+        }
+        assertFalse(vm.state.value.canRedo)
+        assertEquals(count + 3, versions())
+        click("editor-undo")
+        awaitEnabled("editor-redo")
+        assertEquals(entry.workingRevisionId, vm.state.value.draft?.workingRevisionId)
+        click("editor-redo")
+        awaitEnabled("editor-undo")
+        assertEquals(initial.copy(filter = PageFilter.ENHANCE), Adjustment.parse(vm.state.value.snapshot?.adjustment?.parametersJson))
+        assertEquals(head, runBlocking { data().documents.current(page) })
+        click("editor-back")
+        click("editor-discard")
+        awaitEnabled("page-$page")
+        assertEquals(head, runBlocking { data().documents.current(page) })
     }
 
     @get:Rule val ui = createAndroidComposeRule<MainActivity>()
@@ -205,12 +506,12 @@ class VersionHistoryAndLifecycleTest {
 
     private fun data() = runBlocking { ScanData.get(context) }
 
-    private fun seedPage(width: Int = 96, height: Int = 128, count: Int = 1): Pair<String, String> = runBlocking {
+    private fun seedPage(width: Int = 96, height: Int = 128, count: Int = 1, color: Int = Color.WHITE): Pair<String, String> = runBlocking {
         val d = data()
         val doc = d.documents.createDocument("Hist-" + UUID.randomUUID())
         documentId = doc.id
         val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
-        bitmap.eraseColor(Color.WHITE)
+        bitmap.eraseColor(color)
         val bytes = ByteArrayOutputStream().use {
             bitmap.compress(Bitmap.CompressFormat.PNG, 100, it)
             bitmap.recycle()
@@ -463,7 +764,7 @@ class VersionHistoryAndLifecycleTest {
         click("editor-tab-0")
         click("geometry-rotate")
         click("editor-rotate")
-        click("geometry-apply")
+        click("geometry-back")
         click("geometry-confirm-invalidate")
         awaitEnabled("editor-undo")
         click("editor-done")
@@ -732,8 +1033,8 @@ class VersionHistoryAndLifecycleTest {
         }
     }
 
-    private fun openDraftForPreviewFailure(): Pair<String, EditorViewModel> {
-        val (document, page) = seedPage(count = 2)
+    private fun openDraftForPreviewFailure(color: Int = Color.WHITE): Pair<String, EditorViewModel> {
+        val (document, page) = seedPage(count = 2, color = color)
         click("document-$document")
         click("page-$page")
         awaitEnabled("editor-done")

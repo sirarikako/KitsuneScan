@@ -412,9 +412,6 @@
     <string name="brush_missing_white">缺少白底记录，可重新整页去手写。</string>
     <string name="brush_adjustment_hint">页面调整会影响修整后的黑白和底色。</string>
     <string name="brush_overlap">笔迹与旧矩形遮罩重叠时，以笔迹为准。</string>
-    <string name="brush_exit_title">有未应用的修整</string>
-    <string name="brush_exit_message">返回前要应用本次笔迹吗？</string>
-    <string name="brush_apply">应用修整</string>
     <string name="geometry_rotate">旋转</string>
     <string name="geometry_flip">翻转</string>
     <string name="geometry_perspective">透视</string>
@@ -602,4 +599,10 @@
     <string name="paper_warning">按颜色去除笔迹，可能影响同色印刷内容。</string>
     <string name="paper_detail">图像预处理</string>
     <string name="paper_details_desc">调整后需重新去手写。恢复笔刷使用本次预处理图，没有预处理图时使用几何原图。</string>
+    <string name="tool_discard">放弃本次修改</string>
+    <string name="crop_discard">放弃本次裁剪</string>
+    <string name="touchup_discard">放弃本次修整</string>
+    <string name="crop_invalid">裁剪框无效</string>
+    <string name="crop_apply_return">应用并返回</string>
+    <string name="tool_write_failed">无法保留本次修改</string>
 </resources>

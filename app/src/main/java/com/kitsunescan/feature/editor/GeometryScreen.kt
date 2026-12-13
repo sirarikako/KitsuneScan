@@ -11,7 +11,6 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.text.style.TextOverflow
 import com.kitsunescan.R
 import com.kitsunescan.core.data.GeometryRow
 import com.kitsunescan.core.data.hasEquivalentCropGeometry
@@ -21,6 +20,8 @@ import com.kitsunescan.core.designsystem.*
 internal fun GeometryScreen(
     edit: GeometryEdit,
     busy: Boolean,
+    exitFailed: Boolean,
+    resume: () -> Unit,
     onClose: () -> Unit,
     host: EditorWorkspaceHost,
     visualIdentity: PreviewIdentity?,
@@ -33,23 +34,39 @@ internal fun GeometryScreen(
     var awaitingConfirmation by remember(session) { mutableStateOf<GeometryRow?>(null) }
     var restoreConfirmation by remember(session) { mutableStateOf(false) }
     val viewport = remember(session.base, session.angle) { session.preview() }
-    BackHandler {
-        if (!busy) {
-            if (panel != null) panel = null else onClose()
+    var invalid by remember(session) { mutableStateOf(false) }
+    fun finish() {
+        if (busy) return
+        session.finishGesture()
+        val next = if (session.canApply) runCatching { session.result() }.getOrNull() else null
+        when {
+            next == null -> invalid = true
+            next.hasEquivalentCropGeometry(original) -> onClose()
+            snapshot.restoration != null || snapshot.mask != null -> awaitingConfirmation = next
+            else -> onApply(next)
         }
     }
+    BackHandler {
+        if (!busy && panel != null) panel = null else finish()
+    }
+    if (invalid) ToolExitDialog(R.string.crop_invalid, onClose, { invalid = false },
+        discardLabel = R.string.crop_discard)
+    if (exitFailed) ToolExitDialog(R.string.tool_write_failed, onClose, resume,
+        { onApply(session.result()) }, R.string.crop_discard)
     awaitingConfirmation?.let { next ->
         ScanDialog(onDismissRequest = { awaitingConfirmation = null },
             title = { Text(stringResource(R.string.editor_geometry)) },
             text = { Text(stringResource(R.string.editor_geometry_invalidates_ai)) },
             confirmButton = {
-                ScanDialogAction(ScanDialogActionRole.Destructive, onClick = { awaitingConfirmation = null; onApply(next) },
-                    modifier = Modifier.testTag("geometry-confirm-invalidate")) {
-                    Text(stringResource(R.string.editor_apply))
+                ScanDialogActionRow {
+                    ScanDialogAction(ScanDialogActionRole.Destructive, onClose, Modifier.testTag("geometry-discard")) {
+                        Text(stringResource(R.string.crop_discard))
+                    }
+                    ScanDialogAction(ScanDialogActionRole.Secondary, { awaitingConfirmation = null },
+                        Modifier.testTag("geometry-keep-editing")) { Text(stringResource(R.string.editor_continue)) }
+                    ScanDialogAction(ScanDialogActionRole.Primary, { awaitingConfirmation = null; onApply(next) },
+                        Modifier.testTag("geometry-confirm-invalidate")) { Text(stringResource(R.string.crop_apply_return)) }
                 }
-            },
-            dismissButton = {
-                ScanDialogAction(ScanDialogActionRole.Secondary, onClick = { awaitingConfirmation = null }, modifier = Modifier.testTag("geometry-keep-editing")) { Text(stringResource(R.string.cancel)) }
             })
     }
 
@@ -67,30 +84,14 @@ internal fun GeometryScreen(
         mode = WorkspaceVisualMode.CROP,
         top = { visualReady ->
             val interactive = visualReady && !busy
-            val canApply = session.canApply && interactive
-            ScanTopBar(title = { Text(stringResource(R.string.editor_crop), maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                navigationIcon = {
-                    ScanIconButton(ScanIcon.CLOSE, stringResource(R.string.close), onClose,
-                        Modifier.testTag("geometry-cancel"), enabled = interactive)
-                },
-                actions = {
-                    ScanIconButton(ScanIcon.UNDO, stringResource(R.string.action_undo), session::undo,
-                        Modifier.testTag("geometry-undo"), enabled = interactive && session.canUndo)
-                    ScanIconButton(ScanIcon.REDO, stringResource(R.string.action_redo), session::redo,
-                        Modifier.testTag("geometry-redo"), enabled = interactive && session.canRedo)
+            WorkspaceTopBar(R.string.editor_crop, "geometry", interactive, ::finish,
+                session.canUndo, session.canRedo, session::undo, session::redo) {
                     ScanIconButton(ScanIcon.RESTORE_RANGE, stringResource(R.string.geometry_restore_source), {
                         if (session.restoreNeedsConfirmation) restoreConfirmation = true
                         else session.restoreOriginalRange()
                     }, Modifier.testTag("geometry-restore-source"),
                         enabled = interactive && !session.isEditingGesture)
-                    ScanIconButton(ScanIcon.CHECK, stringResource(R.string.editor_apply), {
-                        if (canApply) runCatching { session.result() }.getOrNull()?.let { next ->
-                            if (next.hasEquivalentCropGeometry(original)) onClose()
-                            else if (snapshot.restoration != null || snapshot.mask != null) awaitingConfirmation = next
-                            else onApply(next)
-                        }
-                    }, Modifier.testTag("geometry-apply"), canApply && !session.isEditingGesture)
-                })
+            }
         },
         canvas = { visit ->
             GeometryCanvas(edit, viewport, panel == GeometryPanel.STRAIGHTEN,

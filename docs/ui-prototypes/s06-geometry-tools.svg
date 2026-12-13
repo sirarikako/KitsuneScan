@@ -5,10 +5,10 @@
 <g transform="translate(8,30)"><svg width="360" height="676" viewBox="0 0 360 676">
 <rect x="0" y="0" width="360" height="676" rx="0" fill="#FDF8FF" stroke="none"/>
 <rect x="0" y="64" width="360" height="394" rx="0" fill="#383838" stroke="none"/>
-<path d="M17 26l14 14m0-14L17 40" fill="none" stroke="#625C68" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M34 32H14m9-9-9 9 9 9" fill="none" stroke="#625C68" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
 <text x="53" y="39" font-size="22" fill="#211B2C" text-anchor="start">裁剪</text>
-<g fill="none" stroke="#625C68" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M182 32h-9v-9m0 9 5-5a9 9 0 0 1 15 8"/><path d="M226 32h9v-9m0 9-5-5a9 9 0 0 0-15 8"/><path d="M269 29v-8h8m8 0h8v8m0 8v8h-8m-8 0h-8v-8"/></g>
-<path d="M321 33l6 6 13-15" fill="none" stroke="#67558D" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+<g stroke="#625C68" stroke-width="2" fill="none" stroke-linejoin="round"><path d="M241 32h-9v-9m0 9 5-5a9 9 0 0 1 15 8 M286 32h9v-9m0 9-5-5a9 9 0 0 0-15 8"/></g><path d="M325 29v-8h8m6 0h8v8m0 6v8h-8m-6 0h-8v-8" fill="none" stroke="#625C68" stroke-width="2"/>
+
 <rect x="55.5" y="88" width="249" height="346" rx="2" fill="#FFFFFF" stroke="none"/>
 <rect x="85.38" y="111.06666666666666" width="159.36" height="2" rx="1" fill="#AAA" stroke="none"/>
 <rect x="85.38" y="134.13333333333333" width="159.36" height="2" rx="1" fill="#AAA" stroke="none"/>
@@ -64,10 +64,10 @@
 <g transform="translate(384,30)"><svg width="360" height="676" viewBox="0 0 360 676">
 <rect x="0" y="0" width="360" height="676" rx="0" fill="#FDF8FF" stroke="none"/>
 <rect x="0" y="64" width="360" height="394" rx="0" fill="#383838" stroke="none"/>
-<path d="M17 26l14 14m0-14L17 40" fill="none" stroke="#625C68" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M34 32H14m9-9-9 9 9 9" fill="none" stroke="#625C68" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
 <text x="53" y="39" font-size="22" fill="#211B2C" text-anchor="start">裁剪</text>
-<g fill="none" stroke="#625C68" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M182 32h-9v-9m0 9 5-5a9 9 0 0 1 15 8"/><path d="M226 32h9v-9m0 9-5-5a9 9 0 0 0-15 8"/><path d="M269 29v-8h8m8 0h8v8m0 8v8h-8m-8 0h-8v-8"/></g>
-<path d="M321 33l6 6 13-15" fill="none" stroke="#67558D" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+<g stroke="#625C68" stroke-width="2" fill="none" stroke-linejoin="round"><path d="M241 32h-9v-9m0 9 5-5a9 9 0 0 1 15 8 M286 32h9v-9m0 9-5-5a9 9 0 0 0-15 8"/></g><path d="M325 29v-8h8m6 0h8v8m0 6v8h-8m-6 0h-8v-8" fill="none" stroke="#625C68" stroke-width="2"/>
+
 <rect x="55.5" y="88" width="249" height="346" rx="2" fill="#FFFFFF" stroke="none"/>
 <rect x="85.38" y="111.06666666666666" width="159.36" height="2" rx="1" fill="#AAA" stroke="none"/>
 <rect x="85.38" y="134.13333333333333" width="159.36" height="2" rx="1" fill="#AAA" stroke="none"/>
@@ -123,10 +123,10 @@
 <g transform="translate(8,744)"><svg width="360" height="676" viewBox="0 0 360 676">
 <rect x="0" y="0" width="360" height="676" rx="0" fill="#FDF8FF" stroke="none"/>
 <rect x="0" y="64" width="360" height="383" rx="0" fill="#383838" stroke="none"/>
-<path d="M17 26l14 14m0-14L17 40" fill="none" stroke="#625C68" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M34 32H14m9-9-9 9 9 9" fill="none" stroke="#625C68" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
 <text x="53" y="39" font-size="22" fill="#211B2C" text-anchor="start">裁剪</text>
-<g fill="none" stroke="#625C68" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M182 32h-9v-9m0 9 5-5a9 9 0 0 1 15 8"/><path d="M226 32h9v-9m0 9-5-5a9 9 0 0 0-15 8"/><path d="M269 29v-8h8m8 0h8v8m0 8v8h-8m-8 0h-8v-8"/></g>
-<path d="M321 33l6 6 13-15" fill="none" stroke="#67558D" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+<g stroke="#625C68" stroke-width="2" fill="none" stroke-linejoin="round"><path d="M241 32h-9v-9m0 9 5-5a9 9 0 0 1 15 8 M286 32h9v-9m0 9-5-5a9 9 0 0 0-15 8"/></g><path d="M325 29v-8h8m6 0h8v8m0 6v8h-8m-6 0h-8v-8" fill="none" stroke="#625C68" stroke-width="2"/>
+
 <rect x="59.5" y="88" width="241" height="335" rx="2" fill="#FFFFFF" stroke="none"/>
 <rect x="88.42" y="110.33333333333333" width="154.24" height="2" rx="1" fill="#AAA" stroke="none"/>
 <rect x="88.42" y="132.66666666666666" width="154.24" height="2" rx="1" fill="#AAA" stroke="none"/>
@@ -230,10 +230,10 @@
 <g transform="translate(384,744)"><svg width="360" height="676" viewBox="0 0 360 676">
 <rect x="0" y="0" width="360" height="676" rx="0" fill="#FDF8FF" stroke="none"/>
 <rect x="0" y="64" width="360" height="266" rx="0" fill="#383838" stroke="none"/>
-<path d="M17 26l14 14m0-14L17 40" fill="none" stroke="#625C68" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M34 32H14m9-9-9 9 9 9" fill="none" stroke="#625C68" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
 <text x="53" y="39" font-size="22" fill="#211B2C" text-anchor="start">裁剪</text>
-<g fill="none" stroke="#625C68" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M182 32h-9v-9m0 9 5-5a9 9 0 0 1 15 8"/><path d="M226 32h9v-9m0 9-5-5a9 9 0 0 0-15 8"/><path d="M269 29v-8h8m8 0h8v8m0 8v8h-8m-8 0h-8v-8"/></g>
-<path d="M321 33l6 6 13-15" fill="none" stroke="#67558D" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+<g stroke="#625C68" stroke-width="2" fill="none" stroke-linejoin="round"><path d="M241 32h-9v-9m0 9 5-5a9 9 0 0 1 15 8 M286 32h9v-9m0 9-5-5a9 9 0 0 0-15 8"/></g><path d="M325 29v-8h8m6 0h8v8m0 6v8h-8m-6 0h-8v-8" fill="none" stroke="#625C68" stroke-width="2"/>
+
 <g transform="translate(23.4 8) scale(.87)">
 <rect x="83.5" y="88" width="193" height="268" rx="2" fill="#FFFFFF" stroke="none"/>
 <rect x="106.66" y="105.86666666666667" width="123.52" height="2" rx="1" fill="#AAA" stroke="none"/>
@@ -304,8 +304,8 @@
 </svg></g>
 <text x="16" y="1448" font-size="15" fill="#211B2C">透视重入：规整原图与四点</text>
 <g transform="translate(8,1458)"><rect width="360" height="676" fill="#FDF8FF"/><rect y="64" width="360" height="516" fill="#383838"/>
-<path d="M17 26l14 14m0-14L17 40" fill="none" stroke="#625C68" stroke-width="1.8" stroke-linecap="round"/>
-<text x="53" y="39" font-size="22" fill="#211B2C">裁剪</text><g fill="none" stroke="#625C68" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M182 32h-9v-9m0 9 5-5a9 9 0 0 1 15 8"/><path d="M226 32h9v-9m0 9-5-5a9 9 0 0 0-15 8"/><path d="M269 29v-8h8m8 0h8v8m0 8v8h-8m-8 0h-8v-8"/></g><path d="M321 33l6 6 13-15" fill="none" stroke="#67558D" stroke-width="2"/>
+<path d="M34 32H14m9-9-9 9 9 9" fill="none" stroke="#625C68" stroke-width="1.8" stroke-linecap="round"/>
+<text x="53" y="39" font-size="22" fill="#211B2C">裁剪</text><g stroke="#625C68" stroke-width="2" fill="none" stroke-linejoin="round"><path d="M241 32h-9v-9m0 9 5-5a9 9 0 0 1 15 8 M286 32h9v-9m0 9-5-5a9 9 0 0 0-15 8"/></g><path d="M325 29v-8h8m6 0h8v8m0 6v8h-8m-6 0h-8v-8" fill="none" stroke="#625C68" stroke-width="2"/>
 <rect x="36" y="110" width="288" height="424" rx="2" fill="#FFFFFF"/>
 <rect x="59" y="133" width="230" height="2" rx="1" fill="#AAA"/><rect x="59" y="158" width="230" height="2" rx="1" fill="#AAA"/><rect x="59" y="183" width="160" height="2" rx="1" fill="#AAA"/><rect x="59" y="208" width="230" height="2" rx="1" fill="#AAA"/><rect x="59" y="233" width="230" height="2" rx="1" fill="#AAA"/><rect x="59" y="258" width="160" height="2" rx="1" fill="#AAA"/><rect x="59" y="283" width="230" height="2" rx="1" fill="#AAA"/><rect x="59" y="308" width="230" height="2" rx="1" fill="#AAA"/><rect x="59" y="333" width="160" height="2" rx="1" fill="#AAA"/><rect x="59" y="358" width="230" height="2" rx="1" fill="#AAA"/><rect x="59" y="383" width="230" height="2" rx="1" fill="#AAA"/><rect x="59" y="408" width="160" height="2" rx="1" fill="#AAA"/><rect x="59" y="433" width="230" height="2" rx="1" fill="#AAA"/><rect x="59" y="458" width="230" height="2" rx="1" fill="#AAA"/><rect x="59" y="483" width="160" height="2" rx="1" fill="#AAA"/>
 <path d="M36 110H324V534H36Z M133 178L241 184L295 453L70 443Z" fill="#000" opacity=".55" fill-rule="evenodd"/>
@@ -317,8 +317,8 @@
 <g fill="none" stroke="#625C68" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M46 595a9 9 0 1 0 9 9 M41 595h5v5"/><path d="M135 594v20 M126 597v14h6z M144 597v14h-6z"/><path d="M216 600h18v8h-18z M219 600v4 M223 600v2 M227 600v4 M231 600v2"/><path d="M308 594v16h17 M305 597h16v17"/></g></g>
 <text x="392" y="1448" font-size="15" fill="#211B2C">独立撤销 / 重做 / 恢复原始范围</text>
 <g transform="translate(384,1458)"><rect width="360" height="676" fill="#FDF8FF"/><rect y="64" width="360" height="516" fill="#383838"/>
-<path d="M17 26l14 14m0-14L17 40" fill="none" stroke="#625C68" stroke-width="1.8" stroke-linecap="round"/>
-<text x="53" y="39" font-size="22" fill="#211B2C">裁剪</text><g fill="none" stroke="#625C68" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M182 32h-9v-9m0 9 5-5a9 9 0 0 1 15 8"/><path d="M226 32h9v-9m0 9-5-5a9 9 0 0 0-15 8"/><path d="M269 29v-8h8m8 0h8v8m0 8v8h-8m-8 0h-8v-8"/></g><path d="M321 33l6 6 13-15" fill="none" stroke="#67558D" stroke-width="2"/>
+<path d="M34 32H14m9-9-9 9 9 9" fill="none" stroke="#625C68" stroke-width="1.8" stroke-linecap="round"/>
+<text x="53" y="39" font-size="22" fill="#211B2C">裁剪</text><g stroke="#625C68" stroke-width="2" fill="none" stroke-linejoin="round"><path d="M241 32h-9v-9m0 9 5-5a9 9 0 0 1 15 8 M286 32h9v-9m0 9-5-5a9 9 0 0 0-15 8"/></g><path d="M325 29v-8h8m6 0h8v8m0 6v8h-8m-6 0h-8v-8" fill="none" stroke="#625C68" stroke-width="2"/>
 <rect x="36" y="110" width="288" height="424" rx="2" fill="#FFFFFF"/>
 <rect x="59" y="133" width="230" height="2" rx="1" fill="#AAA"/><rect x="59" y="158" width="230" height="2" rx="1" fill="#AAA"/><rect x="59" y="183" width="160" height="2" rx="1" fill="#AAA"/><rect x="59" y="208" width="230" height="2" rx="1" fill="#AAA"/><rect x="59" y="233" width="230" height="2" rx="1" fill="#AAA"/><rect x="59" y="258" width="160" height="2" rx="1" fill="#AAA"/><rect x="59" y="283" width="230" height="2" rx="1" fill="#AAA"/><rect x="59" y="308" width="230" height="2" rx="1" fill="#AAA"/><rect x="59" y="333" width="160" height="2" rx="1" fill="#AAA"/><rect x="59" y="358" width="230" height="2" rx="1" fill="#AAA"/><rect x="59" y="383" width="230" height="2" rx="1" fill="#AAA"/><rect x="59" y="408" width="160" height="2" rx="1" fill="#AAA"/><rect x="59" y="433" width="230" height="2" rx="1" fill="#AAA"/><rect x="59" y="458" width="230" height="2" rx="1" fill="#AAA"/><rect x="59" y="483" width="160" height="2" rx="1" fill="#AAA"/>
 <path d="M36 110H324V534H36Z M96 178H282V453H96Z" fill="#000" opacity=".55" fill-rule="evenodd"/>
@@ -332,10 +332,10 @@
 <g transform="translate(8,2172)"><svg width="360" height="676" viewBox="0 0 360 676">
 <rect x="0" y="0" width="360" height="676" rx="0" fill="#FDF8FF" stroke="none"/>
 <rect x="0" y="64" width="360" height="266" rx="0" fill="#383838" stroke="none"/>
-<path d="M17 26l14 14m0-14L17 40" fill="none" stroke="#625C68" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M34 32H14m9-9-9 9 9 9" fill="none" stroke="#625C68" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
 <text x="53" y="39" font-size="22" fill="#211B2C" text-anchor="start">裁剪</text>
-<g fill="none" stroke="#625C68" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M182 32h-9v-9m0 9 5-5a9 9 0 0 1 15 8"/><path d="M226 32h9v-9m0 9-5-5a9 9 0 0 0-15 8"/><path d="M269 29v-8h8m8 0h8v8m0 8v8h-8m-8 0h-8v-8"/></g>
-<path d="M321 33l6 6 13-15" fill="none" stroke="#67558D" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+<g stroke="#625C68" stroke-width="2" fill="none" stroke-linejoin="round"><path d="M241 32h-9v-9m0 9 5-5a9 9 0 0 1 15 8 M286 32h9v-9m0 9-5-5a9 9 0 0 0-15 8"/></g><path d="M325 29v-8h8m6 0h8v8m0 6v8h-8m-6 0h-8v-8" fill="none" stroke="#625C68" stroke-width="2"/>
+
 <g transform="translate(23.4 8) scale(.87)">
 <rect x="83.5" y="88" width="193" height="268" rx="2" fill="#FFFFFF" stroke="none"/>
 <rect x="106.66" y="105.86666666666667" width="123.52" height="2" rx="1" fill="#AAA" stroke="none"/>

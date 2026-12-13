@@ -32,7 +32,6 @@ import androidx.compose.ui.unit.sp
 import com.kitsunescan.R
 import com.kitsunescan.core.data.RenderSnapshot
 import com.kitsunescan.core.designsystem.*
-import com.kitsunescan.engine.ai.RestorationCandidate
 import com.kitsunescan.engine.renderer.*
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.currentCoroutineContext
@@ -43,7 +42,7 @@ private data class NativeComparison(val images: Pair<Bitmap, Bitmap>? = null, va
 @Composable
 internal fun CompareScreen(
     snapshot: RenderSnapshot,
-    candidate: RestorationCandidate,
+    candidateSession: CandidateSession,
     busy: Boolean,
     previewUpdating: Boolean,
     previewFailed: Boolean,
@@ -56,6 +55,7 @@ internal fun CompareScreen(
     retryPreview: () -> Unit,
     apply: () -> Unit
 ) {
+    val candidate = candidateSession.result
     val isMock = candidate.row.actualBackend == "MOCK"
     var sliding by rememberSaveable(candidate.row.id) { mutableStateOf(false) }
     val originalPreview = remember(candidate.row.id) { OriginalPreviewState() }
@@ -136,40 +136,25 @@ internal fun CompareScreen(
     host(WorkspaceSlots(
         mode = WorkspaceVisualMode.COMPARE,
         top = { visualReady ->
-            ScanTopBar(
-                title = {
-                    Text(
-                        stringResource(if (isMock) R.string.mock_compare else R.string.ai_compare_title),
-                        autoSize = TextAutoSize.StepBased(minFontSize = 10.sp, maxFontSize = LocalTextStyle.current.fontSize),
-                        maxLines = 1
-                    )
-                },
-                navigationIcon = {
-                    ScanIconButton(
-                        ScanIcon.BACK,
-                        stringResource(R.string.back),
-                        { pendingExit = CompareExit.DISCARD },
-                        Modifier.testTag("compare-back"),
-                        enabled = visualReady && !busy
-                    )
-                },
-                actions = {
-                    Box {
-                        ScanIconButton(ScanIcon.MORE, stringResource(R.string.more_actions),
-                            { moreOpen = true }, Modifier.testTag("compare-more"), visualReady && !busy && pendingExit == null)
-                        DropdownMenu(expanded = moreOpen, onDismissRequest = { moreOpen = false }) {
-                            DropdownMenuItem(
-                                text = { Text(stringResource(if (isMock) R.string.editor_discard else R.string.ai_compare_reprocess)) },
-                                onClick = {
-                                    moreOpen = false
-                                    pendingExit = CompareExit.REPROCESS
-                                },
-                                modifier = Modifier.testTag("compare-reprocess")
-                            )
-                        }
+            val history = candidateSession.history
+            WorkspaceTopBar(R.string.ai_compare_title, "compare", visualReady && !busy && pendingExit == null,
+                { pendingExit = CompareExit.DISCARD },
+                history.past.isNotEmpty(), history.future.isNotEmpty(), vm::undo, vm::redo) {
+                Box {
+                    ScanIconButton(ScanIcon.MORE, stringResource(R.string.more_actions),
+                        { moreOpen = true }, Modifier.testTag("compare-more"), visualReady && !busy && pendingExit == null)
+                    DropdownMenu(expanded = moreOpen, onDismissRequest = { moreOpen = false }) {
+                        DropdownMenuItem(
+                            text = { Text(stringResource(if (isMock) R.string.editor_discard else R.string.ai_compare_reprocess)) },
+                            onClick = {
+                                moreOpen = false
+                                pendingExit = CompareExit.REPROCESS
+                            },
+                            modifier = Modifier.testTag("compare-reprocess")
+                        )
                     }
                 }
-            )
+            }
         },
         canvas = { visit ->
             BoxWithConstraints(
@@ -223,14 +208,14 @@ internal fun CompareScreen(
                     if (root != null && !layout.resultPage.isEmpty) {
                         val hold = visit.source.takeIf { after == null && visit.fromMode == WorkspaceVisualMode.BRUSH }
                         val leases = if (native.images == null) listOfNotNull(
-                            candidate.beforeLease, candidate.afterLease.takeIf { after != null }
+                            candidate.beforeLease, candidate.afterLease
                         ) else emptyList()
                         val raster = hold?.result
                         val frame = if (hold != null && raster == null) {
                             hold.reposition(layout.resultPage.translate(root), Rect(root, size))
                         } else {
                             workspaceComparisonFrame(layout, root, size, viewport.anchor, before,
-                                raster?.bitmap ?: after, showSplit, showingOriginal, raster?.patches.orEmpty(),
+                                raster?.bitmap ?: after ?: candidate.after, showSplit, showingOriginal, raster?.patches.orEmpty(),
                                 leases = (leases + hold?.leases.orEmpty()).distinct(),
                                 edited = hold?.content?.edited == true)
                                 .let { if (hold == null) it else it.copy(identity = hold.identity) }

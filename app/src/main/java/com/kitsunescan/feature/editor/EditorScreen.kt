@@ -79,6 +79,8 @@ fun EditorScreen(
     }
 
     fun back() {
+        // Duplicate callbacks from a departing panel must not also exit its parent.
+        if (workspace != vm.state.value.workspace) return
         if (!vm.handleDraftBack()) leave(null)
     }
 
@@ -153,7 +155,7 @@ fun EditorScreen(
             val shared = if (ordinary) ordinaryBrushViewport else comparisonViewport
             val fallback = if (ordinary) editorBitmap else candidate?.after
             val fallbackLease = if (ordinary) null else candidate?.afterLease
-            BrushEditorScreen(brushSession, state.busy, vm, shared, workspaceHost, fallback, fallbackLease, visualIdentity) { anchor ->
+            BrushEditorScreen(state, vm, shared, workspaceHost, fallback, fallbackLease, visualIdentity) { anchor ->
                 if (ordinary) ordinaryAnchor.value = anchor
             }
         }
@@ -163,7 +165,7 @@ fun EditorScreen(
             compareState.SaveableStateProvider(candidate.row.id) {
                 CompareScreen(
                     snapshot = snapshot,
-                    candidate = candidate,
+                    candidateSession = checkNotNull(state.candidateSession),
                     busy = state.busy,
                     previewUpdating = state.candidatePreviewUpdating,
                     previewFailed = state.candidatePreviewFailed,
@@ -198,7 +200,7 @@ fun EditorScreen(
         }
         WorkspaceMode.GEOMETRY -> {
             checkNotNull(geometryEdit)
-            GeometryScreen(geometryEdit, state.busy, vm::closeGeometry, workspaceHost, visualIdentity) { geometry ->
+            GeometryScreen(geometryEdit, state.busy, state.exitFailed, vm::continueEditing, vm::closeGeometry, workspaceHost, visualIdentity) { geometry ->
                 vm.applyWorkspaceGeometry(geometryEdit, geometry)
             }
         }

@@ -51,8 +51,8 @@ class EditorViewModel(app: Application, private val savedState: SavedStateHandle
             current.candidate != null || panel == EditorPanel.GEOMETRY) return
         if (panel != EditorPanel.MAIN && (!current.toolsEnabled || current.workspace != EditorWorkspace.main)) return
         brushOpenJob?.cancel()
-        val tool = if (panel == EditorPanel.ADJUST) {
-            transactions.checkpoint()
+        val tool = if (panel == EditorPanel.ADJUST || panel == EditorPanel.FILTER) {
+            ParameterEditSession(checkNotNull(current.draft), Adjustment.parse(current.snapshot?.adjustment?.parametersJson))
         } else null
         if (panel != EditorPanel.AI) editor.saveAutoChoice(editor.id, null)
         editor.current = current.copy(workspace = current.workspace.openPanel(panel), tool = tool,
@@ -77,27 +77,59 @@ class EditorViewModel(app: Application, private val savedState: SavedStateHandle
         when {
             current.geometryPreparing -> cancelGeometryPreparation()
             current.restorationRunning -> cancelRestoration()
-            current.workspace != EditorWorkspace.main && !current.previewFailed -> closePanel(cancel = true)
+            current.workspace != EditorWorkspace.main && !current.previewFailed -> finishPanel()
             else -> return false
         }
         return true
     }
 
-    internal fun closePanel(cancel: Boolean) {
-        if (editor.current.busy) return
-        if (editor.current.tool is AdjustmentSession) {
-            if (cancel) cancelAdjustmentPanel() else endAdjustmentPanel()
-        } else setPanel(EditorPanel.MAIN)
+    internal fun finishPanel() {
+        val state = editor.current
+        if (state.busy || state.parameterExitPending || state.exitFailed) return
+        val current = state.parameters ?: return setPanel(EditorPanel.MAIN)
+        val tool = current.finish()
+        if (tool.value == tool.initial) return discardParameters()
+        if (state.parameterPreviewFailed) {
+            editor.current = state.copy(exitFailed = true)
+            return
+        }
+        // StateFlow retains its old instance for equal values. Use the published
+        // tool for the transaction's reference check even on immediate return.
+        if (current.change != null) editor.current = state.copy(tool = tool)
+        transactions.adjustment(tool.value, checkNotNull(editor.current.parameters))
     }
 
-    private fun endAdjustmentPanel() {
-        if (editor.current.tool !is AdjustmentSession || editor.current.busy) return
+    internal fun retryParameterExit() {
+        val state = editor.current
+        val tool = state.parameters ?: return
+        if (state.busy || !state.exitFailed || state.parameterExitPending) return
+        editor.current = state.copy(exitFailed = false, parameterExitPending = state.parameterPreviewFailed)
+        if (!state.parameterPreviewFailed) return finishPanel()
+        previews.previewAdjustment(tool) {
+            editor.current = editor.current.copy(parameterExitPending = false)
+            finishPanel()
+        }
+    }
+
+    internal fun discardParameters() {
+        if (editor.current.busy || editor.current.parameters == null) return
         previews.cancelPreview()
         editor.current = editor.current.copy(bitmap = previews.stableBitmap, transientPreview = false,
-            workspace = EditorWorkspace.main, tool = null)
+            workspace = EditorWorkspace.main, tool = null, exitFailed = false, parameterPreviewFailed = false,
+            parameterExitPending = false,
+            transactionResult = EditorTransactionResult.UNCHANGED)
     }
 
-    fun cancelAdjustmentPanel() = transactions.cancelAdjustmentPanel()
+    internal fun continueEditing() {
+        val state = editor.current
+        if (state.busy) return
+        editor.current = state.copy(exitFailed = false, brushExitPending = false, parameterExitPending = false)
+        val tool = state.parameters ?: return
+        if (state.exitFailed && !state.parameterPreviewFailed &&
+            tool.displayed != ParameterFrame(tool.value, fast = false)) {
+            previews.previewAdjustment(tool)
+        }
+    }
 
     fun geometry(transform: (GeometryRow) -> GeometryRow) {
         if (editor.current.workspace == EditorWorkspace.main) transactions.geometry(transform)
@@ -162,7 +194,7 @@ class EditorViewModel(app: Application, private val savedState: SavedStateHandle
         if (current.busy) return
         val edit = current.geometryEdit ?: return
         val revision = edit.snapshot.revision.id
-        editor.current = current.copy(workspace = EditorWorkspace.main, tool = null,
+        editor.current = current.copy(workspace = EditorWorkspace.main, tool = null, exitFailed = false, transactionResult = EditorTransactionResult.UNCHANGED,
             cropReturn = CropReturn(revision, revision, edit.entryAnchor, CropReturnKind.CANCEL))
     }
 
@@ -216,14 +248,14 @@ class EditorViewModel(app: Application, private val savedState: SavedStateHandle
 
     internal fun addBrushStroke(stroke: BrushStroke) {
         val current = editor.current
-        if (current.busy) return
+        if (current.busy || current.brushExitPending || current.exitFailed) return
         val session = current.brushSession ?: return
         editor.current = current.copy(tool = session.copy(added = session.added + stroke, undone = emptyList()))
     }
 
     internal fun undoBrushStroke() {
         val current = editor.current
-        if (current.busy) return
+        if (current.busy || current.brushExitPending || current.exitFailed) return
         val session = current.brushSession ?: return
         val stroke = session.added.lastOrNull() ?: return
         editor.current = current.copy(tool = session.copy(
@@ -233,12 +265,25 @@ class EditorViewModel(app: Application, private val savedState: SavedStateHandle
 
     internal fun redoBrushStroke() {
         val current = editor.current
-        if (current.busy) return
+        if (current.busy || current.brushExitPending || current.exitFailed) return
         val session = current.brushSession ?: return
         val stroke = session.undone.lastOrNull() ?: return
         editor.current = current.copy(tool = session.copy(
             added = session.added + stroke, undone = session.undone.dropLast(1)
         ))
+    }
+
+    internal fun requestBrushExit(key: Any) {
+        val state = editor.current
+        if (state.busy || state.brushSession?.key !== key) return
+        if (state.brushSession?.added.isNullOrEmpty()) return closeBrush()
+        if (state.brushExitPending) return
+        if (editor.brushPresentation?.let(::applyBrush) == true) return
+        editor.current = state.copy(brushExitPending = true, exitFailed = false, transactionResult = null)
+    }
+
+    internal fun failBrushExit() {
+        if (editor.current.brushExitPending) editor.current = editor.current.copy(brushExitPending = false, exitFailed = true)
     }
 
     internal fun closeBrush() {
@@ -248,7 +293,8 @@ class EditorViewModel(app: Application, private val savedState: SavedStateHandle
     private fun closeBrush(applied: Boolean) {
         val current = editor.current
         editor.brushPresentation = null
-        editor.current = current.copy(workspace = current.workspace.closeBrush(applied), tool = null)
+        editor.current = current.copy(workspace = current.workspace.closeBrush(applied), tool = null, brushExitPending = false, exitFailed = false,
+            transactionResult = if (applied) current.transactionResult else EditorTransactionResult.UNCHANGED)
     }
 
     internal fun attachBrushPresentation(presentation: BrushPresentation) {
@@ -276,7 +322,7 @@ class EditorViewModel(app: Application, private val savedState: SavedStateHandle
         val session = checkNotNull(current.brushSession)
         val strokes = BrushStrokes.parse(session.snapshot.mask?.strokesJson) + session.added
         if (session.candidateId != null) {
-            return restoration.refreshCandidatePreview(strokes)
+            return restoration.refreshCandidatePreview(checkNotNull(current.candidateSession).history.change(strokes))
         }
         transactions.applyBrush(session, strokes) { closeBrush(applied = true) }
         return true
@@ -332,11 +378,45 @@ class EditorViewModel(app: Application, private val savedState: SavedStateHandle
     }
 
     internal fun retryWorkspacePreview() = previews.retryWorkspacePreview()
-    fun previewAdjustment(value: Adjustment) = previews.previewAdjustment(value)
+    private fun updateParameters(change: (ParameterEditSession) -> ParameterEditSession) {
+        val state = editor.current
+        val tool = state.parameters ?: return
+        if (state.busy || state.exitFailed || state.parameterExitPending) return
+        val next = change(tool)
+        if (next == tool) return
+        editor.current = state.copy(tool = next)
+        previews.previewAdjustment(next)
+    }
+
+    internal fun retryParameterPreview() {
+        val state = editor.current
+        if (!state.busy && !state.exitFailed && state.parameterPreviewFailed) {
+            state.parameters?.let { previews.previewAdjustment(it) }
+        }
+    }
+
+    internal fun beginSlider(field: AdjustmentField, amount: Int): SliderGesture {
+        val gesture = SliderGesture(field)
+        if (editor.current.workspace.mode == WorkspaceMode.ADJUST) {
+            updateParameters { it.begin(gesture, amount) }
+        }
+        return gesture
+    }
+
+    internal fun updateSlider(gesture: SliderGesture, amount: Int) =
+        updateParameters { it.update(gesture, amount) }
+
+    internal fun finishSlider(gesture: SliderGesture) =
+        updateParameters { it.end(gesture) }
 
     fun adjustment(value: Adjustment) {
-        if (editor.current.draftPanel in setOf(EditorPanel.ADJUST, EditorPanel.FILTER) ||
-            (editor.current.workspace == EditorWorkspace.main && editor.current.snapshot != null)) transactions.adjustment(value)
+        when (editor.current.workspace.mode) {
+            WorkspaceMode.ADJUST -> updateParameters { it.finish().finish(value.copy(filter = it.initial.filter)) }
+            WorkspaceMode.FILTER -> updateParameters { it.finish(it.initial.copy(filter = value.filter)) }
+            WorkspaceMode.EDIT -> if (editor.current.workspace == EditorWorkspace.main && editor.current.snapshot != null)
+                transactions.adjustment(value)
+            else -> Unit
+        }
     }
 
     val mockAvailable get() = restoration.mockAvailable
@@ -380,11 +460,19 @@ class EditorViewModel(app: Application, private val savedState: SavedStateHandle
     }
 
     fun undo() {
-        if (editor.current.workspace == EditorWorkspace.main) transactions.undo()
+        when {
+            editor.current.parameters != null -> updateParameters { it.undo() }
+            editor.current.workspace.mode == WorkspaceMode.COMPARE -> restoration.moveCandidate(false)
+            editor.current.workspace == EditorWorkspace.main -> transactions.undo()
+        }
     }
 
     fun redo() {
-        if (editor.current.workspace == EditorWorkspace.main) transactions.redo()
+        when {
+            editor.current.parameters != null -> updateParameters { it.redo() }
+            editor.current.workspace.mode == WorkspaceMode.COMPARE -> restoration.moveCandidate(true)
+            editor.current.workspace == EditorWorkspace.main -> transactions.redo()
+        }
     }
 
     fun finish(save: Boolean) {

@@ -93,7 +93,7 @@ class PhaseOneFlowTest {
     }
 
     private fun awaitGeometry() {
-        awaitEnabled("geometry-apply")
+        awaitEnabled("geometry-back")
         ui.onNodeWithTag("geometry-tools", useUnmergedTree = true).assertExists()
         ui.onNodeWithTag("editor-tab-0").assertDoesNotExist()
     }
@@ -114,7 +114,7 @@ class PhaseOneFlowTest {
         enterGeometry()
         click("geometry-rotate")
         click("editor-rotate")
-        click("geometry-apply")
+        click("geometry-back")
         awaitEnabled("editor-undo")
         assertEquals(80,currentWidth(page)) // draft is not the official version
         click("editor-undo")
@@ -129,7 +129,7 @@ class PhaseOneFlowTest {
         enterGeometry()
         click("geometry-rotate")
         click("editor-rotate")
-        click("geometry-apply")
+        click("geometry-back")
         awaitEnabled("editor-undo")
         click("editor-back")
         click("editor-discard")
@@ -207,15 +207,17 @@ class PhaseOneFlowTest {
         click("mock-run")
         click("mock-apply")
         awaitEnabled("editor-undo")
-        val saved = runBlocking { data().documents.renderSnapshot(page) }
+        assertNull(runBlocking { data().documents.renderSnapshot(page).restoration })
+        val saved = checkNotNull(editor().state.value.snapshot)
         assertEquals("MOCK", saved.restoration?.actualBackend)
         click("editor-undo")
         awaitEnabled("editor-redo")
-        click("editor-back")
-        click("editor-continue")
         click("editor-redo")
         awaitEnabled("editor-undo")
         click("editor-back")
+        click("editor-continue")
+        click("editor-back")
+        click("editor-save")
         awaitEnabled("page-"+page)
         assertEquals("MOCK",runBlocking { data().documents.renderSnapshot(page).restoration?.actualBackend })
     }
@@ -227,7 +229,8 @@ class PhaseOneFlowTest {
         enterGeometry()
         click("geometry-rotate")
         click("editor-rotate")
-        click("geometry-cancel")
+        click("geometry-undo")
+        click("geometry-back")
         awaitEnabled("editor-done")
         ui.onNodeWithTag("editor-undo").assertIsNotEnabled()
         click("editor-next")
@@ -248,7 +251,7 @@ class PhaseOneFlowTest {
             enterGeometry()
             click("geometry-rotate")
             click("editor-rotate")
-            click("geometry-apply")
+            click("geometry-back")
             awaitEnabled("editor-undo")
         }
         rotate()
@@ -314,11 +317,11 @@ class PhaseOneFlowTest {
             }
             awaitThumbnails()
             assertEquals(4, renders.get())
-            val snapshot = checkNotNull(editor.state.value.snapshot)
+            val snapshot = checkNotNull(editor.state.value.renderInput)
             assertEquals(PageFilter.BLACK_WHITE, Adjustment.parse(snapshot.adjustment?.parametersJson).filter)
             val expected = runBlocking { renderer.render(snapshot, RenderSpec(1440)) }
             try {
-                assertTrue(expected.sameAs(checkNotNull(editor.state.value.bitmap)))
+                ui.waitUntil(20_000) { expected.sameAs(checkNotNull(editor.state.value.bitmap)) }
             } finally {
                 expected.recycle()
             }
@@ -334,13 +337,16 @@ class PhaseOneFlowTest {
         assertEquals(PageFilter.BLACK_WHITE, Adjustment.parse(saved.adjustment?.parametersJson).filter)
     }
 
-    @Test fun adjustmentCancelAndFilterUndoRedo() {
+    @Test fun adjustmentResetAndFilterUndoRedo() {
         val page = seedPage()
         open(page)
         click("editor-tab-2")
         click("filter-GRAYSCALE")
         awaitEnabled("filter-GRAYSCALE")
-        // Undo/redo enabled only outside the filter panel.
+        click("editor-undo")
+        ui.onNodeWithTag("filter-ORIGINAL").assertIsSelected()
+        click("editor-redo")
+        ui.onNodeWithTag("filter-GRAYSCALE").assertIsSelected()
         ui.activityRule.scenario.onActivity { it.onBackPressedDispatcher.onBackPressed() }
         click("editor-undo")
         click("editor-redo")
@@ -352,7 +358,12 @@ class PhaseOneFlowTest {
         }
         setSlider("adjust-slider-" + R.string.editor_brightness)
         setSlider("adjust-slider-" + R.string.editor_contrast)
-        click("adjust-cancel")
+        click("adjust-reset")
+        ui.onNodeWithTag("adjust-reset").assertIsNotEnabled()
+        click("editor-undo")
+        awaitEnabled("adjust-reset")
+        click("editor-redo")
+        click("editor-back")
         awaitEnabled("editor-undo")
         click("editor-done")
         awaitEnabled("page-" + page)
@@ -424,18 +435,18 @@ class PhaseOneFlowTest {
 
             started = SystemClock.elapsedRealtime()
             enterGeometry()
-            ui.onNodeWithTag("geometry-cancel").assertIsDisplayed()
-            ui.onNodeWithTag("geometry-apply").assertIsDisplayed()
+            ui.onNodeWithTag("geometry-back").assertIsDisplayed()
+            ui.onNodeWithTag("geometry-restore-source").assertIsDisplayed()
             observe("s06-workspace", started)
-            click("geometry-cancel")
+            click("geometry-back")
 
             started = SystemClock.elapsedRealtime()
             click("editor-tab-1")
-            awaitEnabled("adjust-done")
-            ui.onNodeWithTag("adjust-done").assertIsDisplayed()
+            awaitEnabled("adjust-slider-" + R.string.editor_brightness)
+            ui.onNodeWithTag("adjust-reset").assertIsDisplayed()
             assertCanvas()
             observe("s07-workspace", started)
-            click("adjust-cancel")
+            click("editor-back")
 
             started = SystemClock.elapsedRealtime()
             click("editor-tab-2")
@@ -489,15 +500,61 @@ class PhaseOneFlowTest {
         awaitEnabled("filter-GRAYSCALE")
         ui.onNodeWithTag("filter-GRAYSCALE").assertIsSelected()
         awaitNative()
+        fun centerRed(): Int {
+            awaitNative()
+            val pixels = ui.onNodeWithTag("editor-canvas").captureToImage().asAndroidBitmap()
+            return Color.red(pixels.getPixel(pixels.width / 2, pixels.height / 2))
+        }
+        val gray = centerRed()
+        assertTrue(gray in 180..220)
+        click("filter-BLACK_WHITE")
+        assertTrue(centerRed() > 245)
+        click("editor-undo")
+        assertEquals(gray, centerRed())
+        click("editor-redo")
+        assertTrue(centerRed() > 245)
+        click("editor-undo")
         ui.activityRule.scenario.onActivity { it.onBackPressedDispatcher.onBackPressed() }
         awaitEnabled("editor-tab-1")
         click("editor-tab-1")
-        awaitEnabled("adjust-cancel")
+        awaitEnabled("adjust-slider-" + R.string.editor_brightness)
         awaitNative()
-        click("adjust-cancel")
+        val vm = editor()
+        val entry = vm.state.value.draft
+        ui.runOnIdle { vm.adjustment(Adjustment(brightness = -50)) }
+        val darker = centerRed()
+        assertTrue(darker < gray - 100)
+        click("editor-undo")
+        assertEquals(gray, centerRed())
+        click("editor-redo")
+        assertEquals(darker, centerRed())
+        assertEquals(entry, vm.state.value.draft)
+        click("editor-back")
         awaitNative()
         click("editor-done")
         awaitEnabled("page-" + page)
+    }
+
+    @Test fun invalidCropCanResumeOrDiscardWithoutTouchingTheDraft() {
+        val page = seedPage(width = 800, height = 1200)
+        open(page)
+        val vm = editor()
+        val entry = vm.state.value.draft
+        enterGeometry()
+        ui.runOnIdle {
+            val crop = checkNotNull(vm.state.value.geometryEdit).session
+            crop.drag(0, .92f, .92f, crop.preview().aspect)
+            assertFalse(crop.canApply)
+        }
+        click("geometry-back")
+        click("tool-continue")
+        click("geometry-undo")
+        click("geometry-redo")
+        ui.activityRule.scenario.onActivity { it.onBackPressedDispatcher.onBackPressed() }
+        click("tool-discard")
+        awaitEnabled("editor-done")
+        assertEquals(entry, runBlocking { data().documents.beginDraft(page) })
+        assertFalse(vm.state.value.canUndo)
     }
 
     @Test fun cropAccessibilityActionOpensGeometry() {
@@ -506,7 +563,7 @@ class PhaseOneFlowTest {
         awaitEnabled("editor-tab-0")
         ui.onNodeWithTag("editor-tab-0").performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.OnClick)
         awaitGeometry()
-        click("geometry-cancel")
+        click("geometry-back")
         awaitEnabled("editor-done")
         click("editor-done")
         awaitEnabled("page-" + page)
@@ -526,7 +583,7 @@ class PhaseOneFlowTest {
         awaitGeometry()
         click("geometry-undo")
         click("geometry-redo")
-        click("geometry-apply")
+        click("geometry-back")
         awaitEnabled("editor-undo")
         click("editor-done")
         awaitEnabled("page-" + page)
@@ -556,7 +613,7 @@ class PhaseOneFlowTest {
         assertTrue("Recovery notice must stay above the main tools", notice.bottom <= tools.top)
         enterGeometry()
         ui.onNodeWithTag("geometry-undo").assertIsNotEnabled()
-        click("geometry-cancel")
+        click("geometry-back")
         click("editor-done")
         awaitEnabled("page-$page")
         assertEquals(80, currentWidth(page))
@@ -613,7 +670,7 @@ class PhaseOneFlowTest {
         for (value in listOf(4.14f, -12.76f, 6.05f, 7.16f)) {
             ruler.performSemanticsAction(SemanticsActions.SetProgress) { assertTrue(it(value)) }
             ui.onNodeWithTag("geometry-canvas").assertIsDisplayed()
-            ui.onNodeWithTag("geometry-apply").assertIsEnabled()
+            ui.onNodeWithTag("geometry-back").assertIsEnabled()
         }
         ruler.assert(SemanticsMatcher.expectValue(SemanticsProperties.ProgressBarRangeInfo,
             androidx.compose.ui.semantics.ProgressBarRangeInfo(7.2f, -15f..15f, 299)))
@@ -624,7 +681,7 @@ class PhaseOneFlowTest {
         ui.activityRule.scenario.onActivity { it.onBackPressedDispatcher.onBackPressed() }
         ui.onNodeWithTag("geometry-panel").assertDoesNotExist()
         assertEquals(initialToolbar, tools.getUnclippedBoundsInRoot())
-        click("geometry-apply")
+        click("geometry-back")
         awaitEnabled("editor-undo")
         click("editor-done")
         awaitEnabled("page-$page")
@@ -656,7 +713,7 @@ class PhaseOneFlowTest {
             up()
         }
         canvas.assert(!magnifying)
-        click("geometry-apply")
+        click("geometry-back")
         click("editor-done")
         awaitEnabled("page-$page")
         assertEquals(expectedWidth, currentWidth(page))
@@ -676,7 +733,7 @@ class PhaseOneFlowTest {
             moveTo(image.topLeft + Offset(image.width * .25f, image.height * .2f))
             up()
         }
-        click("geometry-apply")
+        click("geometry-back")
         click("editor-done")
         awaitEnabled("page-$page")
         assertEquals(600, currentWidth(page))
@@ -694,7 +751,7 @@ class PhaseOneFlowTest {
             moveTo(image.topLeft + Offset(image.width * .1f, image.height * .1f))
             up()
         }
-        click("geometry-apply")
+        click("geometry-back")
         click("editor-done")
         awaitEnabled("page-$page")
         assertEquals(720, currentWidth(page))
@@ -709,7 +766,7 @@ class PhaseOneFlowTest {
                 percentOffset(.60f, .5f), percentOffset(.94f, .5f))
         }
         canvas.performTouchInput { swipe(center, center + Offset(18.dp.toPx(), 12.dp.toPx())) }
-        click("geometry-apply")
+        click("geometry-back")
         awaitEnabled("editor-done")
         ui.onNodeWithTag("editor-undo").assertIsNotEnabled()
         enterGeometry()
@@ -720,12 +777,12 @@ class PhaseOneFlowTest {
         click("geometry-redo")
         click("geometry-undo")
         ui.onNodeWithTag("geometry-undo").assertIsNotEnabled()
-        click("geometry-apply")
+        click("geometry-back")
         awaitEnabled("editor-done")
         ui.onNodeWithTag("editor-undo").assertIsNotEnabled()
         enterGeometry()
         click("geometry-restore-source")
-        click("geometry-apply")
+        click("geometry-back")
         click("editor-done")
         awaitEnabled("page-$page")
         assertEquals(800, currentWidth(page))
@@ -766,7 +823,9 @@ class PhaseOneFlowTest {
         click("geometry-flip")
         click("geometry-flip-horizontal")
         redo.assertIsNotEnabled()
-        click("geometry-cancel")
+        click("geometry-undo")
+        click("geometry-undo")
+        click("geometry-back")
         awaitEnabled("editor-done")
         ui.onNodeWithTag("editor-undo").assertIsNotEnabled()
         assertEquals(800, currentWidth(page))
@@ -778,7 +837,7 @@ class PhaseOneFlowTest {
         enterGeometry()
         click("geometry-rotate")
         click("editor-rotate")
-        click("geometry-apply")
+        click("geometry-back")
         awaitEnabled("editor-undo")
         ui.activityRule.scenario.recreate()
         awaitEnabled("editor-done")

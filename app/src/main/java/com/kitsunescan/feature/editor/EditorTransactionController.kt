@@ -33,8 +33,6 @@ internal class EditorTransactionController(
             message = if (undo.isNotEmpty()) EditorMessage(R.string.editor_recovered) else null)
     }
 
-    fun checkpoint() = AdjustmentSession(checkNotNull(editor.draft).workingRevisionId, undo.toList(), redo.toList())
-
     private fun operation(
         candidateId: String? = null,
         @androidx.annotation.StringRes failureText: Int = R.string.editor_error,
@@ -46,8 +44,8 @@ internal class EditorTransactionController(
         if (editor.current.busy || editor.current.closed || editor.current.geometryPreparing || editor.current.candidate?.row?.id != candidateId) return
         previews.cancelPreview()
         editor.current = editor.current.copy(
-            busy = true, error = false, message = null, bitmap = previews.stableBitmap,
-            transientPreview = false, transactionResult = null
+            busy = true, error = false, message = null, exitFailed = false, brushExitPending = false,
+            transientPreview = false, parameterPreviewFailed = false, transactionResult = null
         )
         scope.launch {
             try {
@@ -68,7 +66,8 @@ internal class EditorTransactionController(
                     val committed = latest.transactionResult == EditorTransactionResult.COMMITTED
                     editor.current = latest.copy(
                         error = true,
-                        message = EditorMessage(failureText),
+                        exitFailed = !committed && latest.tool != null,
+                        message = if (latest.tool == null) EditorMessage(failureText) else null,
                         errorNonce = latest.errorNonce + 1,
                         transactionResult = EditorTransactionResult.afterOperation(committed, failed = true)
                     )
@@ -94,23 +93,6 @@ internal class EditorTransactionController(
         editor.current = editor.current.copy(draft = next, canUndo = undo.isNotEmpty(), canRedo = redo.isNotEmpty(),
             transactionResult = EditorTransactionResult.COMMITTED)
         previews.refresh()
-    }
-
-    fun cancelAdjustmentPanel() {
-        val checkpoint = editor.current.tool as? AdjustmentSession ?: return
-        operation { source, active ->
-            val changed = active.workingRevisionId != checkpoint.revision
-            val next = if (changed) source.documents.selectDraftRevision(active, checkpoint.revision) else active
-            currentCoroutineContext().ensureActive()
-            undo.clear()
-            undo.addAll(checkpoint.undo)
-            redo.clear()
-            redo.addAll(checkpoint.redo)
-            editor.current = editor.current.copy(draft = next, workspace = EditorWorkspace.main, tool = null,
-                canUndo = undo.isNotEmpty(), canRedo = redo.isNotEmpty(),
-                transactionResult = EditorTransactionResult.afterOperation(changed, failed = false))
-            if (changed) previews.refresh()
-        }
     }
 
     fun geometry(transform: (GeometryRow) -> GeometryRow) = operation { source, active ->
@@ -145,14 +127,17 @@ internal class EditorTransactionController(
         publish(active, source.documents.saveMaskChange(active, mask, expectedRestorationId = row.id), complete = close)
     }
 
-    fun adjustment(value: Adjustment) = operation { source, active ->
+    fun adjustment(value: Adjustment, tool: ParameterEditSession? = null) = operation { source, active ->
+        if (tool != null && (tool.draft != active || editor.current.tool !== tool)) throw EditConflictException()
         if (Adjustment.parse(checkNotNull(editor.current.snapshot).adjustment?.parametersJson) != value) {
             val next = source.documents.saveEditorChange(
                 active,
                 null,
                 AdjustmentRow(UUID.randomUUID().toString(), active.pageId, value.json())
             )
-            publish(active, next)
+            publish(active, next, complete = {
+                editor.current = editor.current.copy(workspace = EditorWorkspace.main, tool = null, snapshot = editor.current.renderInput)
+            })
         }
     }
 
@@ -160,7 +145,7 @@ internal class EditorTransactionController(
         operation(candidate.row.id) { source, active ->
             val saved = try {
                 if (active != candidate.draft) throw EditConflictException()
-                source.documents.commitRestorationCandidate(active, candidate.inputRevisionId, candidate.row, mask)
+                source.documents.applyRestorationCandidate(active, candidate.inputRevisionId, candidate.row, mask)
             } catch (e: EditConflictException) {
                 // The candidate is tied to a draft that can no longer accept this result.
                 currentCoroutineContext().ensureActive()

@@ -48,6 +48,7 @@ enum class ScanIcon(@DrawableRes val drawable: Int) {
     AI(R.drawable.ic_scan_ai),
     UNDO(R.drawable.ic_scan_undo),
     REDO(R.drawable.ic_scan_redo),
+    RESET(R.drawable.ic_scan_reset),
     RESTORE_RANGE(R.drawable.ic_scan_restore_range),
     ROTATE(R.drawable.ic_scan_rotate),
     ROTATE_LEFT(R.drawable.ic_scan_rotate_left),

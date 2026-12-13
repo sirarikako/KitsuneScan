@@ -24,7 +24,54 @@ internal class EditorMessage(
 
 internal sealed interface EditorTool
 
-internal data class AdjustmentSession(val revision: String, val undo: List<String>, val redo: List<String>) : EditorTool
+internal data class ToolHistory<T>(
+    val value: T,
+    val past: List<T> = emptyList(),
+    val future: List<T> = emptyList()
+) {
+    fun change(next: T) = if (next == value) this else ToolHistory(next, past + listOf(value))
+    fun undo() = if (past.isEmpty()) this else ToolHistory(past.last(), past.dropLast(1), future + listOf(value))
+    fun redo() = if (future.isEmpty()) this else ToolHistory(future.last(), past + listOf(value), future.dropLast(1))
+}
+
+internal enum class AdjustmentField { BRIGHTNESS, CONTRAST, SHARPEN }
+
+// Reference identity distinguishes successive drags, including on the same field.
+internal class SliderGesture(val field: AdjustmentField)
+internal data class SliderChange(val gesture: SliderGesture, val value: Adjustment)
+internal data class ParameterFrame(val value: Adjustment, val fast: Boolean)
+
+internal data class ParameterEditSession(
+    val draft: EditDraftRow,
+    val initial: Adjustment,
+    val history: ToolHistory<Adjustment> = ToolHistory(initial),
+    val change: SliderChange? = null,
+    val displayed: ParameterFrame = ParameterFrame(initial, fast = false)
+) : EditorTool {
+    val value get() = change?.value ?: history.value
+
+    // Starting another drag seals the last effective value of its predecessor.
+    fun begin(gesture: SliderGesture, amount: Int) = finish()
+        .copy(change = SliderChange(gesture, value)).update(gesture, amount)
+
+    fun update(gesture: SliderGesture, amount: Int): ParameterEditSession {
+        if (change?.gesture !== gesture) return this
+        val next = when (gesture.field) {
+            AdjustmentField.BRIGHTNESS -> value.copy(brightness = amount)
+            AdjustmentField.CONTRAST -> value.copy(contrast = amount)
+            AdjustmentField.SHARPEN -> value.copy(sharpen = amount)
+        }
+        return copy(change = SliderChange(gesture, next))
+    }
+
+    fun end(gesture: SliderGesture) = if (change?.gesture === gesture) finish() else this
+    fun finish(next: Adjustment = value) = copy(history = history.change(next), change = null)
+    fun undo() = finish().let { it.copy(history = it.history.undo()) }
+    fun redo() = finish().let { it.copy(history = it.history.redo()) }
+
+    fun snapshot(base: RenderSnapshot) = if (value == initial) base else
+        base.copy(adjustment = AdjustmentRow("preview", draft.pageId, value.json()))
+}
 
 internal data class BrushSession(
     val snapshot: RenderSnapshot,
@@ -36,7 +83,7 @@ internal data class BrushSession(
     val key: Any = Any()
 ) : EditorTool
 
-internal enum class EditorPreviewStage { SNAPSHOT, BITMAP, GEOMETRY, BRUSH_LOW, BRUSH_HIGH, BRUSH_PATCH, CANDIDATE }
+internal enum class EditorPreviewStage { SNAPSHOT, BITMAP, PARAMETERS, NATIVE, GEOMETRY, BRUSH_LOW, BRUSH_HIGH, BRUSH_PATCH, CANDIDATE }
 
 internal data class EditorState(
     val sessionId: String? = null,
@@ -45,6 +92,8 @@ internal data class EditorState(
     val snapshot: RenderSnapshot? = null,
     val bitmap: Bitmap? = null,
     val transientPreview: Boolean = false,
+    val parameterPreviewFailed: Boolean = false,
+    val parameterExitPending: Boolean = false,
     val canUndo: Boolean = false,
     val canRedo: Boolean = false,
     val historyGeneration: Long = 0L,
@@ -57,6 +106,8 @@ internal data class EditorState(
     val pageIds: List<String> = emptyList(),
     val workspace: EditorWorkspace = EditorWorkspace.main,
     val tool: EditorTool? = null,
+    val exitFailed: Boolean = false,
+    val brushExitPending: Boolean = false,
     val geometryPreparing: Boolean = false,
     val cropReturn: CropReturn? = null,
     val transactionResult: EditorTransactionResult? = null,
@@ -69,8 +120,10 @@ internal data class EditorState(
     val initialHandwritingHandledSession: String? = null,
     val importChoice: ProcessingChoice? = null
 ) {
+    val parameters get() = tool as? ParameterEditSession
+    val renderInput get() = snapshot?.let { parameters?.snapshot(it) ?: it }
     val previewIdentity get() = snapshot?.let {
-        PreviewIdentity(sessionId, it.page.id, it.geometry.id, it.revision.id, candidate?.row?.id)
+        PreviewIdentity(sessionId, it.page.id, it.geometry.id, it.revision.id, candidate?.row?.id, parameters?.value, candidateSession?.revision)
     }
     val draftPanel get() = when {
         previewFailed -> EditorPanel.MAIN
@@ -93,7 +146,10 @@ internal data class EditorState(
 
     init {
         require((workspace.mode == WorkspaceMode.GEOMETRY) == (tool is GeometryEdit))
-        require((workspace.mode == WorkspaceMode.ADJUST) == (tool is AdjustmentSession))
+        require((workspace.mode == WorkspaceMode.ADJUST || workspace.mode == WorkspaceMode.FILTER) == (tool is ParameterEditSession))
+        if (tool is ParameterEditSession) {
+            require(tool.draft == draft && snapshot?.revision?.id == tool.draft.workingRevisionId)
+        }
         require((workspace.mode == WorkspaceMode.BRUSH) == (tool is BrushSession))
         require((workspace.target as? WorkspaceObject.Candidate)?.id == candidate?.row?.id)
         if (tool is BrushSession) {
