@@ -454,13 +454,18 @@ class NavigationMotionRegressionTest {
     }
 
     @Test
-    fun putFormalDownscaledCaches512pxBitmapAndBindsConfirmedVisualIdentity() {
+    fun onlySpecRenderCaches512pxBitmapAndBindsConfirmedVisualIdentity() = runBlocking {
         val cache = PageThumbnailCache()
         val largeFormal = Bitmap.createBitmap(1440, 1080, Bitmap.Config.ARGB_8888).apply { eraseColor(Color.WHITE) }
 
-        val stored = cache.putFormalDownscaled("p1", "rev-2", largeFormal, generation = 2L)
+        cache.recordConfirmedHead("p1", "rev-2", 2L)
+        assertNull(cache.peekVisual("p1", "rev-2", 2L))
+        val (width, height) = PageThumbnailCache.DEFAULT_SPEC.size(largeFormal.width, largeFormal.height)
+        val stored = cache.load("p1", "rev-2", generation = 2L) {
+            Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+        }
         assertNotNull(stored)
-        assertEquals(512, stored!!.width)
+        assertEquals(512, stored.width)
         assertEquals(384, stored.height)
 
         val visual = cache.peekVisual("p1", "rev-2", generation = 2L)

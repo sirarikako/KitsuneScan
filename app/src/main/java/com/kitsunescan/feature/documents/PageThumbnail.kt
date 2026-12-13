@@ -110,7 +110,11 @@ internal fun PageThumbnail(
         loadedVisual?.bitmap?.isRecycled == false -> loadedVisual
         else -> null
     }
-    val displayed = displayedVisual?.bitmap
+    val knownHead = data.thumbnails.confirmedHead(page.id)
+    val displayed = displayedVisual?.bitmap?.takeUnless {
+        knownHead != null && knownHead.revisionId != displayedVisual.revisionId &&
+            knownHead.generation >= (displayedVisual.generation ?: -1L)
+    }
 
     val boundsRegistry = if (registerBounds) LocalThumbnailBoundsRegistry.current else null
     val sharedTransition = if (registerBounds) LocalSharedImageTransition.current else null
@@ -134,7 +138,7 @@ internal fun PageThumbnail(
     val container = measured
     if (boundsRegistry != null && container != null) {
         SideEffect {
-            val confirmed = displayedVisual?.confirmed == true && confirmedRevision == displayedVisual.revisionId &&
+            val confirmed = displayed != null && displayedVisual?.confirmed == true && confirmedRevision == displayedVisual.revisionId &&
                 displayedVisual.generation == confirmedGeneration
             val imgRect = displayed?.let { computeFitImageRect(container, it.width, it.height) } ?: Rect.Zero
             val anchor = ThumbnailAnchor(page.id, displayedVisual?.revisionId, displayed, container, imgRect,

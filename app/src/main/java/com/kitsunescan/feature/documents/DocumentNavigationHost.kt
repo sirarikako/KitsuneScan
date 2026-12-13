@@ -257,6 +257,10 @@ internal fun transitionDurationMillis(kind: PageTransitionKind): Int = when (kin
     PageTransitionKind.SHARED_IMAGE_OPEN, PageTransitionKind.SHARED_IMAGE_CLOSE -> ScanMotion.sharedImageMillis
 }
 
+internal val PageTransitionKind.leavingOnTop: Boolean
+    get() = this == PageTransitionKind.HORIZONTAL_BACKWARD ||
+        this == PageTransitionKind.VERTICAL_COLLAPSE || this == PageTransitionKind.SHARED_IMAGE_CLOSE
+
 internal fun isReversePair(previous: PageTransitionKind, next: PageTransitionKind): Boolean =
     (previous == PageTransitionKind.HORIZONTAL_FORWARD && next == PageTransitionKind.HORIZONTAL_BACKWARD) ||
         (previous == PageTransitionKind.HORIZONTAL_BACKWARD && next == PageTransitionKind.HORIZONTAL_FORWARD) ||
@@ -304,12 +308,17 @@ internal fun DocumentNavigationHost(
 
     // Synchronously capture destination changes during composition so the first frame after
     // a navigation never flashes the new destination at progress == 1f before animation starts.
+    val instant = rememberCoroutineScope().coroutineContext[MotionDurationScale]?.scaleFactor == 0f
     if (destination.identityKey != active.identityKey) {
         val previous = active
         val previousOutgoing = outgoing
         val previousKind = transitionKind
-        val currentEffectiveProgress = if (startedNonce == transitionNonce) progress.value else pendingStartProgress
-        val nextKind = classifyNavigationTransition(
+        val currentEffectiveProgress = when {
+            startedNonce == transitionNonce -> progress.value
+            activeStartVisual != null || leavingStartVisual != null -> 0f
+            else -> pendingStartProgress
+        }
+        val nextKind = if (instant) PageTransitionKind.NONE else classifyNavigationTransition(
             from = previous,
             to = destination,
             sharedImageOpenReady = sharedImageOpenReady,
@@ -317,7 +326,8 @@ internal fun DocumentNavigationHost(
         )
         val reversing = previousOutgoing != null &&
             previousOutgoing.identityKey == destination.identityKey &&
-            isReversePair(previousKind, nextKind) &&
+            nextKind != PageTransitionKind.NONE &&
+            previousKind.leavingOnTop != nextKind.leavingOnTop &&
             currentEffectiveProgress < 1f
 
         if (reversing) {
@@ -412,9 +422,7 @@ internal fun DocumentNavigationHost(
         onTransitionStateChanged(leaving, active, kind, p)
     }
 
-    val leavingOnTop = kind == PageTransitionKind.HORIZONTAL_BACKWARD ||
-        kind == PageTransitionKind.VERTICAL_COLLAPSE ||
-        kind == PageTransitionKind.SHARED_IMAGE_CLOSE
+    val leavingOnTop = kind.leavingOnTop
 
     // The recording belongs to the host, so disposal of the editor cannot dispose it.
     val editor = active as? DocumentDestination.Editor

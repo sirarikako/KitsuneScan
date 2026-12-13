@@ -151,7 +151,7 @@ internal data class SharedImageFlight(
 }
 
 @Stable
-internal class SharedImageTransitionController {
+internal class SharedImageTransitionController(private val motionScale: MotionDurationScale? = null) {
     private var nextNonce = 1L
 
     var activeFlight by mutableStateOf<SharedImageFlight?>(null)
@@ -187,7 +187,7 @@ internal class SharedImageTransitionController {
         editorSessionId: String? = null,
         sourceRevisionId: String? = null
     ) {
-        if (sourceRevisionId == null || documentId == null || editorSessionId == null || bitmap.isRecycled || sourceRect.isEmpty) {
+        if (motionScale?.scaleFactor == 0f || sourceRevisionId == null || documentId == null || editorSessionId == null || bitmap.isRecycled || sourceRect.isEmpty) {
             clearFlight()
             return
         }
@@ -271,7 +271,7 @@ internal class SharedImageTransitionController {
         minAnchorEpoch: Long = 0L,
         editorSessionId: String
     ) {
-        if (committedRevisionId == null || documentId == null || bitmap.isRecycled || sourceRect.isEmpty) {
+        if (motionScale?.scaleFactor == 0f || committedRevisionId == null || documentId == null || bitmap.isRecycled || sourceRect.isEmpty) {
             clearFlight()
             return
         }
@@ -377,7 +377,11 @@ internal fun SharedImageOverlay(
     modifier: Modifier = Modifier
 ) {
     val flight = controller.activeFlight ?: return
-    if (!flight.phase.isOverlayVisible || flight.bitmap.isRecycled) return
+    val scale = rememberCoroutineScope().coroutineContext[MotionDurationScale]?.scaleFactor
+    if (scale == 0f || flight.bitmap.isRecycled) {
+        SideEffect { controller.markDegraded(flight.nonce) }
+        return
+    }
 
     // Retargeting must never renew the transaction deadline.
     LaunchedEffect(flight.nonce) {
@@ -426,7 +430,9 @@ internal fun SharedImageOverlay(
             .zIndex(2f)
             .testTag("shared-image-overlay")
     ) {
-        val flight = controller.activeFlight ?: return@Canvas
+        // Keep the composed owner through the draw until the same recomposition
+        // both removes this Canvas and unhides the target.
+        val flight = controller.activeFlight?.takeIf { it.nonce == flight.nonce } ?: flight
         if (flight.bitmap.isRecycled) return@Canvas
         val currentRect = when (flight.phase) {
             SharedImagePhase.WAITING_FOR_TARGET_LAYOUT -> flight.sourceRect

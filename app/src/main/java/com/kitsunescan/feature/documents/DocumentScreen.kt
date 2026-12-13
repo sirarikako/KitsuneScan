@@ -590,7 +590,8 @@ fun DocumentScreen(
         }
     }
     val thumbnailRegistry = remember { ThumbnailBoundsRegistry() }
-    val sharedTransition = remember { SharedImageTransitionController() }
+    val motionScale = rememberCoroutineScope().coroutineContext[androidx.compose.ui.MotionDurationScale]
+    val sharedTransition = remember(motionScale) { SharedImageTransitionController(motionScale) }
     val configuration = androidx.compose.ui.platform.LocalConfiguration.current
     LaunchedEffect(selected, configuration.orientation, configuration.screenWidthDp, configuration.screenHeightDp) {
         thumbnailRegistry.clear()
@@ -788,14 +789,9 @@ fun DocumentScreen(
                                     else sharedTransition.lastEditorImageRect
                                 val committedRev = outcome.committedRevisionId
                                 val formalBitmap = outcome.formalBitmap?.takeUnless { it.isRecycled }
-                                // Seed the 512px formal thumbnail cache on saved commit (downscaled, never raw 1440px).
-                                if (outcome.saved && committedRev != null && formalBitmap != null) {
-                                    source.thumbnails.putFormalDownscaled(
-                                        pageId = outcome.pageId,
-                                        revisionId = committedRev,
-                                        formalBitmap = formalBitmap,
-                                        generation = outcome.committedGeneration
-                                    )
+                                // Publish only the committed head. RenderSpec(512) owns its own cache entry.
+                                if (outcome.saved && committedRev != null && outcome.committedGeneration != null) {
+                                    source.thumbnails.recordConfirmedHead(outcome.pageId, committedRev, outcome.committedGeneration)
                                 }
                                 // Require the returning Detail grid to publish a fresh post-return anchor at nextEpoch.
                                 if (!sharedTransition.lastEditorZoomed && sourceRect != null &&
