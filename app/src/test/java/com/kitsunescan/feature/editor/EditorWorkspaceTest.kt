@@ -10,8 +10,50 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import com.kitsunescan.core.data.EditDraftRow
+import com.kitsunescan.engine.renderer.Adjustment
+import com.kitsunescan.engine.renderer.PageFilter
 
 class EditorWorkspaceTest {
+    @Test fun gesturesResetAndRedoAreLocalToOneVisit() {
+        val draft = EditDraftRow("page", "base", 2L, "working", "token", 3L, 0L)
+        val initial = Adjustment(filter = PageFilter.GRAYSCALE)
+        var tool = ParameterEditSession(draft, initial)
+        repeat(100) { tool = tool.copy(gesture = initial.copy(brightness = it)) }
+        assertTrue(tool.history.past.isEmpty())
+        tool = tool.finish()
+        val bright = tool.value
+        val contrasted = bright.copy(contrast = -6)
+        val sharp = contrasted.copy(sharpen = 27)
+        tool = tool.finish(contrasted).finish(sharp).finish(initial).finish(initial)
+        assertEquals(listOf(initial, bright, contrasted, sharp), tool.history.past)
+        var history = tool.history
+        for (value in listOf(sharp, contrasted, bright, initial, initial)) {
+            history = history.undo()
+            assertEquals(value, history.value)
+        }
+        assertEquals(history, history.change(initial))
+        repeat(4) { history = history.redo() }
+        assertEquals(tool.history, history)
+        assertTrue(history.undo().change(bright).future.isEmpty())
+        assertTrue(ParameterEditSession(draft, bright).history.past.isEmpty())
+    }
+
+    @Test fun parameterIdentityAndGenerationBothGatePublication() {
+        val requests = PreviewRequests()
+        val entry = PreviewIdentity("session", "page", "geometry", "revision", null, Adjustment())
+        val gray = entry.copy(parameters = Adjustment(filter = PageFilter.GRAYSCALE))
+        val first = requests.begin(entry)
+        assertFalse(requests.accepts(first, gray))
+        requests.begin(gray)
+        val undo = requests.begin(entry)
+        assertFalse(requests.accepts(first, entry))
+        assertTrue(requests.accepts(undo, entry))
+        assertFalse(requests.accepts(undo, entry.copy(parameters = null)))
+        requests.invalidate()
+        assertFalse(requests.accepts(undo, entry))
+    }
+
     @Test fun onlyTheVisibleMessageCanAcknowledgeItsOwnOccurrence() = runBlocking {
         val session = EditorSession(this, SavedStateHandle())
         try {

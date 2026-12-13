@@ -9,7 +9,9 @@ internal data class PreviewIdentity(
     val page: String,
     val geometry: String,
     val revision: String,
-    val candidate: String?
+    val candidate: String?,
+    val parameters: com.kitsunescan.engine.renderer.Adjustment? = null,
+    val candidateRevision: Long? = null
 )
 
 /** Owned by the editor's main-thread state. A generation cannot migrate between inputs. */

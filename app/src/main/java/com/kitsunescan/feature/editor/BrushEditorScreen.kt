@@ -58,6 +58,8 @@ import com.kitsunescan.engine.renderer.*
 internal fun BrushEditorScreen(
     session: BrushSession,
     busy: Boolean,
+    pending: Boolean,
+    exitFailed: Boolean,
     vm: EditorViewModel,
     viewportState: MutableState<BrushViewport>,
     host: EditorWorkspaceHost,
@@ -78,7 +80,7 @@ internal fun BrushEditorScreen(
     var canvasOwnsTouch by remember(snapshot) { mutableStateOf(false) }
     var canvasSize by remember(snapshot) { mutableStateOf(IntSize.Zero) }
     val originalPreview = remember(snapshot) { OriginalPreviewState() }
-    var askExit by remember(snapshot) { mutableStateOf(false) }
+    val locked = busy || pending || exitFailed
     val fitMargin = with(LocalDensity.current) { 8.dp.toPx() }
     val added = session.added
     val regions = remember(snapshot.mask?.regionsJson) { MaskRegions.parse(snapshot.mask?.regionsJson) }
@@ -106,78 +108,44 @@ internal fun BrushEditorScreen(
     })
     val original = displayed?.images?.original
     val result = displayed?.images?.result
-    val comparisonEnabled = !busy && !failed && active == null && !askExit
+    val comparisonEnabled = !locked && !failed && active == null
     val originalEnabled = comparisonEnabled && original != null
     val showingOriginal = originalPreview.isShowing(originalEnabled)
-    val historyEnabled = !busy && active == null && !askExit && !showingOriginal
+    val historyEnabled = !locked && active == null && !showingOriginal
     val toolsEnabled = historyEnabled && !failed
     val showSplit = sliding && !showingOriginal
 
     fun close() {
-        if (busy || active != null) return
-        if (added.isEmpty()) vm.closeBrush() else askExit = true
+        if (!locked && active == null) vm.requestBrushExit(session.key)
     }
-
     BackHandler { close() }
 
-    if (askExit) {
-        ScanDialog(
-            onDismissRequest = { askExit = false },
-            title = { Text(stringResource(R.string.brush_exit_title)) },
-            text = { Text(stringResource(R.string.brush_exit_message)) },
-            confirmButton = {
-                ScanDialogActionRow {
-                    ScanDialogAction(ScanDialogActionRole.Destructive, onClick = { askExit = false; vm.closeBrush() },
-                        modifier = Modifier.testTag("brush-exit-discard")) {
-                        Text(stringResource(R.string.editor_discard))
-                    }
-                    ScanDialogAction(ScanDialogActionRole.Secondary, onClick = { askExit = false },
-                        modifier = Modifier.testTag("brush-exit-continue")) {
-                        Text(stringResource(R.string.editor_continue))
-                    }
-                    ScanDialogAction(ScanDialogActionRole.Primary,
-                        onClick = { if (vm.applyBrush(presentation)) askExit = false },
-                        modifier = Modifier.testTag("brush-exit-apply"), enabled = applyEnabled) {
-                        Text(stringResource(R.string.brush_apply))
-                    }
-                }
-            }
-        )
+    // A recreated screen must first present its own matching frame. HD is optional.
+    LaunchedEffect(pending, applyEnabled, failed, presentation) {
+        if (!pending) return@LaunchedEffect
+        if (applyEnabled && vm.applyBrush(presentation)) return@LaunchedEffect
+        if (failed) {
+            // A retry clears the old failure when its effects start.
+            androidx.compose.runtime.withFrameNanos { }
+            if (!previewState.value.failed) return@LaunchedEffect
+        } else kotlinx.coroutines.delay(15_000)
+        vm.failBrushExit()
+    }
+    if (exitFailed) {
+        ToolExitDialog(if (vm.state.value.transactionResult == EditorTransactionResult.COMMIT_FAILED)
+            R.string.tool_write_failed else R.string.preview_failed, vm::closeBrush, vm::continueEditing, {
+                if (!applyEnabled) retry++
+                vm.requestBrushExit(session.key)
+            }, R.string.touchup_discard)
     }
 
     Box(Modifier.fillMaxSize()) {
         host(WorkspaceSlots(
             mode = WorkspaceVisualMode.BRUSH,
             top = { visualReady ->
-                ScanTopBar(
-                    title = {
-                        val titleStyle = LocalTextStyle.current
-                        Text(
-                            stringResource(R.string.brush_title),
-                            modifier = Modifier.heightIn(max = TopAppBarDefaults.TopAppBarExpandedHeight)
-                                .testTag("brush-title"),
-                            autoSize = TextAutoSize.StepBased(minFontSize = 10.sp, maxFontSize = titleStyle.fontSize),
-                            maxLines = 2,
-                            style = titleStyle.copy(lineHeight = 1.15.em)
-                        )
-                    },
-                    navigationIcon = {
-                        ScanIconButton(ScanIcon.BACK, stringResource(R.string.back), ::close,
-                            Modifier.testTag("brush-back"), visualReady && !busy && active == null)
-                    },
-                    actions = {
-                        ScanIconButton(ScanIcon.UNDO, stringResource(R.string.action_undo), vm::undoBrushStroke,
-                            Modifier.testTag("brush-undo"), visualReady && historyEnabled && added.isNotEmpty())
-                        ScanIconButton(ScanIcon.REDO, stringResource(R.string.action_redo), vm::redoBrushStroke,
-                            Modifier.testTag("brush-redo"), visualReady && historyEnabled && session.undone.isNotEmpty())
-                        ScanIconButton(
-                            ScanIcon.CHECK, stringResource(R.string.brush_apply), { vm.applyBrush(presentation) },
-                            modifier = Modifier.testTag("brush-apply"),
-                            enabled = visualReady && applyEnabled && !askExit,
-                            colors = IconButtonDefaults.iconButtonColors(contentColor = MaterialTheme.colorScheme.primary)
-                        )
-                    }
-                )
+                WorkspaceTopBar(R.string.brush_title, "brush", visualReady && !locked && active == null,
+                    ::close, historyEnabled && added.isNotEmpty(), historyEnabled && session.undone.isNotEmpty(),
+                    vm::undoBrushStroke, vm::redoBrushStroke)
             },
             canvas = { visit ->
                 SideEffect { presentation.displayed = displayed.takeIf { visit.interactive } }
@@ -212,13 +180,13 @@ internal fun BrushEditorScreen(
                         BoxWithConstraints(Modifier.fillMaxSize().onSizeChanged { canvasSize = it }
                             .testTag("brush-canvas").semantics {
                             if (active != null) stateDescription = magnifying
-                        }.pointerInput(snapshot, busy, failed, visit.interactive, canRestore, canErase, eraseFill, showSplit, showingOriginal) {
+                        }.pointerInput(snapshot, locked, failed, visit.interactive, canRestore, canErase, eraseFill, showSplit, showingOriginal) {
                             var lastTapTime = 0L
                             var lastTapPosition = Offset.Unspecified
                             val handleRadius = 24.dp.toPx()
                             val widthPx = snapshot.geometry.width
                             val heightPx = snapshot.geometry.height
-                            if (busy || failed || !visit.interactive) return@pointerInput
+                            if (locked || failed || !visit.interactive) return@pointerInput
                             awaitEachGesture {
                                 val down = awaitFirstDown(requireUnconsumed = false)
                                 // A child that claims down owns the whole gesture, including any later fingers.
@@ -343,7 +311,7 @@ internal fun BrushEditorScreen(
                                     page = layout.resultPage,
                                     viewport = viewportState,
                                     tag = "brush-compare-handle",
-                                    enabled = visit.interactive && !busy && !failed,
+                                    enabled = visit.interactive && !locked && !failed,
                                     canStartDrag = { !canvasOwnsTouch }
                                 )
                             }
@@ -356,6 +324,7 @@ internal fun BrushEditorScreen(
                             }
                         }
                     }
+                    if (pending || busy) CircularProgressIndicator(Modifier.align(Alignment.Center))
                     if (failed) {
                         Surface(Modifier.align(Alignment.BottomCenter).padding(ScanSpacing.small)) {
                             Column(Modifier.padding(ScanSpacing.grid), horizontalAlignment = Alignment.CenterHorizontally) {

@@ -163,7 +163,7 @@ class EditorWorkspaceVisualTest {
             assertEquals(ordinary.bottomHeight, waiting.bottomHeight)
             assertSameImagePosition(ordinary.image, waiting.image)
             ui.onNodeWithTag("editor-tab-0").assertIsNotEnabled()
-            ui.onNodeWithTag("geometry-apply").assertIsNotEnabled()
+            ui.onNodeWithTag("geometry-back").assertIsNotEnabled()
             capture("w7-crop-waiting-layout")
 
             releaseLayout()
@@ -174,17 +174,17 @@ class EditorWorkspaceVisualTest {
             val crop = frame()
             assertBetween(ordinary, entering, crop)
             ui.onNodeWithTag("editor-tab-0").assertDoesNotExist()
-            ui.onNodeWithTag("geometry-apply").assertIsEnabled()
+            ui.onNodeWithTag("geometry-back").assertIsEnabled()
             capture("w7-crop-enter-end")
 
             ui.runOnIdle { layoutReady.value = false }
-            ui.onNodeWithTag("geometry-cancel").performClick()
+            ui.onNodeWithTag("geometry-back").performClick()
             advance(64)
             val returning = frame()
             assertEquals(WorkspaceVisualMode.EDITOR, returning.mode)
             assertSameImagePosition(crop.image, returning.image)
             assertEquals(crop.bottomHeight, returning.bottomHeight)
-            ui.onNodeWithTag("geometry-apply").assertIsNotEnabled()
+            ui.onNodeWithTag("geometry-back").assertIsNotEnabled()
             capture("w7-crop-return-start")
             releaseLayout()
             advance(96)
@@ -203,7 +203,7 @@ class EditorWorkspaceVisualTest {
             advance(360)
             ui.runOnIdle { layoutReady.value = false }
             val equivalentSource = frame()
-            ui.onNodeWithTag("geometry-apply").assertIsEnabled().performClick()
+            ui.onNodeWithTag("geometry-back").assertIsEnabled().performClick()
             ui.waitUntil(20_000) {
                 val state = editor.state.value
                 state.workspace.mode == WorkspaceMode.EDIT && !state.busy
@@ -238,7 +238,7 @@ class EditorWorkspaceVisualTest {
             releaseLayout()
             settleMotion(WorkspaceVisualMode.CROP, instant = true)
             ui.runOnIdle { layoutReady.value = false }
-            ui.onNodeWithTag("geometry-cancel").assertIsEnabled().performClick()
+            ui.onNodeWithTag("geometry-back").assertIsEnabled().performClick()
             advance(64)
             assertEquals(WorkspaceVisualMode.EDITOR, frame().mode)
             assertEquals(0f, frame().progress, .001f)
@@ -276,7 +276,9 @@ class EditorWorkspaceVisualTest {
             advance(360)
             ui.onNodeWithTag("editor-rotate").performClick()
             advance(32)
-            ui.onNodeWithTag("geometry-cancel").performClick()
+            ui.onNodeWithTag("geometry-undo").performClick()
+            advance(32)
+            ui.onNodeWithTag("geometry-back").performClick()
             settleMotion(WorkspaceVisualMode.EDITOR)
             assertSameImagePosition(zoomed.image, frame().image)
             assertFalse(editor.state.value.dirty)
@@ -310,7 +312,7 @@ class EditorWorkspaceVisualTest {
             ui.mainClock.autoAdvance = true
             awaitAction("editor-tab-0")
             ui.onNodeWithTag("editor-tab-0").performClick()
-            awaitAction("geometry-apply")
+            awaitAction("geometry-back")
             return ui.runOnIdle {
                 axisAlignedSelection(checkNotNull(editor.state.value.geometryEdit).session.points)
             }
@@ -328,7 +330,7 @@ class EditorWorkspaceVisualTest {
             val cropDisplay = CanvasDisplay(checkNotNull(frame().image))
             ui.mainClock.autoAdvance = false
             ui.runOnIdle { layoutReady.value = false }
-            ui.onNodeWithTag("geometry-cancel").performClick()
+            ui.runOnIdle { editor.closeGeometry() }
             ui.mainClock.advanceTimeBy(64)
             assertEquals(WorkspaceVisualMode.EDITOR, frame().mode)
             assertEquals(0f, frame().progress, .001f)
@@ -372,7 +374,7 @@ class EditorWorkspaceVisualTest {
 
             enterCrop()
             resize(.15f, .18f, .84f, .82f)
-            ui.onNodeWithTag("geometry-apply").assertIsEnabled().performClick()
+            ui.onNodeWithTag("geometry-back").assertIsEnabled().performClick()
             awaitAction("editor-tab-0")
             assertTrue(editor.state.value.dirty)
             assertTrue(editor.state.value.canUndo)
@@ -397,13 +399,13 @@ class EditorWorkspaceVisualTest {
             // A 2.5x zoom on a 10% crop would become 25x on the full source.
             enterCrop()
             resize(.45f, .45f, .55f, .55f)
-            ui.onNodeWithTag("geometry-apply").performClick()
+            ui.onNodeWithTag("geometry-back").performClick()
             awaitAction("editor-tab-0")
             ui.onNodeWithTag("editor-canvas").performTouchInput { doubleClick() }
             ui.waitUntil(20_000) { checkNotNull(frame().image).width > checkNotNull(full.image).width * 2f }
             enterCrop()
             ui.runOnIdle { checkNotNull(editor.state.value.geometryEdit).session.restoreOriginalRange(true) }
-            ui.onNodeWithTag("geometry-apply").performClick()
+            ui.onNodeWithTag("geometry-back").performClick()
             awaitAction("editor-tab-0")
             assertEquals(1800, checkNotNull(editor.state.value.snapshot).geometry.width)
             assertEquals(checkNotNull(full.image).width * 8f, checkNotNull(frame().image).width, 2f)
@@ -511,7 +513,7 @@ class EditorWorkspaceVisualTest {
             spinner.assertDoesNotExist()
             assertEquals(WorkspaceVisualMode.CROP, frame().mode)
             ui.mainClock.autoAdvance = true
-            ui.onNodeWithTag("geometry-cancel").assertIsEnabled().performClick()
+            ui.onNodeWithTag("geometry-back").assertIsEnabled().performClick()
             ui.onNodeWithTag("editor-tab-0").assertIsEnabled()
 
             ui.mainClock.autoAdvance = false
@@ -572,7 +574,7 @@ class EditorWorkspaceVisualTest {
         fun enterCrop() {
             awaitEnabled("editor-tab-0")
             ui.onNodeWithTag("editor-tab-0").performClick()
-            awaitEnabled("geometry-apply")
+            awaitEnabled("geometry-back")
         }
 
         fun sample(pixels: PixelMap, viewport: Rect, point: Offset, expected: Float, label: String) {
@@ -653,7 +655,7 @@ class EditorWorkspaceVisualTest {
             capture("w8-mask-zoom-pan")
 
             // Saving a rectangle lets the next entry fade the real L0 mask around the saved L1 image.
-            ui.onNodeWithTag("geometry-apply").assertIsEnabled().performClick()
+            ui.onNodeWithTag("geometry-back").assertIsEnabled().performClick()
             awaitEnabled("editor-tab-0")
             ui.mainClock.autoAdvance = false
             ui.runOnIdle { layoutReady.value = false }
@@ -672,12 +674,12 @@ class EditorWorkspaceVisualTest {
             assertRectangularMask(entering, checkNotNull(entering.image), saved, 1f - .55f * entering.progress, "Enter")
             capture("w8-mask-enter")
             ui.mainClock.autoAdvance = true
-            awaitEnabled("geometry-cancel")
+            awaitEnabled("geometry-back")
 
             val l0 = checkNotNull(frame().image)
             ui.mainClock.autoAdvance = false
             ui.runOnIdle { layoutReady.value = false }
-            ui.onNodeWithTag("geometry-cancel").performClick()
+            ui.onNodeWithTag("geometry-back").performClick()
             ui.mainClock.advanceTimeBy(64)
             assertEquals(WorkspaceVisualMode.EDITOR, frame().mode)
             assertEquals(0f, frame().progress, .001f)

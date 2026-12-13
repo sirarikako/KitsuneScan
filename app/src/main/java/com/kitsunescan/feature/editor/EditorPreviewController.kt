@@ -124,7 +124,7 @@ internal class EditorPreviewController(private val editor: EditorSession) {
             val snapshot = source.documents.renderSnapshot(active.pageId, active.workingRevisionId)
             currentCoroutineContext().ensureActive()
             if (session != editor.id || active != editor.draft) return
-            val previous = stableBitmap.takeIf {
+            val previous = editor.current.bitmap.takeIf {
                 editor.current.snapshot?.geometry?.hasEquivalentCropGeometry(snapshot.geometry) == true
             }
             editor.current = editor.current.copy(snapshot = snapshot, bitmap = previous, transientPreview = false)
@@ -191,37 +191,31 @@ internal class EditorPreviewController(private val editor: EditorSession) {
         }
     }
 
-    /** Latest-only transient preview, never writes Room revisions. */
-    fun previewAdjustment(value: Adjustment) {
-        val source = editor.data ?: return
-        val snapshot = editor.current.snapshot ?: return
+    fun previewAdjustment(tool: ParameterEditSession) {
         val identity = editor.current.previewIdentity ?: return
-        if (editor.current.busy || editor.current.closed || editor.current.tool !is AdjustmentSession) return
         cancelPreview()
-        if (Adjustment.parse(snapshot.adjustment?.parametersJson) == value) {
+        if (tool.value == tool.initial) {
             editor.current = editor.current.copy(bitmap = stableBitmap, transientPreview = false)
             return
         }
+        val input = checkNotNull(editor.current.renderInput)
+        val fast = tool.gesture != null
         val request = editorPreviews.begin(identity)
+        editor.current = editor.current.copy(transientPreview = fast)
         previewJob = editor.scope.launch {
             try {
-                delay(80)
-                val transient = snapshot.copy(adjustment = AdjustmentRow("preview", snapshot.page.id, value.json()))
-                val bitmap = source.renderer.render(transient, RenderSpec(maxEdge = 720))
-                if (editorPreviews.accepts(request, editor.current.previewIdentity) && !editor.current.busy &&
-                    currentCoroutineContext().isActive) {
-                    editor.current = editor.current.copy(bitmap = bitmap, transientPreview = true)
-                } else {
-                    bitmap.recycle()
+                if (fast) delay(8)
+                val bitmap = pixels(input, RenderSpec(maxEdge = if (fast) 720 else 1440))
+                if (editorPreviews.accepts(request, editor.current.previewIdentity)) {
+                    editor.current = editor.current.copy(bitmap = bitmap)
                 }
             } catch (e: CancellationException) {
                 throw e
             } catch (_: Exception) {
-                if (editorPreviews.accepts(request, editor.current.previewIdentity)) {
-                    editor.current = editor.current.copy(bitmap = stableBitmap, transientPreview = false)
+                if (!fast && editorPreviews.accepts(request, editor.current.previewIdentity)) {
+                    editor.current = editor.current.copy(message = EditorMessage(com.kitsunescan.R.string.preview_failed))
                 }
             }
         }
     }
-
 }

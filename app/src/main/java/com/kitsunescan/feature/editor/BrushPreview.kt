@@ -164,6 +164,7 @@ internal fun rememberBrushPreview(
     }
 
     LaunchedEffect(key, retry) {
+        state = state.copy(failed = false)
         if (low != null) return@LaunchedEffect
         try {
             low = vm.brushImages(session, 1440)

@@ -412,9 +412,6 @@
     <string name="brush_missing_white">White background value unavailable. Reprocess the full page.</string>
     <string name="brush_adjustment_hint">Page adjustments affect the edited tones.</string>
     <string name="brush_overlap">Brush strokes take priority where they overlap recovery rectangles.</string>
-    <string name="brush_exit_title">Unapplied touch-up</string>
-    <string name="brush_exit_message">Apply these brush strokes before returning?</string>
-    <string name="brush_apply">Apply touch-up</string>
     <string name="geometry_rotate">Rotate</string>
     <string name="geometry_flip">Flip</string>
     <string name="geometry_perspective">Perspective</string>
@@ -607,4 +604,10 @@
     <string name="paper_warning">Color removal can also affect printed content of the same color.</string>
     <string name="paper_detail">Image preprocessing</string>
     <string name="paper_details_desc">Run handwriting removal again after changing settings. Restore uses the preprocessed image when available, otherwise the geometric original.</string>
+    <string name="tool_discard">Discard changes</string>
+    <string name="crop_discard">Discard crop</string>
+    <string name="touchup_discard">Discard touch-up</string>
+    <string name="crop_invalid">Invalid crop area</string>
+    <string name="crop_apply_return">Apply and return</string>
+    <string name="tool_write_failed">Could not save changes</string>
 </resources>

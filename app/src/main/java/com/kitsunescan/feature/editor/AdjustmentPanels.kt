@@ -32,18 +32,10 @@ internal fun AdjustmentPanel(
     errorNonce: Long,
     enabled: Boolean,
     maxHeight: Dp,
-    vm: EditorViewModel,
-    cancel: () -> Unit,
-    done: () -> Unit
+    vm: EditorViewModel
 ) {
     Column(Modifier.fillMaxWidth().heightIn(max = minOf(300.dp, maxHeight)).padding(horizontal = 16.dp)) {
         Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState())) {
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                Text(stringResource(R.string.editor_adjust), Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
-                TextButton(enabled = enabled, onClick = { vm.adjustment(Adjustment(filter = value.filter)) }) {
-                    Text(stringResource(R.string.editor_reset))
-                }
-            }
             AdjustmentSlider(
                 R.string.editor_brightness, value.brightness, -100..100, enabled, errorNonce,
                 { vm.previewAdjustment(value.copy(brightness = it)) }
@@ -57,14 +49,7 @@ internal fun AdjustmentPanel(
                 { vm.previewAdjustment(value.copy(sharpen = it)) }
             ) { vm.adjustment(value.copy(sharpen = it)) }
         }
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-            TextButton(enabled = enabled, onClick = cancel, modifier = Modifier.testTag("adjust-cancel")) {
-                Text(stringResource(R.string.cancel))
-            }
-            Button(enabled = enabled, onClick = done, modifier = Modifier.testTag("adjust-done")) {
-                Text(stringResource(R.string.editor_apply))
-            }
-        }
+
     }
 }
 
@@ -78,8 +63,6 @@ private fun AdjustmentSlider(
     preview: (Int) -> Unit,
     save: (Int) -> Unit
 ) {
-    // A rejected write leaves the saved value unchanged. Reset the gesture on that
-    // failure as well as on a new saved value, never on a transient preview frame.
     var current by remember(value, errorNonce) { mutableFloatStateOf(value.toFloat()) }
     Text(stringResource(label) + "  " + current.toInt(), style = MaterialTheme.typography.labelMedium)
     Slider(
@@ -97,22 +80,17 @@ internal fun FilterPanel(
     snapshot: RenderSnapshot,
     enabled: Boolean,
     maxHeight: Dp,
-    vm: EditorViewModel,
-    close: () -> Unit
+    vm: EditorViewModel
 ) {
     val value = Adjustment.parse(snapshot.adjustment?.parametersJson)
     val labels = listOf(R.string.editor_original, R.string.editor_enhance, R.string.editor_gray, R.string.editor_bw)
     Column(Modifier.fillMaxWidth().heightIn(max = maxHeight).verticalScroll(rememberScrollState()).padding(8.dp)) {
-        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            Text(stringResource(R.string.editor_filters), Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
-            ScanIconButton(ScanIcon.CHECK, stringResource(R.string.editor_done), close, enabled = enabled)
-        }
         Row(
             Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).selectableGroup(),
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             PageFilter.entries.forEachIndexed { i, filter ->
-                // Keep displayed pixels across filter-only writes. A new working revision still
+                // Keep displayed pixels across filter changes. A new working revision still
                 // needs a fresh publication ticket for unfinished requests.
                 val thumb by key(snapshot.page.id, snapshot.geometry.id, snapshot.restoration?.id,
                     snapshot.mask?.id, value.copy(filter = filter)) {

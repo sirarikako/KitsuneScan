@@ -27,7 +27,11 @@ internal fun DraftWorkspace(
     onDone: () -> Unit,
     onSize: () -> Unit
 ) {
-    val snapshot = state.snapshot
+    val snapshot = state.renderInput
+    val parameters = state.parameters
+    if (parameters != null && state.exitFailed) {
+        ToolExitDialog(R.string.tool_write_failed, vm::discardParameters, vm::continueEditing, vm::finishPanel)
+    }
     val editorBitmap = state.bitmap
     val enabled = state.toolsEnabled
     val canNavigateDraft = state.canNavigateDraft
@@ -39,41 +43,26 @@ internal fun DraftWorkspace(
         mode = WorkspaceVisualMode.EDITOR,
         top = { visualReady ->
             Column {
-                ScanTopBar(
-                    title = { Text(stringResource(R.string.editor_title), maxLines = 1) },
-                    navigationIcon = {
-                        ScanIconButton(
-                            ScanIcon.BACK,
-                            stringResource(R.string.back),
-                            { back() },
-                            Modifier.testTag("editor-back"),
-                            visualReady && !state.busy
-                        )
-                    },
-                    actions = {
-                        ScanIconButton(
-                            ScanIcon.UNDO,
-                            stringResource(R.string.action_undo),
-                            vm::undo,
-                            Modifier.testTag("editor-undo"),
-                            visualReady && enabled && state.canUndo && mainEditor
-                        )
-                        ScanIconButton(
-                            ScanIcon.REDO,
-                            stringResource(R.string.action_redo),
-                            vm::redo,
-                            Modifier.testTag("editor-redo"),
-                            visualReady && enabled && state.canRedo && mainEditor
-                        )
-                        ScanIconButton(
-                            ScanIcon.CHECK,
-                            stringResource(R.string.editor_done),
-                            { onDone() },
-                            Modifier.testTag("editor-done"),
-                            visualReady && canNavigateDraft && mainEditor
-                        )
+                val history = parameters?.history
+                val title = when (state.draftPanel) {
+                    EditorPanel.ADJUST -> R.string.editor_adjust
+                    EditorPanel.FILTER -> R.string.editor_filters
+                    else -> R.string.editor_title
+                }
+                WorkspaceTopBar(title, "editor", visualReady && !state.busy, back,
+                    enabled && (history?.past?.isNotEmpty() ?: (mainEditor && state.canUndo)),
+                    enabled && (history?.future?.isNotEmpty() ?: (mainEditor && state.canRedo)),
+                    vm::undo, vm::redo) {
+                    if (mainEditor) {
+                        ScanIconButton(ScanIcon.CHECK, stringResource(R.string.save), onDone,
+                            Modifier.testTag("editor-done"), visualReady && canNavigateDraft,
+                            colors = IconButtonDefaults.iconButtonColors(contentColor = MaterialTheme.colorScheme.primary))
+                    } else if (state.draftPanel == EditorPanel.ADJUST && parameters != null) {
+                        val reset = Adjustment(filter = parameters.value.filter)
+                        ScanIconButton(ScanIcon.RESET, stringResource(R.string.editor_reset), { vm.adjustment(reset) },
+                            Modifier.testTag("adjust-reset"), visualReady && enabled && parameters.value != reset)
                     }
-                )
+                }
                 if (snapshot?.restoration?.actualBackend == "MOCK") {
                     Text(
                         stringResource(R.string.mock_applied),
@@ -88,6 +77,7 @@ internal fun DraftWorkspace(
             if (snapshot != null && !state.previewFailed) {
                 WorkspaceCanvas(
                     revision = snapshot.revision.id,
+                    content = PreviewPixels.of(checkNotNull(state.sessionId), snapshot, RenderSpec()),
                     pixels = IntSize(snapshot.geometry.width, snapshot.geometry.height),
                     anchor = ordinaryAnchor,
                     preview = editorBitmap,
@@ -138,12 +128,10 @@ internal fun DraftWorkspace(
                             state.errorNonce,
                             toolEnabled,
                             parameterHeight,
-                            vm,
-                            { vm.closePanel(true) },
-                            { vm.closePanel(false) }
+                            vm
                         )
                         EditorPanel.FILTER -> if (snapshot != null) {
-                            FilterPanel(snapshot, toolEnabled, parameterHeight, vm) { vm.closePanel(false) }
+                            FilterPanel(snapshot, toolEnabled, parameterHeight, vm)
                         }
                         else -> {
                             Row(

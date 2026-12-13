@@ -24,7 +24,27 @@ internal class EditorMessage(
 
 internal sealed interface EditorTool
 
-internal data class AdjustmentSession(val revision: String, val undo: List<String>, val redo: List<String>) : EditorTool
+internal data class ToolHistory<T>(
+    val value: T,
+    val past: List<T> = emptyList(),
+    val future: List<T> = emptyList()
+) {
+    fun change(next: T) = if (next == value) this else ToolHistory(next, past + listOf(value))
+    fun undo() = if (past.isEmpty()) this else ToolHistory(past.last(), past.dropLast(1), future + listOf(value))
+    fun redo() = if (future.isEmpty()) this else ToolHistory(future.last(), past + listOf(value), future.dropLast(1))
+}
+
+internal data class ParameterEditSession(
+    val draft: EditDraftRow,
+    val initial: Adjustment,
+    val history: ToolHistory<Adjustment> = ToolHistory(initial),
+    val gesture: Adjustment? = null
+) : EditorTool {
+    val value get() = gesture ?: history.value
+    fun finish(next: Adjustment = value) = copy(history = history.change(next), gesture = null)
+    fun snapshot(base: RenderSnapshot) = if (value == initial) base else
+        base.copy(adjustment = AdjustmentRow("preview", draft.pageId, value.json()))
+}
 
 internal data class BrushSession(
     val snapshot: RenderSnapshot,
@@ -57,6 +77,8 @@ internal data class EditorState(
     val pageIds: List<String> = emptyList(),
     val workspace: EditorWorkspace = EditorWorkspace.main,
     val tool: EditorTool? = null,
+    val exitFailed: Boolean = false,
+    val brushExitPending: Boolean = false,
     val geometryPreparing: Boolean = false,
     val cropReturn: CropReturn? = null,
     val transactionResult: EditorTransactionResult? = null,
@@ -69,8 +91,10 @@ internal data class EditorState(
     val initialHandwritingHandledSession: String? = null,
     val importChoice: ProcessingChoice? = null
 ) {
+    val parameters get() = tool as? ParameterEditSession
+    val renderInput get() = snapshot?.let { parameters?.snapshot(it) ?: it }
     val previewIdentity get() = snapshot?.let {
-        PreviewIdentity(sessionId, it.page.id, it.geometry.id, it.revision.id, candidate?.row?.id)
+        PreviewIdentity(sessionId, it.page.id, it.geometry.id, it.revision.id, candidate?.row?.id, parameters?.value, candidateSession?.revision)
     }
     val draftPanel get() = when {
         previewFailed -> EditorPanel.MAIN
@@ -93,7 +117,7 @@ internal data class EditorState(
 
     init {
         require((workspace.mode == WorkspaceMode.GEOMETRY) == (tool is GeometryEdit))
-        require((workspace.mode == WorkspaceMode.ADJUST) == (tool is AdjustmentSession))
+        require((workspace.mode == WorkspaceMode.ADJUST || workspace.mode == WorkspaceMode.FILTER) == (tool is ParameterEditSession))
         require((workspace.mode == WorkspaceMode.BRUSH) == (tool is BrushSession))
         require((workspace.target as? WorkspaceObject.Candidate)?.id == candidate?.row?.id)
         if (tool is BrushSession) {

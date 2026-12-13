@@ -153,7 +153,7 @@ fun EditorScreen(
             val shared = if (ordinary) ordinaryBrushViewport else comparisonViewport
             val fallback = if (ordinary) editorBitmap else candidate?.after
             val fallbackLease = if (ordinary) null else candidate?.afterLease
-            BrushEditorScreen(brushSession, state.busy, vm, shared, workspaceHost, fallback, fallbackLease, visualIdentity) { anchor ->
+            BrushEditorScreen(brushSession, state.busy, state.brushExitPending, state.exitFailed, vm, shared, workspaceHost, fallback, fallbackLease, visualIdentity) { anchor ->
                 if (ordinary) ordinaryAnchor.value = anchor
             }
         }
@@ -198,7 +198,7 @@ fun EditorScreen(
         }
         WorkspaceMode.GEOMETRY -> {
             checkNotNull(geometryEdit)
-            GeometryScreen(geometryEdit, state.busy, vm::closeGeometry, workspaceHost, visualIdentity) { geometry ->
+            GeometryScreen(geometryEdit, state.busy, state.exitFailed, vm::continueEditing, vm::closeGeometry, workspaceHost, visualIdentity) { geometry ->
                 vm.applyWorkspaceGeometry(geometryEdit, geometry)
             }
         }

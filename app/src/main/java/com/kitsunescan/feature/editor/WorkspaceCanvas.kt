@@ -112,11 +112,12 @@ internal fun rememberWorkspaceAnchor(page: String, geometry: GeometryRow?): Muta
 
 internal const val CROP_PREPARATION_HINT_DELAY_MS = 200L
 
-private data class WorkspaceDetail(val revision: String? = null, val bitmap: Bitmap? = null, val failed: Boolean = false)
+private data class WorkspaceDetail(val content: PreviewPixels? = null, val bitmap: Bitmap? = null, val failed: Boolean = false)
 
 @Composable
 internal fun WorkspaceCanvas(
     revision: String,
+    content: PreviewPixels,
     pixels: IntSize,
     anchor: MutableState<CanvasAnchor>,
     preview: Bitmap?,
@@ -180,20 +181,20 @@ internal fun WorkspaceCanvas(
         val enlarged = observation.scale > 0f
         val nativeRequested = enlarged && preview != null && !transient && !busy
         // Keep a matching native layer during loading/committing and prefer the current fast preview while dragging.
-        val detail by produceState(WorkspaceDetail(), revision, enlarged, nativeRequested) {
-            if (!enlarged || this.value.revision != revision) this.value = WorkspaceDetail()
+        val detail by produceState(WorkspaceDetail(), content, enlarged, nativeRequested) {
+            if (!enlarged || this.value.content != content) this.value = WorkspaceDetail()
             if (nativeRequested && this.value.bitmap == null) {
                 try {
                     val bitmap = newestRender()
-                    if (currentCoroutineContext().isActive) this.value = WorkspaceDetail(revision, bitmap)
+                    if (currentCoroutineContext().isActive) this.value = WorkspaceDetail(content, bitmap)
                 } catch (e: CancellationException) {
                     throw e
                 } catch (_: Exception) {
-                    this.value = WorkspaceDetail(revision, failed = true)
+                    this.value = WorkspaceDetail(content, failed = true)
                 }
             }
         }
-        val native = detail.bitmap.takeIf { detail.revision == revision && enlarged && !transient }
+        val native = detail.bitmap.takeIf { detail.content == content && enlarged && !transient }
         val bitmap = native ?: preview
         Canvas(
             Modifier.fillMaxSize()

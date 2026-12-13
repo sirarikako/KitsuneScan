@@ -98,6 +98,10 @@ internal class GeometrySession(
         return token
     }
 
+    fun finishGesture() {
+        pendingGesture?.let { endEditGesture(it.token) }
+    }
+
     fun endEditGesture(token: Long) {
         val pending = pendingGesture?.takeIf { it.token == token } ?: return
         pendingGesture = null

@@ -27,16 +27,17 @@ internal enum class CandidatePreview { READY, UPDATING, FAILED }
 /** The candidate owns the leased pair. Retry advances the request, not the stroke revision. */
 internal data class CandidateSession(
     val result: RestorationCandidate,
-    val strokes: List<BrushStroke> = emptyList(),
+    val history: ToolHistory<List<BrushStroke>> = ToolHistory(emptyList()),
     val revision: Long = 0,
     val request: Long = 0,
     val preview: CandidatePreview = CandidatePreview.READY
 ) {
+    val strokes get() = history.value
     val id get() = result.row.id
 
-    fun updating(next: List<BrushStroke>) = copy(
-        strokes = next,
-        revision = if (next == strokes) revision else revision + 1,
+    fun updating(next: ToolHistory<List<BrushStroke>>) = copy(
+        history = next,
+        revision = if (next.value == strokes) revision else revision + 1,
         request = request + 1,
         preview = CandidatePreview.UPDATING
     )
@@ -244,19 +245,27 @@ internal class EditorRestorationController(
         releaseCandidate(current)
     }
 
-    fun refreshCandidatePreview(strokes: List<BrushStroke>): Boolean {
+    fun moveCandidate(redo: Boolean) {
+        val state = editor.current
+        val session = state.candidateSession ?: return
+        if (state.workspace.mode != WorkspaceMode.COMPARE || state.busy) return
+        val next = if (redo) session.history.redo() else session.history.undo()
+        if (next !== session.history) refreshCandidatePreview(next)
+    }
+
+    fun refreshCandidatePreview(history: ToolHistory<List<BrushStroke>>): Boolean {
         val current = editor.current
         val session = current.candidateSession ?: return false
         val snapshot = current.snapshot ?: return false
         val source = editor.data ?: return false
         if (current.draft != session.result.draft || current.closed || current.busy) return false
         editor.brushPresentation = null
-        val request = session.updating(strokes)
+        val request = session.updating(history)
         if (request.revision != session.revision) previews.cache.forgetCandidate(session.id)
         candidatePreviewJob?.cancel()
         editor.current = current.copy(
             workspace = current.workspace.closeBrush(applied = true),
-            tool = null,
+            tool = null, brushExitPending = false, exitFailed = false,
             candidateSession = request
         )
         candidatePreviewJob = editor.scope.launch {
@@ -288,7 +297,7 @@ internal class EditorRestorationController(
 
     fun retryCandidatePreview() {
         val session = editor.current.candidateSession ?: return
-        if (session.preview == CandidatePreview.FAILED) refreshCandidatePreview(session.strokes)
+        if (session.preview == CandidatePreview.FAILED) refreshCandidatePreview(session.history)
     }
 
     fun applyCandidate() {

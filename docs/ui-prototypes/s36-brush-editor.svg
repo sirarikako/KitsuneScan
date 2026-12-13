@@ -6,7 +6,7 @@
       <text x="16" y="40" font-size="22" fill="#211B2C">‹</text>
       <text x="48" y="40" font-size="22" fill="#211B2C">局部修整</text>
       <g fill="#625C68" font-size="22" text-anchor="middle" opacity=".5">
-        <text x="242" y="40">↶</text><text x="290" y="40">↷</text><text x="336" y="40">✓</text>
+        <text x="288" y="40">↶</text><text x="336" y="40">↷</text>
       </g>
       <rect y="64" width="360" height="448" fill="#383838"/>
       <rect x="46" y="136" width="268" height="360" fill="white"/>
