@@ -211,13 +211,17 @@ internal fun CompareScreen(
                             candidate.beforeLease, candidate.afterLease
                         ) else emptyList()
                         val raster = hold?.result
+                        val verifiedResultPixels = if (hold == null && editsEnabled && native.images != null && visualIdentity?.session != null) {
+                            PreviewPixels.of(visualIdentity.session, candidateSession.snapshot(snapshot), RenderSpec())
+                        } else null
                         val frame = if (hold != null && raster == null) {
                             hold.reposition(layout.resultPage.translate(root), Rect(root, size))
                         } else {
                             workspaceComparisonFrame(layout, root, size, viewport.anchor, before,
                                 raster?.bitmap ?: after ?: candidate.after, showSplit, showingOriginal, raster?.patches.orEmpty(),
                                 leases = (leases + hold?.leases.orEmpty()).distinct(),
-                                edited = hold?.content?.edited == true)
+                                edited = hold?.content?.edited == true,
+                                resultPixels = verifiedResultPixels)
                                 .let { if (hold == null) it else it.copy(identity = hold.identity) }
                         }
                         visit.present(this, frame, ready = hold == null)

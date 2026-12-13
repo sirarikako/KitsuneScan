@@ -272,7 +272,8 @@ internal fun workspaceComparisonFrame(
     original: Boolean,
     patches: Collection<BrushPatch> = emptyList(),
     leases: List<com.kitsunescan.engine.ai.ComparisonBitmapLease> = emptyList(),
-    edited: Boolean = false
+    edited: Boolean = false,
+    resultPixels: PreviewPixels? = null
 ): WorkspaceFrame {
     val page = layout.resultPage
     val fraction = layout.splitFraction
@@ -284,7 +285,8 @@ internal fun workspaceComparisonFrame(
     }
     return WorkspaceFrame(page.translate(origin), Rect(origin, canvasSize), anchor,
         leases = leases, content = content, detail = detail,
-        result = after?.let { WorkspaceResultRaster(it, patches) }) { rect, alpha ->
+        result = after?.let { WorkspaceResultRaster(it, patches) },
+        resultPixels = resultPixels) { rect, alpha ->
         val x = rect.left + fraction * rect.width
         if (original || split) {
             val area = if (original) rect else Rect(rect.left, rect.top, x, rect.bottom)

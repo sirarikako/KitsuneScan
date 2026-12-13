@@ -237,7 +237,8 @@ internal fun WorkspaceCanvas(
             val visible = Rect(root, size)
             if (bitmap != null && !drawn.isEmpty) {
                 val frame = WorkspaceFrame(drawn.translate(root), visible, observation,
-                    content = WorkspaceContent(edited = transient), detail = bitmap.width) { rect, alpha ->
+                    content = WorkspaceContent(edited = transient), detail = bitmap.width,
+                    resultPixels = content) { rect, alpha ->
                     if (!hiddenBySharedOverlay) {
                         drawBrushPage(bitmap, rect, rect, alpha = alpha)
                     }

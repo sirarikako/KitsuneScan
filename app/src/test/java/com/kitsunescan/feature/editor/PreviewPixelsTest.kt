@@ -62,4 +62,41 @@ class PreviewPixelsTest {
         assertNotEquals(key(source = true), key())
         assertNotEquals(key(source = true), key(edge = 2560, source = true))
     }
+
+    @Test fun withoutCandidateMatchesAppliedDraftOnlyWhenAllPixelInputsMatch() {
+        val base = input.copy(restoration = null, mask = null)
+        val restoration = checkNotNull(input.restoration)
+        val candidateSnapshot = base.copy(restoration = restoration, mask = null)
+        val candidateKey = PreviewPixels.of(
+            session = "session",
+            input = candidateSnapshot,
+            spec = RenderSpec(),
+            sourceOnly = false,
+            candidateId = restoration.id,
+            candidateRevision = 2L
+        )
+        val appliedSnapshot = base.copy(
+            revision = base.revision.copy(id = "applied-rev", restorationId = restoration.id),
+            restoration = restoration,
+            mask = null
+        )
+        val appliedKey = PreviewPixels.of("session", appliedSnapshot, RenderSpec(), candidate = null)
+
+        // Different keys while candidate is active, but pixel-equivalent once promoted.
+        assertNotEquals(candidateKey, appliedKey)
+        assertEquals(appliedKey, candidateKey.withoutCandidate())
+
+        // Discarded draft (no restoration) must NEVER match the candidate pixels.
+        val discardedKey = PreviewPixels.of("session", base, RenderSpec(), candidate = null)
+        assertNotEquals(discardedKey, candidateKey.withoutCandidate())
+
+        // Different adjustment or different restoration asset must NEVER match.
+        val adjustedKey = PreviewPixels.of(
+            "session",
+            appliedSnapshot.copy(adjustment = AdjustmentRow("adj2", "page", """{"brightness":10}""")),
+            RenderSpec(),
+            candidate = null
+        )
+        assertNotEquals(adjustedKey, candidateKey.withoutCandidate())
+    }
 }

@@ -95,7 +95,8 @@ internal data class WorkspaceFrame(
     val content: WorkspaceContent = WorkspaceContent(),
     val detail: Int = 0,
     val crop: CropFrameMapping? = null,
-    val result: WorkspaceResultRaster? = null
+    val result: WorkspaceResultRaster? = null,
+    val resultPixels: PreviewPixels? = null
 ) {
     constructor(
         image: Rect,
@@ -106,9 +107,10 @@ internal data class WorkspaceFrame(
         detail: Int = 0,
         crop: CropFrameMapping? = null,
         result: WorkspaceResultRaster? = null,
+        resultPixels: PreviewPixels? = null,
         paint: DrawScope.(Rect, Float) -> Unit
     ) : this(image, viewport, anchor, listOf(WorkspaceLayer(image, viewport, 1f, leases, paint)),
-        content = content, detail = detail, crop = crop, result = result)
+        content = content, detail = detail, crop = crop, result = result, resultPixels = resultPixels)
 
     val leases get() = layers.flatMap { it.leases }.distinct()
     val display get() = CanvasDisplay(image)
@@ -182,10 +184,45 @@ internal class WorkspaceVisit(
         val progress = progress.value
         val preserveDetail = ready && outgoing != null && strategy == CanvasHandoff.CONTINUOUS && !target.content.edited &&
             target.anchor.scale > 0f && outgoing.detail > target.detail
+        // Verified pixel-equivalent pure-result handoff when S13 applies a candidate back to zoomed S05.
+        // Never hands off split dividers, original regions, or discarded candidates.
+        val promotedResult = if (
+            ready && outgoing != null && fromMode == WorkspaceVisualMode.COMPARE && mode == WorkspaceVisualMode.EDITOR &&
+            !target.content.edited && target.anchor.scale > 0f &&
+            outgoing.result != null && outgoing.resultPixels != null && target.resultPixels != null &&
+            outgoing.resultPixels == target.resultPixels &&
+            !outgoing.result.bitmap.isRecycled && outgoing.result.bitmap.width > target.detail
+        ) outgoing.result else null
         val visible = when {
-            outgoing != null && progress == 0f -> outgoing
+            outgoing != null && progress == 0f -> {
+                if (promotedResult != null) {
+                    WorkspaceFrame(
+                        image = target.image,
+                        viewport = target.viewport,
+                        anchor = target.anchor,
+                        leases = outgoing.leases,
+                        detail = promotedResult.bitmap.width,
+                        result = promotedResult,
+                        resultPixels = outgoing.resultPixels
+                    ) { rect, alpha ->
+                        drawBrushPage(promotedResult.bitmap, rect, rect, promotedResult.patches, alpha)
+                    }
+                } else outgoing
+            }
             outgoing != null && preserveDetail ->
                 outgoing.reposition(target.image, target.viewport).copy(anchor = target.anchor)
+            promotedResult != null ->
+                WorkspaceFrame(
+                    image = target.image,
+                    viewport = target.viewport,
+                    anchor = target.anchor,
+                    leases = outgoing!!.leases,
+                    detail = promotedResult.bitmap.width,
+                    result = promotedResult,
+                    resultPixels = outgoing.resultPixels
+                ) { rect, alpha ->
+                    drawBrushPage(promotedResult.bitmap, rect, rect, promotedResult.patches, alpha)
+                }
             ready && outgoing != null && strategy == CanvasHandoff.GEOMETRY && progress < 1f -> {
                 val mappedCrop = cropReturn?.selection(outgoing.crop)?.let { expandCropBounds(target.image, it) }
                 val bounds = entrySelection ?: mappedCrop?.let {
@@ -205,7 +242,7 @@ internal class WorkspaceVisit(
         paintedLayers = visible.layers.size
         recordVisible(visible)
         sourceUse = when {
-            preserveDetail -> SourceUse.DETAIL
+            preserveDetail || promotedResult != null -> SourceUse.DETAIL
             ready && progress == 1f -> SourceUse.FINISHED
             else -> SourceUse.WAITING
         }

@@ -308,8 +308,21 @@ internal class EditorRestorationController(
     fun applyCandidate() {
         val current = editor.current
         val session = current.candidateSession ?: return
+        val baseSnapshot = current.snapshot ?: return
+        val editorSessionId = editor.id ?: return
         if (current.workspace.mode != WorkspaceMode.COMPARE || session.preview != CandidatePreview.READY) return
         val mask = BrushStrokes.mask(session.result.row.geometryId, session.strokes)
-        transactions.applyCandidate(session.result, mask) { clearCandidate(EditorWorkspace.main) }
+        transactions.applyCandidate(session.result, mask) {
+            val latest = editor.current
+            if (latest.candidateSession === session && session.preview == CandidatePreview.READY) {
+                previews.cache.promoteCandidate(
+                    candidateId = session.id,
+                    candidateRevision = session.revision,
+                    targetSnapshot = session.snapshot(baseSnapshot),
+                    session = editorSessionId
+                )
+            }
+            clearCandidate(EditorWorkspace.main)
+        }
     }
 }

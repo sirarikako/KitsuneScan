@@ -30,21 +30,32 @@ internal data class PreviewPixels private constructor(
     data class Grid(val width: Int, val height: Int, val transform: String)
     data class Result(val asset: String, val width: Int, val height: Int, val reference: String?, val rgbReference: String?, val white: Int?)
 
+    fun withoutCandidate(): PreviewPixels =
+        if (candidate == null && candidateRevision == null) this
+        else PreviewPixels(
+            session, page, source, pdfPage, sourceWidth, sourceHeight, spec,
+            grid, result, regions, strokes, adjustment, null, null
+        )
+
     companion object {
         fun of(session: String, input: RenderSnapshot, spec: RenderSpec, sourceOnly: Boolean = false,
-            candidate: CandidateSession? = null): PreviewPixels {
+            candidate: CandidateSession? = null): PreviewPixels =
+            of(session, input, spec, sourceOnly, candidate?.id, candidate?.revision)
+
+        internal fun of(session: String, input: RenderSnapshot, spec: RenderSpec, sourceOnly: Boolean = false,
+            candidateId: String?, candidateRevision: Long?): PreviewPixels {
             val geometry = input.geometry
             val result = input.restoration.takeUnless { sourceOnly }
             val mask = input.mask.takeUnless { sourceOnly }
             require(result == null || (result.aligned && result.geometryId == geometry.id))
             require(mask == null || mask.geometryId == geometry.id)
-            require(candidate == null || candidate.id == result?.id)
+            require(candidateId == null || candidateId == result?.id)
             return PreviewPixels(session, input.page.id, input.page.sourceAssetId, input.page.pdfPageIndex,
                 input.sourceWidth, input.sourceHeight, spec,
                 if (sourceOnly) null else Grid(geometry.width, geometry.height, geometry.transformJson),
                 result?.let { Result(it.outputAssetId, it.width, it.height, it.binaryReferenceAssetId, it.rgbReferenceAssetId, it.whiteBackground) },
                 mask?.regionsJson, mask?.strokesJson, input.adjustment?.parametersJson.takeUnless { sourceOnly },
-                candidate?.id, candidate?.revision)
+                candidateId, candidateRevision)
         }
     }
 }
@@ -84,11 +95,41 @@ internal class WorkspacePreviewCache(
         }
         if (started == epoch) {
             entries[key] = Entry(fresh, budget)
-            while (entries.size > 12 || entries.values.sumOf { it.bytes.toLong() } > budget) {
-                entries.remove(entries.keys.first())
-            }
+            trim()
         }
         return fresh
+    }
+
+    /**
+     * Promotes verified pixel-equivalent candidate rasters to draft keys after S13 apply succeeds,
+     * so returning to zoomed S05 reuses the live HD result without a redundant native re-render.
+     */
+    fun promoteCandidate(
+        candidateId: String,
+        candidateRevision: Long,
+        targetSnapshot: RenderSnapshot,
+        session: String
+    ): Int {
+        val matching = entries.entries
+            .filter { (key, _) -> key.candidate == candidateId && key.candidateRevision == candidateRevision }
+            .toList()
+        var promoted = 0
+        for ((key, entry) in matching) {
+            val bitmap = entry.read() ?: continue
+            val targetKey = PreviewPixels.of(session, targetSnapshot, key.spec, sourceOnly = false, candidate = null)
+            if (key.withoutCandidate() == targetKey) {
+                entries[targetKey] = Entry(bitmap, budget)
+                promoted++
+            }
+        }
+        if (promoted > 0) trim()
+        return promoted
+    }
+
+    private fun trim() {
+        while (entries.size > 12 || entries.values.sumOf { it.bytes.toLong() } > budget) {
+            entries.remove(entries.keys.first())
+        }
     }
 
     fun forgetCandidate(id: String) {
