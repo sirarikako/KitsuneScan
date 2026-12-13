@@ -30,6 +30,7 @@ import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInRoot
@@ -219,6 +220,7 @@ internal fun WorkspaceCanvas(
         }
         Canvas(
             Modifier.fillMaxSize()
+                .graphicsLayer { alpha = if (hiddenBySharedOverlay) 0f else 1f }
                 .onGloballyPositioned { origin = it.positionInRoot() }
                 .semantics { contentDescription = description }
                 .testTag(when {
@@ -246,17 +248,17 @@ internal fun WorkspaceCanvas(
                 val frame = WorkspaceFrame(drawn.translate(root), visible, observation,
                     content = WorkspaceContent(edited = transient), detail = bitmap.width,
                     resultPixels = content) { rect, alpha ->
-                    if (!hiddenBySharedOverlay) {
-                        drawBrushPage(bitmap, rect, rect, alpha = alpha)
-                    }
+                    drawBrushPage(bitmap, rect, rect, alpha = alpha)
                 }
                 visit.present(this, frame, cropReturn = cropReturnMotion)
             } else if (source != null) {
                 visit.present(this, source.reposition(display.image.translate(root), visible), ready = false)
             }
         }
-        if (busy) CircularProgressIndicator(Modifier.testTag("editor-preview-progress"))
-        else if (bitmap == null) Surface { Text(stringResource(R.string.preview_failed), Modifier.padding(8.dp)) }
+        if (!hiddenBySharedOverlay) {
+            if (busy) CircularProgressIndicator(Modifier.testTag("editor-preview-progress"))
+            else if (bitmap == null) Surface { Text(stringResource(R.string.preview_failed), Modifier.padding(8.dp)) }
+        }
         if (showCropHint || !preparingCrop && nativeRequested && native == null && !visit.prefersSourceDetail) {
             Surface(Modifier.align(Alignment.BottomCenter).padding(8.dp)
                 .then(if (showCropHint) Modifier.testTag("editor-crop-preparing") else Modifier),
