@@ -13,9 +13,9 @@ class EditConflictException : IllegalStateException("The page or draft has chang
 /** Immutable revisions; only the head and draft pointers are mutable. */
 class DocumentRepository internal constructor(
     private val db: ScanDatabase,
-    private val defaultSize: (String) -> MmSize? = { null },
-    private val onPagesDeleted: (Collection<String>) -> Unit = {}
+    private val defaultSize: (String) -> MmSize? = { null }
 ) {
+    @Volatile internal var onPagesDeleted: (Collection<String>) -> Unit = {}
     private val dao = db.documents()
     private val assets = db.assets()
     private fun id() = UUID.randomUUID().toString()

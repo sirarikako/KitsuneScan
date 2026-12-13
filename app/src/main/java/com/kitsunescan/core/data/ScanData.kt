@@ -53,7 +53,9 @@ class ScanData private constructor(
                 val cache = PageThumbnailCache()
                 appContext.registerComponentCallbacks(cache)
                 thumbnails = cache
-                val repository = DocumentRepository(db, outputPreferences::documentDefault, cache::evictPages)
+                val repository = DocumentRepository(db, outputPreferences::documentDefault).apply {
+                    onPagesDeleted = cache::evictPages
+                }
                 val importer = ImportCoordinator(db, store, repository) { persistedDefaultFilter(appContext) }
                 val managedExternal = withContext(Dispatchers.IO) {
                     ExternalImportQueue.managedDocumentIds(appContext.filesDir)
