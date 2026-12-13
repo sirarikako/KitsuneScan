@@ -452,7 +452,7 @@ internal fun BrushEditorScreen(
             val clearance = with(LocalDensity.current) { 80.dp.toPx() }
             val switchAt = maxOf(visible.top + visible.height * .2f, clearance + radius)
             BrushMagnifier(
-                displayed.images.input, result, displayed.patches.values, layout.resultPage, target, radius,
+                displayed.images, displayed.patches.values, layout.resultPage, target, radius,
                 atBottom = target.y < minOf(switchAt, visible.center.y)
             )
         }
@@ -463,8 +463,7 @@ private const val BrushMagnification = 1.5f
 
 @Composable
 private fun BrushMagnifier(
-    input: Bitmap?,
-    result: Bitmap,
+    images: BrushImages,
     patches: Collection<BrushPatch>,
     page: Rect,
     target: Offset,
@@ -479,8 +478,14 @@ private fun BrushMagnifier(
         val scale = minOf(1f, maxWidth / (320.dp + gap), maxHeight / 240.dp)
         val lens = Modifier.size(160.dp * scale, 120.dp * scale)
         Row(Modifier.testTag("brush-magnifier"), horizontalArrangement = Arrangement.spacedBy(gap * scale)) {
-            BrushLens(lens.testTag("brush-input-lens"), input, emptyList(), page, target, brushRadius)
-            BrushLens(lens.testTag("brush-result-lens"), result, patches, page, target, brushRadius)
+            BrushLens(lens.testTag("brush-input-lens"), target, brushRadius,
+                available = images.preview.canRestore) {
+                images.binaryLens?.draw(this, page, target, BrushMagnification)
+                images.inputBitmap?.let { drawBrushPage(it, page, page) }
+            }
+            BrushLens(lens.testTag("brush-result-lens"), target, brushRadius) {
+                drawBrushPage(images.result, page, page, patches)
+            }
         }
     }
 }
@@ -488,11 +493,10 @@ private fun BrushMagnifier(
 @Composable
 private fun BrushLens(
     modifier: Modifier,
-    bitmap: Bitmap?,
-    patches: Collection<BrushPatch>,
-    page: Rect,
     target: Offset,
-    brushRadius: Float
+    brushRadius: Float,
+    available: Boolean = true,
+    drawPage: DrawScope.() -> Unit
 ) {
     val tone = LocalCanvasTone.current.color
     val lens = remember { Path() }
@@ -505,12 +509,12 @@ private fun BrushLens(
             lens.addRoundRect(RoundRect(bounds, corner))
             clipPath(lens) {
                 drawRect(tone)
-                if (bitmap != null) {
+                if (available) {
                     withTransform({
                         translate(center.x - target.x, center.y - target.y)
                         scale(BrushMagnification, BrushMagnification, pivot = target)
                     }) {
-                        drawBrushPage(bitmap, page, page, patches)
+                        drawPage()
                     }
                     drawBrushOutline(center, brushRadius * BrushMagnification)
                 }
@@ -518,7 +522,7 @@ private fun BrushLens(
             drawRoundRect(Color.Black, bounds.topLeft, bounds.size, corner, style = Stroke(2 * rim))
             drawRoundRect(Color.White, bounds.topLeft, bounds.size, corner, style = Stroke(rim * .55f))
         }
-        if (bitmap == null) {
+        if (!available) {
             Surface(shape = MaterialTheme.shapes.small) {
                 Text(stringResource(R.string.brush_no_input), Modifier.padding(4.dp),
                     style = MaterialTheme.typography.labelSmall)

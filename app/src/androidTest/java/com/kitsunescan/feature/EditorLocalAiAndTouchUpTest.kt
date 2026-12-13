@@ -1634,12 +1634,18 @@ class EditorLocalAiAndTouchUpTest {
         assertEquals(selectedSize, size.fetchSemanticsNode().config[SemanticsProperties.ProgressBarRangeInfo].current)
         assertNoStroke()
 
+        val editor = editorViewModel()
+        val overview = checkNotNull(editor.brushPresentation?.displayed?.images)
+        assertNotNull(overview.inputBitmap)
+        assertNull(overview.binaryLens)
         // Pinch away from the handle and pan the zoomed image toward the right.
         canvas.performTouchInput {
             pinch(percentOffset(.34f, .5f), percentOffset(.12f, .5f),
                 percentOffset(.60f, .5f), percentOffset(.94f, .5f))
         }
         ui.waitUntil(30_000) { ui.onAllNodesWithTag("brush-hd-pending").fetchSemanticsNodes().isEmpty() }
+        ui.waitUntil(30_000) { editor.brushPresentation?.displayed?.images?.binaryLens != null }
+        assertNull(editor.brushPresentation?.displayed?.images?.inputBitmap)
         val zoomedBounds = canvas.fetchSemanticsNode().boundsInRoot
         assertTrue(handle.fetchSemanticsNode().boundsInRoot.right >= zoomedBounds.right - 2f)
         dragTo(.30f)

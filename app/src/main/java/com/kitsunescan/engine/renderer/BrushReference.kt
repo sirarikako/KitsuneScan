@@ -25,8 +25,10 @@ internal sealed interface BrushReference {
         override fun sample(x: Int, y: Int, width: Int, height: Int): Int {
             val rx = (((2L * x + 1) * data.width) / (2L * width)).toInt()
             val ry = (((2L * y + 1) * data.height) / (2L * height)).toInt()
-            return if (data.isBlack(rx, ry)) Color.BLACK else Color.WHITE
+            return nativePixel(rx, ry)
         }
+
+        fun nativePixel(x: Int, y: Int) = if (data.isBlack(x, y)) Color.BLACK else Color.WHITE
     }
 
     /** Borrowed L1 or decoded PNG on the exact render grid. */

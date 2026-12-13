@@ -3,6 +3,7 @@ package com.kitsunescan.feature.editor
 import android.graphics.Bitmap
 import android.graphics.Rect as PixelRect
 import androidx.compose.runtime.*
+import com.kitsunescan.engine.renderer.BrushReference
 import com.kitsunescan.engine.renderer.BrushStroke
 import com.kitsunescan.engine.renderer.BrushStrokes
 import com.kitsunescan.engine.renderer.PageRenderer
@@ -16,8 +17,11 @@ internal class BrushImages(
     val preview: PageRenderer.BrushPreview,
     val original: Bitmap,
     val result: Bitmap,
-    val input: Bitmap? = null
-)
+    input: BrushReference? = preview.reference
+) {
+    val inputBitmap = (input as? BrushReference.Raster)?.bitmap
+    val binaryLens = (input as? BrushReference.Packed)?.let { BinaryBrushLens(it) }
+}
 
 internal data class BrushPatch(val area: PixelRect, val bitmap: Bitmap)
 internal data class BrushFrame(val added: List<BrushStroke>, val active: BrushStroke?) {
