@@ -11,6 +11,8 @@ COMPARISON_SCREENSHOT_PATHS = frozenset(
     {
         "scripts/capture_comparison_screenshots.sh",
         "app/src/androidTest/java/com/kitsunescan/feature/ScreenshotFrames.kt",
+        "app/src/main/java/com/kitsunescan/feature/documents/DocumentScreen.kt",
+        "app/src/main/java/com/kitsunescan/feature/documents/DocumentPageGrid.kt",
         "app/src/main/java/com/kitsunescan/feature/editor/EditorScreen.kt",
         "app/src/main/java/com/kitsunescan/feature/editor/ComparisonControls.kt",
         "app/src/main/java/com/kitsunescan/feature/editor/BrushEditorScreen.kt",

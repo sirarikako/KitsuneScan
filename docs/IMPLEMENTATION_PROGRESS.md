@@ -311,3 +311,9 @@ Android 端已接入共享预处理、单页和批量选择、Room v6 以及 S36
 - 设计与 Android 实现已同步。S08 点击缩略图选滤镜，S11 突出纸面模式选择，S12 修正跨页进度回跳，S13 默认显示结果并在应用时保存。S36 默认使用 5% 擦除笔刷，双放大镜随笔心避让，高清 KBR1 输入按可见区域解码。保色增强黑点出厂值为 0.40，保留已有设置。
 - 自动验证通过。[Android #297（固定签名 vc2971）](https://github.com/sirarikako/KitsuneScan/actions/runs/49051019774) 完成 API 36 四分片回归、覆盖安装及 Standard 与私有 QNN 交付，[正式引擎检查](https://github.com/sirarikako/KitsuneScan/actions/runs/49051081099)通过。Room v6 与 `engine-v1.0.0-rc5` 不变。
 - 2026-12-13，所有者确认 `1cb8c7697404fb589c2c444a48925ae14c1c808b` 的真机验收与独立 Review 均已通过，包含 S36 高清输入放大镜的细白缝修复。
+
+## 文档详情页预览与排序（[PR #59](https://github.com/sirarikako/KitsuneScan/pull/59)）
+
+- S04 设计与 Android 实现已同步。整张预览长按拖动，跨行实时让位，边缘自动滚动。取消或写入失败时恢复页序并保留选择和视口，松手后再次排序须重新长按。多选框无额外底色。
+- [Android #299](https://github.com/sirarikako/KitsuneScan/actions/runs/49052299093) 通过 API 36 四分片、16 页跨行取消和拒写回归、覆盖安装及固定签名交付（Standard vc2991、QNN vc2992）。[正式引擎检查](https://github.com/sirarikako/KitsuneScan/actions/runs/49052299089)通过。
+- 2026-12-13，所有者确认 `819f8b4d53529cdb4f7cd2c5b72b996279b268bd` 真机验收和独立 Review 通过。随后同步包含 #60 和 #57 的 main，保留系统分享选择器修复及编辑器与批量去手写改动。
