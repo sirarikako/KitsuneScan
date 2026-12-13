@@ -44,6 +44,12 @@ private class PageDrag(
         pages.toMutableList().apply { add(target, removeAt(start)) }
 }
 
+// Keep the current slot and offset when the first visible page changes position,
+// both during preview and when a cancelled or rejected move restores the old order.
+private fun LazyGridState.keepViewport() {
+    requestScrollToItem(firstVisibleItemIndex, firstVisibleItemScrollOffset)
+}
+
 // Slot indices stay in document order even while the pages occupying those slots change.
 private fun LazyGridState.updateTarget(drag: PageDrag) {
     val center = drag.topLeft + drag.centerOffset
@@ -52,8 +58,7 @@ private fun LazyGridState.updateTarget(drag: PageDrag) {
         (itemCenter - center).getDistanceSquared()
     } ?: return
     if (nearest.index == drag.target) return
-    // Moving the first visible key must not pull the viewport along with it.
-    requestScrollToItem(firstVisibleItemIndex, firstVisibleItemScrollOffset)
+    keepViewport()
     drag.target = nearest.index
 }
 
@@ -142,7 +147,10 @@ internal fun ColumnScope.PageList(
                         if (!change.pressed) {
                             if (current.moving && current.target != current.start) {
                                 pending = current.preview(pages)
-                                vm.reorder(document.id, id, ids[current.target], ids) { pending = null }
+                                vm.reorder(document.id, id, ids[current.target], ids) {
+                                    grid.keepViewport()
+                                    pending = null
+                                }
                             }
                             break
                         }
@@ -154,6 +162,7 @@ internal fun ColumnScope.PageList(
                         grid.updateTarget(current)
                     }
                 } finally {
+                    if (pending == null && current.target != current.start) grid.keepViewport()
                     drag = null
                 }
             }

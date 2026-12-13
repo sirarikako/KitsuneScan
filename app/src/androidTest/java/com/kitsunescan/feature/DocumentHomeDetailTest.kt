@@ -14,6 +14,7 @@ import androidx.test.platform.app.InstrumentationRegistry
 import com.kitsunescan.MainActivity
 import com.kitsunescan.R
 import com.kitsunescan.core.data.ScanData
+import com.kitsunescan.core.data.ScanDatabase
 import com.kitsunescan.core.designsystem.UiPreferences
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
@@ -353,6 +354,65 @@ class DocumentHomeDetailTest {
         click("selection-close")
         await("document-add")
         assertEquals(pages, order())
+    }
+
+    @Test fun detailEdgeScrollKeepsViewportOnCancelAndRejectedWrite() {
+        val (doc, pages) = seed("Rollback-" + UUID.randomUUID(), 16)
+        click("document-$doc")
+        await("page-" + pages.first())
+        val grid = ui.onNodeWithTag("pages-grid")
+        val first = ui.onNodeWithTag("page-" + pages.first())
+        val ninth = ui.onNodeWithTag("page-" + pages[8])
+        val origin = grid.fetchSemanticsNode().boundsInRoot.topLeft
+        val slot = first.fetchSemanticsNode().boundsInRoot.center - origin
+        fun scroll() = grid.fetchSemanticsNode().config[SemanticsProperties.VerticalScrollAxisRange].value()
+        fun dragToFirst() {
+            grid.performScrollToIndex(6)
+            val start = ninth.fetchSemanticsNode().boundsInRoot.center - origin
+            assertTrue(scroll() > 0f)
+            grid.performTouchInput {
+                down(start)
+                advanceEventTime(viewConfiguration.longPressTimeoutMillis + 100)
+                moveTo(Offset(slot.x, 4f))
+            }
+            ui.waitUntil(10_000) { scroll() == 0f }
+            grid.performTouchInput { moveTo(slot) }
+            ui.waitForIdle()
+            ninth.assertIsSelected()
+            assertTrue(first.fetchSemanticsNode().boundsInRoot.left > origin.x + slot.x)
+        }
+        fun checkRollback() {
+            ui.waitForIdle()
+            assertEquals(0f, scroll(), .1f)
+            assertEquals(slot, first.fetchSemanticsNode().boundsInRoot.center - origin)
+            assertEquals(pages, runBlocking { data().documents.observePages(doc).first().map { it.id } })
+            grid.performScrollToIndex(6)
+            ninth.assertIsSelected()
+        }
+
+        dragToFirst()
+        grid.performTouchInput { cancel() }
+        checkRollback()
+
+        // Reject the first final position after the transaction has staged temporary positions.
+        val room = ScanDatabase.open(InstrumentationRegistry.getInstrumentation().targetContext)
+        try {
+            val db = room.openHelper.writableDatabase
+            db.execSQL("""CREATE TRIGGER reject_grid_reorder BEFORE UPDATE OF position ON pages
+                WHEN NEW.documentId = '$doc' AND NEW.position = 0
+                BEGIN SELECT RAISE(ABORT, 'reject reorder'); END""")
+            try {
+                dragToFirst()
+                grid.performTouchInput { up() }
+                val error = ui.activity.getString(R.string.operation_failed)
+                ui.waitUntil(10_000) { ui.onAllNodesWithText(error).fetchSemanticsNodes().isNotEmpty() }
+                checkRollback()
+            } finally {
+                db.execSQL("DROP TRIGGER reject_grid_reorder")
+            }
+        } finally {
+            room.close()
+        }
     }
 
     @Test fun detailLongPressAloneSelectsAndSubsequentSwipeScrolls() {
