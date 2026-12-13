@@ -1,5 +1,9 @@
 package com.kitsunescan.feature.editor
 
+import androidx.compose.foundation.layout.size
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
+import com.kitsunescan.feature.documents.*
 import android.app.Application
 import android.graphics.Bitmap
 import android.graphics.Color
@@ -99,6 +103,99 @@ class EditorWorkspaceVisualTest {
         }
         source.importer.import(documentId, "IMAGE") { ByteArrayInputStream(image) }
         source.documents.pages(documentId).single().id
+    }
+
+    @Test
+    fun exitRetainsRealEditorAcrossTransactionAndNavigation() {
+        val app = inst.targetContext.applicationContext as Application
+        val source = runBlocking { ScanData.get(app) }
+        val document = runBlocking { source.documents.createDocument("Editor exit") }
+        val page = seedPage(source, document.id)
+        val row = runBlocking { source.documents.pages(document.id).single() }
+        val editor = EditorViewModel(app, SavedStateHandle())
+        val destination = mutableStateOf<DocumentDestination>(
+            DocumentDestination.Editor(page, "exit", document.id, NavigationTrigger.USER_TAP))
+        val blocked = mutableStateOf(false)
+        var notified = false
+        ui.setContent {
+            MaterialTheme {
+                DocumentNavigationHost(destination.value, sharedHandoffActive = blocked.value) { dest, _ ->
+                    if (dest is DocumentDestination.Editor) {
+                        EditorScreen(page, dest.sessionId, close = { notified = true }, vm = editor)
+                    } else {
+                        PageThumbnail(source, row, Modifier.size(180.dp))
+                    }
+                }
+            }
+        }
+        fun pixels() = ui.onRoot().captureToImage().toPixelMap()
+        fun awaitReady() = ui.waitUntil(20_000) {
+            ui.onAllNodes(hasTestTag("editor-done") and isEnabled()).fetchSemanticsNodes().isNotEmpty()
+        }
+        try {
+            awaitReady()
+            ui.runOnIdle { blocked.value = true }
+            for (tag in listOf("editor-previous", "editor-next", "editor-done", "editor-tab-0", "editor-page-count")) {
+                ui.onNodeWithTag(tag).assertIsNotEnabled()
+            }
+            ui.runOnIdle { blocked.value = false }
+            awaitReady()
+            ui.runOnIdle { editor.adjustment(com.kitsunescan.engine.renderer.Adjustment(brightness = 10)) }
+            ui.waitUntil(20_000) { editor.state.value.dirty && !editor.state.value.busy }
+            awaitReady()
+            editor.beforeWrite = { error("simulated write failure") }
+            ui.onNodeWithTag("editor-done").performClick()
+            ui.waitUntil(20_000) { editor.state.value.error }
+            assertFalse(notified)
+            editor.beforeWrite = {}
+            awaitReady()
+            ui.waitUntil(20_000) { editor.pendingMessage(editor.state.value) == null }
+            ui.mainClock.advanceTimeBy(400)
+            ui.mainClock.autoAdvance = false
+            val before = pixels()
+            capture("exit-before")
+            ui.onNodeWithTag("editor-done").performClick()
+            ui.waitUntil(20_000) { editor.state.value.closed }
+            ui.mainClock.advanceTimeBy(64)
+            ui.waitForIdle()
+            assertTrue(notified)
+            capture("exit-closed")
+            fun verifyBands(actual: PixelMap) {
+                for ((start, end) in listOf(0 to 20, 20 to 75, 75 to 100)) {
+                    var changed = 0
+                    var samples = 0
+                    for (y in before.height * start / 100 until before.height * end / 100 step 3) {
+                        for (x in 0 until before.width step 3) {
+                            val a = before[x, y]
+                            val b = actual[x, y]
+                            if (absDifference(a.red, b.red) + absDifference(a.green, b.green) +
+                                absDifference(a.blue, b.blue) > .18f) changed++
+                            samples++
+                        }
+                    }
+                    assertTrue("changed $changed/$samples in $start..$end", changed < samples * .015)
+                }
+            }
+            verifyBands(pixels())
+            ui.runOnIdle { destination.value = DocumentDestination.Detail(document.id) }
+            ui.mainClock.advanceTimeByFrame()
+            capture("exit-first")
+            verifyBands(pixels())
+            ui.mainClock.advanceTimeBy(112)
+            capture("exit-middle")
+            ui.onNodeWithTag("editor-exit-backdrop").assertExists()
+            ui.mainClock.advanceTimeBy(360)
+            ui.mainClock.autoAdvance = true
+            val head = runBlocking { source.documents.head(page) }
+            ui.waitUntil(20_000) { source.thumbnails.peek(page, head.revisionId) != null }
+            ui.waitForIdle()
+            ui.onNodeWithTag("editor-exit-backdrop").assertDoesNotExist()
+            capture("exit-detail")
+        } finally {
+            ui.mainClock.autoAdvance = true
+            ui.runOnIdle { editor.viewModelScope.cancel() }
+            runBlocking { source.documents.deleteDocuments(setOf(document.id)) }
+        }
     }
 
     @Test

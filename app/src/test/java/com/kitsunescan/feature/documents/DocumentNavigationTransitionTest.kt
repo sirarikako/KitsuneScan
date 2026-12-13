@@ -159,4 +159,23 @@ class DocumentNavigationTransitionTest {
         assertEquals(0f, reversedActiveAtEnd.txFraction, 1e-5f)
         assertEquals(1f, reversedActiveAtEnd.alpha, 1e-5f)
     }
+
+    @Test
+    fun reversalPreservesFrontPageTranslationOpacityAndStacking() {
+        for ((forward, back) in listOf(
+            PageTransitionKind.HORIZONTAL_FORWARD to PageTransitionKind.HORIZONTAL_BACKWARD,
+            PageTransitionKind.VERTICAL_EXPAND to PageTransitionKind.VERTICAL_COLLAPSE,
+            PageTransitionKind.SHARED_IMAGE_OPEN to PageTransitionKind.SHARED_IMAGE_CLOSE,
+            PageTransitionKind.SHARED_IMAGE_OPEN to PageTransitionKind.HORIZONTAL_BACKWARD
+        )) {
+            assertFalse(forward.leavingOnTop)
+            assertTrue(back.leavingOnTop)
+            for (leaving in listOf(true, false)) {
+                val displayed = computeLayerVisual(forward, leaving, .31f)
+                assertEquals(displayed, computeLayerVisual(back, !leaving, 0f, displayed))
+            }
+        }
+        assertEquals(PageTransitionKind.NONE, classifyNavigationTransition(editorTap, editorNextPage))
+        assertEquals(NavigationLayerVisual(), computeLayerVisual(PageTransitionKind.HORIZONTAL_FORWARD, true, 0f))
+    }
 }

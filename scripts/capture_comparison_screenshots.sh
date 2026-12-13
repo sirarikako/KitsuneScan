@@ -82,6 +82,7 @@ adb shell cmd uimode night no
 adb shell cmd locale set-app-locales "$app" --user 0 --locales en-US
 
 if [[ "$group" == all || "$group" == motion ]]; then
+  capture editor-exit 'com.kitsunescan.feature.editor.EditorWorkspaceVisualTest#exitRetainsRealEditorAcrossTransactionAndNavigation' exit-{before,closed,first,middle,detail}.png
   capture w7-crop 'com.kitsunescan.feature.editor.EditorWorkspaceVisualTest#realEditorKeepsItsImageAndCoordinatesWhileCropChromeMovesBothWays' \
     w7-crop-editor-start.png w7-crop-waiting-layout.png w7-crop-enter-middle.png w7-crop-enter-end.png \
     w7-crop-return-start.png w7-crop-return-middle.png w7-crop-return-end.png \

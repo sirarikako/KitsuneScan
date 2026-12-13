@@ -477,4 +477,109 @@ class NavigationMotionRegressionTest {
         largeFormal.recycle()
         stored.recycle()
     }
+
+    @Test
+    fun retargetStartsAtLastDrawInFlightAndWhileHolding() {
+        val controller = SharedImageTransitionController()
+        val bitmap = Bitmap.createBitmap(80, 120, Bitmap.Config.ARGB_8888)
+        val source = Rect(0f, 0f, 80f, 120f)
+        val end = Rect(40f, 80f, 200f, 320f)
+        ui.mainClock.autoAdvance = false
+        ui.setContent { SharedImageOverlay(controller) }
+        fun move(rect: Rect) = controller.updateOpenTarget("p", rect, "s", "r",
+            observed = controller.activeFlight!!, documentId = "d")
+        ui.runOnUiThread {
+            controller.beginOpen("p", bitmap, source, "d", "s", "r")
+            move(end)
+        }
+        ui.mainClock.advanceTimeBy(128)
+        ui.waitForIdle()
+        assertNotEquals(source, controller.lastDrawnRect)
+        assertNotEquals(end, controller.lastDrawnRect)
+        for (dx in listOf(64f, 30f, 96f)) {
+            val before = controller.lastDrawnRect
+            val next = end.translate(dx, 0f)
+            ui.runOnUiThread {
+                val stale = controller.activeFlight!!
+                move(next)
+                val fresh = controller.activeFlight!!
+                assertEquals(before, fresh.segmentStartRect)
+                assertEquals(0f, fresh.progress.value, 0f)
+                move(next.translate(.1f, 0f))
+                controller.markWaitingForReady(stale)
+                controller.markHandedOff(stale)
+                assertSame(fresh, controller.activeFlight)
+                assertEquals(SharedImagePhase.FLYING, fresh.phase)
+            }
+            ui.mainClock.advanceTimeByFrame()
+            ui.waitForIdle()
+            assertEquals(before, controller.lastDrawnRect)
+            ui.mainClock.advanceTimeBy(352)
+            ui.waitForIdle()
+            assertEquals(next, controller.lastDrawnRect)
+            assertEquals(SharedImagePhase.WAITING_FOR_TARGET_READY, controller.activeFlight?.phase)
+        }
+        ui.mainClock.advanceTimeBy(2000)
+        ui.waitForIdle()
+        assertNull(controller.activeFlight)
+    }
+
+    @Test
+    fun ownershipRequiresCurrentSessionRevisionAndLivePlacedTarget() {
+        val c = SharedImageTransitionController()
+        val bmp = Bitmap.createBitmap(20, 30, Bitmap.Config.ARGB_8888)
+        val rect = Rect(10f, 10f, 30f, 40f)
+        c.beginOpen("p", bmp, rect, "d", "old", null)
+        assertNull(c.activeFlight)
+        c.beginOpen("p", bmp, rect, "d", "old", "r")
+        val old = c.activeFlight!!
+        for (revision in listOf(null, "draft")) {
+            c.beginOpen("p", bmp, rect, "d", "new", "r")
+            val fresh = c.activeFlight!!
+            c.updateOpenTarget("p", rect, "old", "r", bmp, previewFailed = true, documentId = "d", observed = old)
+            c.updateOpenTarget("p", rect, "old", "r", bmp, documentId = "d", observed = fresh)
+            assertSame(fresh, c.activeFlight)
+            c.updateOpenTarget("p", rect, "new", revision, bmp, documentId = "d", observed = fresh)
+            assertNull(c.activeFlight)
+        }
+        val cache = PageThumbnailCache()
+        cache.putConfirmed("p", "r", bmp, 5L)
+        val visual = cache.peekVisual("p", "r", 5L)!!
+        c.beginClose("p", bmp, rect, "d", "r", 3L, "s")
+        val unplaced = c.activeFlight!!
+        assertFalse(unplaced.targetReady)
+        c.updateCloseTarget("p", rect, 2L, "d", unplaced, "r", visual, false)
+        assertSame(unplaced, c.activeFlight)
+        c.updateCloseTarget("p", rect, 3L, "d", unplaced, "r", visual, false)
+        assertTrue(c.activeFlight!!.targetReady)
+        c.markWaitingForReady(c.activeFlight!!)
+        val held = c.activeFlight!!
+        c.updateCloseTarget("p", rect, 3L, "d", held, null, null, false)
+        c.markHandedOff(held)
+        assertFalse(c.activeFlight!!.targetReady)
+        c.updateCloseTarget("p", rect, 3L, "d", c.activeFlight!!, "changed", visual, false)
+        assertNull(c.activeFlight)
+        c.beginClose("p", bmp, rect, "d", "r", 4L, "s")
+        c.updateCloseTarget("p", Rect.Zero, 4L, "d", c.activeFlight!!, "r", visual, false)
+        assertNull(c.activeFlight)
+    }
+
+    @Test
+    fun zeroScaleSkipsBothSharedImageWaits() {
+        motionScale.scaleFactor = 0f
+        val controller = SharedImageTransitionController(motionScale)
+        val bitmap = Bitmap.createBitmap(8, 8, Bitmap.Config.ARGB_8888)
+        val rect = Rect(0f, 0f, 8f, 8f)
+        ui.mainClock.autoAdvance = false
+        ui.setContent { SharedImageOverlay(controller) }
+        ui.runOnUiThread {
+            controller.beginOpen("p", bitmap, rect, "d", "s", "r")
+            assertFalse(controller.isHandoffActive)
+            controller.beginClose("p", bitmap, rect, "d", "r", 1L, "s")
+            assertFalse(controller.isHandoffActive)
+            assertNull(controller.lastDrawnRect)
+        }
+        ui.mainClock.advanceTimeByFrame()
+        assertTrue(ui.onAllNodesWithTag("shared-image-overlay").fetchSemanticsNodes().isEmpty())
+    }
 }
