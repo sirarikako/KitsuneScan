@@ -57,10 +57,13 @@ class PageRenderer internal constructor(private val store: AssetStore) {
         renderLayers(snapshot, RenderSpec(maxEdge = maxEdge), true, preview)
 
     /** KBR1 is read on the L1 grid and sampled directly into a bounded preview. */
-    internal suspend fun renderBinaryPreview(snapshot: RenderSnapshot, maxEdge: Int = 1024): Bitmap = renderOwned {
-        val reference = checkNotNull(loadBinary(snapshot)) { "Binary reference is missing or unreadable" }
+    internal suspend fun renderBinaryPreview(snapshot: RenderSnapshot, maxEdge: Int = 1024): Bitmap =
+        renderBinaryPreview(checkNotNull(loadBinary(snapshot)) { "Binary reference is missing or unreadable" }, maxEdge)
+
+    internal suspend fun renderBinaryPreview(reference: BinaryReference, maxEdge: Int): Bitmap = renderOwned {
         val (w, h) = RenderSpec(maxEdge = maxEdge).size(reference.width, reference.height)
-        val result = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+        // The bounded lens preview only contains opaque black and white. Keep KBR1 packed for editing.
+        val result = Bitmap.createBitmap(w, h, Bitmap.Config.RGB_565)
         try {
             val pixels = IntArray(w)
             for (y in 0 until h) {

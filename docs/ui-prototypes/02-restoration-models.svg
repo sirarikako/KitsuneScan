@@ -6,16 +6,11 @@
 <g transform="translate(0 -18)">
 <rect x="46" y="139" width="268" height="374" fill="white"/>
 <path d="M90 173h180M72 208h198m-198 27h215m-215 27h198m-198 27h215m-215 27h198m-198 27h215m-215 27h198m-198 27h215m-215 27h198m-198 27h215m-215 27h198" stroke="#AAA" stroke-width="3" fill="none"/>
-<path d="M89 245q18-33 65-3m-70 91q36-21 64 4m-47 81q20-40 64-5" fill="none" stroke="#5473A0" stroke-width="2"/>
-<path d="M180 139v374" stroke="white" stroke-width="2"/>
-<rect x="154" y="404" width="52" height="30" rx="15" fill="#EADDFF"/>
-<text x="180" y="426" text-anchor="middle" fill="#211B2C" font-size="20">‹ ›</text>
 </g>
 <path d="M0 676V564q0-12 12-12h336q12 0 12 12v112z" fill="#F1ECF5"/>
-<text x="12" y="588" fill="#625C68" font-size="14">原图 / 结果</text>
-<rect x="260" y="564" width="40" height="40" rx="20" fill="#EADDFF"/>
+<text x="12" y="588" fill="#625C68" font-size="14">结果</text>
 <g fill="none" stroke="#625C68" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round">
-  <g transform="translate(268 572)" stroke="#211B2C"><rect x="3" y="5" width="18" height="14" rx="1"/><path d="M12 3v18"/></g>
+  <g transform="translate(268 572)"><rect x="3" y="5" width="18" height="14" rx="1"/><path d="M12 3v18"/></g>
   <g transform="translate(316 572)"><path d="M2 12q4-6 10-6t10 6q-4 6-10 6t-10-6z"/><circle cx="12" cy="12" r="3"/></g>
 </g>
 <rect x="12" y="612" width="164" height="42" rx="21" fill="#EADDFF"/>

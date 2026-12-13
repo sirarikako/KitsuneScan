@@ -14,6 +14,7 @@ import androidx.test.platform.app.InstrumentationRegistry
 import com.kitsunescan.MainActivity
 import com.kitsunescan.R
 import com.kitsunescan.core.data.ScanData
+import com.kitsunescan.core.data.ScanDatabase
 import com.kitsunescan.core.designsystem.UiPreferences
 import com.kitsunescan.engine.output.LayoutRules
 import com.kitsunescan.engine.output.Margins
@@ -300,24 +301,134 @@ class DocumentHomeDetailTest {
     }
 
     @Test fun detailDragAndSelectionKeepCommittedPageOrder() {
-        val (doc, pages) = seed("Reorder-" + UUID.randomUUID(), 2)
+        val (doc, pages) = seed("Reorder-" + UUID.randomUUID(), 3)
         click("document-$doc")
-        await("drag-${pages[0]}")
-        await("drag-${pages[1]}")
-        val first = ui.onNodeWithTag("drag-${pages[0]}")
-        val second = ui.onNodeWithTag("drag-${pages[1]}")
-        val distance = second.fetchSemanticsNode().boundsInRoot.center - first.fetchSemanticsNode().boundsInRoot.center
-        first.performTouchInput { swipe(center, center + distance, durationMillis = 650) }
-        ui.waitUntil(20_000) {
-            runBlocking { data().documents.observePages(doc).first().map { it.id } } == pages.reversed()
+        pages.forEach { await("page-$it") }
+        fun page(i: Int) = ui.onNodeWithTag("page-" + pages[i])
+        fun order() = runBlocking { data().documents.observePages(doc).first().map { it.id } }
+        fun centerOf(i: Int) = page(i).fetchSemanticsNode().boundsInRoot.center
+        val distance = centerOf(1) - centerOf(0)
+        val firstHeight = page(0).fetchSemanticsNode().boundsInRoot.height
+        ui.onNodeWithTag("detail-summary").assertTextEquals(ui.activity.getString(R.string.page_count, 3))
+        ui.onNodeWithText(ui.activity.getString(R.string.document_saved)).assertDoesNotExist()
+        ui.onNodeWithTag("drag-" + pages[0]).assertDoesNotExist()
+
+        // Long press on the preview itself. Make room before release, without writing to Room.
+        page(0).performTouchInput {
+            down(center)
+            advanceEventTime(viewConfiguration.longPressTimeoutMillis + 100)
+            moveBy(distance * .8f)
         }
-        ui.onNodeWithTag("page-${pages[0]}").performTouchInput { longClick() }
         await("selection-delete")
-        ui.onNodeWithTag("document-add").assertDoesNotExist()
+        page(0).assertIsSelected()
+        assertTrue(centerOf(0).x > centerOf(1).x)
+        assertEquals(pages, order())
+        ui.onNodeWithTag("pages-grid").performTouchInput { up() }
+        val swapped = listOf(pages[1], pages[0], pages[2])
+        ui.waitUntil(20_000) { order() == swapped }
+        ui.waitForIdle()
+        assertEquals(firstHeight, page(0).fetchSemanticsNode().boundsInRoot.height, 1f)
+        page(0).assertIsSelected()
+        click("page-" + pages[2])
+
+        // Selection survives lift. Moving again without a fresh hold cannot reorder.
+        page(0).performTouchInput { swipe(center, center - distance, durationMillis = 160) }
+        assertEquals(swapped, order())
+        page(0).performTouchInput {
+            down(center)
+            advanceEventTime(viewConfiguration.longPressTimeoutMillis + 100)
+            moveBy(-distance)
+            cancel()
+        }
+        ui.waitForIdle()
+        assertEquals(swapped, order())
+        assertTrue(centerOf(0).x > centerOf(1).x)
+        page(0).performTouchInput {
+            down(center)
+            advanceEventTime(viewConfiguration.longPressTimeoutMillis + 100)
+            moveBy(-distance)
+            up()
+        }
+        ui.waitUntil(20_000) { order() == pages }
+        page(0).assertIsSelected()
+        page(2).assertIsSelected()
+        page(1).assertIsNotSelected()
         click("selection-close")
-        await("document-print")
         await("document-add")
-        assertEquals(pages.reversed(), runBlocking { data().documents.observePages(doc).first().map { it.id } })
+        assertEquals(pages, order())
+    }
+
+    @Test fun detailEdgeScrollKeepsViewportOnCancelAndRejectedWrite() {
+        val (doc, pages) = seed("Rollback-" + UUID.randomUUID(), 16)
+        click("document-$doc")
+        await("page-" + pages.first())
+        val grid = ui.onNodeWithTag("pages-grid")
+        val first = ui.onNodeWithTag("page-" + pages.first())
+        val ninth = ui.onNodeWithTag("page-" + pages[8])
+        val origin = grid.fetchSemanticsNode().boundsInRoot.topLeft
+        val slot = first.fetchSemanticsNode().boundsInRoot.center - origin
+        fun scroll() = grid.fetchSemanticsNode().config[SemanticsProperties.VerticalScrollAxisRange].value()
+        fun dragToFirst() {
+            grid.performScrollToIndex(6)
+            val start = ninth.fetchSemanticsNode().boundsInRoot.center - origin
+            assertTrue(scroll() > 0f)
+            grid.performTouchInput {
+                down(start)
+                advanceEventTime(viewConfiguration.longPressTimeoutMillis + 100)
+                moveTo(Offset(slot.x, 4f))
+            }
+            ui.waitUntil(10_000) { scroll() == 0f }
+            grid.performTouchInput { moveTo(slot) }
+            ui.waitForIdle()
+            ninth.assertIsSelected()
+            assertTrue(first.fetchSemanticsNode().boundsInRoot.left > origin.x + slot.x)
+        }
+        fun checkRollback() {
+            ui.waitForIdle()
+            assertEquals(0f, scroll(), .1f)
+            assertEquals(slot, first.fetchSemanticsNode().boundsInRoot.center - origin)
+            assertEquals(pages, runBlocking { data().documents.observePages(doc).first().map { it.id } })
+            grid.performScrollToIndex(6)
+            ninth.assertIsSelected()
+        }
+
+        dragToFirst()
+        grid.performTouchInput { cancel() }
+        checkRollback()
+
+        // Reject the first final position after the transaction has staged temporary positions.
+        val room = ScanDatabase.open(InstrumentationRegistry.getInstrumentation().targetContext)
+        try {
+            val db = room.openHelper.writableDatabase
+            db.execSQL("""CREATE TRIGGER reject_grid_reorder BEFORE UPDATE OF position ON pages
+                WHEN NEW.documentId = '$doc' AND NEW.position = 0
+                BEGIN SELECT RAISE(ABORT, 'reject reorder'); END""")
+            try {
+                dragToFirst()
+                grid.performTouchInput { up() }
+                val error = ui.activity.getString(R.string.operation_failed)
+                ui.waitUntil(10_000) { ui.onAllNodesWithText(error).fetchSemanticsNodes().isNotEmpty() }
+                checkRollback()
+            } finally {
+                db.execSQL("DROP TRIGGER reject_grid_reorder")
+            }
+        } finally {
+            room.close()
+        }
+    }
+
+    @Test fun detailLongPressAloneSelectsAndSubsequentSwipeScrolls() {
+        val (doc, pages) = seed("Scroll-" + UUID.randomUUID(), 16)
+        click("document-$doc")
+        await("page-" + pages.first())
+        val first = ui.onNodeWithTag("page-" + pages.first())
+        first.performTouchInput { longClick() }
+        await("selection-delete")
+        first.assertIsSelected()
+        ui.onNodeWithTag("pages-grid").performTouchInput { swipeUp() }
+        ui.waitForIdle()
+        first.assertIsNotDisplayed()
+        assertEquals(pages, runBlocking { data().documents.observePages(doc).first().map { it.id } })
     }
 
     @Test fun homeMultiDocumentExportShowsOnlySelectedTotalPages() {

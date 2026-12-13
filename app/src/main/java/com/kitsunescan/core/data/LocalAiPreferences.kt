@@ -66,7 +66,7 @@ class LocalAiPreferences(context: Context) {
 
     fun resetDefaults() {
         val defaults = QualityPreset.entries.associateWith(QualityPresetConfig::factory)
-        val next = LocalRestorationParameters().withPaper(PreprocessingOptions()).withPreset(QualityPreset.BALANCED, defaults.getValue(QualityPreset.BALANCED))
+        val next = LocalRestorationParameters().withPaper(PaperConfig.defaults).withPreset(QualityPreset.BALANCED, defaults.getValue(QualityPreset.BALANCED))
         persist(next, defaults)
         _presets.value = defaults
         _state.value = next
@@ -99,7 +99,7 @@ class LocalAiPreferences(context: Context) {
             prefs.getString(KEY_PAPER, null)?.let { PaperConfig.decode(QualityConfigCodec.parse(it)) }
         }.getOrNull() ?: (prefs.all[KEY_BINARIZATION] as? Boolean)?.let {
             PreprocessingOptions(mode = legacyMode(it))
-        } ?: PreprocessingOptions()
+        } ?: PaperConfig.defaults
         return LocalRestorationParameters(
             backend = backend, threads = threads,
             strict = runCatching { prefs.getBoolean(KEY_STRICT, false) }.getOrDefault(false),

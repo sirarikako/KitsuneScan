@@ -187,6 +187,7 @@ class PhaseOneFlowTest {
         click("mock-run")
         awaitEnabled("compare-more")
         ui.onNodeWithTag("compare-mock-banner").assertIsDisplayed()
+        ui.onNodeWithTag("compare-slide-toggle").assertIsOff().performClick()
         ui.onNodeWithTag("compare-handle").assertExists()
         ui.onNodeWithTag("compare-handle").performTouchInput { swipe(center, center + Offset(30f, 0f)) }
         click("compare-more")
@@ -206,7 +207,15 @@ class PhaseOneFlowTest {
         click("mock-run")
         click("mock-apply")
         awaitEnabled("editor-undo")
-        click("editor-done")
+        val saved = runBlocking { data().documents.renderSnapshot(page) }
+        assertEquals("MOCK", saved.restoration?.actualBackend)
+        click("editor-undo")
+        awaitEnabled("editor-redo")
+        click("editor-back")
+        click("editor-continue")
+        click("editor-redo")
+        awaitEnabled("editor-undo")
+        click("editor-back")
         awaitEnabled("page-"+page)
         assertEquals("MOCK",runBlocking { data().documents.renderSnapshot(page).restoration?.actualBackend })
     }
@@ -298,7 +307,8 @@ class PhaseOneFlowTest {
             release.complete(Unit)
             awaitThumbnails()
             for (filter in listOf(PageFilter.ENHANCE, PageFilter.ORIGINAL, PageFilter.BLACK_WHITE)) {
-                click("filter-$filter")
+                ui.onNodeWithTag("filter-thumbnail-$filter", useUnmergedTree = true)
+                    .performScrollTo().performTouchInput { click(center) }
                 awaitEnabled("filter-$filter")
                 ui.onNodeWithTag("filter-$filter").assertIsSelected()
             }
