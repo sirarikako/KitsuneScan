@@ -230,12 +230,14 @@ fun DocumentScreen(
     val failedCount = pending.count { it.error != null }
     var editorPage by rememberSaveable { mutableStateOf<String?>(null) }
     var editorSession by rememberSaveable { mutableStateOf("") }
+    var editorTrigger by rememberSaveable { mutableStateOf(NavigationTrigger.RESTORED.name) }
     var editorImportChoice by rememberSaveable { mutableStateOf<ProcessingChoice?>(null) }
     var showRecovery by rememberSaveable { mutableStateOf(false) }
     var batchSheetOpen by rememberSaveable { mutableStateOf(false) }
     var batchImportChoice by rememberSaveable { mutableStateOf<ProcessingChoice?>(null) }
     var batchSheetSelection by rememberSaveable { mutableStateOf(arrayListOf<String>()) }
     var activeBatchJobId by rememberSaveable { mutableStateOf<String?>(null) }
+    var batchTrigger by rememberSaveable { mutableStateOf(NavigationTrigger.RESTORED.name) }
     val recoverable by remember(source) { source.documents.observeRecoverableDrafts() }.collectAsStateWithLifecycle(emptyList())
     val activeOrInterruptedJobs by remember(source) { source.batch.observeActiveOrInterruptedJobs() }.collectAsStateWithLifecycle(emptyList())
     val runningBatchJob = remember(activeOrInterruptedJobs) {
@@ -282,7 +284,10 @@ fun DocumentScreen(
             if (pendingJobId != null) {
                 val job = source.batch.getJob(pendingJobId)
                 if (!canNavigate()) return@LaunchedEffect
-                if (job != null) activeBatchJobId = pendingJobId
+                if (job != null) {
+                    batchTrigger = NavigationTrigger.NOTIFICATION.name
+                    activeBatchJobId = pendingJobId
+                }
                 onPendingJobConsumed()
             } else if (nextExternal != null) {
                 searchOpen = false
@@ -295,58 +300,44 @@ fun DocumentScreen(
     val sortName = prefs.settings.homeSortByName
     val editorInterface = rememberSaveableStateHolder()
     val activeSettingsStart = settingsStart?.let { SettingsStart.valueOf(it) }
-    if (activeSettingsStart != null) {
-        SettingsScreen(activity, start = activeSettingsStart) { settingsStart = null }
-        return
-    }
     val viewingBatchJob = activeBatchJobId
-    if (viewingBatchJob != null) {
-        BatchProgressScreen(
-            activity = activity,
-            source = source,
-            jobId = viewingBatchJob,
-            onClose = { activeBatchJobId = null }
-        )
-        return
-    }
     val outputDocument = if (outputDocuments.isEmpty()) document
         else documents.firstOrNull { it.id == outputDocuments.first() }
-    if (outputMode >= 0 && outputDocument != null) {
-        OutputScreen(activity, source, outputDocument, outputSelection.toSet().takeIf { it.isNotEmpty() },
-            outputMode == 1, documentIds = outputDocuments.toList().takeIf { it.isNotEmpty() }) {
-            outputMode = -1
-            outputDocuments = arrayListOf()
-        }
-        return
-    }
     val editing = editorPage
-    if (editing != null) {
-        val activeSession = editorSession
-        editorInterface.SaveableStateProvider(activeSession) {
-            EditorScreen(
-                pageId = editing,
-                session = activeSession,
-                initialImportChoice = editorImportChoice,
-                onInitialHandwritingConsumed = { editorImportChoice = null },
-                hasActiveBatchJob = runningBatchJob != null,
-                close = { target ->
-                    editorInterface.removeState(activeSession)
-                    editorImportChoice = null
-                    if (target != null) editorSession = UUID.randomUUID().toString()
-                    editorPage = target
-                },
-                openSettings = { start -> settingsStart = start.name },
-                vm = viewModel(key = "page-editor")
-            )
-        }
-        return
+    val destination: DocumentDestination = when {
+        activeSettingsStart != null -> DocumentDestination.Settings(
+            start = activeSettingsStart,
+            returnToEditor = editing != null,
+            returnDocumentId = document?.id
+        )
+        viewingBatchJob != null -> DocumentDestination.Batch(
+            jobId = viewingBatchJob,
+            sourceDocumentId = document?.id,
+            trigger = runCatching { NavigationTrigger.valueOf(batchTrigger) }.getOrDefault(NavigationTrigger.RESTORED)
+        )
+        outputMode >= 0 && outputDocument != null -> DocumentDestination.Output(
+            documentId = outputDocument.id,
+            printFirst = outputMode == 1,
+            selectedPages = outputSelection.toList(),
+            documentIds = outputDocuments.toList(),
+            sourceDocumentId = document?.id
+        )
+        editing != null -> DocumentDestination.Editor(
+            pageId = editing,
+            sessionId = editorSession,
+            sourceDocumentId = document?.id,
+            trigger = runCatching { NavigationTrigger.valueOf(editorTrigger) }.getOrDefault(NavigationTrigger.RESTORED)
+        )
+        document != null -> DocumentDestination.Detail(document.id)
+        else -> DocumentDestination.Home
     }
+    val isBrowserDestination = destination is DocumentDestination.Home || destination is DocumentDestination.Detail
     val recoverableScope = recoverable.filter { document == null || it.documentId == document.id }
     val recoverableJobsScope = actionableBatchJobs.filter { document == null || it.documentId == document.id }
-    if (showRecovery && recoverableScope.isEmpty() && recoverableJobsScope.isEmpty()) {
+    if (isBrowserDestination && showRecovery && recoverableScope.isEmpty() && recoverableJobsScope.isEmpty()) {
         LaunchedEffect(Unit) { showRecovery = false }
     }
-    if (showRecovery && (recoverableScope.isNotEmpty() || recoverableJobsScope.isNotEmpty())) {
+    if (isBrowserDestination && showRecovery && (recoverableScope.isNotEmpty() || recoverableJobsScope.isNotEmpty())) {
         RecoveryCenterDialog(
             drafts = recoverableScope,
             jobs = recoverableJobsScope,
@@ -355,11 +346,13 @@ fun DocumentScreen(
                 vm.select(item.documentId)
                 showRecovery = false
                 editorImportChoice = null
+                editorTrigger = NavigationTrigger.RECOVERY.name
                 editorSession = UUID.randomUUID().toString()
                 editorPage = item.pageId
             },
             onOpenJob = { job ->
                 showRecovery = false
+                batchTrigger = NavigationTrigger.RECOVERY.name
                 activeBatchJobId = job.id
             },
             onResumeJob = { job ->
@@ -371,6 +364,7 @@ fun DocumentScreen(
                             snack.showSnackbar(fgsStartFailedText)
                         }
                     }
+                    batchTrigger = NavigationTrigger.RECOVERY.name
                     activeBatchJobId = job.id
                 }
             },
@@ -386,7 +380,7 @@ fun DocumentScreen(
             }
         )
     }
-    if (renameId != null) {
+    if (isBrowserDestination && renameId != null) {
         ScanDialog(onDismissRequest = { renameId = null },
             title = { Text(stringResource(R.string.rename)) },
             text = { OutlinedTextField(renameText, { renameText = it }, singleLine = true) },
@@ -412,6 +406,7 @@ fun DocumentScreen(
         if (!vm.consumePostScanHandoff(handoff)) return@LaunchedEffect
         if (handoff.pageIds.size == 1) {
             editorImportChoice = handoff.choice
+            editorTrigger = NavigationTrigger.POST_SCAN_HANDOFF.name
             editorSession = UUID.randomUUID().toString()
             editorPage = handoff.pageIds.single()
         } else {
@@ -487,7 +482,7 @@ fun DocumentScreen(
             }
         }
     }
-    if (shareDocuments.isNotEmpty()) {
+    if (isBrowserDestination && shareDocuments.isNotEmpty()) {
         val targets = shareDocuments.mapNotNull { id -> documents.firstOrNull { it.id == id } }
         var shareContent by remember(source, shareDocuments, shareSelection, targets) { mutableStateOf<ShareContent?>(null) }
         var loadError by remember(source, shareDocuments, shareSelection) {
@@ -541,6 +536,13 @@ fun DocumentScreen(
             snapshot
         }
     }
+    // Keep the last rendered detail snapshot so an outgoing S04->S01 transition stays populated.
+    var lastDetailVisual by remember { mutableStateOf<DetailVisualSnapshot?>(null) }
+    if (document != null) {
+        SideEffect {
+            lastDetailVisual = DetailVisualSnapshot(document, pages, pageInfo)
+        }
+    }
     fun openPrint(ids: Set<String>) {
         outputDocuments = arrayListOf()
         outputSelection = ArrayList(ids)
@@ -550,20 +552,20 @@ fun DocumentScreen(
         deleteIds = ArrayList(ids); deleteDocument = docs
     }
     fun beginRename(doc: DocumentRow) { renameText = doc.name; renameId = doc.id }
-    BackHandler(enabled = selecting || (document == null && searchOpen) || selected != null) {
+    BackHandler(enabled = isBrowserDestination && (selecting || (document == null && searchOpen) || selected != null)) {
         if (!blocked) when {
             selecting -> exitSelection()
             document == null && searchOpen -> { searchOpen = false; search = "" }
             else -> vm.select(null)
         }
     }
-    if (deleteIds.isNotEmpty()) DeleteConfirmation(deleteIds.size, { deleteIds = arrayListOf() }, {
+    if (isBrowserDestination && deleteIds.isNotEmpty()) DeleteConfirmation(deleteIds.size, { deleteIds = arrayListOf() }, {
         if (deleteDocument) vm.deleteDocuments(deleteIds.toSet())
         else document?.let { vm.deletePages(it.id, deleteIds.toSet()) }
         if (selecting) updateSelection(emptyList())
         deleteIds = arrayListOf()
     })
-    if (sizeOpen && document != null && pageInfo.all { it != null }) {
+    if (isBrowserDestination && sizeOpen && document != null && pageInfo.all { it != null }) {
         val expected = pageInfo.filterNotNull().filter { !selecting || it.page.id in active }
             .associate { it.page.id to it.revision.id }
         ScanDialog(onDismissRequest = { sizeOpen = false }, title = { Text(stringResource(R.string.output_original_size)) },
@@ -576,113 +578,191 @@ fun DocumentScreen(
             } }, confirmButton = { ScanDialogAction(ScanDialogActionRole.Primary, enabled = expected.isNotEmpty(), onClick = { sizeOpen = false; vm.sizeRequest = SizeRequest(document.id, expected, onlyUnknown) }) { Text(stringResource(R.string.editor_apply)) } },
             dismissButton = { ScanDialogAction(ScanDialogActionRole.Neutral, onClick = { sizeOpen = false }) { Text(stringResource(R.string.cancel)) } })
     }
-    sizeRequest?.let { request ->
-        PhysicalSizeDialog(null, null, stringResource(R.string.output_original_size), { vm.sizeRequest = null }) { size ->
-            vm.sizeRequest = null
-            vm.setSizes(request, size)
+    if (isBrowserDestination) {
+        sizeRequest?.let { request ->
+            PhysicalSizeDialog(null, null, stringResource(R.string.output_original_size), { vm.sizeRequest = null }) { size ->
+                vm.sizeRequest = null
+                vm.setSizes(request, size)
+            }
         }
     }
-    val totalRecoverableCount = recoverableScope.size + recoverableJobsScope.size
-    if (document == null) {
-        DocumentHomeScreen(
-            source = source,
-            visibleDocuments = visibleDocuments,
-            sortedDocuments = sortedDocuments,
-            grid = grid,
-            sortName = sortName,
-            gridState = scrollRegistry.homeGridState,
-            listState = scrollRegistry.homeListState,
-            blocked = blocked,
-            interactionEnabled = true,
-            selecting = selecting,
-            active = active,
-            selectableIds = selectableIds,
-            allSelected = allSelected,
-            homeControls = homeControls,
-            searchOpen = searchOpen,
-            search = search,
-            sortOpen = sortOpen,
-            menuId = menuId,
-            snack = snack,
-            pausedExternalRequests = pausedExternalRequests,
-            failedCount = failedCount,
-            runningBatchJob = runningBatchJob,
-            recoverableCount = totalRecoverableCount,
-            hasRecoverableJobs = recoverableJobsScope.isNotEmpty(),
-            onRetryExternal = vm.externalImports::retry,
-            onOpenBatchJob = { activeBatchJobId = it },
-            onOpenRecovery = { showRecovery = true },
-            onExitSelection = ::exitSelection,
-            onUpdateSelection = ::updateSelection,
-            onSearchOpenChange = { searchOpen = it },
-            onSearchChange = { search = it },
-            onSortOpenChange = { sortOpen = it },
-            onSortByNameChange = { byName -> prefs.update { it.copy(homeSortByName = byName) } },
-            onToggleGrid = { prefs.update { it.copy(homeGrid = !it.homeGrid) } },
-            onOpenSettings = { settingsStart = SettingsStart.HOME.name },
-            onMenuIdChange = { menuId = it },
-            onSelectDocument = vm::select,
-            onToggleSelection = toggle,
-            onRenameDocument = ::beginRename,
-            onShareDocuments = { openShare(it) },
-            onDeleteDocuments = { askDelete(it, true) },
-            onOpenAddSources = { requestTarget = null; showAdd = true },
-            onStartPrimaryScan = {
-                requestTarget = null
-                if (prefs.settings.scanner == ScannerChoice.GOOGLE) startScanner() else startCamera()
+    DocumentNavigationHost(destination = destination) { dest, interactionEnabled ->
+        when (dest) {
+            is DocumentDestination.Home -> {
+                DocumentHomeScreen(
+                    source = source,
+                    visibleDocuments = visibleDocuments,
+                    sortedDocuments = sortedDocuments,
+                    grid = grid,
+                    sortName = sortName,
+                    gridState = scrollRegistry.homeGridState,
+                    listState = scrollRegistry.homeListState,
+                    blocked = blocked,
+                    interactionEnabled = interactionEnabled,
+                    selecting = if (document == null) selecting else false,
+                    active = if (document == null) active else emptySet(),
+                    selectableIds = if (document == null) selectableIds else emptyList(),
+                    allSelected = if (document == null) allSelected else false,
+                    homeControls = homeControls,
+                    searchOpen = searchOpen,
+                    search = search,
+                    sortOpen = if (interactionEnabled) sortOpen else false,
+                    menuId = if (interactionEnabled) menuId else null,
+                    snack = snack,
+                    pausedExternalRequests = pausedExternalRequests,
+                    failedCount = failedCount,
+                    runningBatchJob = runningBatchJob,
+                    recoverableCount = recoverable.size + actionableBatchJobs.size,
+                    hasRecoverableJobs = actionableBatchJobs.isNotEmpty(),
+                    onRetryExternal = vm.externalImports::retry,
+                    onOpenBatchJob = { jobId ->
+                        batchTrigger = NavigationTrigger.USER_TAP.name
+                        activeBatchJobId = jobId
+                    },
+                    onOpenRecovery = { showRecovery = true },
+                    onExitSelection = ::exitSelection,
+                    onUpdateSelection = ::updateSelection,
+                    onSearchOpenChange = { searchOpen = it },
+                    onSearchChange = { search = it },
+                    onSortOpenChange = { sortOpen = it },
+                    onSortByNameChange = { byName -> prefs.update { it.copy(homeSortByName = byName) } },
+                    onToggleGrid = { prefs.update { it.copy(homeGrid = !it.homeGrid) } },
+                    onOpenSettings = { settingsStart = SettingsStart.HOME.name },
+                    onMenuIdChange = { menuId = it },
+                    onSelectDocument = vm::select,
+                    onToggleSelection = toggle,
+                    onRenameDocument = ::beginRename,
+                    onShareDocuments = { openShare(it) },
+                    onDeleteDocuments = { askDelete(it, true) },
+                    onOpenAddSources = { requestTarget = null; showAdd = true },
+                    onStartPrimaryScan = {
+                        requestTarget = null
+                        if (prefs.settings.scanner == ScannerChoice.GOOGLE) startScanner() else startCamera()
+                    }
+                )
             }
-        )
-    } else {
-        DocumentDetailScreen(
-            source = source,
-            document = document,
-            pages = pages,
-            pageInfo = pageInfo,
-            gridState = scrollRegistry.detailGridState(document.id),
-            blocked = blocked,
-            interactionEnabled = true,
-            selecting = selecting,
-            active = active,
-            selectableIds = selectableIds,
-            allSelected = allSelected,
-            menuId = menuId,
-            snack = snack,
-            pausedExternalRequests = pausedExternalRequests,
-            failedCount = failedCount,
-            runningBatchJob = runningBatchJob,
-            recoverableCount = totalRecoverableCount,
-            hasRecoverableJobs = recoverableJobsScope.isNotEmpty(),
-            hasRecoverableDrafts = recoverableScope.isNotEmpty(),
-            vm = vm,
-            onRetryExternal = vm.externalImports::retry,
-            onOpenBatchJob = { activeBatchJobId = it },
-            onOpenRecovery = { showRecovery = true },
-            onBack = { vm.select(null) },
-            onExitSelection = ::exitSelection,
-            onUpdateSelection = ::updateSelection,
-            onMenuIdChange = { menuId = it },
-            onRenameDocument = ::beginRename,
-            onDeleteDocument = { askDelete(it, true) },
-            onOpenOriginalSize = { onlyUnknown = true; sizeOpen = true },
-            onOpenBatchSheet = { selectedIds ->
-                batchSheetSelection = ArrayList(selectedIds)
-                batchImportChoice = null
-                batchSheetOpen = true
-            },
-            onSharePages = { selectedIds -> openShare(listOf(document.id), selectedIds) },
-            onPrintPages = ::openPrint,
-            onDeletePages = { selectedIds -> askDelete(selectedIds, false) },
-            onAddPages = { requestTarget = document.id; showAdd = true },
-            onToggleSelection = toggle,
-            onEditPage = { pageId ->
-                editorImportChoice = null
-                editorSession = UUID.randomUUID().toString()
-                editorPage = pageId
+            is DocumentDestination.Detail -> {
+                val liveDoc = document?.takeIf { it.id == dest.documentId }
+                val cachedDetail = lastDetailVisual?.takeIf { it.document.id == dest.documentId }
+                val detailDoc = liveDoc ?: documents.firstOrNull { it.id == dest.documentId } ?: cachedDetail?.document
+                if (detailDoc != null) {
+                    val detailPages = if (liveDoc != null) pages else cachedDetail?.pages.orEmpty()
+                    val detailPageInfo = if (liveDoc != null) pageInfo else cachedDetail?.pageInfo.orEmpty()
+                    val detailRecoverable = recoverable.filter { it.documentId == detailDoc.id }
+                    val detailRecoverableJobs = actionableBatchJobs.filter { it.documentId == detailDoc.id }
+                    DocumentDetailScreen(
+                        source = source,
+                        document = detailDoc,
+                        pages = detailPages,
+                        pageInfo = detailPageInfo,
+                        gridState = scrollRegistry.detailGridState(detailDoc.id),
+                        blocked = blocked,
+                        interactionEnabled = interactionEnabled,
+                        selecting = if (liveDoc != null) selecting else false,
+                        active = if (liveDoc != null) active else emptySet(),
+                        selectableIds = if (liveDoc != null) selectableIds else emptyList(),
+                        allSelected = if (liveDoc != null) allSelected else false,
+                        menuId = if (interactionEnabled) menuId else null,
+                        snack = snack,
+                        pausedExternalRequests = pausedExternalRequests,
+                        failedCount = failedCount,
+                        runningBatchJob = runningBatchJob,
+                        recoverableCount = detailRecoverable.size + detailRecoverableJobs.size,
+                        hasRecoverableJobs = detailRecoverableJobs.isNotEmpty(),
+                        hasRecoverableDrafts = detailRecoverable.isNotEmpty(),
+                        vm = vm,
+                        onRetryExternal = vm.externalImports::retry,
+                        onOpenBatchJob = { jobId ->
+                            batchTrigger = NavigationTrigger.USER_TAP.name
+                            activeBatchJobId = jobId
+                        },
+                        onOpenRecovery = { showRecovery = true },
+                        onBack = { vm.select(null) },
+                        onExitSelection = ::exitSelection,
+                        onUpdateSelection = ::updateSelection,
+                        onMenuIdChange = { menuId = it },
+                        onRenameDocument = ::beginRename,
+                        onDeleteDocument = { askDelete(it, true) },
+                        onOpenOriginalSize = { onlyUnknown = true; sizeOpen = true },
+                        onOpenBatchSheet = { selectedIds ->
+                            batchSheetSelection = ArrayList(selectedIds)
+                            batchImportChoice = null
+                            batchSheetOpen = true
+                        },
+                        onSharePages = { selectedIds -> openShare(listOf(detailDoc.id), selectedIds) },
+                        onPrintPages = ::openPrint,
+                        onDeletePages = { selectedIds -> askDelete(selectedIds, false) },
+                        onAddPages = { requestTarget = detailDoc.id; showAdd = true },
+                        onToggleSelection = toggle,
+                        onEditPage = { pageId ->
+                            editorImportChoice = null
+                            editorTrigger = NavigationTrigger.USER_TAP.name
+                            editorSession = UUID.randomUUID().toString()
+                            editorPage = pageId
+                        }
+                    )
+                }
             }
-        )
+            is DocumentDestination.Editor -> {
+                editorInterface.SaveableStateProvider(dest.sessionId) {
+                    EditorScreen(
+                        pageId = dest.pageId,
+                        session = dest.sessionId,
+                        initialImportChoice = editorImportChoice,
+                        onInitialHandwritingConsumed = { editorImportChoice = null },
+                        hasActiveBatchJob = runningBatchJob != null,
+                        interactionEnabled = interactionEnabled,
+                        close = { target ->
+                            editorInterface.removeState(dest.sessionId)
+                            editorImportChoice = null
+                            if (target != null) editorSession = UUID.randomUUID().toString()
+                            editorPage = target
+                        },
+                        openSettings = { start -> settingsStart = start.name },
+                        vm = viewModel(key = "page-editor")
+                    )
+                }
+            }
+            is DocumentDestination.Batch -> {
+                BatchProgressScreen(
+                    activity = activity,
+                    source = source,
+                    jobId = dest.jobId,
+                    interactionEnabled = interactionEnabled,
+                    onClose = { activeBatchJobId = null }
+                )
+            }
+            is DocumentDestination.Output -> {
+                val outDoc = documents.firstOrNull { it.id == dest.documentId } ?: outputDocument
+                if (outDoc != null) {
+                    OutputScreen(
+                        activity = activity,
+                        data = source,
+                        document = outDoc,
+                        selected = dest.selectedPages.toSet().takeIf { it.isNotEmpty() },
+                        printFirst = dest.printFirst,
+                        documentIds = dest.documentIds.takeIf { it.isNotEmpty() },
+                        interactionEnabled = interactionEnabled
+                    ) {
+                        outputMode = -1
+                        outputDocuments = arrayListOf()
+                    }
+                }
+            }
+            is DocumentDestination.Settings -> {
+                SettingsScreen(
+                    activity = activity,
+                    start = dest.start,
+                    interactionEnabled = interactionEnabled
+                ) {
+                    settingsStart = null
+                }
+            }
+        }
     }
+
     // A restored selection must never temporarily become an all-pages operation.
-    if (batchSheetOpen && document != null &&
+    if (isBrowserDestination && batchSheetOpen && document != null &&
         batchSheetSelection.all { id -> pages.any { it.id == id } }) {
         val selectedIds = batchSheetSelection.filter { id -> pages.any { it.id == id } }.toSet()
         val targetPages = if (selectedIds.isEmpty()) pages else pages.filter { it.id in selectedIds }
@@ -715,6 +795,7 @@ fun DocumentScreen(
                             parameters = params
                         )
                         val launched = source.batch.launchJobInForeground(activity, job.id)
+                        batchTrigger = NavigationTrigger.USER_TAP.name
                         activeBatchJobId = job.id
                         if (launched.isFailure) {
                             snack.showSnackbar(fgsStartFailedText)
@@ -729,6 +810,12 @@ fun DocumentScreen(
         )
     }
 }
+
+private data class DetailVisualSnapshot(
+    val document: DocumentRow,
+    val pages: List<PageRow>,
+    val pageInfo: List<RenderSnapshot?>
+)
 
 @Composable
 private fun DeleteConfirmation(count: Int, dismiss: () -> Unit, confirm: () -> Unit) {

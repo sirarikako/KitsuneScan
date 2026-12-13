@@ -208,6 +208,7 @@ internal fun BatchProgressScreen(
     activity: Activity,
     source: ScanData,
     jobId: String,
+    interactionEnabled: Boolean = true,
     onClose: () -> Unit
 ) {
     val scope = rememberCoroutineScope()
@@ -219,7 +220,7 @@ internal fun BatchProgressScreen(
     var askCancel by remember(jobId) { mutableStateOf(false) }
     var actionBusy by remember(jobId) { mutableStateOf(false) }
 
-    BackHandler { onClose() }
+    BackHandler(enabled = interactionEnabled) { onClose() }
 
     if (askCancel && job != null) {
         ScanDialog(

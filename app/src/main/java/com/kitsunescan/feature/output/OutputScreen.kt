@@ -74,7 +74,7 @@ internal fun Modifier.outputInsets(bars: PaddingValues, keyboard: WindowInsets):
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun OutputScreen(activity:Activity,data:ScanData,document:DocumentRow,selected:Set<String>?,
-    printFirst:Boolean,documentIds:List<String>?=null,close:()->Unit){
+    printFirst:Boolean,documentIds:List<String>?=null,interactionEnabled:Boolean=true,close:()->Unit){
     val prefs=data.outputPreferences
     val scope=rememberCoroutineScope()
     val exporter=remember(data){NativePdfExporter(data.renderer)}
@@ -152,12 +152,24 @@ fun OutputScreen(activity:Activity,data:ScanData,document:DocumentRow,selected:S
         try{p.placement();null}catch(e:LayoutException){e.problem}catch(_:IllegalArgumentException){LayoutProblem.UNKNOWN_SIZE}
     }
     val canLayout=!loading&&!working&&pages.isNotEmpty()&&layoutFailure==null&&!mock&&validRules!=null
-    var preview by remember{mutableStateOf<Bitmap?>(null)}
-    LaunchedEffect(page?.revision?.id){
-        preview=null
-        if(page!=null)try{preview=data.renderer.render(page,RenderSpec(maxEdge=960))}
-        catch(e:CancellationException){throw e}catch(_:Exception){error=failed}
+    val currentPageKey=page?.let{it.page.id to it.revision.id}
+    var previewBitmap by remember(currentPageKey){mutableStateOf<Bitmap?>(null)}
+    var previewFailed by remember(currentPageKey){mutableStateOf(false)}
+    val temporaryThumbnail=remember(data,currentPageKey){
+        currentPageKey?.let{(pageId,revisionId)->data.thumbnails.peek(pageId,revisionId)}
     }
+    LaunchedEffect(currentPageKey){
+        previewBitmap=null
+        previewFailed=false
+        if(page!=null)try{
+            previewBitmap=data.renderer.render(page,RenderSpec(maxEdge=960))
+        }catch(e:CancellationException){throw e}
+        catch(_:Exception){
+            previewFailed=true
+            error=failed
+        }
+    }
+    val preview=previewBitmap ?: temporaryThumbnail
     val createPdf=rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/pdf")){uri->
         // handled by shared copy function via a launch below
         val path=stagedPath
@@ -238,7 +250,7 @@ fun OutputScreen(activity:Activity,data:ScanData,document:DocumentRow,selected:S
         }catch(e:Exception){error=e.message?:failed}
     }
     fun back(){if(!working&&stagedPath==null){if(tab==1&&!printFirst)tab=0 else close()}}
-    BackHandler{back()}
+    BackHandler(enabled = interactionEnabled){back()}
     if(showSize && page!=null) PhysicalSizeDialog(
         page.geometry.physicalWidthMm?.let{MmSize(it,checkNotNull(page.geometry.physicalHeightMm))},
         page.geometry.width.toDouble()/page.geometry.height,stringResource(R.string.output_original_size),{showSize=false}){size->
@@ -298,12 +310,15 @@ fun OutputScreen(activity:Activity,data:ScanData,document:DocumentRow,selected:S
             val previewHeight=(maxHeight*.40f).coerceIn(144.dp,280.dp)
             val pagePlacement=runCatching{pages.getOrNull(index)?.placement()}.getOrNull()
             val previewPanel: @Composable () -> Unit = {
-                if(page!=null && printing){
-                    val g=page.geometry
-                    val placement=pagePlacement
-                    if(validRules!=null){
-                        if(placement!=null)LayoutPreview(preview,validRules.paper,placement,guide,previewHeight)
-                        else {
+                if(printing){
+                    if(page!=null && validRules!=null){
+                        val g=page.geometry
+                        val placement=pagePlacement
+                        val displayBitmap=preview?.takeUnless{it.isRecycled}
+                        val showError=previewFailed && displayBitmap==null
+                        if(placement!=null){
+                            LayoutPreview(displayBitmap,validRules.paper,placement,guide,previewHeight,showError)
+                        }else{
                             val r=validRules
                             val safe=MmRect(r.margins.left,r.margins.top,r.paper.width-r.margins.right,r.paper.height-r.margins.bottom)
                             val target=when(r.mode){PrintMode.CUSTOM_SIZE->r.custom;PrintMode.ORIGINAL_SIZE->g.physicalWidthMm?.let{MmSize(it,checkNotNull(g.physicalHeightMm))};else->null}
@@ -312,9 +327,19 @@ fun OutputScreen(activity:Activity,data:ScanData,document:DocumentRow,selected:S
                                 val y=safe.top+(safe.height-target.height)*r.vertical
                                 Placement(safe,MmRect(x,y,x+target.width,y+target.height),false)
                             }else null
-                            LayoutPreview(if(shown!=null)preview else null,r.paper,shown,guide,previewHeight)
+                            LayoutPreview(if(shown!=null)displayBitmap else null,r.paper,shown,guide,previewHeight,showError && shown!=null)
                         }
-                    }else Box(Modifier.fillMaxWidth().height(previewHeight).background(Color(0xFF383838)))
+                    }else{
+                        // Reserve stable preview area before snapshots finish loading or when rules are invalid,
+                        // without fabricating a fake print layout.
+                        Box(
+                            Modifier.fillMaxWidth().height(previewHeight).testTag("output-preview-placeholder")
+                                .background(Color(0xFF383838)),
+                            contentAlignment=Alignment.Center
+                        ){
+                            if(loading) CircularProgressIndicator(Modifier.size(24.dp), color=Color.White)
+                        }
+                    }
                 }
             }
             Column(Modifier.fillMaxSize()){
@@ -322,8 +347,8 @@ fun OutputScreen(activity:Activity,data:ScanData,document:DocumentRow,selected:S
                 Column(Modifier.fillMaxWidth().weight(1f).verticalScroll(if(printing)printScroll else exportScroll)
                     .testTag(if(printing)"print-content" else "export-content"),
                     verticalArrangement=Arrangement.spacedBy(if(printing)8.dp else 12.dp)) content@{
-                    if(loading){LinearProgressIndicator(Modifier.fillMaxWidth());return@content}
                     if(printing&&!pinPreview)previewPanel()
+                    if(loading){LinearProgressIndicator(Modifier.fillMaxWidth());return@content}
                     error?.let{Text(it,color=MaterialTheme.colorScheme.error)}
                     status?.let{Text(it)}
                     if(working){
@@ -477,8 +502,8 @@ internal suspend fun copyToUri(activity:Activity,file:File,uri:Uri)=withContext(
     }}
 }
 
-@Composable private fun LayoutPreview(bitmap:Bitmap?,paper:MmSize,placement:Placement?,guide:Boolean,height:Dp){
-    val image=bitmap?.asImageBitmap()
+@Composable private fun LayoutPreview(bitmap:Bitmap?,paper:MmSize,placement:Placement?,guide:Boolean,height:Dp,failed:Boolean=false){
+    val image=bitmap?.takeUnless{it.isRecycled}?.asImageBitmap()
     Box(Modifier.fillMaxWidth().height(height).testTag("output-preview").background(Color(0xFF383838)).padding(10.dp),contentAlignment=Alignment.Center){
         Canvas(Modifier.fillMaxSize()){
             val scale=minOf(size.width/paper.width,size.height/paper.height).toFloat()
@@ -496,6 +521,11 @@ internal suspend fun copyToUri(activity:Activity,file:File,uri:Uri)=withContext(
             }
             if(guide&&safe!=null&&safe.width>0&&safe.height>0)drawRect(Color(0xFF67558D),Offset(x(safe.left),y(safe.top)),
                 Size(safe.width.toFloat()*scale,safe.height.toFloat()*scale),style=Stroke(1.dp.toPx(),pathEffect=PathEffect.dashPathEffect(floatArrayOf(6.dp.toPx(),4.dp.toPx()))))
+        }
+        if(failed && image==null){
+            Surface(shape=MaterialTheme.shapes.small, modifier=Modifier.testTag("output-preview-failed")){
+                Text(stringResource(R.string.preview_failed), Modifier.padding(horizontal=8.dp, vertical=4.dp), style=MaterialTheme.typography.labelSmall)
+            }
         }
     }
 }

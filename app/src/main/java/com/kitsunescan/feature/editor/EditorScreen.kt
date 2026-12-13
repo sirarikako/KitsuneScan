@@ -25,6 +25,7 @@ fun EditorScreen(
     vm: EditorViewModel,
     initialImportChoice: ProcessingChoice? = null,
     hasActiveBatchJob: Boolean = false,
+    interactionEnabled: Boolean = true,
     onInitialHandwritingConsumed: () -> Unit = {}
 ) {
     val state by vm.state.collectAsStateWithLifecycle()
@@ -84,7 +85,7 @@ fun EditorScreen(
         if (!vm.handleDraftBack()) leave(null)
     }
 
-    BackHandler(enabled = state.handlesDraftBack) {
+    BackHandler(enabled = interactionEnabled && state.handlesDraftBack) {
         back()
     }
 

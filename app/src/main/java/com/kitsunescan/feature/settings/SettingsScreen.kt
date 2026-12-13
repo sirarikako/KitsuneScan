@@ -41,7 +41,12 @@ private enum class SettingsPage(@StringRes val title: Int) {
 }
 
 @Composable
-fun SettingsScreen(activity: Activity, start: SettingsStart = SettingsStart.HOME, close: () -> Unit) {
+fun SettingsScreen(
+    activity: Activity,
+    start: SettingsStart = SettingsStart.HOME,
+    interactionEnabled: Boolean = true,
+    close: () -> Unit
+) {
     val prefs = LocalUiPreferences.current
     val settings = prefs.settings
     val scope = rememberCoroutineScope()
@@ -81,7 +86,7 @@ fun SettingsScreen(activity: Activity, start: SettingsStart = SettingsStart.HOME
             else -> if (start == SettingsStart.HOME) navigate(SettingsPage.HOME) else close()
         }
     }
-    BackHandler { back() }
+    BackHandler(enabled = interactionEnabled) { back() }
     if (calibration) scanData?.let { data ->
         CalibrationOutput(activity, data) { calibration = false }
     }
