@@ -40,7 +40,7 @@ fun EditorScreen(
         return
     }
     LaunchedEffect(opening?.nonce, state.previewFailed) {
-        if (state.previewFailed && opening != null) controller?.markDegraded(opening.nonce)
+        if (state.previewFailed && opening != null) controller.markDegraded(opening.nonce)
     }
     // Consume only after this session has finished initialization. A retained VM
     // keeps the pending request through rotation; restored navigation cannot replay it.

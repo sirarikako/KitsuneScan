@@ -30,7 +30,7 @@ import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInRoot
@@ -229,7 +229,13 @@ internal fun WorkspaceCanvas(
         }
         Canvas(
             Modifier.fillMaxSize()
-                .graphicsLayer { alpha = if (hiddenBySharedOverlay) 0f else 1f }
+                .drawWithContent {
+                    if (!hiddenBySharedOverlay) drawContent()
+                    else if (rootOrigin != null && origin == rootOrigin &&
+                        !size.isEmpty() && !busy && visit.interactive && bitmap === verified) {
+                        sharedTransition.markHandedOff(observed, verified)
+                    }
+                }
                 .onGloballyPositioned { origin = it.positionInRoot() }
                 .semantics { contentDescription = description }
                 .testTag(when {

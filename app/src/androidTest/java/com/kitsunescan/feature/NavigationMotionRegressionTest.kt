@@ -436,6 +436,15 @@ class NavigationMotionRegressionTest {
         }
         ui.mainClock.advanceTimeBy(50L)
         ui.waitForIdle()
+        // Resource availability alone cannot complete the flight.
+        ui.runOnUiThread {
+            val placed = controller.activeFlight!!
+            controller.markHandedOff(placed, thumb)
+            assertSame(placed, controller.activeFlight)
+            controller.markHandedOff(placed, preview)
+        }
+        ui.mainClock.advanceTimeByFrame()
+        ui.waitForIdle()
         assertNull(controller.activeFlight)
         assertFalse(controller.isHidingPage("p1"))
 
@@ -507,7 +516,7 @@ class NavigationMotionRegressionTest {
                 assertEquals(0f, fresh.progress.value, 0f)
                 move(next.translate(.1f, 0f))
                 controller.markWaitingForReady(stale)
-                controller.markHandedOff(stale)
+                controller.markHandedOff(stale, bitmap)
                 assertSame(fresh, controller.activeFlight)
                 assertEquals(SharedImagePhase.FLYING, fresh.phase)
             }
@@ -555,7 +564,7 @@ class NavigationMotionRegressionTest {
         c.markWaitingForReady(c.activeFlight!!)
         val held = c.activeFlight!!
         c.updateCloseTarget("p", rect, 3L, "d", held, null, null, false)
-        c.markHandedOff(held)
+        c.markHandedOff(held, bmp)
         assertFalse(c.activeFlight!!.targetReady)
         c.updateCloseTarget("p", rect, 3L, "d", c.activeFlight!!, "changed", visual, false)
         assertNull(c.activeFlight)

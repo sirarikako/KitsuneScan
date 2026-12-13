@@ -173,4 +173,5 @@ S25 1200 万像素目标：冷启动 <=20s、复用 <=12s、采样 PSS 尽量 <=
 
 - 在 NavigationMotionRegressionTest 用受控时钟分别于飞行中、到达后重新定位，比较换段前后的绘制矩形。覆盖重复定位、迟到完成、旧会话、未知或不同版本、布局过期、资源撤销、离屏、失败、超时以及零动画双向入口。
 - EditorWorkspaceVisualTest 的 exitRetainsRealEditorAcrossTransactionAndNavigation 使用真实编辑器、写入失败后重试与实际 PageThumbnail。对比提交前、关闭通知后及退场首帧的顶部、画布和底部像素，检查中间帧与最终缩略图。CI 的 comparison-screenshots-motion 内 editor-exit 目录提供五帧。此用例有意将导航通知与切换分开，便于检查关闭边界。
+- DocumentHomeDetailTest 在三页文档的中间页阻塞预览，检查翻页和保存禁用、系统返回、同页重入、放大退出及零动画双向切换。
 - 真机补验多页翻页与工具禁用、立即返回重入、原图无修改退出、放弃恢复草稿、放大退出、裁剪保存、直接关闭、设置往返、目标滚出及更换正式版本。检查首个接管帧无双图、旧图或缺失工具栏。保留 S01、批量任务、S13 高清提升、事务与工作区裁剪兼容性回归。

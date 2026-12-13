@@ -247,8 +247,7 @@ internal class EditorTransactionController(
         val dirty = active.workingRevisionId != active.baseRevisionId
         val outcome = if (save && dirty) {
             val committed = source.documents.commitDraft(active.pageId, active.token, active.generation)
-            check(committed.id == active.workingRevisionId)
-            val matchingStable = stable?.takeIf { snap?.revision?.id == active.workingRevisionId }
+            val matchingStable = stable?.takeIf { snap?.revision?.id == committed.id && committed.id == active.workingRevisionId }
             EditorExitOutcome(
                 pageId = active.pageId,
                 saved = true,

@@ -1,5 +1,8 @@
 package com.kitsunescan.feature
 
+import androidx.lifecycle.ViewModelProvider
+import com.kitsunescan.feature.editor.EditorViewModel
+import kotlinx.coroutines.CompletableDeferred
 import android.graphics.Bitmap
 import android.graphics.Color
 import androidx.compose.ui.MotionDurationScale
@@ -66,6 +69,93 @@ class DocumentHomeDetailTest {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         UiPreferences(context).update { it.copy(homeGrid = true, homeSortByName = false) }
         if (ids.isNotEmpty()) data().documents.deleteDocuments(ids.toSet())
+    }
+
+    @Test fun sharedOpenCanReturnDuringPreviewThenReopenSamePage() {
+        val (id, pages) = seed("Interrupted preview", 3)
+        val page = pages[1]
+        click("document-$id")
+        val source = data()
+        val head = runBlocking { source.documents.head(page) }
+        await("page-$page")
+        ui.waitUntil(20_000) { source.thumbnails.peek(page, head.revisionId) != null }
+        ui.waitForIdle()
+        val vm = ui.runOnIdle {
+            ViewModelProvider(ui.activity)["page-editor", EditorViewModel::class.java]
+        }
+        val gate = CompletableDeferred<Unit>()
+        val rendering = CompletableDeferred<Unit>()
+        vm.beforePreview = { stage ->
+            if (stage == com.kitsunescan.feature.editor.EditorPreviewStage.BITMAP) {
+                rendering.complete(Unit)
+                gate.await()
+            }
+        }
+        ui.mainClock.autoAdvance = false
+        try {
+            ui.onNodeWithTag("page-$page").performClick()
+            ui.mainClock.advanceTimeBy(64)
+            ui.waitUntil(20_000) { rendering.isCompleted }
+            ui.mainClock.advanceTimeBy(64)
+            ui.onNodeWithTag("shared-image-overlay").assertExists()
+            ui.onNodeWithTag("editor-previous").assertIsNotEnabled()
+            ui.onNodeWithTag("editor-next").assertIsNotEnabled()
+            ui.onNodeWithTag("editor-done").assertIsNotEnabled()
+            ui.onNodeWithTag("editor-tab-0").assertIsNotEnabled()
+            val session = vm.state.value.sessionId
+            ui.runOnIdle { ui.activity.onBackPressedDispatcher.onBackPressed() }
+            ui.mainClock.advanceTimeByFrame()
+            gate.complete(Unit)
+            ui.mainClock.autoAdvance = true
+            ui.waitUntil(20_000) { vm.state.value.closed }
+            await("page-$page")
+            ui.waitForIdle()
+            ui.onNodeWithTag("shared-image-overlay").assertDoesNotExist()
+            click("page-$page")
+            ui.waitUntil(20_000) {
+                ui.onAllNodes(hasTestTag("editor-done") and isEnabled()).fetchSemanticsNodes().isNotEmpty()
+            }
+            assertNotEquals(session, vm.state.value.sessionId)
+            ui.onNodeWithTag("editor-next").assertIsEnabled()
+            ui.onNodeWithTag("editor-canvas").performTouchInput { doubleClick() }
+            ui.waitForIdle()
+            click("editor-back")
+            await("page-$page")
+            ui.waitForIdle()
+            ui.onNodeWithTag("shared-image-overlay").assertDoesNotExist()
+            assertEquals(head, runBlocking { source.documents.head(page) })
+        } finally {
+            gate.complete(Unit)
+            vm.beforePreview = {}
+            ui.mainClock.autoAdvance = true
+        }
+    }
+
+    @Test fun zeroScaleRealThumbnailEditorRoundTripHasNoSharedWait() {
+        motion.scaleFactor = 0f
+        val (doc, pages) = seed("Zero motion", 3)
+        val page = pages[1]
+        click("document-$doc")
+        await("page-$page")
+        val source = data()
+        val head = runBlocking { source.documents.head(page) }
+        ui.waitUntil(20_000) { source.thumbnails.peek(page, head.revisionId) != null }
+        ui.waitForIdle()
+        repeat(2) {
+            click("page-$page")
+            await("editor-done")
+            ui.onNodeWithTag("shared-image-overlay").assertDoesNotExist()
+            ui.waitUntil(20_000) {
+                ui.onAllNodes(hasTestTag("editor-done") and isEnabled()).fetchSemanticsNodes().isNotEmpty()
+            }
+            ui.onNodeWithTag("editor-previous").assertIsEnabled()
+            ui.onNodeWithTag("editor-next").assertIsEnabled()
+            ui.onNodeWithTag("editor-tab-0").assertIsEnabled()
+            click("editor-back")
+            await("page-$page")
+            ui.onNodeWithTag("shared-image-overlay").assertDoesNotExist()
+            ui.onNodeWithTag("editor-exit-backdrop").assertDoesNotExist()
+        }
     }
 
     @Test fun homeRestoresDisplayAndSortPreferences() {

@@ -326,16 +326,19 @@ internal class SharedImageTransitionController(private val motionScale: MotionDu
         activeFlight = current.copy(phase = SharedImagePhase.WAITING_FOR_TARGET_READY)
     }
 
-    fun markHandedOff(segment: SharedImageFlight) {
+    // Invoked only by the placed target's draw pass. The current frame still
+    // belongs to the overlay. The next composition reveals the target and
+    // removes the overlay in one change.
+    fun markHandedOff(segment: SharedImageFlight, drawnBitmap: Bitmap?) {
         val current = activeFlight ?: return
         if (current !== segment || current.phase != SharedImagePhase.WAITING_FOR_TARGET_READY ||
-            !current.targetReady || current.bitmap.isRecycled) return
+            !current.targetReady || current.targetBitmap !== drawnBitmap || current.bitmap.isRecycled) return
         clearFlight()
     }
 
-    fun markDegraded(nonce: Long? = null) {
+    fun markDegraded(nonce: Long) {
         val current = activeFlight ?: return
-        if (nonce != null && current.nonce != nonce) return
+        if (current.nonce != nonce) return
         activeFlight = null
         lastDrawnRect = null
     }
@@ -414,13 +417,6 @@ internal fun SharedImageOverlay(
         if (flight.phase == SharedImagePhase.FLYING) {
             flight.progress.animateTo(1f, ScanMotion.sharedImageTween(flight.duration))
             controller.markWaitingForReady(flight)
-        }
-    }
-
-    LaunchedEffect(flight) {
-        if (flight.phase == SharedImagePhase.WAITING_FOR_TARGET_READY && flight.targetReady) {
-            withFrameNanos { }
-            controller.markHandedOff(flight)
         }
     }
 

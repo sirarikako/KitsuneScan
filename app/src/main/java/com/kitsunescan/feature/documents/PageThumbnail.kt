@@ -16,7 +16,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.asImageBitmap
-import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
@@ -132,20 +132,20 @@ internal fun PageThumbnail(
     }
     DisposableEffect(observed?.nonce) {
         onDispose {
-            if (observed != null) sharedTransition?.markDegraded(observed.nonce)
+            if (observed != null) sharedTransition.markDegraded(observed.nonce)
         }
     }
     val container = measured
     if (boundsRegistry != null && container != null) {
         SideEffect {
-            val confirmed = displayed != null && displayedVisual?.confirmed == true && confirmedRevision == displayedVisual.revisionId &&
+            val confirmed = displayed != null && displayedVisual.confirmed && confirmedRevision == displayedVisual.revisionId &&
                 displayedVisual.generation == confirmedGeneration
             val imgRect = displayed?.let { computeFitImageRect(container, it.width, it.height) } ?: Rect.Zero
             val anchor = ThumbnailAnchor(page.id, displayedVisual?.revisionId, displayed, container, imgRect,
                 visible = !container.isEmpty, confirmed = confirmed, layoutEpoch = epoch)
             boundsRegistry.update(anchor)
             if (observed != null) {
-                sharedTransition?.updateCloseTarget(
+                sharedTransition.updateCloseTarget(
                     page.id, if (confirmed) imgRect else anchor.targetRectForAspect(observed.sourceWidth, observed.sourceHeight),
                     epoch, page.documentId, observed, confirmedRevision, displayedVisual.takeIf { confirmed }, loadFailed
                 )
@@ -179,7 +179,13 @@ internal fun PageThumbnail(
                     contentDescription = stringResource(R.string.preview),
                     modifier = Modifier
                         .fillMaxSize()
-                        .graphicsLayer { alpha = if (hiddenByOverlay) 0f else 1f }
+                        .drawWithContent {
+                            if (!hiddenByOverlay) drawContent()
+                            else if (observed != null && measured == container && container?.isEmpty == false &&
+                                !size.isEmpty() && boundsRegistry?.currentEpoch == epoch) {
+                                sharedTransition.markHandedOff(observed, displayed)
+                            }
+                        }
                         .then(imageModifier),
                     contentScale = ContentScale.Fit
                 )
