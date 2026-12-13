@@ -32,7 +32,6 @@ import androidx.compose.ui.unit.sp
 import com.kitsunescan.R
 import com.kitsunescan.core.data.RenderSnapshot
 import com.kitsunescan.core.designsystem.*
-import com.kitsunescan.engine.ai.RestorationCandidate
 import com.kitsunescan.engine.renderer.*
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.currentCoroutineContext
@@ -43,7 +42,7 @@ private data class NativeComparison(val images: Pair<Bitmap, Bitmap>? = null, va
 @Composable
 internal fun CompareScreen(
     snapshot: RenderSnapshot,
-    candidate: RestorationCandidate,
+    candidateSession: CandidateSession,
     busy: Boolean,
     previewUpdating: Boolean,
     previewFailed: Boolean,
@@ -56,6 +55,7 @@ internal fun CompareScreen(
     retryPreview: () -> Unit,
     apply: () -> Unit
 ) {
+    val candidate = candidateSession.result
     val isMock = candidate.row.actualBackend == "MOCK"
     var sliding by rememberSaveable(candidate.row.id) { mutableStateOf(false) }
     val originalPreview = remember(candidate.row.id) { OriginalPreviewState() }
@@ -136,24 +136,24 @@ internal fun CompareScreen(
     host(WorkspaceSlots(
         mode = WorkspaceVisualMode.COMPARE,
         top = { visualReady ->
-            val history = vm.state.value.candidateSession?.history
+            val history = candidateSession.history
             WorkspaceTopBar(R.string.ai_compare_title, "compare", visualReady && !busy && pendingExit == null,
                 { pendingExit = CompareExit.DISCARD },
-                !history?.past.isNullOrEmpty(), !history?.future.isNullOrEmpty(), vm::undo, vm::redo) {
-                    Box {
-                        ScanIconButton(ScanIcon.MORE, stringResource(R.string.more_actions),
-                            { moreOpen = true }, Modifier.testTag("compare-more"), visualReady && !busy && pendingExit == null)
-                        DropdownMenu(expanded = moreOpen, onDismissRequest = { moreOpen = false }) {
-                            DropdownMenuItem(
-                                text = { Text(stringResource(if (isMock) R.string.editor_discard else R.string.ai_compare_reprocess)) },
-                                onClick = {
-                                    moreOpen = false
-                                    pendingExit = CompareExit.REPROCESS
-                                },
-                                modifier = Modifier.testTag("compare-reprocess")
-                            )
-                        }
+                history.past.isNotEmpty(), history.future.isNotEmpty(), vm::undo, vm::redo) {
+                Box {
+                    ScanIconButton(ScanIcon.MORE, stringResource(R.string.more_actions),
+                        { moreOpen = true }, Modifier.testTag("compare-more"), visualReady && !busy && pendingExit == null)
+                    DropdownMenu(expanded = moreOpen, onDismissRequest = { moreOpen = false }) {
+                        DropdownMenuItem(
+                            text = { Text(stringResource(if (isMock) R.string.editor_discard else R.string.ai_compare_reprocess)) },
+                            onClick = {
+                                moreOpen = false
+                                pendingExit = CompareExit.REPROCESS
+                            },
+                            modifier = Modifier.testTag("compare-reprocess")
+                        )
                     }
+                }
             }
         },
         canvas = { visit ->

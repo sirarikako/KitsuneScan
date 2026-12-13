@@ -39,17 +39,16 @@ internal fun AdjustmentPanel(
             AdjustmentSlider(
                 R.string.editor_brightness, value.brightness, -100..100, enabled, errorNonce,
                 { vm.previewAdjustment(value.copy(brightness = it)) }
-            ) { vm.adjustment(value.copy(brightness = it)) }
+            ) { vm.finishSlider() }
             AdjustmentSlider(
                 R.string.editor_contrast, value.contrast, -100..100, enabled, errorNonce,
                 { vm.previewAdjustment(value.copy(contrast = it)) }
-            ) { vm.adjustment(value.copy(contrast = it)) }
+            ) { vm.finishSlider() }
             AdjustmentSlider(
                 R.string.editor_sharpen, value.sharpen, 0..100, enabled, errorNonce,
                 { vm.previewAdjustment(value.copy(sharpen = it)) }
-            ) { vm.adjustment(value.copy(sharpen = it)) }
+            ) { vm.finishSlider() }
         }
-
     }
 }
 
@@ -61,7 +60,7 @@ private fun AdjustmentSlider(
     enabled: Boolean,
     errorNonce: Long,
     preview: (Int) -> Unit,
-    save: (Int) -> Unit
+    save: () -> Unit
 ) {
     var current by remember(value, errorNonce) { mutableFloatStateOf(value.toFloat()) }
     Text(stringResource(label) + "  " + current.toInt(), style = MaterialTheme.typography.labelMedium)
@@ -71,7 +70,7 @@ private fun AdjustmentSlider(
         enabled = enabled,
         modifier = Modifier.testTag("adjust-slider-$label"),
         valueRange = range.first.toFloat()..range.last.toFloat(),
-        onValueChangeFinished = { save(current.toInt()) }
+        onValueChangeFinished = save
     )
 }
 

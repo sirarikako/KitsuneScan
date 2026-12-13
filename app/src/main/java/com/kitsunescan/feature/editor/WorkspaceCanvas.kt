@@ -191,6 +191,8 @@ internal fun WorkspaceCanvas(
                     throw e
                 } catch (_: Exception) {
                     this.value = WorkspaceDetail(content, failed = true)
+                } catch (_: OutOfMemoryError) {
+                    this.value = WorkspaceDetail(content, failed = true)
                 }
             }
         }

@@ -56,7 +56,7 @@ internal data class BrushSession(
     val key: Any = Any()
 ) : EditorTool
 
-internal enum class EditorPreviewStage { SNAPSHOT, BITMAP, GEOMETRY, BRUSH_LOW, BRUSH_HIGH, BRUSH_PATCH, CANDIDATE }
+internal enum class EditorPreviewStage { SNAPSHOT, BITMAP, PARAMETERS, GEOMETRY, BRUSH_LOW, BRUSH_HIGH, BRUSH_PATCH, CANDIDATE }
 
 internal data class EditorState(
     val sessionId: String? = null,
@@ -65,6 +65,7 @@ internal data class EditorState(
     val snapshot: RenderSnapshot? = null,
     val bitmap: Bitmap? = null,
     val transientPreview: Boolean = false,
+    val parameterPreviewFailed: Boolean = false,
     val canUndo: Boolean = false,
     val canRedo: Boolean = false,
     val historyGeneration: Long = 0L,
@@ -118,6 +119,9 @@ internal data class EditorState(
     init {
         require((workspace.mode == WorkspaceMode.GEOMETRY) == (tool is GeometryEdit))
         require((workspace.mode == WorkspaceMode.ADJUST || workspace.mode == WorkspaceMode.FILTER) == (tool is ParameterEditSession))
+        if (tool is ParameterEditSession) {
+            require(tool.draft == draft && snapshot?.revision?.id == tool.draft.workingRevisionId)
+        }
         require((workspace.mode == WorkspaceMode.BRUSH) == (tool is BrushSession))
         require((workspace.target as? WorkspaceObject.Candidate)?.id == candidate?.row?.id)
         if (tool is BrushSession) {

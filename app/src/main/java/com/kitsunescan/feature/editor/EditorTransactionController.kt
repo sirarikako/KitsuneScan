@@ -45,7 +45,7 @@ internal class EditorTransactionController(
         previews.cancelPreview()
         editor.current = editor.current.copy(
             busy = true, error = false, message = null, exitFailed = false, brushExitPending = false,
-            transientPreview = false, transactionResult = null
+            transientPreview = false, parameterPreviewFailed = false, transactionResult = null
         )
         scope.launch {
             try {

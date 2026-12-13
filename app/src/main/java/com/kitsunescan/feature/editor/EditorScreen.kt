@@ -79,6 +79,8 @@ fun EditorScreen(
     }
 
     fun back() {
+        // Duplicate callbacks from a departing panel must not also exit its parent.
+        if (workspace != vm.state.value.workspace) return
         if (!vm.handleDraftBack()) leave(null)
     }
 
@@ -163,7 +165,7 @@ fun EditorScreen(
             compareState.SaveableStateProvider(candidate.row.id) {
                 CompareScreen(
                     snapshot = snapshot,
-                    candidate = candidate,
+                    candidateSession = checkNotNull(state.candidateSession),
                     busy = state.busy,
                     previewUpdating = state.candidatePreviewUpdating,
                     previewFailed = state.candidatePreviewFailed,

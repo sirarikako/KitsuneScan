@@ -93,6 +93,53 @@ class VersionHistoryAndLifecycleTest {
     }
 
     @Test
+    fun lateParameterPreviewCannotPublishAfterUndoRetryOrExit() {
+        val (page, vm) = openDraftForPreviewFailure()
+        val entry = checkNotNull(vm.state.value.draft)
+        val original = checkNotNull(vm.state.value.bitmap)
+        val started = CompletableDeferred<Unit>()
+        val release = CompletableDeferred<Unit>()
+        val completed = CompletableDeferred<Unit>()
+        click("editor-tab-2")
+        awaitEnabled("filter-ENHANCE")
+        vm.beforePreview = {
+            if (it == EditorPreviewStage.PARAMETERS) {
+                started.complete(Unit)
+                withContext(NonCancellable) {
+                    release.await()
+                    completed.complete(Unit)
+                }
+            }
+        }
+        try {
+            click("filter-ENHANCE")
+            ui.waitUntil(20_000) { started.isCompleted }
+            click("editor-undo")
+            assertSame(original, vm.state.value.bitmap)
+            vm.beforePreview = { if (it == EditorPreviewStage.PARAMETERS) throw IOException("Preview failure") }
+            click("filter-BLACK_WHITE")
+            awaitEnabled("parameter-preview-retry")
+            assertSame(original, vm.state.value.bitmap)
+            vm.beforePreview = {}
+            click("parameter-preview-retry")
+            ui.waitUntil(20_000) { vm.state.value.bitmap !== original }
+            assertEquals(entry, runBlocking { data().documents.beginDraft(page) })
+            val rendered = checkNotNull(vm.state.value.bitmap)
+            click("editor-back")
+            awaitEnabled("editor-done")
+            release.complete(Unit)
+            ui.waitUntil(20_000) { completed.isCompleted }
+            ui.waitForIdle()
+            assertSame(rendered, vm.state.value.bitmap)
+            assertEquals(entry.generation + 1, vm.state.value.draft?.generation)
+            assertEquals(PageFilter.BLACK_WHITE, Adjustment.parse(vm.state.value.snapshot?.adjustment?.parametersJson).filter)
+        } finally {
+            release.complete(Unit)
+            vm.beforePreview = {}
+        }
+    }
+
+    @Test
     fun sliderHistoryStaysInMemoryAndPreviewRetryKeepsOneCommittedAdjustment() {
         val (page, editor) = openDraftForPreviewFailure()
         val original = checkNotNull(editor.state.value.draft)

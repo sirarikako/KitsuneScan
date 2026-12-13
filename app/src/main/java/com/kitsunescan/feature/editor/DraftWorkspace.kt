@@ -88,6 +88,13 @@ internal fun DraftWorkspace(
                     preparingCrop = state.geometryPreparing,
                     modifier = Modifier.fillMaxSize()
                 ) { vm.renderNative(snapshot) }
+                if (state.parameterPreviewFailed) {
+                    Surface(Modifier.align(Alignment.Center)) {
+                        TextButton(onClick = vm::retryParameterPreview, modifier = Modifier.testTag("parameter-preview-retry")) {
+                            Text(stringResource(R.string.preview_failed) + " · " + retry)
+                        }
+                    }
+                }
             } else {
                 Box(
                     Modifier.fillMaxSize().background(LocalCanvasTone.current.color),

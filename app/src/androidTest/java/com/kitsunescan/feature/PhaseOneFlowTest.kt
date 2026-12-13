@@ -500,15 +500,61 @@ class PhaseOneFlowTest {
         awaitEnabled("filter-GRAYSCALE")
         ui.onNodeWithTag("filter-GRAYSCALE").assertIsSelected()
         awaitNative()
+        fun centerRed(): Int {
+            awaitNative()
+            val pixels = ui.onNodeWithTag("editor-canvas").captureToImage().asAndroidBitmap()
+            return Color.red(pixels.getPixel(pixels.width / 2, pixels.height / 2))
+        }
+        val gray = centerRed()
+        assertTrue(gray in 180..220)
+        click("filter-BLACK_WHITE")
+        assertTrue(centerRed() > 245)
+        click("editor-undo")
+        assertEquals(gray, centerRed())
+        click("editor-redo")
+        assertTrue(centerRed() > 245)
+        click("editor-undo")
         ui.activityRule.scenario.onActivity { it.onBackPressedDispatcher.onBackPressed() }
         awaitEnabled("editor-tab-1")
         click("editor-tab-1")
         awaitEnabled("adjust-slider-" + R.string.editor_brightness)
         awaitNative()
+        val vm = editor()
+        val entry = vm.state.value.draft
+        ui.runOnIdle { vm.adjustment(Adjustment(brightness = -50)) }
+        val darker = centerRed()
+        assertTrue(darker < gray - 100)
+        click("editor-undo")
+        assertEquals(gray, centerRed())
+        click("editor-redo")
+        assertEquals(darker, centerRed())
+        assertEquals(entry, vm.state.value.draft)
         click("editor-back")
         awaitNative()
         click("editor-done")
         awaitEnabled("page-" + page)
+    }
+
+    @Test fun invalidCropCanResumeOrDiscardWithoutTouchingTheDraft() {
+        val page = seedPage(width = 800, height = 1200)
+        open(page)
+        val vm = editor()
+        val entry = vm.state.value.draft
+        enterGeometry()
+        ui.runOnIdle {
+            val crop = checkNotNull(vm.state.value.geometryEdit).session
+            crop.drag(0, .92f, .92f, crop.preview().aspect)
+            assertFalse(crop.canApply)
+        }
+        click("geometry-back")
+        click("tool-continue")
+        click("geometry-undo")
+        click("geometry-redo")
+        ui.activityRule.scenario.onActivity { it.onBackPressedDispatcher.onBackPressed() }
+        click("tool-discard")
+        awaitEnabled("editor-done")
+        assertEquals(entry, runBlocking { data().documents.beginDraft(page) })
+        assertFalse(vm.state.value.canUndo)
     }
 
     @Test fun cropAccessibilityActionOpensGeometry() {

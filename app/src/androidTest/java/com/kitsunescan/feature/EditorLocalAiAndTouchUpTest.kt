@@ -647,6 +647,7 @@ class EditorLocalAiAndTouchUpTest {
             assertEquals(original.revision.id, snap.revision.id)
             assertEquals(original.restoration?.id, snap.restoration?.id)
             assertEquals(original.mask?.id, snap.mask?.id)
+            assertEquals(original.geometry, snap.geometry)
             assertEquals(original.adjustment?.id, snap.adjustment?.id)
         }
         enter()
@@ -733,6 +734,9 @@ class EditorLocalAiAndTouchUpTest {
         val handle = ui.onNodeWithTag("compare-handle").assertIsDisplayed()
         val compareCanvas = ui.onNodeWithTag("compare-canvas").fetchSemanticsNode().boundsInRoot
         assertComparisonTouchTargets("compare")
+        for (action in listOf("back", "undo", "redo", "more")) {
+            ui.onNodeWithTag("compare-$action").assertIsDisplayed()
+        }
         val originalOn = originalPreviewState(R.string.compare_original_preview_on)
         val originalOff = originalPreviewState(R.string.compare_original_preview_off)
 
@@ -1449,6 +1453,31 @@ class EditorLocalAiAndTouchUpTest {
             File(directory, "editor-reuse.csv").writeText(samples.joinToString("\n", postfix = "\n"))
             File(directory, "editor-reuse-nanos.txt").writeText(durations.joinToString("\n", postfix = "\n"))
         }
+    }
+
+    @Test
+    fun repeatedBackDuringLastPatchWaitsAndCommitsExactlyOnce() {
+        val page = seedAlignedRestoration()
+        openEditor(page)
+        val vm = editorViewModel()
+        val entry = checkNotNull(vm.state.value.draft)
+        click("editor-tab-4")
+        awaitEnabled("brush-tool-erase")
+        val release = pausePreview(vm, EditorPreviewStage.BRUSH_PATCH) {
+            ui.onNodeWithTag("brush-canvas").performTouchInput { click(center) }
+        }
+        try {
+            click("brush-back")
+            systemBack()
+            assertTrue(vm.state.value.brushExitPending)
+            assertEquals(entry, runBlocking { data().documents.beginDraft(page) })
+        } finally { release() }
+        awaitEnabled("editor-undo")
+        assertEquals(entry.generation + 1, vm.state.value.draft?.generation)
+        assertEquals(1, BrushStrokes.parse(vm.state.value.snapshot?.mask?.strokesJson).size)
+        click("editor-undo")
+        awaitEnabled("editor-redo")
+        assertEquals(entry.workingRevisionId, vm.state.value.draft?.workingRevisionId)
     }
 
     @Test

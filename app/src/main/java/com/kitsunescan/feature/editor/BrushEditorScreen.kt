@@ -11,7 +11,6 @@ import androidx.compose.foundation.gestures.calculatePan
 import androidx.compose.foundation.gestures.calculateZoom
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.selection.selectable
-import androidx.compose.foundation.text.TextAutoSize
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -46,8 +45,6 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.em
-import androidx.compose.ui.unit.sp
 import com.kitsunescan.R
 import com.kitsunescan.core.designsystem.*
 import com.kitsunescan.engine.ai.ComparisonBitmapLease
@@ -115,8 +112,16 @@ internal fun BrushEditorScreen(
     val toolsEnabled = historyEnabled && !failed
     val showSplit = sliding && !showingOriginal
 
+    var exitAfterGesture by rememberSaveable { mutableStateOf(false) }
     fun close() {
-        if (!locked && active == null) vm.requestBrushExit(session.key)
+        if (locked) return
+        if (active != null) exitAfterGesture = true else vm.requestBrushExit(session.key)
+    }
+    LaunchedEffect(exitAfterGesture, active == null) {
+        if (exitAfterGesture && active == null) {
+            exitAfterGesture = false
+            vm.requestBrushExit(session.key)
+        }
     }
     BackHandler { close() }
 

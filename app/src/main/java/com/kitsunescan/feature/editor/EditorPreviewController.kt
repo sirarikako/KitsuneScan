@@ -195,17 +195,22 @@ internal class EditorPreviewController(private val editor: EditorSession) {
         val identity = editor.current.previewIdentity ?: return
         cancelPreview()
         if (tool.value == tool.initial) {
-            editor.current = editor.current.copy(bitmap = stableBitmap, transientPreview = false)
+            editor.current = editor.current.copy(bitmap = stableBitmap, transientPreview = false, parameterPreviewFailed = false)
             return
         }
         val input = checkNotNull(editor.current.renderInput)
         val fast = tool.gesture != null
         val request = editorPreviews.begin(identity)
-        editor.current = editor.current.copy(transientPreview = fast)
+        editor.current = editor.current.copy(transientPreview = fast, parameterPreviewFailed = false)
         previewJob = editor.scope.launch {
             try {
                 if (fast) delay(8)
-                val bitmap = pixels(input, RenderSpec(maxEdge = if (fast) 720 else 1440))
+                editor.beforePreview(EditorPreviewStage.PARAMETERS)
+                val bitmap = try {
+                    pixels(input, RenderSpec(maxEdge = if (fast) 720 else 1440))
+                } catch (failure: OutOfMemoryError) {
+                    throw IllegalStateException("Unable to allocate parameter preview", failure)
+                }
                 if (editorPreviews.accepts(request, editor.current.previewIdentity)) {
                     editor.current = editor.current.copy(bitmap = bitmap)
                 }
@@ -213,7 +218,7 @@ internal class EditorPreviewController(private val editor: EditorSession) {
                 throw e
             } catch (_: Exception) {
                 if (!fast && editorPreviews.accepts(request, editor.current.previewIdentity)) {
-                    editor.current = editor.current.copy(message = EditorMessage(com.kitsunescan.R.string.preview_failed))
+                    editor.current = editor.current.copy(parameterPreviewFailed = true)
                 }
             }
         }

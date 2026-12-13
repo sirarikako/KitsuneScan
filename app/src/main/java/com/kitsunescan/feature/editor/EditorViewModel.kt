@@ -95,7 +95,7 @@ class EditorViewModel(app: Application, private val savedState: SavedStateHandle
         if (editor.current.busy || editor.current.parameters == null) return
         previews.cancelPreview()
         editor.current = editor.current.copy(bitmap = previews.stableBitmap, transientPreview = false,
-            workspace = EditorWorkspace.main, tool = null, exitFailed = false,
+            workspace = EditorWorkspace.main, tool = null, exitFailed = false, parameterPreviewFailed = false,
             transactionResult = EditorTransactionResult.UNCHANGED)
     }
 
@@ -360,8 +360,19 @@ class EditorViewModel(app: Application, private val savedState: SavedStateHandle
         previews.previewAdjustment(next)
     }
 
-    fun previewAdjustment(value: Adjustment) = updateParameters {
-        it.copy(gesture = value.copy(filter = it.initial.filter))
+    internal fun retryParameterPreview() {
+        val state = editor.current
+        if (!state.busy && state.parameterPreviewFailed) state.parameters?.let(previews::previewAdjustment)
+    }
+
+    fun previewAdjustment(value: Adjustment) {
+        if (editor.current.workspace.mode == WorkspaceMode.ADJUST) {
+            updateParameters { it.copy(gesture = value.copy(filter = it.initial.filter)) }
+        }
+    }
+
+    internal fun finishSlider() {
+        updateParameters { it.finish() }
     }
 
     fun adjustment(value: Adjustment) {
