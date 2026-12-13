@@ -141,13 +141,19 @@ internal class EditorTransactionController(
         }
     }
 
-    fun applyCandidate(candidate: RestorationCandidate, mask: MaskRow?, clearCandidate: () -> Unit) {
+    fun applyCandidate(
+        candidate: RestorationCandidate,
+        mask: MaskRow?,
+        onApplied: (RenderSnapshot) -> Unit,
+        clearCandidate: () -> Unit
+    ) {
         operation(candidate.row.id) { source, active ->
             val saved = try {
                 if (active != candidate.draft) throw EditConflictException()
                 source.documents.applyRestorationCandidate(active, candidate.inputRevisionId, candidate.row, mask)
             } catch (e: EditConflictException) {
                 // The candidate is tied to a draft that can no longer accept this result.
+                // Never promote candidate previews on conflict; only clear candidate state.
                 currentCoroutineContext().ensureActive()
                 clearCandidate()
                 try {
@@ -165,7 +171,22 @@ internal class EditorTransactionController(
                 }
                 throw e
             }
-            publish(active, saved, complete = clearCandidate)
+            // Verify against the actual persisted target draft snapshot after Room accepts the write.
+            // A snapshot read or cache promotion failure is visual-only and must never turn a COMMITTED
+            // transaction into an uncommitted failure or re-submit the candidate.
+            val persistedSnapshot = try {
+                source.documents.renderSnapshot(saved.pageId, saved.workingRevisionId)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                null
+            }
+            publish(active, saved, complete = {
+                if (persistedSnapshot != null) {
+                    runCatching { onApplied(persistedSnapshot) }
+                }
+                clearCandidate()
+            })
         }
     }
 

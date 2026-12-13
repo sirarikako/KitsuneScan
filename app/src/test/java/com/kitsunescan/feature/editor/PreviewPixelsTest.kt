@@ -99,4 +99,56 @@ class PreviewPixelsTest {
         )
         assertNotEquals(adjustedKey, candidateKey.withoutCandidate())
     }
+
+    @Test fun candidatePromotionRejectsStrokeGeometryOrSessionMismatches() {
+        val restoration = checkNotNull(input.restoration)
+        val candidateSnapshot = input.copy(
+            restoration = restoration,
+            mask = MaskRow("m1", input.geometry.id, "[]", """{"strokes":[1]}""")
+        )
+        val candidateKey = PreviewPixels.of(
+            session = "session-a",
+            input = candidateSnapshot,
+            spec = RenderSpec(1440),
+            sourceOnly = false,
+            candidateId = restoration.id,
+            candidateRevision = 5L
+        )
+
+        // Exact persisted draft snapshot matches promoted candidate key.
+        val exactPersisted = candidateSnapshot.copy(
+            revision = input.revision.copy(id = "persisted-rev", restorationId = restoration.id, maskId = "m-persisted"),
+            mask = MaskRow("m-persisted", input.geometry.id, "[]", """{"strokes":[1]}""")
+        )
+        assertEquals(
+            PreviewPixels.of("session-a", exactPersisted, RenderSpec(1440), candidate = null),
+            candidateKey.withoutCandidate()
+        )
+
+        // Different mask strokes, geometry transform, RenderSpec, or editor session must NOT match.
+        val strokeMismatch = exactPersisted.copy(
+            mask = MaskRow("m-persisted", input.geometry.id, "[]", """{"strokes":[1,2]}""")
+        )
+        assertNotEquals(
+            PreviewPixels.of("session-a", strokeMismatch, RenderSpec(1440), candidate = null),
+            candidateKey.withoutCandidate()
+        )
+
+        val geometryMismatch = exactPersisted.copy(
+            geometry = exactPersisted.geometry.copy(transformJson = "rotated-90")
+        )
+        assertNotEquals(
+            PreviewPixels.of("session-a", geometryMismatch, RenderSpec(1440), candidate = null),
+            candidateKey.withoutCandidate()
+        )
+
+        assertNotEquals(
+            PreviewPixels.of("session-b", exactPersisted, RenderSpec(1440), candidate = null),
+            candidateKey.withoutCandidate()
+        )
+        assertNotEquals(
+            PreviewPixels.of("session-a", exactPersisted, RenderSpec(null), candidate = null),
+            candidateKey.withoutCandidate()
+        )
+    }
 }
