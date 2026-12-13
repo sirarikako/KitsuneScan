@@ -49,6 +49,7 @@ fun EditorScreen(
             close(destination)
         }
     }
+    if (state.closed) return
     var askExit by rememberSaveable(session) { mutableStateOf(false) }
     val workspace = state.workspace
     var sizeOpen by rememberSaveable(session) { mutableStateOf(false) }

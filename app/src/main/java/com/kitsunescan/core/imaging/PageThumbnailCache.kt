@@ -326,6 +326,31 @@ class PageThumbnailCache internal constructor(
         spec: RenderSpec = DEFAULT_SPEC
     ): Boolean = store.putConfirmed(PageThumbnailKey(pageId, revisionId, spec), bitmap, generation)
 
+    /**
+     * Seeds the 512px formal thumbnail cache from a verified complete formal bitmap (e.g., Editor commit),
+     * downscaling to [spec.maxEdge] so oversized 1440px bitmaps are never stored under a 512px RenderSpec.
+     */
+    internal fun putFormalDownscaled(
+        pageId: String,
+        revisionId: String,
+        formalBitmap: Bitmap,
+        generation: Long? = null,
+        spec: RenderSpec = DEFAULT_SPEC
+    ): Bitmap? {
+        if (formalBitmap.isRecycled || formalBitmap.width <= 0 || formalBitmap.height <= 0) return null
+        val maxEdge = spec.maxEdge
+        val longest = maxOf(formalBitmap.width, formalBitmap.height)
+        val targetBitmap = if (maxEdge != null && longest > maxEdge) {
+            val scale = maxEdge.toFloat() / longest.toFloat()
+            val w = (formalBitmap.width * scale).toInt().coerceAtLeast(1)
+            val h = (formalBitmap.height * scale).toInt().coerceAtLeast(1)
+            runCatching { Bitmap.createScaledBitmap(formalBitmap, w, h, true) }.getOrNull() ?: return null
+        } else {
+            formalBitmap
+        }
+        return if (putConfirmed(pageId, revisionId, targetBitmap, generation, spec)) targetBitmap else null
+    }
+
     internal suspend fun load(
         pageId: String,
         revisionId: String,

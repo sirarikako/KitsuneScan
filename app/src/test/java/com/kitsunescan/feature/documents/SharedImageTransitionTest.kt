@@ -80,4 +80,41 @@ class SharedImageTransitionTest {
         assertNull(registry.get("p1"))
         assertNotNull(registry.get("p2"))
     }
+
+    @Test
+    fun thumbnailBoundsRegistryEnforcesFreshLayoutEpochOnReturn() {
+        val registry = ThumbnailBoundsRegistry()
+        val rect = Rect(0f, 0f, 100f, 100f)
+        registry.update(ThumbnailAnchor("p1", "r1", null, rect, rect, visible = true))
+        assertNotNull(registry.getFresh("p1", minEpoch = 0L))
+
+        val nextEpoch = registry.advanceEpoch()
+        // Stale pre-editor anchor is rejected until post-return layout publishes a fresh measurement.
+        assertNull(registry.getFresh("p1", minEpoch = nextEpoch))
+
+        registry.update(ThumbnailAnchor("p1", "r2", null, rect, rect, visible = true, confirmed = true))
+        val fresh = registry.getFresh("p1", minEpoch = nextEpoch)
+        assertNotNull(fresh)
+        assertEquals("r2", fresh?.revisionId)
+        assertEquals(nextEpoch, fresh?.layoutEpoch)
+    }
+
+    @Test
+    fun aspectRatiosCompatibleValidatesGeometryMatch() {
+        assertTrue(aspectRatiosCompatible(512, 384, 1440, 1080))
+        assertTrue(aspectRatiosCompatible(384, 512, 1080, 1440))
+        // 90-degree rotation or crop changes aspect ratio -> must not be treated as same geometry
+        assertFalse(aspectRatiosCompatible(512, 384, 1080, 1440))
+        assertFalse(aspectRatiosCompatible(512, 512, 1440, 1080))
+        assertFalse(aspectRatiosCompatible(0, 512, 1440, 1080))
+    }
+
+    @Test
+    fun sharedImagePhaseVisibilityMatchesHandoffLifecycle() {
+        assertTrue(SharedImagePhase.WAITING_FOR_TARGET_LAYOUT.isOverlayVisible)
+        assertTrue(SharedImagePhase.FLYING.isOverlayVisible)
+        assertTrue(SharedImagePhase.WAITING_FOR_TARGET_READY.isOverlayVisible)
+        assertFalse(SharedImagePhase.HANDED_OFF.isOverlayVisible)
+        assertFalse(SharedImagePhase.DEGRADED.isOverlayVisible)
+    }
 }

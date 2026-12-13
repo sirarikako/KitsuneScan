@@ -201,14 +201,20 @@ internal fun WorkspaceCanvas(
         val native = detail.bitmap.takeIf { detail.content == content && enlarged && !transient }
         val bitmap = native ?: preview
         val sharedTransition = com.kitsunescan.feature.documents.LocalSharedImageTransition.current
-        val (navTransitionKind, navTransitionProgress) = com.kitsunescan.feature.documents.LocalActiveTransitionState.current
-        val hiddenBySharedOverlay = sharedTransition?.isHidingPage(content.page, navTransitionKind, navTransitionProgress) == true
+        val hiddenBySharedOverlay = sharedTransition?.isHidingPage(content.page) == true
         val rootOrigin = origin
         if (sharedTransition != null && rootOrigin != null && !display.image.isEmpty) {
             val rootImageRect = display.image.translate(rootOrigin)
             SideEffect {
                 sharedTransition.recordEditorCanvas(content.page, rootImageRect, zoomed = enlarged)
-                sharedTransition.updateOpenTarget(content.page, rootImageRect, upgradedBitmap = bitmap)
+                sharedTransition.updateOpenTarget(
+                    pageId = content.page,
+                    targetRect = rootImageRect,
+                    revisionId = revision,
+                    upgradedBitmap = bitmap,
+                    previewReady = bitmap != null && !busy,
+                    previewFailed = !busy && bitmap == null
+                )
             }
         }
         Canvas(

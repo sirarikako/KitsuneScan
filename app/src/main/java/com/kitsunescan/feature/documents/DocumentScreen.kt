@@ -626,16 +626,15 @@ fun DocumentScreen(
             destination = destination,
             sharedImageOpenReady = sharedTransition.activeFlight?.direction == SharedImageDirection.OPEN,
             sharedImageCloseReady = sharedTransition.activeFlight?.direction == SharedImageDirection.CLOSE,
-            sharedHandoffActive = sharedTransition.activeFlight != null,
+            sharedHandoffActive = sharedTransition.isHandoffActive,
             editorExitSnapshot = editorExitSnapshot,
             onTransitionStateChanged = { _, _, kind, progress ->
-                if (progress >= 1f && kind == PageTransitionKind.NONE) {
-                    if (sharedTransition.activeFlight != null) sharedTransition.clearFlight()
-                    if (editorExitSnapshot != null) editorExitSnapshot = null
+                if (progress >= 1f && kind == PageTransitionKind.NONE && editorExitSnapshot != null) {
+                    editorExitSnapshot = null
                 }
             },
-            overlay = { _, _, kind, progress ->
-                SharedImageOverlay(sharedTransition, kind, progress)
+            overlay = { _, _, _, _ ->
+                SharedImageOverlay(sharedTransition)
             }
         ) { dest, interactionEnabled ->
             when (dest) {
@@ -746,17 +745,25 @@ fun DocumentScreen(
                             onAddPages = { requestTarget = detailDoc.id; showAdd = true },
                             onToggleSelection = toggle,
                             onEditPage = { pageId ->
+                                val nextSession = UUID.randomUUID().toString()
                                 val anchor = thumbnailRegistry.get(pageId)
                                 val borrowed = anchor?.bitmap?.takeUnless { it.isRecycled }
                                     ?: source.thumbnails.peekLastKnown(pageId)?.second
                                 if (anchor != null && borrowed != null && !anchor.imageRect.isEmpty) {
-                                    sharedTransition.beginOpen(pageId, borrowed, anchor.imageRect)
+                                    sharedTransition.beginOpen(
+                                        pageId = pageId,
+                                        bitmap = borrowed,
+                                        sourceRect = anchor.imageRect,
+                                        documentId = detailDoc.id,
+                                        editorSessionId = nextSession,
+                                        sourceRevisionId = anchor.revisionId
+                                    )
                                 } else {
                                     sharedTransition.clearFlight()
                                 }
                                 editorImportChoice = null
                                 editorTrigger = NavigationTrigger.USER_TAP.name
-                                editorSession = UUID.randomUUID().toString()
+                                editorSession = nextSession
                                 editorPage = pageId
                             }
                         )
@@ -772,15 +779,27 @@ fun DocumentScreen(
                             hasActiveBatchJob = runningBatchJob != null,
                             interactionEnabled = interactionEnabled,
                             onExitOutcome = { outcome ->
-                                // Only collapse when returning to a visible thumbnail in unzoomed Fit state
-                                // with a legitimate formal bitmap (never a discarded draft or cropped zoomed view).
+                                // Re-verify post-return target geometry against a fresh layout epoch.
+                                val nextEpoch = thumbnailRegistry.advanceEpoch()
                                 val sourceRect = sharedTransition.lastEditorImageRect
-                                val targetAnchor = thumbnailRegistry.get(outcome.pageId)
                                 val samePage = sharedTransition.lastEditorPageId == outcome.pageId
+                                val committedRev = outcome.committedRevisionId
                                 val formalBitmap = outcome.formalBitmap?.takeUnless { it.isRecycled }
-                                    ?: outcome.committedRevisionId?.let { rev ->
+                                    ?: committedRev?.let { rev ->
                                         source.thumbnails.peek(outcome.pageId, rev)
                                     }
+                                // Seed the 512px formal thumbnail cache on saved commit (downscaled, never raw 1440px).
+                                val seededThumb = if (outcome.saved && committedRev != null && formalBitmap != null) {
+                                    source.thumbnails.putFormalDownscaled(
+                                        pageId = outcome.pageId,
+                                        revisionId = committedRev,
+                                        formalBitmap = formalBitmap,
+                                        generation = outcome.committedGeneration
+                                    )
+                                } else null
+                                val formalThumbReady = seededThumb != null ||
+                                    (committedRev != null && source.thumbnails.peek(outcome.pageId, committedRev) != null)
+
                                 editorExitSnapshot = EditorExitVisualSnapshot(
                                     pageId = outcome.pageId,
                                     bitmap = formalBitmap,
@@ -789,13 +808,20 @@ fun DocumentScreen(
                                     surfaceColor = editorSurfaceColor,
                                     zoomed = sharedTransition.lastEditorZoomed
                                 )
+                                // Require the returning Detail grid to publish a fresh post-return anchor at nextEpoch.
                                 if (!sharedTransition.lastEditorZoomed && samePage && sourceRect != null &&
-                                    targetAnchor != null && formalBitmap != null
+                                    formalBitmap != null && document != null
                                 ) {
-                                    val aspectW = if (outcome.width > 0) outcome.width else formalBitmap.width
-                                    val aspectH = if (outcome.height > 0) outcome.height else formalBitmap.height
-                                    val targetRect = targetAnchor.targetRectForAspect(aspectW, aspectH)
-                                    sharedTransition.beginClose(outcome.pageId, formalBitmap, sourceRect, targetRect)
+                                    sharedTransition.beginClose(
+                                        pageId = outcome.pageId,
+                                        bitmap = formalBitmap,
+                                        sourceRect = sourceRect,
+                                        documentId = document.id,
+                                        committedRevisionId = committedRev,
+                                        minAnchorEpoch = nextEpoch,
+                                        verifiedTargetRect = null,
+                                        targetReady = formalThumbReady
+                                    )
                                 } else {
                                     sharedTransition.clearFlight()
                                 }

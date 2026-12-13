@@ -97,25 +97,36 @@ internal fun PageThumbnail(
 
     val boundsRegistry = if (registerBounds) LocalThumbnailBoundsRegistry.current else null
     val sharedTransition = if (registerBounds) LocalSharedImageTransition.current else null
-    val (transitionKind, transitionProgress) = if (registerBounds) LocalActiveTransitionState.current else (PageTransitionKind.NONE to 1f)
-    val hiddenByOverlay = sharedTransition?.isHidingPage(page.id, transitionKind, transitionProgress) == true
+    val hiddenByOverlay = sharedTransition?.isHidingPage(page.id) == true
 
     var lastContainerRect by remember(page.id) { mutableStateOf(Rect.Zero) }
     var lastVisible by remember(page.id) { mutableStateOf(false) }
+    val targetReadyForClose = confirmedRevision != null && loadedRevision == confirmedRevision && displayed != null
     if (boundsRegistry != null) {
         SideEffect {
             if (lastVisible && !lastContainerRect.isEmpty) {
                 val imgRect = displayed?.let { computeFitImageRect(lastContainerRect, it.width, it.height) } ?: Rect.Zero
-                boundsRegistry.update(
-                    ThumbnailAnchor(
-                        pageId = page.id,
-                        revisionId = confirmedRevision ?: loadedRevision,
-                        bitmap = displayed,
-                        containerRect = lastContainerRect,
-                        imageRect = imgRect,
-                        visible = true
-                    )
+                val anchor = ThumbnailAnchor(
+                    pageId = page.id,
+                    revisionId = confirmedRevision ?: loadedRevision,
+                    bitmap = displayed,
+                    containerRect = lastContainerRect,
+                    imageRect = imgRect,
+                    visible = true,
+                    confirmed = targetReadyForClose
                 )
+                boundsRegistry.update(anchor)
+                val flight = sharedTransition?.activeFlight
+                if (flight != null && flight.direction == SharedImageDirection.CLOSE && flight.pageId == page.id) {
+                    val targetRect = anchor.targetRectForAspect(flight.sourceWidth, flight.sourceHeight)
+                    sharedTransition.updateCloseTarget(
+                        pageId = page.id,
+                        targetRect = targetRect,
+                        anchorEpoch = boundsRegistry.currentEpoch,
+                        targetThumbnailReady = targetReadyForClose &&
+                            (flight.sourceRevisionId == null || confirmedRevision == flight.sourceRevisionId)
+                    )
+                }
             }
         }
     }
@@ -137,16 +148,27 @@ internal fun PageThumbnail(
                             lastContainerRect = container
                             lastVisible = visible
                             val imgRect = displayed?.let { computeFitImageRect(container, it.width, it.height) } ?: Rect.Zero
-                            boundsRegistry.update(
-                                ThumbnailAnchor(
-                                    pageId = page.id,
-                                    revisionId = confirmedRevision ?: loadedRevision,
-                                    bitmap = displayed,
-                                    containerRect = container,
-                                    imageRect = imgRect,
-                                    visible = visible
-                                )
+                            val anchor = ThumbnailAnchor(
+                                pageId = page.id,
+                                revisionId = confirmedRevision ?: loadedRevision,
+                                bitmap = displayed,
+                                containerRect = container,
+                                imageRect = imgRect,
+                                visible = visible,
+                                confirmed = targetReadyForClose
                             )
+                            boundsRegistry.update(anchor)
+                            val flight = sharedTransition?.activeFlight
+                            if (visible && flight != null && flight.direction == SharedImageDirection.CLOSE && flight.pageId == page.id) {
+                                val targetRect = anchor.targetRectForAspect(flight.sourceWidth, flight.sourceHeight)
+                                sharedTransition.updateCloseTarget(
+                                    pageId = page.id,
+                                    targetRect = targetRect,
+                                    anchorEpoch = boundsRegistry.currentEpoch,
+                                    targetThumbnailReady = targetReadyForClose &&
+                                        (flight.sourceRevisionId == null || confirmedRevision == flight.sourceRevisionId)
+                                )
+                            }
                         }
                     } else Modifier
                 ),
