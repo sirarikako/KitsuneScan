@@ -257,6 +257,7 @@ fun DocumentScreen(
     val failedCount = pending.count { it.error != null }
     var editorPage by rememberSaveable { mutableStateOf<String?>(null) }
     var editorSession by rememberSaveable { mutableStateOf("") }
+    var editorOpenedByPageTurn by rememberSaveable { mutableStateOf(false) }
     var editorEntryPreview by remember { mutableStateOf<EditorEntryPreview?>(null) }
     var editorImportChoice by rememberSaveable { mutableStateOf<ProcessingChoice?>(null) }
     var editorPageIds by remember { mutableStateOf<List<String>>(emptyList()) }
@@ -365,11 +366,12 @@ fun DocumentScreen(
     if (editing != null) {
         val activeSession = editorSession
         val editorVm: EditorViewModel = viewModel(key = "page-editor")
-        editorInterface.SaveableStateProvider(activeSession) {
+        editorInterface.SaveableStateProvider("page-editor") {
             EditorScreen(
                 pageId = editing,
                 session = activeSession,
                 entryPreview = editorEntryPreview?.takeIf { it.session == activeSession },
+                openedByPageTurn = editorOpenedByPageTurn,
                 initialImportChoice = editorImportChoice,
                 initialPageIds = editorPageIds,
                 initialPagePosition = editorPagePosition,
@@ -379,7 +381,6 @@ fun DocumentScreen(
                 close = { target ->
                     editorEntryPreview?.clear()
                     editorEntryPreview = null
-                    editorInterface.removeState(activeSession)
                     editorImportChoice = null
                     if (target != null) {
                         val latestPages = editorVm.state.value.pageIds
@@ -387,8 +388,10 @@ fun DocumentScreen(
                         setEditorPageHint(knownPages, target)
                         editorSession = UUID.randomUUID().toString()
                     } else {
+                        editorInterface.removeState("page-editor")
                         clearEditorPageHint()
                     }
+                    editorOpenedByPageTurn = target != null
                     editorPage = target
                 },
                 openSettings = { start -> settingsStart = start.name },

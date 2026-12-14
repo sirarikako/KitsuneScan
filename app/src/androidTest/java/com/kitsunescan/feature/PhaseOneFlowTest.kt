@@ -15,6 +15,7 @@ import androidx.test.platform.app.InstrumentationRegistry
 import com.kitsunescan.MainActivity
 import com.kitsunescan.core.data.RestorationRow
 import com.kitsunescan.core.data.ScanData
+import com.kitsunescan.engine.output.MmSize
 import com.kitsunescan.engine.renderer.Adjustment
 import com.kitsunescan.engine.renderer.GeometryEdits
 import com.kitsunescan.engine.renderer.PageFilter
@@ -27,13 +28,18 @@ import com.kitsunescan.R
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.asAndroidBitmap
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.ViewModelProvider
+import com.kitsunescan.feature.editor.CanvasAnchor
 import com.kitsunescan.feature.editor.EditorEntryDraw
+import com.kitsunescan.feature.editor.EditorPageDraw
+import com.kitsunescan.feature.editor.EditorPageTurnClock
+import com.kitsunescan.feature.editor.WorkspaceCanvasLayout
 import com.kitsunescan.feature.editor.EditorPanel
 import com.kitsunescan.feature.editor.EditorPreviewStage
 import com.kitsunescan.feature.editor.WorkspaceVisualBounds
@@ -42,6 +48,7 @@ import com.kitsunescan.feature.editor.EditorViewModel
 import kotlinx.coroutines.awaitCancellation
 import com.kitsunescan.feature.editor.CropRatio
 import com.kitsunescan.feature.editor.fittedGeometryImage
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import org.junit.After
@@ -52,6 +59,7 @@ import org.junit.runner.RunWith
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import java.io.File
+import java.io.IOException
 import java.util.UUID
 import kotlin.math.roundToInt
 
@@ -1325,15 +1333,15 @@ class PhaseOneFlowTest {
 
             ui.waitUntil(20_000) { enteredDraft.isCompleted }
             ui.onNodeWithText(brushReason).assertDoesNotExist()
-            assertLoadingChrome(1, brushReason, baselineBottom, baselineCanvas)
+            assertLoadingChrome(2, brushReason, baselineBottom, baselineCanvas)
 
             releaseDraft.complete(Unit)
             ui.waitUntil(20_000) { enteredSnapshot.isCompleted }
-            assertLoadingChrome(1, brushReason, baselineBottom, baselineCanvas)
+            assertLoadingChrome(2, brushReason, baselineBottom, baselineCanvas)
 
             releaseSnapshot.complete(Unit)
             ui.waitUntil(20_000) { enteredBitmap.isCompleted }
-            assertLoadingChrome(1, brushReason, baselineBottom, baselineCanvas)
+            assertLoadingChrome(2, brushReason, baselineBottom, baselineCanvas)
 
             releaseBitmap.complete(Unit)
             awaitEnabled("editor-done")
@@ -1383,4 +1391,477 @@ class PhaseOneFlowTest {
             runCatching { editor().beforePreview = {} }
         }
     }
+    private fun seedPageTurnPair(restored: Boolean = false): Pair<String, String> {
+        val first = seedPage(width = 100, height = 190, color = Color.rgb(36, 94, 181), finePrint = true)
+        val source = data()
+        return runBlocking {
+            val image = Bitmap.createBitmap(110, 225, Bitmap.Config.ARGB_8888)
+            val red = Color.rgb(211, 73, 43)
+            val bytes = ByteArrayOutputStream().use { buffer ->
+                image.eraseColor(red)
+                check(image.compress(Bitmap.CompressFormat.PNG, 100, buffer))
+                image.recycle()
+                buffer.toByteArray()
+            }
+            val doc = checkNotNull(documentId)
+            source.importer.import(doc, "IMAGE") { ByteArrayInputStream(bytes) }
+            val second = source.documents.pages(doc).last().id
+            if (restored) {
+                val initial = source.documents.renderSnapshot(second)
+                val geometry = GeometryEdits.rotateRight(GeometryEdits.crop(initial.geometry, .1f, .1f, .9f, .8f))
+                val draft = source.documents.saveEditorChange(source.documents.beginDraft(second), geometry, null)
+                val rendered = source.renderer.render(source.documents.renderSnapshot(second, draft.workingRevisionId), RenderSpec())
+                val asset = try {
+                    val restoredBytes = ByteArrayOutputStream().use { buffer ->
+                        check(rendered.compress(Bitmap.CompressFormat.PNG, 100, buffer))
+                        buffer.toByteArray()
+                    }
+                    source.assets.ingest("RESTORATION") { ByteArrayInputStream(restoredBytes) }
+                } finally {
+                    rendered.recycle()
+                }
+                val applied = source.documents.applyRestorationCandidate(draft, draft.workingRevisionId,
+                    RestorationRow("p1b-$second", geometry.id, initial.page.sourceAssetId, asset.id,
+                        "ci-synthetic", "1", "hash", "{}", "CPU", geometry.width, geometry.height, true))
+                source.documents.commitDraft(second, applied.token, applied.generation)
+            }
+            first to second
+        }
+    }
+
+    private fun turnColor(red: Boolean) {
+        val capture = ui.onNodeWithTag("workspace-visual-canvas").captureToImage().asAndroidBitmap()
+        try {
+            val pixel = capture.getPixel(capture.width / 2, capture.height / 2)
+            assertTrue("Unexpected canvas centre #${Integer.toHexString(pixel)}",
+                if (red) Color.red(pixel) > Color.blue(pixel) + 50
+                else Color.blue(pixel) > Color.red(pixel) + 50)
+        } finally {
+            capture.recycle()
+        }
+    }
+
+    private fun assertPageTurnChrome(position: Int) {
+        ui.onNodeWithTag("editor-page-count").assertIsNotEnabled()
+            .assertTextEquals(ui.activity.getString(R.string.editor_page_count, position, 2))
+        ui.onNodeWithTag("editor-previous").assertIsNotEnabled()
+        ui.onNodeWithTag("editor-next").assertIsNotEnabled()
+        ui.onNodeWithTag("editor-done").assertIsNotEnabled()
+        (0..4).forEach { ui.onNodeWithTag("editor-tab-$it").assertIsDisplayed().assertIsNotEnabled() }
+    }
+
+    @Test fun s05PageTurnRecordsEveryDrawAcrossCloseOpenAndReady() {
+        val (first, second) = seedPageTurnPair(restored = true)
+        val editor = editor()
+        val draws = mutableListOf<EditorPageDraw>()
+        editor.onPageDraw = { draws += it }
+        val stages = listOf(EditorPreviewStage.DRAFT, EditorPreviewStage.SNAPSHOT, EditorPreviewStage.BITMAP)
+        val entered = stages.associateWith { CompletableDeferred<Unit>() }
+        val release = stages.associateWith { CompletableDeferred<Unit>() }
+        val writing = CompletableDeferred<Unit>()
+        val writeRelease = CompletableDeferred<Unit>()
+        val capture = InstrumentationRegistry.getArguments().getString("comparisonScreenshots") == "true"
+        val output = File(ui.activity.cacheDir, "comparison-screenshots")
+        fun screenshot(name: String) {
+            if (!capture) return
+            output.mkdirs()
+            val image = ui.onRoot().captureToImage().asAndroidBitmap()
+            try {
+                File(output, "p1b-$name.png").outputStream().use {
+                    check(image.compress(Bitmap.CompressFormat.PNG, 100, it))
+                }
+            } finally {
+                image.recycle()
+            }
+        }
+        fun performTurn(tag: String, repeat: Boolean = false): Long {
+            val click = ui.onNodeWithTag(tag).assertIsEnabled().fetchSemanticsNode().config[SemanticsActions.OnClick].action!!
+            return ui.runOnIdle {
+                val start = SystemClock.uptimeMillis()
+                draws.clear()
+                click()
+                if (repeat) click()
+                start
+            }
+        }
+        fun record(label: String, start: Long, from: String, target: String): List<EditorPageDraw> {
+            val samples = ui.runOnIdle { draws.toList() }
+            val firstReady = samples.indexOfFirst { it.imagePage == target && !it.temporary }
+            assertTrue("Missing target draw in $samples", firstReady >= 0)
+            val throughReady = samples.take(firstReady + 1)
+            assertTrue("Blank or wrong page in $throughReady", throughReady.all {
+                it.image != null && it.rasterId != null && it.imagePage in setOf(from, target)
+            })
+            val afterReady = samples.subList(firstReady, samples.size)
+            assertTrue("Unexpected draws after target took over: $afterReady", afterReady.all {
+                it.imagePage == target && !it.temporary
+            })
+            val latency = throughReady.last().uptime - start
+            android.util.Log.i("S05PageTurn", "$label click to target draw: ${latency}ms")
+            if (capture) File(output, "p1b-draws.csv").appendText(samples.joinToString("\n", postfix = "\n") {
+                listOf(label, it.uptime - start, it.session, it.page, it.closed, it.requestedPage, it.imagePage, it.rasterId,
+                    it.temporary, it.image.csv(), it.viewport.csv(), it.bottomHeight, it.progress).joinToString(",")
+            })
+            return throughReady
+        }
+
+        try {
+            open(first)
+            ui.onNodeWithTag("editor-canvas").performTouchInput { doubleClick() }
+            ui.waitUntil(5_000) { ui.onAllNodesWithTag("editor-native-100x190", useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty() }
+            val source = entryFrame()
+            val sourceId = ui.runOnIdle { draws.last().rasterId }
+            assertNotEquals(System.identityHashCode(editor.state.value.bitmap), sourceId)
+            turnColor(red = false)
+            screenshot("before")
+            if (capture) File(output, "p1b-draws.csv").writeText(
+                "turn,ms_after_click,session,editor_page,session_closed,requested_page,image_page,raster_id,temporary," +
+                    "image_left,image_top,image_right,image_bottom,canvas_left,canvas_top,canvas_right,canvas_bottom,bottom_height,progress\n"
+            )
+            editor.beforeWrite = { writing.complete(Unit); writeRelease.await() }
+            editor.beforePreview = { stage ->
+                entered[stage]?.complete(Unit)
+                release[stage]?.await()
+            }
+            val start = performTurn("editor-next", repeat = true)
+            ui.waitUntil(20_000) { writing.isCompleted }
+            ui.onNodeWithTag("editor-page-turn-preview").assertIsDisplayed()
+            assertPageTurnChrome(1)
+            assertEquals(first, editor.state.value.pageId)
+            screenshot("closing")
+            writeRelease.complete(Unit)
+            for (stage in stages) {
+                ui.waitUntil(20_000) { entered.getValue(stage).isCompleted }
+                ui.onNodeWithTag("editor-page-turn-preview").assertIsDisplayed()
+                assertPageTurnChrome(1)
+                assertEquals(second, editor.state.value.pageId)
+                assertNull(editor.state.value.bitmap)
+                assertEquals(source.image, entryFrame().image)
+                turnColor(red = false)
+                ui.onNodeWithTag("editor-tab-0").performTouchInput { click(center) }
+                ui.onNodeWithTag("editor-done").performTouchInput { click(center) }
+                ui.onNodeWithTag("editor-next").performTouchInput { click(center) }
+                ui.runOnIdle {
+                    assertEquals(second, editor.state.value.pageId)
+                    assertNull(editor.state.value.bitmap)
+                    assertEquals(EditorPanel.MAIN, editor.state.value.draftPanel)
+                }
+                if (stage == EditorPreviewStage.BITMAP) {
+                    ui.waitUntil(5_000) {
+                        ui.onAllNodes(hasTestTag("editor-preview-progress")).fetchSemanticsNodes().isNotEmpty()
+                    }
+                    ui.waitUntil(5_000) { ui.runOnIdle { draws.any { it.page == second && it.progress } } }
+                    screenshot("slow")
+                }
+                release.getValue(stage).complete(Unit)
+            }
+            awaitEnabled("editor-done")
+            ui.onNodeWithTag("editor-next").assertIsNotEnabled()
+            ui.onNodeWithTag("editor-page-count").assertTextEquals(ui.activity.getString(R.string.editor_page_count, 2, 2))
+            ui.onNodeWithTag("editor-page-turn-preview").assertDoesNotExist()
+            turnColor(red = true)
+            val ready = entryFrame()
+            val slow = record("next_slow", start, first, second)
+            assertTrue(slow.any { it.temporary && it.page == second && it.progress })
+            assertTrue(slow.filter { it.progress }.all { it.uptime - start >= 250 })
+            assertTrue("Canvas or bottom bounds changed: $slow", slow.all {
+                it.viewport == source.viewport && it.bottomHeight == source.bottomHeight
+            })
+            assertTrue("Retained image changed: $slow", slow.filter { it.imagePage == first }.all {
+                it.image == source.image && it.rasterId == sourceId
+            })
+            assertNotEquals(sourceId, slow.last().rasterId)
+            assertFalse(slow.last().progress)
+            val geometry = checkNotNull(editor.state.value.snapshot).geometry
+            val viewport = checkNotNull(ready.viewport)
+            val margin = ui.activity.resources.displayMetrics.density * 8
+            val expected = WorkspaceCanvasLayout(viewport.size, Size(geometry.width.toFloat(), geometry.height.toFloat()), margin)
+                .display(CanvasAnchor()).image.translate(viewport.topLeft)
+            assertEquals(expected, ready.image)
+            screenshot("ready")
+
+            editor.beforeWrite = {}
+            editor.beforePreview = {}
+            val fastStart = performTurn("editor-previous")
+            awaitEnabled("editor-next")
+            ui.onNodeWithTag("editor-previous").assertIsNotEnabled()
+            val fast = record("previous_unblocked", fastStart, second, first)
+            assertTrue("Early progress during unblocked switch: $fast",
+                fast.none { it.progress && it.uptime - fastStart < 250 })
+            assertFalse(fast.last().progress)
+            turnColor(red = false)
+        } finally {
+            editor.onPageDraw = null
+            editor.beforeWrite = {}
+            editor.beforePreview = {}
+            writeRelease.complete(Unit)
+            release.values.forEach { it.complete(Unit) }
+        }
+    }
+
+    @Test fun s05PageTurnProgressUsesTheExactDelayAndClearsOnTakeover() {
+        val (first, second) = seedPageTurnPair()
+        val editor = editor()
+        val time = MutableStateFlow(0L)
+        val timerDeadline = MutableStateFlow<Long?>(null)
+        val draws = mutableListOf<EditorPageDraw>()
+        ui.runOnIdle {
+            editor.pageTurnClock = object : EditorPageTurnClock {
+                override fun now() = time.value
+                override suspend fun await(deadline: Long) {
+                    timerDeadline.value = deadline
+                    time.first { it >= deadline }
+                }
+            }
+            editor.onPageDraw = { draws += it }
+        }
+        fun turn(button: String, target: String, readyButton: String, showAtThreshold: Boolean) {
+            val entered = CompletableDeferred<Unit>()
+            val release = CompletableDeferred<Unit>()
+            try {
+                val start = time.value
+                editor.beforePreview = {
+                    if (it == EditorPreviewStage.BITMAP) {
+                        entered.complete(Unit)
+                        release.await()
+                    }
+                }
+                ui.runOnIdle { draws.clear() }
+                click(button)
+                ui.waitUntil(20_000) { entered.isCompleted && timerDeadline.value == start + 250L }
+                ui.runOnIdle { time.value = start + 249L }
+                ui.onNodeWithTag("editor-preview-progress").assertDoesNotExist()
+                assertTrue(ui.runOnIdle { draws.none { it.progress } })
+
+                if (showAtThreshold) {
+                    ui.runOnIdle { time.value = start + 250L }
+                    ui.waitUntil(5_000) { ui.onAllNodesWithTag("editor-preview-progress").fetchSemanticsNodes().isNotEmpty() }
+                    ui.waitUntil(5_000) { ui.runOnIdle { draws.any { it.progress && it.temporary } } }
+                }
+
+                release.complete(Unit)
+                awaitEnabled(readyButton)
+                ui.onNodeWithTag("editor-preview-progress").assertDoesNotExist()
+                ui.waitUntil(5_000) { ui.runOnIdle { draws.any { it.imagePage == target && !it.temporary } } }
+                val samples = ui.runOnIdle { draws.toList() }
+                val firstReady = samples.indexOfFirst { it.imagePage == target && !it.temporary }
+                assertFalse(samples[firstReady].progress)
+                if (!showAtThreshold) assertTrue(samples.none { it.progress })
+            } finally {
+                release.complete(Unit)
+            }
+        }
+        try {
+            open(first)
+            turn("editor-next", second, "editor-previous", showAtThreshold = false)
+            turn("editor-previous", first, "editor-next", showAtThreshold = true)
+        } finally {
+            editor.beforePreview = {}
+            ui.runOnIdle {
+                editor.pageTurnClock = EditorPageTurnClock
+                editor.onPageDraw = null
+            }
+        }
+    }
+
+    @Test fun s05TurningDirectlyFromAFailedEditNeverBorrowsTheHistoricalImage() {
+        val (first, second) = seedPageTurnPair()
+        val editor = editor()
+        open(first)
+        turnColor(red = false)
+        val entered = CompletableDeferred<Unit>()
+        val release = CompletableDeferred<Unit>()
+        val draws = mutableListOf<EditorPageDraw>()
+        try {
+            editor.beforePreview = { if (it == EditorPreviewStage.BITMAP) throw IOException("Edited preview failed") }
+            ui.runOnIdle { editor.physicalSize(MmSize(55.0, 104.5)) }
+            awaitEnabled("editor-preview-retry")
+            assertTrue(editor.state.value.dirty)
+            assertNull(editor.state.value.bitmap)
+
+            editor.beforePreview = {
+                if (it == EditorPreviewStage.DRAFT) {
+                    entered.complete(Unit)
+                    release.await()
+                }
+            }
+            editor.onPageDraw = { draws += it }
+            click("editor-next")
+            ui.runOnIdle { draws.clear() }
+            click("editor-discard")
+            ui.waitUntil(20_000) { entered.isCompleted }
+            ui.onNodeWithTag("editor-page-turn-preview").assertDoesNotExist()
+            ui.onNodeWithTag("editor-preview-empty").assertIsDisplayed()
+            ui.waitUntil(5_000) { ui.runOnIdle { draws.any { it.page == second && it.image == null } } }
+            release.complete(Unit)
+            awaitEnabled("editor-previous")
+            turnColor(red = true)
+            assertTrue(ui.runOnIdle { draws.none { it.imagePage == first || it.temporary } })
+        } finally {
+            editor.onPageDraw = null
+            editor.beforePreview = {}
+            release.complete(Unit)
+        }
+    }
+
+    @Test fun s05CropResourcesSettleBeforeRepeatedPageTurns() {
+        val (first, second) = seedPageTurnPair()
+        val editor = editor()
+        open(first)
+        enterGeometry()
+        click("geometry-back")
+        awaitEnabled("editor-next")
+        fun assertSettled(page: String) {
+            assertEquals(page, editor.state.value.pageId)
+            ui.waitUntil(5_000) {
+                val frame = entryFrame()
+                !frame.hasOutgoingChrome && !frame.hasOutgoingFrame
+            }
+        }
+
+        assertSettled(first)
+        repeat(2) {
+            click("editor-next")
+            awaitEnabled("editor-previous")
+            assertSettled(second)
+            click("editor-previous")
+            awaitEnabled("editor-next")
+            assertSettled(first)
+        }
+    }
+
+    private fun Rect?.csv() = if (this == null) ",,," else "$left,$top,$right,$bottom"
+
+    @Test fun s05DirtyPageTurnRetainsCancelAndFailedSaveThenDiscardsOrCommits() {
+        val (first, second) = seedPageTurnPair()
+        val editor = editor()
+        open(first)
+        fun edit() {
+            ui.runOnIdle { editor.physicalSize(MmSize(55.0, 104.5)) }
+            awaitEnabled("editor-undo")
+        }
+        try {
+            edit()
+            val draft = editor.state.value.draft
+            val bitmap = editor.state.value.bitmap
+            val session = editor.state.value.sessionId
+            val committed = runBlocking { data().documents.renderSnapshot(first).revision.id }
+            click("editor-next")
+            click("editor-continue")
+            awaitEnabled("editor-next")
+            assertEquals(draft, editor.state.value.draft)
+            assertSame(bitmap, editor.state.value.bitmap)
+            assertEquals(session, editor.state.value.sessionId)
+
+            editor.beforeWrite = { throw IOException("Injected save failure") }
+            click("editor-next")
+            click("editor-save")
+            awaitEnabled("editor-next")
+            val errorMessage = ui.activity.getString(R.string.editor_error)
+            ui.waitUntil(5_000) { ui.onAllNodes(hasText(errorMessage)).fetchSemanticsNodes().isNotEmpty() }
+            assertEquals(session, editor.state.value.sessionId)
+            assertEquals(draft, editor.state.value.draft)
+            ui.onNodeWithTag("editor-page-turn-preview").assertDoesNotExist()
+
+            editor.beforeWrite = {}
+            click("editor-next")
+            click("editor-discard")
+            awaitEnabled("editor-previous")
+            assertEquals(second, editor.state.value.pageId)
+            assertEquals(committed, runBlocking { data().documents.renderSnapshot(first).revision.id })
+
+            click("editor-previous")
+            awaitEnabled("editor-next")
+            edit()
+            val savedRevision = editor.state.value.draft?.workingRevisionId
+            click("editor-next")
+            click("editor-save")
+            awaitEnabled("editor-previous")
+            assertEquals(second, editor.state.value.pageId)
+            assertEquals(savedRevision, runBlocking { data().documents.renderSnapshot(first).revision.id })
+        } finally {
+            editor.beforeWrite = {}
+        }
+    }
+
+    @Test fun s05TargetRecoverySurvivesRecreationAndRetryAfterLateLoadFailure() {
+        val (first, second) = seedPageTurnPair()
+        val recovered = runBlocking {
+            val source = data()
+            val snapshot = source.documents.renderSnapshot(second)
+            source.documents.saveEditorChange(source.documents.beginDraft(second), GeometryEdits.rotateRight(snapshot.geometry), null)
+        }
+        val editor = editor()
+        open(first)
+        val entered = CompletableDeferred<Unit>()
+        val release = CompletableDeferred<Unit>()
+        try {
+            editor.beforePreview = {
+                if (it == EditorPreviewStage.BITMAP) {
+                    entered.complete(Unit)
+                    release.await()
+                    throw IOException("Injected target load failure")
+                }
+            }
+            click("editor-next")
+            ui.waitUntil(20_000) { entered.isCompleted }
+            ui.onNodeWithTag("editor-page-turn-preview").assertIsDisplayed()
+            assertEquals(recovered.workingRevisionId, editor.state.value.draft?.workingRevisionId)
+            ui.activityRule.scenario.recreate()
+            ui.onNodeWithTag("editor-page-turn-preview").assertDoesNotExist()
+            assertEquals(second, editor.state.value.pageId)
+            release.complete(Unit)
+
+            awaitEnabled("editor-preview-retry")
+            assertNull(editor.state.value.bitmap)
+            ui.onNodeWithTag("editor-page-turn-preview").assertDoesNotExist()
+            editor.beforePreview = {}
+            click("editor-preview-retry")
+            awaitEnabled("editor-undo")
+            turnColor(red = true)
+            assertEquals(recovered.workingRevisionId, editor.state.value.snapshot?.revision?.id)
+            ui.activityRule.scenario.onActivity { it.onBackPressedDispatcher.onBackPressed() }
+            click("editor-discard")
+            awaitEnabled("page-$first")
+            click("page-$first")
+            awaitEnabled("editor-next")
+            turnColor(red = false)
+        } finally {
+            editor.beforePreview = {}
+            release.complete(Unit)
+        }
+    }
+
+    @Test fun s05TargetDraftOpenFailureClearsPreviousImageAndCanRetry() {
+        val (first, second) = seedPageTurnPair()
+        val editor = editor()
+        open(first)
+        val entered = CompletableDeferred<Unit>()
+        val release = CompletableDeferred<Unit>()
+        try {
+            editor.beforePreview = {
+                if (it == EditorPreviewStage.DRAFT) {
+                    entered.complete(Unit)
+                    release.await()
+                    throw IOException("Injected target draft failure")
+                }
+            }
+            click("editor-next")
+            ui.waitUntil(20_000) { entered.isCompleted }
+            ui.onNodeWithTag("editor-page-turn-preview").assertIsDisplayed()
+            release.complete(Unit)
+            awaitEnabled("editor-preview-retry")
+            ui.onNodeWithTag("editor-page-turn-preview").assertDoesNotExist()
+            assertEquals(second, editor.state.value.pageId)
+            assertNull(editor.state.value.draft)
+            editor.beforePreview = {}
+            click("editor-preview-retry")
+            awaitEnabled("editor-previous")
+            turnColor(red = true)
+        } finally {
+            editor.beforePreview = {}
+            release.complete(Unit)
+        }
+    }
+
 }

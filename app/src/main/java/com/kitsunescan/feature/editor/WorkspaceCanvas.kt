@@ -46,6 +46,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
+import java.lang.ref.WeakReference
 
 internal data class CanvasAnchor(val center: Offset = Offset(.5f, .5f), val scale: Float = 0f)
 
@@ -131,6 +132,9 @@ internal fun WorkspaceCanvas(
     showProgress: Boolean = busy,
     onEntryReplaced: () -> Unit = {},
     onEntryDraw: ((EditorEntryDraw) -> Unit)? = null,
+    heldPageFrame: WorkspaceFrame? = null,
+    pageTurnPending: Boolean = false,
+    onPageTurnDraw: () -> Unit = {},
     render: suspend () -> Bitmap
 ) {
     val tone = LocalCanvasTone.current.color
@@ -147,7 +151,7 @@ internal fun WorkspaceCanvas(
             showCropHint = true
         }
     }
-    val interactive by rememberUpdatedState(visit.interactive && !preparingCrop &&
+    val interactive by rememberUpdatedState(visit.interactive && !preparingCrop && !pageTurnPending &&
         (entryPreview == null || preview != null && !busy))
     BoxWithConstraints(
         modifier.clipToBounds().background(tone).testTag("editor-canvas"),
@@ -204,11 +208,13 @@ internal fun WorkspaceCanvas(
         val native = detail.bitmap.takeIf { detail.content == content && enlarged && !transient }
         val bitmap = native ?: preview ?: entryPreview
         val temporary = bitmap != null && native == null && preview == null
+        val overview = remember(preview) { preview?.let(::WeakReference) }
         Canvas(
             Modifier.fillMaxSize()
                 .onGloballyPositioned { origin = it.positionInRoot() }
                 .semantics { contentDescription = description }
                 .testTag(when {
+                    heldPageFrame != null -> "editor-page-turn-preview"
                     native != null -> "editor-native-${native.width}x${native.height}"
                     temporary -> "editor-entry-preview"
                     bitmap != null -> "editor-preview"
@@ -228,7 +234,8 @@ internal fun WorkspaceCanvas(
                     })
                 }
         ) {
-            val root = origin ?: if (entryPreview != null) visit.viewport?.topLeft else null
+            visit.clearPaintedFrame()
+            val root = origin ?: if (entryPreview != null || pageTurnPending) visit.viewport?.topLeft else null
             if (root == null) {
                 // These entry pixels already have a local Fit rectangle on the first layout.
                 // Root coordinates are needed for workspace recording, not to paint that rectangle.
@@ -238,23 +245,30 @@ internal fun WorkspaceCanvas(
                 } else {
                     onEntryDraw?.invoke(EditorEntryDraw(null, 0, false))
                 }
+                visit.onCanvasDraw?.invoke()
                 return@Canvas
             }
             val visible = Rect(root, size)
-            if (bitmap != null && !drawn.isEmpty) {
+            if (heldPageFrame != null) {
+                val destination = heldPageFrame.image.translate(visible.center - heldPageFrame.viewport.center)
+                visit.present(this, heldPageFrame.reposition(destination, visible), ready = false, recordForTransition = false)
+            } else if (bitmap != null && !drawn.isEmpty) {
                 val frame = WorkspaceFrame(drawn.translate(root), visible, observation,
                     content = WorkspaceContent(edited = transient), detail = bitmap.width) { rect, alpha ->
                     drawBrushPage(bitmap, rect, rect, alpha = alpha)
                 }
-                visit.present(this, frame, ready = !temporary, cropReturn = cropReturnMotion,
+                visit.present(this, frame.copy(rasterId = System.identityHashCode(bitmap)), ready = !temporary, cropReturn = cropReturnMotion,
                     recordForTransition = !temporary)
+                if (!transient && !temporary && visit.paintedIdentity == visit.identity) visit.paintedOverview = overview
                 onEntryDraw?.invoke(EditorEntryDraw(visit.paintedImage, visit.paintedDetail, temporary))
                 if (!temporary && entryPreview != null) onEntryReplaced()
-            } else if (source != null) {
+                if (!temporary && pageTurnPending) onPageTurnDraw()
+            } else if (source != null && !pageTurnPending) {
                 visit.present(this, source.reposition(display.image.translate(root), visible), ready = false)
             } else {
                 onEntryDraw?.invoke(EditorEntryDraw(null, 0, false))
             }
+            visit.onCanvasDraw?.invoke()
         }
         if (showProgress) CircularProgressIndicator(Modifier.testTag("editor-preview-progress"))
         else if (!busy && bitmap == null) Surface { Text(stringResource(R.string.preview_failed), Modifier.padding(8.dp)) }

@@ -1,5 +1,7 @@
 package com.kitsunescan.feature.editor
 
+import android.os.SystemClock
+
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.material3.*
@@ -39,6 +41,11 @@ internal fun DraftWorkspace(
     ordinaryAnchor: MutableState<CanvasAnchor>,
     visualIdentity: PreviewIdentity?,
     entryPreview: EditorEntryPreview? = null,
+    pageTurn: EditorPageTurn? = null,
+    heldPage: EditorPageTurn? = null,
+    showTurnProgress: Boolean = false,
+    retryOpen: (() -> Unit)? = null,
+    onTargetDraw: () -> Unit = {},
     initialPagePosition: Int = 0,
     initialPageTotal: Int = 0,
     onUnavailableBrushClick: (String) -> Unit = {},
@@ -66,14 +73,14 @@ internal fun DraftWorkspace(
             showEntryProgress = true
         }
     }
-    val enabled = state.toolsEnabled && !state.parameterExitPending
-    val canNavigateDraft = state.canNavigateDraft
+    val enabled = pageTurn == null && state.toolsEnabled && !state.parameterExitPending
+    val canNavigateDraft = pageTurn == null && state.canNavigateDraft
     val mainEditor = state.workspace == EditorWorkspace.main
     val entryDraw = vm.onEntryDraw
     val retry = stringResource(R.string.retry)
-    var pageMenu by remember { mutableStateOf(false) }
+    var pageMenu by remember(state.sessionId) { mutableStateOf(false) }
     val index = state.pageIds.indexOf(state.pageId)
-    val pageCount = resolveEditorPageCount(state.pageId, state.pageIds, initialPagePosition, initialPageTotal)
+    val pageCount = heldPage?.pageCount ?: resolveEditorPageCount(state.pageId, state.pageIds, initialPagePosition, initialPageTotal)
     workspaceHost(WorkspaceSlots(
         mode = WorkspaceVisualMode.EDITOR,
         top = { visualReady ->
@@ -98,7 +105,7 @@ internal fun DraftWorkspace(
                             Modifier.testTag("adjust-reset"), visualReady && enabled && parameters.value != reset)
                     }
                 }
-                if (snapshot?.restoration?.actualBackend == "MOCK" || thumbnail?.mock == true) {
+                if (heldPage?.mock ?: (snapshot?.restoration?.actualBackend == "MOCK" || thumbnail?.mock == true)) {
                     Text(
                         stringResource(R.string.mock_applied),
                         color = MaterialTheme.colorScheme.error,
@@ -110,22 +117,31 @@ internal fun DraftWorkspace(
         },
         canvas = { visit ->
             val geometry = snapshot?.geometry ?: thumbnail?.geometry
-            if (geometry != null && !state.previewFailed) {
+            if (pageTurn != null || (geometry != null && !state.previewFailed)) {
                 WorkspaceCanvas(
                     revision = snapshot?.revision?.id ?: thumbnail?.head?.revisionId,
                     content = snapshot?.let { PreviewPixels.of(checkNotNull(state.sessionId), it, RenderSpec()) },
-                    pixels = IntSize(geometry.width, geometry.height),
+                    pixels = geometry?.let { IntSize(it.width, it.height) } ?: IntSize(1, 1),
                     anchor = ordinaryAnchor,
                     preview = editorBitmap,
-                    busy = state.busy || state.parameterExitPending,
+                    busy = state.busy || state.parameterExitPending || pageTurn != null,
                     transient = state.transientPreview,
                     cropReturn = state.cropReturn,
                     onCropReturnConsumed = vm::consumeCropReturn,
                     preparingCrop = state.geometryPreparing,
                     modifier = Modifier.fillMaxSize(),
                     entryPreview = thumbnail?.bitmap,
-                    showProgress = if (thumbnail != null) editorBitmap == null && showEntryProgress
-                        else state.busy || state.parameterExitPending,
+                    showProgress = when {
+                        pageTurn != null -> showTurnProgress
+                        thumbnail != null -> editorBitmap == null && showEntryProgress
+                        else -> state.busy || state.parameterExitPending
+                    },
+                    heldPageFrame = heldPage?.frame,
+                    pageTurnPending = pageTurn != null,
+                    onPageTurnDraw = {
+                        if (pageTurn != null && state.sessionId != pageTurn.sourceSession &&
+                            state.pageId == pageTurn.target && editorBitmap != null) onTargetDraw()
+                    },
                     onEntryReplaced = { entryPreview?.clear() },
                     onEntryDraw = entryDraw
                 ) { vm.renderNative(checkNotNull(snapshot)) }
@@ -139,9 +155,11 @@ internal fun DraftWorkspace(
             } else {
                 Box(
                     Modifier.fillMaxSize().background(LocalCanvasTone.current.color).then(
-                        if (entryDraw == null) Modifier else Modifier.drawWithContent {
+                        Modifier.drawWithContent {
+                            visit.clearPaintedFrame()
                             drawContent()
-                            entryDraw(EditorEntryDraw(null, 0, false))
+                            entryDraw?.invoke(EditorEntryDraw(null, 0, false))
+                            visit.onCanvasDraw?.invoke()
                         }
                     ),
                     contentAlignment = Alignment.Center
@@ -162,8 +180,10 @@ internal fun DraftWorkspace(
                     else if (!state.busy) Surface(Modifier.align(Alignment.Center)) {
                         Column(Modifier.padding(8.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                             Text(stringResource(R.string.preview_failed))
-                            if (state.previewFailed && state.draft != null) {
-                                TextButton(onClick = vm::retryWorkspacePreview, modifier = Modifier.testTag("editor-preview-retry")) {
+                            val retryPreview = if (state.previewFailed && state.draft != null) vm::retryWorkspacePreview
+                                else retryOpen
+                            if (retryPreview != null) {
+                                TextButton(onClick = retryPreview, modifier = Modifier.testTag("editor-preview-retry")) {
                                     Text(retry)
                                 }
                             }
@@ -253,7 +273,19 @@ internal fun DraftWorkspace(
         canShowWithoutFrame = state.previewFailed || (snapshot == null && !state.busy),
         keepSource = state.previewFailed,
         readyToTransition = !state.busy,
-        identity = visualIdentity
+        identity = visualIdentity,
+        onDraw = vm.onPageDraw?.let { observe ->
+            { visit, bottom ->
+                observe(EditorPageDraw(
+                    SystemClock.uptimeMillis(), state.sessionId, state.pageId, state.closed, pageTurn?.target,
+                    visit.paintedIdentity?.page, visit.paintedRasterId, heldPage != null, visit.paintedImage,
+                    visit.viewport, bottom,
+                    if (pageTurn != null) showTurnProgress
+                    else if (thumbnail != null) editorBitmap == null && showEntryProgress
+                    else state.busy || state.parameterExitPending
+                ))
+            }
+        }
     ))
 }
 

@@ -333,3 +333,11 @@ Android 端已接入共享预处理、单页和批量选择、Room v6 以及 S36
 - [Android #337](https://github.com/sirarikako/KitsuneScan/actions/runs/49239396196) 通过 API 36 四分片回归、固定签名覆盖安装及 Standard 与私有 QNN 交付。[正式引擎检查](https://github.com/sirarikako/KitsuneScan/actions/runs/49239396195)通过。
 - 2026-12-14，所有者确认分支 `ui/p1-a-thumbnail-handoff` 的 `b77a96ea3bf37e297b48f9db8208f5b1bf714706`（固定签名 `versionCode 3371`）真机验收通过，独立代码 Review 已完成并批准合并。
 - 已知边界：草稿事务完成身份校验前，画布理论上可能短暂显示中性背景，保留身份校验；快速加载测试尚未严格验证 250ms 内进度圈全程不出现；首次画布绘制采样可能混用局部坐标与根布局坐标。这三项作为验收记录保留。
+
+## P1-B S05 主工作区内部翻页（[PR #66](https://github.com/sirarikako/KitsuneScan/pull/66)）
+
+- 设计与 Android 实现已同步。S05 继续逐页关闭和建立草稿会话，界面可暂存上一页最后绘制的图片及对应页码。目标正式预览按自身几何直接接管。250ms 延迟提示、失败重试和配置重建均纳入自动化验证。
+- 2026-12-14，所有者确认 `a6c857e6a556a1c61386e167af0f7e36fafb50f6`（versionCode `3441`）通过真机视觉和交互验收。[Android #344](https://github.com/sirarikako/KitsuneScan/actions/runs/49260320898) 已通过完整 CI、固定签名覆盖安装和 Standard／私有 QNN 交付。
+- Review 修正覆盖三项问题。R1 校验实际绘制帧与当前正式预览及草稿修订的对应关系，保留有效的高清帧借用。R2 在工作区过渡完成后释放旧工具栏闭包和退役访问的画面引用。R3 使用受控时钟验证 250 ms 提示规则，保留实际翻页耗时和逐次绘制记录。
+- 2026-12-14，所有者确认 `7ceebf888cd83aa1dd9c127077b106974d9ef66f`（versionCode `3471`）通过独立差分 Review，R1–R3 均已修正。两个版本的四张翻页 CI 截图经独立 SHA-256 比较完全一致，沿用 versionCode `3441` 的真机验收结论。
+- [Android #347](https://github.com/sirarikako/KitsuneScan/actions/runs/49296778694) 通过构建、单元测试、Lint、API 36 四分片（291 项通过）、Standard 固定签名覆盖安装、Standard 与私有 QNN 交付及 Required verification。[正式引擎门禁](https://github.com/sirarikako/KitsuneScan/actions/runs/49296778781)通过。[翻页截图与绘制记录](https://github.com/sirarikako/KitsuneScan/actions/runs/49296778694/artifacts/16757941164)记录了正常翻页和受控慢加载的自动化结果。

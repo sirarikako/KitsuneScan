@@ -38,6 +38,7 @@ import androidx.compose.ui.unit.IntOffset
 import com.kitsunescan.core.designsystem.LocalCanvasTone
 import com.kitsunescan.engine.ai.ComparisonBitmapLease
 import kotlinx.coroutines.flow.first
+import java.lang.ref.WeakReference
 import kotlin.math.roundToInt
 
 internal class EditorSnackbar(override val message: String, val onShown: () -> Unit) : SnackbarVisuals {
@@ -65,7 +66,8 @@ internal class WorkspaceSlots(
     val canShowWithoutFrame: Boolean = false,
     val keepSource: Boolean = false,
     val readyToTransition: Boolean = true,
-    val identity: PreviewIdentity? = null
+    val identity: PreviewIdentity? = null,
+    val onDraw: ((WorkspaceVisit, Int) -> Unit)? = null
 )
 
 /** A borrowed visual can be replayed after its composing screen has gone away. */
@@ -95,7 +97,8 @@ internal data class WorkspaceFrame(
     val content: WorkspaceContent = WorkspaceContent(),
     val detail: Int = 0,
     val crop: CropFrameMapping? = null,
-    val result: WorkspaceResultRaster? = null
+    val result: WorkspaceResultRaster? = null,
+    val rasterId: Int? = null
 ) {
     constructor(
         image: Rect,
@@ -159,11 +162,31 @@ internal class WorkspaceVisit(
     val prefersSourceDetail get() = sourceUse == SourceUse.DETAIL
     val canReleaseSource get() = sourceUse == SourceUse.FINISHED
     var paintedImage: Rect? = null
+    var paintedIdentity: PreviewIdentity? = null
+    var paintedRasterId: Int? = null
+    // The native raster may differ from the overview that authorized this draw.
+    var paintedOverview: WeakReference<Bitmap>? = null
     var paintedDetail = 0
     var paintedLayers = 0
     var viewport: Rect? = null
     var identity: PreviewIdentity? = null
     var recordVisible: (WorkspaceFrame) -> Unit = {}
+    var onCanvasDraw: (() -> Unit)? = null
+
+    fun detach() {
+        source = null
+        recordVisible = {}
+        onCanvasDraw = null
+    }
+
+    fun clearPaintedFrame() {
+        paintedImage = null
+        paintedIdentity = null
+        paintedRasterId = null
+        paintedOverview = null
+        paintedDetail = 0
+        paintedLayers = 0
+    }
 
     private fun handoff(outgoing: WorkspaceFrame, target: WorkspaceFrame): CanvasHandoff {
         if (mode == WorkspaceVisualMode.CROP || fromMode == WorkspaceVisualMode.CROP ||
@@ -201,6 +224,8 @@ internal class WorkspaceVisit(
         with(scope) {
             translate(-frame.viewport.left, -frame.viewport.top) { visible.draw(this) }
         }
+        paintedIdentity = visible.identity
+        paintedRasterId = visible.rasterId
         paintedImage = visible.image
         paintedDetail = visible.detail
         paintedLayers = visible.layers.size
@@ -229,7 +254,9 @@ internal data class WorkspaceVisualBounds(
     val viewport: Rect?,
     val bottomHeight: Int,
     val detail: Int,
-    val layers: Int
+    val layers: Int,
+    val hasOutgoingChrome: Boolean,
+    val hasOutgoingFrame: Boolean
 )
 
 internal val WorkspaceVisualBoundsKey = SemanticsPropertyKey<() -> WorkspaceVisualBounds>("WorkspaceVisualBounds")
@@ -243,10 +270,27 @@ private class WorkspaceScene {
     // Several recorded frames can refer to a lease after its producer retired it.
     // Share the already acquired reader until the last recorded reference is gone.
     private val readers = mutableMapOf<ComparisonBitmapLease, Int>()
-    var previousSlots: WorkspaceSlots? = null
+    var previousMode: WorkspaceVisualMode? = null
     var chrome: List<Chrome> = emptyList()
     var top = 0
     var bottom by mutableIntStateOf(0)
+
+    fun pageFrame(identity: PreviewIdentity, overview: Bitmap): WorkspaceFrame? {
+        val visit = current ?: return null
+        if (visit.mode != WorkspaceVisualMode.EDITOR || !visit.interactive ||
+            visit.paintedIdentity != identity || visit.paintedOverview?.get() !== overview) return null
+        return front?.frame?.takeIf {
+            it.identity == identity && it.leases.isEmpty()
+        }
+    }
+
+    fun forgetPageFrame(session: String) {
+        if (front?.frame?.identity?.session == session) {
+            release(front)
+            front = null
+        }
+        if (outgoing?.frame?.identity?.session == session) settle()
+    }
 
     fun pinCropSource(): CanvasAnchor? {
         clearCropSource()
@@ -277,7 +321,7 @@ private class WorkspaceScene {
             slots.identity?.let { source.session == it.session && source.page == it.page } ?: true
         } ?: true
         if (!stillSamePage) settle()
-        val visit = WorkspaceVisit(slots.mode, previousSlots?.mode, outgoing?.frame)
+        val visit = WorkspaceVisit(slots.mode, previousMode, outgoing?.frame)
         visit.identity = slots.identity
         current = visit
         visit.recordVisible = record@ { frame ->
@@ -295,7 +339,9 @@ private class WorkspaceScene {
         return visit
     }
 
-    fun settle() {
+    fun settle(visit: WorkspaceVisit? = current) {
+        if (current !== visit) return
+        visit?.source = null
         release(outgoing)
         outgoing = null
     }
@@ -305,7 +351,10 @@ private class WorkspaceScene {
         settle()
         release(front)
         front = null
+        current?.detach()
         current = null
+        previousMode = null
+        chrome = emptyList()
     }
 
     private fun borrow(frame: WorkspaceFrame): BorrowedWorkspaceFrame? {
@@ -347,6 +396,8 @@ internal class EditorWorkspaceHost(snackbar: SnackbarHostState) {
     @Composable
     operator fun invoke(slots: WorkspaceSlots) = content(slots)
 
+    fun pageFrame(identity: PreviewIdentity, overview: Bitmap) = scene.pageFrame(identity, overview)
+    fun forgetPageFrame(session: String) = scene.forgetPageFrame(session)
     fun pinCropSource() = scene.pinCropSource()
     fun clearCropSource() = scene.clearCropSource()
     fun dispose() = scene.dispose()
@@ -362,15 +413,18 @@ internal fun rememberEditorWorkspaceHost(snackbar: SnackbarHostState): EditorWor
 @Composable
 private fun WorkspaceShell(scene: WorkspaceScene, slots: WorkspaceSlots, snackbar: SnackbarHostState) {
     val visit = remember(slots.mode) { scene.begin(slots) }
+    DisposableEffect(visit) { onDispose { visit.detach() } }
     val startTop = remember(visit) { scene.top }
     val startBottom = remember(visit) { scene.bottom }
-    val old = remember(visit) { scene.chrome }
+    var outgoingChrome by remember(visit) { mutableStateOf(scene.chrome) }
     val progress = visit.progress.value
     val layers = if (visit.interactive) listOf(Chrome(slots, 1f)) else
-        old.map { it.copy(alpha = it.alpha * (1f - progress)) } + Chrome(slots, progress)
+        outgoingChrome.map { it.copy(alpha = it.alpha * (1f - progress)) } + Chrome(slots, progress)
     SideEffect {
-        scene.previousSlots = slots
+        scene.previousMode = slots.mode
+        if (visit.interactive && outgoingChrome.isNotEmpty()) outgoingChrome = emptyList()
         visit.identity = slots.identity
+        visit.onCanvasDraw = slots.onDraw?.let { observe -> { observe(visit, scene.bottom) } }
         // Record the current mixture so retargeting starts from the last visible chrome.
         scene.chrome = layers.filter { it.alpha > 0f }
     }
@@ -388,8 +442,7 @@ private fun WorkspaceShell(scene: WorkspaceScene, slots: WorkspaceSlots, snackba
     }
     LaunchedEffect(visit, visit.canReleaseSource, slots.keepSource) {
         if (visit.canReleaseSource && !slots.keepSource) {
-            visit.source = null
-            scene.settle()
+            scene.settle(visit)
         }
     }
     val canvasTone = LocalCanvasTone.current.color
@@ -411,7 +464,8 @@ private fun WorkspaceShell(scene: WorkspaceScene, slots: WorkspaceSlots, snackba
                     .semantics {
                         this[WorkspaceVisualBoundsKey] = {
                             WorkspaceVisualBounds(visit.mode, visit.progress.value, visit.paintedImage, visit.viewport,
-                                scene.bottom, visit.paintedDetail, visit.paintedLayers)
+                                scene.bottom, visit.paintedDetail, visit.paintedLayers,
+                                outgoingChrome.isNotEmpty(), visit.source != null)
                         }
                     }
                     .onGloballyPositioned {
