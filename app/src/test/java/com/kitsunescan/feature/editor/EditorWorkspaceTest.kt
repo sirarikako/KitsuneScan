@@ -316,4 +316,29 @@ class EditorWorkspaceTest {
         assertFalse(closing.dirty)
         assertEquals(listOf("page-1", "page-2"), closing.pageIds)
     }
+
+    @Test fun resolveEditorPageCountPrefersAuthoritativeListFallsBackToSavedCountsAndAvoidsFakeDefaults() {
+        assertEquals(
+            2 to 3,
+            resolveEditorPageCount(
+                pageId = "page-2",
+                pageIds = listOf("page-1", "page-2", "page-3"),
+                initialPosition = 1,
+                initialTotal = 1
+            )
+        )
+        assertEquals(
+            2 to 3,
+            resolveEditorPageCount(
+                pageId = "page-2",
+                pageIds = emptyList(),
+                initialPosition = 2,
+                initialTotal = 3
+            )
+        )
+        assertEquals(null, resolveEditorPageCount("page-2", emptyList(), 0, 0))
+        assertEquals(null, resolveEditorPageCount("page-2", emptyList(), 3, 2))
+        assertEquals(null, resolveEditorPageCount("page-2", emptyList(), -1, 2))
+        assertEquals(null, resolveEditorPageCount("missing", listOf("page-1", "page-2"), 0, 0))
+    }
 }

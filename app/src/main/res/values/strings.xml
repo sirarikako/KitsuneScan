@@ -397,10 +397,11 @@
     <string name="history_load_failed">Unable to load version history.</string>
     <string name="brush_title">Local touch-up</string>
     <string name="brush_toolbar_label">Touch-up</string>
-    <string name="brush_requires_result">Run handwriting removal on this page to use touch-up.</string>
+    <string name="brush_requires_result">Run handwriting removal on this page first</string>
     <string name="brush_wait_for_edit">Wait for the current edit to finish.</string>
-    <string name="brush_checking_sources">Checking brush sources…</string>
-    <string name="brush_no_sources">Brush reference unavailable. Retry or reprocess this page.</string>
+    <string name="brush_checking_sources">Checking touch-up availability, please wait</string>
+    <string name="brush_no_sources">Touch-up reference unavailable. Run handwriting removal again</string>
+    <string name="brush_unavailable_action">Show why unavailable</string>
     <string name="brush_original">Original</string>
     <string name="brush_result">Result</string>
     <string name="brush_restore">Restore</string>

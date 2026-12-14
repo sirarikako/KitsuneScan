@@ -15,6 +15,7 @@ import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.disabled
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextAlign
@@ -96,11 +97,32 @@ fun ScanTopBar(title: @Composable () -> Unit, navigationIcon: @Composable () -> 
 
 /** Shared equal-width icon/label tool, with explicit selection semantics for editor modes. */
 @Composable
-fun ScanTool(icon: ScanIcon, label: String, onClick: () -> Unit, modifier: Modifier = Modifier,
-    enabled: Boolean = true, selected: Boolean? = null, emphasized: Boolean = false,
-    compactLabel: String? = null) {
-    val action = if (selected == null) Modifier.clickable(enabled = enabled, role = Role.Button, onClick = onClick)
-        else Modifier.selectable(selected = selected, enabled = enabled, role = Role.Tab, onClick = onClick)
+fun ScanTool(
+    icon: ScanIcon,
+    label: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+    selected: Boolean? = null,
+    emphasized: Boolean = false,
+    compactLabel: String? = null,
+    onDisabledClick: (() -> Unit)? = null,
+    disabledClickLabel: String? = null
+) {
+    val interactive = enabled || (selected == null && onDisabledClick != null)
+    val clickAction = if (enabled) onClick else (onDisabledClick ?: {})
+    val action = if (selected == null) {
+        Modifier
+            .clickable(
+                enabled = interactive,
+                onClickLabel = if (enabled) null else disabledClickLabel,
+                role = Role.Button,
+                onClick = clickAction
+            )
+            .then(if (!enabled && interactive) Modifier.semantics { disabled() } else Modifier)
+    } else {
+        Modifier.selectable(selected = selected, enabled = enabled, role = Role.Tab, onClick = onClick)
+    }
     val highlighted = selected == true || emphasized
     Surface(modifier = modifier.heightIn(min = 72.dp).then(action),
         shape = MaterialTheme.shapes.medium,

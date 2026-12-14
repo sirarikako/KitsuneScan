@@ -15,9 +15,17 @@ import com.kitsunescan.core.designsystem.*
 import com.kitsunescan.engine.output.MmSize
 import com.kitsunescan.feature.output.PhysicalSizeDialog
 import com.kitsunescan.feature.settings.SettingsStart
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.launch
+
+private class BrushHintSnackbar(override val message: String) : SnackbarVisuals {
+    override val actionLabel: String? = null
+    override val withDismissAction = false
+    override val duration = SnackbarDuration.Short
+}
 
 @Composable
-internal fun EditorScreen(
+fun EditorScreen(
     pageId: String,
     session: String,
     close: (String?) -> Unit,
@@ -26,15 +34,13 @@ internal fun EditorScreen(
     initialImportChoice: ProcessingChoice? = null,
     hasActiveBatchJob: Boolean = false,
     initialPageIds: List<String> = emptyList(),
-    initialBrushAccess: BrushAccess? = null,
+    initialPagePosition: Int = 0,
+    initialPageTotal: Int = 0,
     onInitialHandwritingConsumed: () -> Unit = {}
 ) {
     val state by vm.state.collectAsStateWithLifecycle()
     val compareState = rememberSaveableStateHolder()
     LaunchedEffect(pageId, session) { vm.open(pageId, session, initialImportChoice, initialPageIds) }
-    DisposableEffect(vm, session) {
-        onDispose { vm.clearClosedSession(session) }
-    }
     val sessionReady = state.sessionId == session && state.pageId == pageId
     val fallbackPageIds = remember(pageId, initialPageIds, state.pageIds) {
         initialPageIds.takeIf { pageId in it } ?: state.pageIds.takeIf { pageId in it }.orEmpty()
@@ -63,9 +69,55 @@ internal fun EditorScreen(
     val ordinaryAnchor = rememberWorkspaceAnchor(pageId, snapshot?.geometry)
     val separateFlow = workspace.mode == WorkspaceMode.HISTORY
     val snack = remember(session) { SnackbarHostState() }
+    val snackScope = rememberCoroutineScope()
+    var hintJob by remember(session) { mutableStateOf<Job?>(null) }
+    var pendingHintText by remember(session) { mutableStateOf<String?>(null) }
+
+    fun dismissBrushHint() {
+        hintJob?.cancel()
+        hintJob = null
+        pendingHintText = null
+        if (snack.currentSnackbarData?.visuals is BrushHintSnackbar) {
+            snack.currentSnackbarData?.dismiss()
+        }
+    }
+
+    fun showBrushHint(text: String) {
+        val currentState = vm.state.value
+        if (currentState.sessionId != session || currentState.pageId != pageId) return
+        if (!currentState.toolsEnabled || currentState.bitmap == null || currentState.parameterExitPending ||
+            currentState.workspace != EditorWorkspace.main) return
+        if (vm.pendingMessage(currentState)?.takeIf { !it.inSheet } != null) return
+        val active = snack.currentSnackbarData
+        if (active?.visuals is EditorSnackbar) return
+        if (active?.visuals is BrushHintSnackbar && active.visuals.message == text) return
+        if (hintJob?.isActive == true && pendingHintText == text) return
+        dismissBrushHint()
+        pendingHintText = text
+        hintJob = snackScope.launch {
+            try {
+                snack.showSnackbar(BrushHintSnackbar(text))
+            } finally {
+                if (pendingHintText == text) pendingHintText = null
+            }
+        }
+    }
+
+    DisposableEffect(vm, session) {
+        onDispose {
+            dismissBrushHint()
+            snack.currentSnackbarData?.dismiss()
+            vm.clearClosedSession(session)
+        }
+    }
     val workspaceHost = key(pageId, session, separateFlow) { rememberEditorWorkspaceHost(snack) }
     LaunchedEffect(workspaceHost, displayState.geometryPreparing, workspace.mode) {
         if (!displayState.geometryPreparing && workspace.mode != WorkspaceMode.GEOMETRY) workspaceHost.clearCropSource()
+    }
+    LaunchedEffect(session, pageId, workspace, displayState.closed, displayState.busy, displayState.previewFailed) {
+        if (workspace != EditorWorkspace.main || displayState.closed || displayState.busy || displayState.previewFailed) {
+            dismissBrushHint()
+        }
     }
     val enabled = displayState.toolsEnabled
     val message = displayState.message
@@ -73,6 +125,7 @@ internal fun EditorScreen(
         val text = stringResource(message.text)
         LaunchedEffect(session, workspace, message) {
             if (vm.pendingMessage(displayState) === message) {
+                dismissBrushHint()
                 snack.showSnackbar(EditorSnackbar(text) { vm.messageShown(message) })
             }
         }
@@ -226,7 +279,9 @@ internal fun EditorScreen(
                 workspaceHost,
                 ordinaryAnchor,
                 visualIdentity,
-                initialBrushAccess = initialBrushAccess,
+                initialPagePosition = initialPagePosition,
+                initialPageTotal = initialPageTotal,
+                onUnavailableBrushClick = ::showBrushHint,
                 leave = ::leave,
                 back = ::back,
                 onDone = {

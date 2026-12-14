@@ -204,8 +204,10 @@ class EditorViewModel(app: Application, private val savedState: SavedStateHandle
 
     suspend fun renderFilter(snapshot: RenderSnapshot, filter: PageFilter) = previews.filter(snapshot, filter)
 
-    internal suspend fun hasReadableBrushReference(snapshot: RenderSnapshot): Boolean =
-        editor.data?.renderer?.hasReadableBrushReference(snapshot) == true
+    internal suspend fun hasReadableBrushReference(snapshot: RenderSnapshot): Boolean {
+        editor.beforePreview(EditorPreviewStage.BRUSH_CHECK)
+        return editor.data?.renderer?.hasReadableBrushReference(snapshot) == true
+    }
 
     internal fun openWorkspaceBrush(sliding: Boolean = false, stillAllowed: () -> Boolean = { true }) {
         val requested = editor.current.previewIdentity ?: return
@@ -370,6 +372,8 @@ class EditorViewModel(app: Application, private val savedState: SavedStateHandle
         val scope = editor.scope
         scope.launch {
             try {
+                editor.beforePreview(EditorPreviewStage.DRAFT)
+                currentCoroutineContext().ensureActive()
                 val source = ScanData.get(getApplication())
                 currentCoroutineContext().ensureActive()
                 editor.data = source

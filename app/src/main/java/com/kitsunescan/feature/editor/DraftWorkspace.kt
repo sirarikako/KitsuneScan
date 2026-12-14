@@ -14,6 +14,20 @@ import com.kitsunescan.R
 import com.kitsunescan.core.designsystem.*
 import com.kitsunescan.engine.renderer.*
 
+internal fun resolveEditorPageCount(
+    pageId: String?,
+    pageIds: List<String>,
+    initialPosition: Int,
+    initialTotal: Int
+): Pair<Int, Int>? {
+    val index = pageIds.indexOf(pageId)
+    return when {
+        index >= 0 && pageIds.isNotEmpty() -> (index + 1) to pageIds.size
+        initialPosition in 1..initialTotal -> initialPosition to initialTotal
+        else -> null
+    }
+}
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun DraftWorkspace(
@@ -22,7 +36,9 @@ internal fun DraftWorkspace(
     workspaceHost: EditorWorkspaceHost,
     ordinaryAnchor: MutableState<CanvasAnchor>,
     visualIdentity: PreviewIdentity?,
-    initialBrushAccess: BrushAccess? = null,
+    initialPagePosition: Int = 0,
+    initialPageTotal: Int = 0,
+    onUnavailableBrushClick: (String) -> Unit = {},
     leave: (String?) -> Unit,
     back: () -> Unit,
     onDone: () -> Unit,
@@ -41,6 +57,7 @@ internal fun DraftWorkspace(
     val retry = stringResource(R.string.retry)
     var pageMenu by remember { mutableStateOf(false) }
     val index = state.pageIds.indexOf(state.pageId)
+    val pageCount = resolveEditorPageCount(state.pageId, state.pageIds, initialPagePosition, initialPageTotal)
     workspaceHost(WorkspaceSlots(
         mode = WorkspaceVisualMode.EDITOR,
         top = { visualReady ->
@@ -159,10 +176,9 @@ internal fun DraftWorkspace(
                                     onClick = { pageMenu = true },
                                     modifier = Modifier.testTag("editor-page-count")
                                 ) {
-                                    val pageCountKnown = index >= 0 && state.pageIds.isNotEmpty()
                                     Text(
-                                        if (pageCountKnown) {
-                                            stringResource(R.string.editor_page_count, index + 1, state.pageIds.size)
+                                        if (pageCount != null) {
+                                            stringResource(R.string.editor_page_count, pageCount.first, pageCount.second)
                                         } else {
                                             stringResource(R.string.editor_page_count_unknown)
                                         }
@@ -195,7 +211,7 @@ internal fun DraftWorkspace(
                             enabled = toolEnabled,
                             previewReady = editorBitmap != null,
                             busy = state.busy,
-                            initialBrushAccess = initialBrushAccess.takeUnless { state.previewFailed || state.error }
+                            onUnavailableBrushClick = onUnavailableBrushClick
                         ) {
                             workspaceHost.pinCropSource()?.let { ordinaryAnchor.value = it }
                             vm.openGeometry(ordinaryAnchor.value)
