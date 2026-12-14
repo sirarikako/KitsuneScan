@@ -82,6 +82,16 @@ fun EditorScreen(
         }
     }
 
+    fun dismissBrushHintIfNot(expectedText: String?) {
+        val current = snack.currentSnackbarData?.visuals as? BrushHintSnackbar
+        val pending = pendingHintText
+        val matchesCurrent = current == null || (expectedText != null && current.message == expectedText)
+        val matchesPending = pending == null || (expectedText != null && pending == expectedText)
+        if (!matchesCurrent || !matchesPending) {
+            dismissBrushHint()
+        }
+    }
+
     fun showBrushHint(text: String) {
         val currentState = vm.state.value
         if (currentState.sessionId != session || currentState.pageId != pageId) return
@@ -282,6 +292,7 @@ fun EditorScreen(
                 initialPagePosition = initialPagePosition,
                 initialPageTotal = initialPageTotal,
                 onUnavailableBrushClick = ::showBrushHint,
+                onBrushHintAvailabilityChanged = ::dismissBrushHintIfNot,
                 leave = ::leave,
                 back = ::back,
                 onDone = {

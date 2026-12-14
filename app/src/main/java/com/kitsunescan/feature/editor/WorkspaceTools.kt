@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.pointer.PointerEventPass
@@ -68,6 +69,7 @@ internal fun WorkspaceMainTools(
     previewReady: Boolean,
     busy: Boolean,
     onUnavailableBrushClick: (String) -> Unit,
+    onBrushHintAvailabilityChanged: (String?) -> Unit = {},
     openCrop: () -> Unit
 ) {
     val access = snapshot?.let { brushAccess(it, vm) }
@@ -79,12 +81,11 @@ internal fun WorkspaceMainTools(
     }
     val canUseTools = enabled && snapshot != null && previewReady
     val brushAvailable = canUseTools && access == BrushAccess.AVAILABLE
-    val brushHintClick = if (canUseTools && !brushAvailable && brushReason != null) {
-        { onUnavailableBrushClick(brushReason) }
-    } else null
-    val brushHintActionLabel = if (brushHintClick != null) {
-        stringResource(R.string.brush_unavailable_action)
-    } else null
+    val activeBrushHint = brushReason.takeIf { canUseTools && !brushAvailable }
+    LaunchedEffect(activeBrushHint) {
+        onBrushHintAvailabilityChanged(activeBrushHint)
+    }
+    val brushHintClick = activeBrushHint?.let { hint -> { onUnavailableBrushClick(hint) } }
     Row(
         Modifier.fillMaxWidth().padding(horizontal = 8.dp).testTag("editor-main-tools"),
         horizontalArrangement = Arrangement.spacedBy(4.dp)
@@ -127,8 +128,7 @@ internal fun WorkspaceMainTools(
                 if (unavailableReason != null) stateDescription = unavailableReason
             },
             enabled = brushAvailable,
-            onDisabledClick = brushHintClick,
-            disabledClickLabel = brushHintActionLabel
+            onDisabledClick = brushHintClick
         )
     }
 }

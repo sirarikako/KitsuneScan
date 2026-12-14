@@ -340,5 +340,7 @@ class EditorWorkspaceTest {
         assertEquals(null, resolveEditorPageCount("page-2", emptyList(), 3, 2))
         assertEquals(null, resolveEditorPageCount("page-2", emptyList(), -1, 2))
         assertEquals(null, resolveEditorPageCount("missing", listOf("page-1", "page-2"), 0, 0))
+        assertEquals(null, resolveEditorPageCount("missing", listOf("page-1", "page-2"), 2, 2))
+        assertEquals(null, resolveEditorPageCount(null, listOf("page-1", "page-2"), 1, 2))
     }
 }

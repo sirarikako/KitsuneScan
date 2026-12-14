@@ -401,7 +401,6 @@
     <string name="brush_wait_for_edit">Wait for the current edit to finish.</string>
     <string name="brush_checking_sources">Checking touch-up availability, please wait</string>
     <string name="brush_no_sources">Touch-up reference unavailable. Run handwriting removal again</string>
-    <string name="brush_unavailable_action">Show why unavailable</string>
     <string name="brush_original">Original</string>
     <string name="brush_result">Result</string>
     <string name="brush_restore">Restore</string>

@@ -400,7 +400,6 @@
     <string name="brush_wait_for_edit">请等待当前编辑完成。</string>
     <string name="brush_checking_sources">正在检查修整条件，请稍候</string>
     <string name="brush_no_sources">修整参照不可用，请重新去手写</string>
-    <string name="brush_unavailable_action">查看不可用原因</string>
     <string name="brush_original">原图</string>
     <string name="brush_result">结果</string>
     <string name="brush_restore">恢复</string>

@@ -22,8 +22,8 @@ internal fun resolveEditorPageCount(
 ): Pair<Int, Int>? {
     val index = pageIds.indexOf(pageId)
     return when {
-        index >= 0 && pageIds.isNotEmpty() -> (index + 1) to pageIds.size
-        initialPosition in 1..initialTotal -> initialPosition to initialTotal
+        index >= 0 -> (index + 1) to pageIds.size
+        pageIds.isEmpty() && initialPosition in 1..initialTotal -> initialPosition to initialTotal
         else -> null
     }
 }
@@ -39,6 +39,7 @@ internal fun DraftWorkspace(
     initialPagePosition: Int = 0,
     initialPageTotal: Int = 0,
     onUnavailableBrushClick: (String) -> Unit = {},
+    onBrushHintAvailabilityChanged: (String?) -> Unit = {},
     leave: (String?) -> Unit,
     back: () -> Unit,
     onDone: () -> Unit,
@@ -211,7 +212,8 @@ internal fun DraftWorkspace(
                             enabled = toolEnabled,
                             previewReady = editorBitmap != null,
                             busy = state.busy,
-                            onUnavailableBrushClick = onUnavailableBrushClick
+                            onUnavailableBrushClick = onUnavailableBrushClick,
+                            onBrushHintAvailabilityChanged = onBrushHintAvailabilityChanged
                         ) {
                             workspaceHost.pinCropSource()?.let { ordinaryAnchor.value = it }
                             vm.openGeometry(ordinaryAnchor.value)

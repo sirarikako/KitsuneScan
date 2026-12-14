@@ -25,6 +25,7 @@ import com.kitsunescan.R
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.asAndroidBitmap
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
@@ -422,12 +423,16 @@ class PhaseOneFlowTest {
                 assertTrue(target.left >= toolbar.left && target.right <= toolbar.right)
             }
             targets.zipWithNext().forEach { (left, right) -> assertTrue(left.right <= right.left) }
+            val brushTitle = ui.activity.getString(R.string.brush_title)
             val brushReason = ui.activity.getString(R.string.brush_requires_result)
-            val brushActionLabel = ui.activity.getString(R.string.brush_unavailable_action)
             val brushTab = ui.onNodeWithTag("editor-tab-4").assertIsNotEnabled()
+            brushTab.assert(SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Button))
+            brushTab.assert(SemanticsMatcher("brush contentDescription contains $brushTitle") { node ->
+                node.config.getOrNull(SemanticsProperties.ContentDescription)?.any { brushTitle in it } == true
+            })
             brushTab.assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, brushReason))
-            brushTab.assert(SemanticsMatcher("brush unavailable click label") { node ->
-                node.config.getOrNull(SemanticsActions.OnClick)?.label == brushActionLabel
+            brushTab.assert(SemanticsMatcher("disabled brush advertises no custom click label") { node ->
+                node.config.getOrNull(SemanticsActions.OnClick)?.label == null
             })
             ui.onNodeWithTag("editor-brush-reason").assertDoesNotExist()
             val canvas = ui.onNodeWithTag("editor-canvas")
@@ -441,7 +446,7 @@ class PhaseOneFlowTest {
 
             val bottomBeforeHint = ui.onNodeWithTag("workspace-bottom").fetchSemanticsNode().boundsInRoot.height
             val canvasBeforeHint = ui.onNodeWithTag("workspace-visual-canvas").fetchSemanticsNode().boundsInRoot.height
-            brushTab.performClick()
+            brushTab.performTouchInput { click(center) }
             val hintNode = ui.onNodeWithText(brushReason).assertIsDisplayed()
             val hintBounds = hintNode.fetchSemanticsNode().boundsInRoot
             val bottomBounds = ui.onNodeWithTag("workspace-bottom").fetchSemanticsNode().boundsInRoot
@@ -910,7 +915,7 @@ class PhaseOneFlowTest {
             ui.onNodeWithTag("editor-main-tools", useUnmergedTree = true).assertIsDisplayed()
             (0..4).forEach { ui.onNodeWithTag("editor-tab-$it").assertIsDisplayed().assertIsNotEnabled() }
             ui.onNodeWithTag("editor-brush-reason").assertDoesNotExist()
-            ui.onNodeWithTag("editor-tab-4").performClick()
+            ui.onNodeWithTag("editor-tab-4").performTouchInput { click(center) }
             ui.onNodeWithText(brushReason).assertDoesNotExist()
             ui.onNodeWithTag("brush-canvas").assertDoesNotExist()
             val bottom = ui.onNodeWithTag("workspace-bottom").fetchSemanticsNode().boundsInRoot.height
@@ -944,7 +949,7 @@ class PhaseOneFlowTest {
             assertEquals(baselineBottom, ui.onNodeWithTag("workspace-bottom").fetchSemanticsNode().boundsInRoot.height, 1f)
             assertEquals(baselineCanvas, ui.onNodeWithTag("workspace-visual-canvas").fetchSemanticsNode().boundsInRoot.height, 1f)
 
-            ui.onNodeWithTag("editor-tab-4").performClick()
+            ui.onNodeWithTag("editor-tab-4").performTouchInput { click(center) }
             val snackBounds = ui.onNodeWithText(brushReason).assertIsDisplayed().fetchSemanticsNode().boundsInRoot
             val bottomBounds = ui.onNodeWithTag("workspace-bottom").fetchSemanticsNode().boundsInRoot
             assertTrue("Expected Snackbar above bottom bar (${snackBounds.bottom} <= ${bottomBounds.top})", snackBounds.bottom <= bottomBounds.top + 1f)

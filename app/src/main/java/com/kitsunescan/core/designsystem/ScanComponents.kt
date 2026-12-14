@@ -2,20 +2,23 @@ package com.kitsunescan.core.designsystem
 
 import androidx.annotation.DrawableRes
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.disabled
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextAlign
@@ -106,20 +109,16 @@ fun ScanTool(
     selected: Boolean? = null,
     emphasized: Boolean = false,
     compactLabel: String? = null,
-    onDisabledClick: (() -> Unit)? = null,
-    disabledClickLabel: String? = null
+    onDisabledClick: (() -> Unit)? = null
 ) {
-    val interactive = enabled || (selected == null && onDisabledClick != null)
-    val clickAction = if (enabled) onClick else (onDisabledClick ?: {})
+    val currentDisabledClick by rememberUpdatedState(onDisabledClick)
+    val disabledTap = if (!enabled && selected == null && onDisabledClick != null) {
+        Modifier.pointerInput(Unit) {
+            detectTapGestures(onTap = { currentDisabledClick?.invoke() })
+        }
+    } else Modifier
     val action = if (selected == null) {
-        Modifier
-            .clickable(
-                enabled = interactive,
-                onClickLabel = if (enabled) null else disabledClickLabel,
-                role = Role.Button,
-                onClick = clickAction
-            )
-            .then(if (!enabled && interactive) Modifier.semantics { disabled() } else Modifier)
+        Modifier.clickable(enabled = enabled, role = Role.Button, onClick = onClick).then(disabledTap)
     } else {
         Modifier.selectable(selected = selected, enabled = enabled, role = Role.Tab, onClick = onClick)
     }
