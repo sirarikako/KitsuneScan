@@ -1493,9 +1493,7 @@ class PhaseOneFlowTest {
             assertTrue(samples.subList(firstReady, samples.size).all { it.imagePage == target && !it.temporary })
             val latency = throughReady.last().uptime - start
             android.util.Log.i("S05PageTurn", "$label click to target draw: ${latency}ms")
-            if (capture) File(output, "p1b-draws.csv").appendText(samples.joinToString("
-", postfix = "
-") {
+            if (capture) File(output, "p1b-draws.csv").appendText(samples.joinToString("\n", postfix = "\n") {
                 listOf(label, it.uptime - start, it.session, it.page, it.closed, it.requestedPage, it.imagePage, it.rasterId,
                     it.temporary, it.image.csv(), it.viewport.csv(), it.bottomHeight, it.progress).joinToString(",")
             })
@@ -1505,15 +1503,14 @@ class PhaseOneFlowTest {
         try {
             open(first)
             ui.onNodeWithTag("editor-canvas").performTouchInput { doubleClick() }
-            ui.waitUntil(5_000) { ui.onAllNodes(hasTestTag("editor-native-100x190")).fetchSemanticsNodes().isNotEmpty() }
+            ui.waitUntil(5_000) { ui.onAllNodesWithTag("editor-native-100x190", useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty() }
             val source = entryFrame()
             val sourceId = ui.runOnIdle { draws.last().rasterId }
             turnColor(red = false)
             screenshot("before")
             if (capture) File(output, "p1b-draws.csv").writeText(
                 "turn,ms_after_click,session,editor_page,session_closed,requested_page,image_page,raster_id,temporary," +
-                    "image_left,image_top,image_right,image_bottom,canvas_left,canvas_top,canvas_right,canvas_bottom,bottom_height,progress
-"
+                    "image_left,image_top,image_right,image_bottom,canvas_left,canvas_top,canvas_right,canvas_bottom,bottom_height,progress\n"
             )
             editor.beforeWrite = { writing.complete(Unit); writeRelease.await() }
             editor.beforePreview = { stage ->
@@ -1547,6 +1544,7 @@ class PhaseOneFlowTest {
                     ui.waitUntil(5_000) {
                         ui.onAllNodes(hasTestTag("editor-preview-progress")).fetchSemanticsNodes().isNotEmpty()
                     }
+                    ui.waitUntil(5_000) { ui.runOnIdle { draws.any { it.page == second && it.progress } } }
                     screenshot("slow")
                 }
                 release.getValue(stage).complete(Unit)
