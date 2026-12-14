@@ -196,8 +196,13 @@ class EditorWorkspaceVisualTest {
             val settled = frame()
             assertBetween(crop, middle, settled)
             assertSameImagePosition(ordinary.image, settled.image)
-            assertFalse(settled.hasOutgoingChrome)
-            assertFalse(settled.hasOutgoingFrame)
+            // The final draw schedules lease retirement. Drain the controlled frame clock
+            // until that effect runs, while keeping the visual assertions on the settled frame.
+            ui.waitUntil(5_000) {
+                ui.mainClock.advanceTimeByFrame()
+                val retired = frame()
+                !retired.hasOutgoingChrome && !retired.hasOutgoingFrame
+            }
             capture("w7-crop-return-end")
 
             // Confirm equivalent geometry, then interrupt an entry before it reaches its final frame.
