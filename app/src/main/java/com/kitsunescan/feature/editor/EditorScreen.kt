@@ -38,7 +38,9 @@ internal fun EditorScreen(
     initialPageTotal: Int = 0,
     onInitialHandwritingConsumed: () -> Unit = {},
     entryPreview: EditorEntryPreview? = null,
-    openedByPageTurn: Boolean = false
+    openedByPageTurn: Boolean = false,
+    detailBackRequested: Boolean = false,
+    onDetailBackConsumed: () -> Unit = {}
 ) {
     val state by vm.state.collectAsStateWithLifecycle()
     val compareState = rememberSaveableStateHolder()
@@ -226,9 +228,10 @@ internal fun EditorScreen(
         if (!vm.handleDraftBack()) leave(null)
     }
 
-    LaunchedEffect(session, pageId, sessionReady, backBeforeOpen) {
-        if (sessionReady && backBeforeOpen) {
+    LaunchedEffect(session, pageId, sessionReady, backBeforeOpen, detailBackRequested) {
+        if (sessionReady && (backBeforeOpen || detailBackRequested)) {
             backBeforeOpen = false
+            if (detailBackRequested) onDetailBackConsumed()
             back()
         }
     }

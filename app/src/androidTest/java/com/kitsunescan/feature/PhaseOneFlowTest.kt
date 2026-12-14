@@ -1021,11 +1021,16 @@ class PhaseOneFlowTest {
             if (stage == EditorPreviewStage.BITMAP) bitmaps.incrementAndGet()
         }
         try {
-            click("page-$page")
-            ui.waitUntil(20_000) { entered.isCompleted }
+            val openPage = checkNotNull(ui.onNodeWithTag("page-$page").fetchSemanticsNode()
+                .config[SemanticsActions.OnClick].action)
+            ui.activityRule.scenario.onActivity { activity ->
+                assertTrue(openPage())
+                // Dispatch before the editor can compose and register its handler.
+                activity.onBackPressedDispatcher.onBackPressed()
+            }
+            ui.waitUntil(20_000) { entered.isCompleted && editor.state.value.openingBackRequested }
             assertFalse(runBlocking { data().documents.hasActiveDraft(page) })
             ui.onNodeWithTag("editor-entry-preview").assertDoesNotExist()
-            click("editor-back")
             ui.onNodeWithTag("editor-back").assertIsDisplayed()
             ui.onNodeWithTag("editor-discard").assertDoesNotExist()
             identify.complete(Unit)

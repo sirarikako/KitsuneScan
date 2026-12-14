@@ -257,6 +257,7 @@ fun DocumentScreen(
     val failedCount = pending.count { it.error != null }
     var editorPage by rememberSaveable { mutableStateOf<String?>(null) }
     var editorSession by rememberSaveable { mutableStateOf("") }
+    var detailBackSession by rememberSaveable { mutableStateOf<String?>(null) }
     var editorOpenedByPageTurn by rememberSaveable { mutableStateOf(false) }
     var editorEntryPreview by remember { mutableStateOf<EditorEntryPreview?>(null) }
     var editorImportChoice by rememberSaveable { mutableStateOf<ProcessingChoice?>(null) }
@@ -372,6 +373,10 @@ fun DocumentScreen(
                 session = activeSession,
                 entryPreview = editorEntryPreview?.takeIf { it.session == activeSession },
                 openedByPageTurn = editorOpenedByPageTurn,
+                detailBackRequested = detailBackSession == activeSession,
+                onDetailBackConsumed = {
+                    if (detailBackSession == activeSession) detailBackSession = null
+                },
                 initialImportChoice = editorImportChoice,
                 initialPageIds = editorPageIds,
                 initialPagePosition = editorPagePosition,
@@ -380,6 +385,7 @@ fun DocumentScreen(
                 hasActiveBatchJob = runningBatchJob != null,
                 close = closeEditor@{ target ->
                     if (editorSession != activeSession || editorPage != editing) return@closeEditor
+                    if (detailBackSession == activeSession) detailBackSession = null
                     editorEntryPreview?.clear()
                     editorEntryPreview = null
                     editorImportChoice = null
@@ -614,7 +620,11 @@ fun DocumentScreen(
     }
     fun beginRename(doc: DocumentRow) { renameText = doc.name; renameId = doc.id }
     BackHandler(enabled = selecting || (document == null && searchOpen) || selected != null) {
-        if (!blocked) when {
+        // The page click updates navigation before Compose replaces this callback.
+        // Forward that back to the editor session instead of clearing the detail.
+        if (editorPage != null) {
+            if (!editorOpenedByPageTurn && editorImportChoice == null) detailBackSession = editorSession
+        } else if (!blocked) when {
             selecting -> exitSelection()
             document == null && searchOpen -> { searchOpen = false; search = "" }
             else -> vm.select(null)
