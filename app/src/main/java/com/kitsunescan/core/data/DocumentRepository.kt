@@ -422,11 +422,26 @@ class DocumentRepository internal constructor(private val db: ScanDatabase, priv
     }
 
     suspend fun beginDraft(pageId: String): EditDraftRow = db.withTransaction {
-        dao.draft(pageId)?.let { return@withTransaction it }
-        val head = checkNotNull(dao.head(pageId))
-        val row = EditDraftRow(pageId, head.revisionId, head.generation, head.revisionId, id(), 0, now())
+        dao.draft(pageId) ?: createDraft(checkNotNull(dao.head(pageId)))
+    }
+
+    /** Check the thumbnail's committed selection in the same transaction that chooses the draft. */
+    internal suspend fun beginDraftFromThumbnail(
+        page: PageRow,
+        expectedHead: PageHeadRow
+    ): Pair<EditDraftRow, Boolean> = db.withTransaction {
+        dao.draft(page.id)?.let { return@withTransaction it to false }
+        val head = checkNotNull(dao.head(page.id))
+        val currentPage = dao.page(page.id)
+        val matches = head == expectedHead && currentPage != null && currentPage.documentId == page.documentId &&
+            currentPage.sourceAssetId == page.sourceAssetId && currentPage.pdfPageIndex == page.pdfPageIndex
+        createDraft(head) to matches
+    }
+
+    private suspend fun createDraft(head: PageHeadRow): EditDraftRow {
+        val row = EditDraftRow(head.pageId, head.revisionId, head.generation, head.revisionId, id(), 0, now())
         dao.insertDraft(row)
-        row
+        return row
     }
 
     /** Call after debouncing UI edits; generation and token prevent delayed writes. */

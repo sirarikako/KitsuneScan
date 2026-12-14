@@ -2,7 +2,6 @@ package com.kitsunescan.feature.documents
 
 import com.kitsunescan.engine.ai.ProcessingChoice
 import android.app.Activity
-import android.graphics.Bitmap
 import android.net.Uri
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -40,6 +39,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
@@ -63,6 +63,8 @@ import com.kitsunescan.feature.batch.BatchProgressScreen
 import com.kitsunescan.feature.batch.RecoveryCenterDialog
 import com.kitsunescan.feature.settings.SettingsScreen
 import com.kitsunescan.feature.settings.SettingsStart
+import com.kitsunescan.feature.editor.EditorEntryPreview
+import com.kitsunescan.feature.editor.PageThumbnailRaster
 import com.kitsunescan.feature.editor.EditorScreen
 import com.kitsunescan.feature.editor.EditorViewModel
 import com.kitsunescan.feature.output.OutputScreen
@@ -255,6 +257,7 @@ fun DocumentScreen(
     val failedCount = pending.count { it.error != null }
     var editorPage by rememberSaveable { mutableStateOf<String?>(null) }
     var editorSession by rememberSaveable { mutableStateOf("") }
+    var editorEntryPreview by remember { mutableStateOf<EditorEntryPreview?>(null) }
     var editorImportChoice by rememberSaveable { mutableStateOf<ProcessingChoice?>(null) }
     var editorPageIds by remember { mutableStateOf<List<String>>(emptyList()) }
     var editorPagePosition by rememberSaveable { mutableIntStateOf(0) }
@@ -366,6 +369,7 @@ fun DocumentScreen(
             EditorScreen(
                 pageId = editing,
                 session = activeSession,
+                entryPreview = editorEntryPreview?.takeIf { it.session == activeSession },
                 initialImportChoice = editorImportChoice,
                 initialPageIds = editorPageIds,
                 initialPagePosition = editorPagePosition,
@@ -373,6 +377,8 @@ fun DocumentScreen(
                 onInitialHandwritingConsumed = { editorImportChoice = null },
                 hasActiveBatchJob = runningBatchJob != null,
                 close = { target ->
+                    editorEntryPreview?.clear()
+                    editorEntryPreview = null
                     editorInterface.removeState(activeSession)
                     editorImportChoice = null
                     if (target != null) {
@@ -891,11 +897,15 @@ fun DocumentScreen(
                         }
                     }
                 }
-                PageList(source, document, pages, pageInfo, blocked, selecting, active, vm, toggle) { pageId ->
+                val editorVm: EditorViewModel = viewModel(key = "page-editor")
+                PageList(source, document, pages, pageInfo, blocked, selecting, active, vm, toggle) { pageId, thumbnail ->
                     setEditorPageHint(pages.map { it.id }, pageId)
                     editorImportChoice = null
                     editorSession = UUID.randomUUID().toString()
+                    val entry = thumbnail?.let { EditorEntryPreview(editorSession, it) }
+                    editorEntryPreview = entry
                     editorPage = pageId
+                    if (entry != null) editorVm.open(pageId, editorSession, initialPageIds = editorPageIds, entryPreview = entry)
                 }
             }
         }
@@ -1043,22 +1053,44 @@ private fun DeleteConfirmation(count: Int, dismiss: () -> Unit, confirm: () -> U
         dismissButton = { ScanDialogAction(ScanDialogActionRole.Secondary, onClick = dismiss) { Text(stringResource(R.string.cancel)) } })
 }
 
+internal data class PageThumbnailState(val raster: PageThumbnailRaster? = null, val failed: Boolean = false)
+
 @Composable
-internal fun PageThumbnail(data: ScanData, page: PageRow, modifier: Modifier) {
-    val head by remember(data,page.id) { data.documents.observeHead(page.id) }.collectAsStateWithLifecycle(null)
-    var bitmap by remember(page.id,head?.revisionId) { mutableStateOf<Bitmap?>(null) }
-    var failed by remember(page.id,head?.revisionId) { mutableStateOf(false) }
-    LaunchedEffect(data,page.id,head?.revisionId) {
-        val revision = head?.revisionId ?: return@LaunchedEffect
-        try { bitmap = data.renderer.render(data.documents.renderSnapshot(page.id,revision),RenderSpec(maxEdge=512)) }
-        catch (e: CancellationException) { throw e }
-        catch (_: Exception) { failed = true }
+internal fun rememberPageThumbnail(data: ScanData, page: PageRow): PageThumbnailState {
+    val head by remember(data, page.id) { data.documents.observeHead(page.id) }.collectAsStateWithLifecycle(null)
+    val expected = head
+    var thumbnail by remember(data, page.id, expected) { mutableStateOf(PageThumbnailState()) }
+    LaunchedEffect(data, page.id, expected) {
+        if (expected == null) return@LaunchedEffect
+        try {
+            val snapshot = data.documents.renderSnapshot(page.id, expected.revisionId)
+            val image = data.renderer.render(snapshot, RenderSpec(maxEdge = 512))
+            thumbnail = PageThumbnailState(PageThumbnailRaster(
+                snapshot.page, expected, snapshot.geometry, snapshot.restoration?.actualBackend == "MOCK", image
+            ))
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            thumbnail = PageThumbnailState(failed = true)
+        }
     }
+    return thumbnail
+}
+
+@Composable
+internal fun PageThumbnail(data: ScanData, page: PageRow, modifier: Modifier) =
+    PageThumbnail(rememberPageThumbnail(data, page), modifier)
+
+@Composable
+internal fun PageThumbnail(thumbnail: PageThumbnailState, modifier: Modifier) {
     Box(modifier.background(MaterialTheme.colorScheme.surfaceContainerHigh), contentAlignment = Alignment.Center) {
-        val image = bitmap
-        if (image != null) Image(image.asImageBitmap(), contentDescription = stringResource(R.string.preview),
-            modifier = Modifier.fillMaxSize().padding(6.dp), contentScale = ContentScale.Fit)
-        else if (failed) Text(stringResource(R.string.preview_failed), color = MaterialTheme.colorScheme.onSurfaceVariant)
+        val image = thumbnail.raster
+        if (image != null) Image(image.bitmap.asImageBitmap(), contentDescription = stringResource(R.string.preview),
+            modifier = Modifier.fillMaxSize().padding(6.dp).drawWithContent {
+                drawContent()
+                if (size.width > 0f && size.height > 0f) image.drawn = true
+            }, contentScale = ContentScale.Fit)
+        else if (thumbnail.failed) Text(stringResource(R.string.preview_failed), color = MaterialTheme.colorScheme.onSurfaceVariant)
         else CircularProgressIndicator(Modifier.size(24.dp))
     }
 }

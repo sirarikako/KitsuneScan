@@ -13,8 +13,10 @@ import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import com.kitsunescan.MainActivity
+import com.kitsunescan.core.data.RestorationRow
 import com.kitsunescan.core.data.ScanData
 import com.kitsunescan.engine.renderer.Adjustment
+import com.kitsunescan.engine.renderer.GeometryEdits
 import com.kitsunescan.engine.renderer.PageFilter
 import com.kitsunescan.engine.renderer.RenderSpec
 import kotlinx.coroutines.CompletableDeferred
@@ -31,7 +33,11 @@ import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.ViewModelProvider
+import com.kitsunescan.feature.editor.EditorEntryDraw
+import com.kitsunescan.feature.editor.EditorPanel
 import com.kitsunescan.feature.editor.EditorPreviewStage
+import com.kitsunescan.feature.editor.WorkspaceVisualBounds
+import com.kitsunescan.feature.editor.WorkspaceVisualBoundsKey
 import com.kitsunescan.feature.editor.EditorViewModel
 import kotlinx.coroutines.awaitCancellation
 import com.kitsunescan.feature.editor.CropRatio
@@ -60,12 +66,28 @@ class PhaseOneFlowTest {
         ScanData.get(InstrumentationRegistry.getInstrumentation().targetContext)
     }
 
-    private fun seedPage(count: Int = 1, width: Int = 80, height: Int = 120): String = runBlocking {
+    private fun seedPage(
+        count: Int = 1, width: Int = 80, height: Int = 120, color: Int = Color.LTGRAY,
+        finePrint: Boolean = false
+    ): String = runBlocking {
         val data = data()
         val doc = data.documents.createDocument("CI-" + UUID.randomUUID())
         documentId = doc.id
         val bitmap = Bitmap.createBitmap(width,height,Bitmap.Config.ARGB_8888)
-        bitmap.eraseColor(Color.LTGRAY)
+        bitmap.eraseColor(color)
+        if (finePrint) {
+            val canvas = android.graphics.Canvas(bitmap)
+            val paint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+                this.color = Color.WHITE
+                textSize = width * .035f
+            }
+            canvas.drawText("KitsuneScan preview sample", width * .08f, height * .12f, paint)
+            repeat(16) { line ->
+                paint.textSize = width * (.014f + line % 3 * .004f)
+                canvas.drawText("Fine print   1234567890   ABCDEFGHIJKLMNOPQRSTUVWXYZ",
+                    width * .08f, height * (.59f + line * .019f), paint)
+            }
+        }
         val bytes = ByteArrayOutputStream().use {
             bitmap.compress(Bitmap.CompressFormat.PNG,100,it)
             bitmap.recycle(); it.toByteArray()
@@ -871,6 +893,342 @@ class PhaseOneFlowTest {
         click("editor-done")
         awaitEnabled("page-"+page)
         assertEquals(120,currentWidth(page))
+    }
+
+    private val entryColor = Color.rgb(37, 113, 192)
+
+    private fun assertEntryPixels(tag: String, expected: Int = entryColor) {
+        val bitmap = ui.onNodeWithTag(tag).captureToImage().asAndroidBitmap()
+        try {
+            val pixel = bitmap.getPixel(bitmap.width / 2, bitmap.height * 4 / 10)
+            assertEquals(Color.red(expected).toDouble(), Color.red(pixel).toDouble(), 5.0)
+            assertEquals(Color.green(expected).toDouble(), Color.green(pixel).toDouble(), 5.0)
+            assertEquals(Color.blue(expected).toDouble(), Color.blue(pixel).toDouble(), 5.0)
+        } finally {
+            bitmap.recycle()
+        }
+    }
+
+    private fun awaitGridPixels(page: String) {
+        click("document-${checkNotNull(documentId)}")
+        val card = "page-$page"
+        awaitEnabled(card)
+        ui.waitUntil(20_000) {
+            try {
+                assertEntryPixels(card)
+                true
+            } catch (_: AssertionError) {
+                false
+            }
+        }
+    }
+
+    private fun entryFrame(): WorkspaceVisualBounds {
+        val read = ui.onNodeWithTag("workspace-visual-canvas").fetchSemanticsNode().config[WorkspaceVisualBoundsKey]
+        return ui.runOnIdle { read() }
+    }
+
+    @Test fun s04DrawnThumbnailSurvivesAllEntryStagesAndIsReplacedInPlace() {
+        val page = seedPage(width = 1123, height = 1911, color = entryColor, finePrint = true)
+        awaitGridPixels(page)
+        val editor = editor()
+        val stages = listOf(EditorPreviewStage.DRAFT, EditorPreviewStage.SNAPSHOT, EditorPreviewStage.BITMAP)
+        val entered = stages.associateWith { CompletableDeferred<Unit>() }
+        val release = stages.associateWith { CompletableDeferred<Unit>() }
+        val draws = mutableListOf<Pair<Long, EditorEntryDraw>>()
+        val capture = InstrumentationRegistry.getArguments().getString("comparisonScreenshots") == "true"
+        val directory = File(ui.activity.cacheDir, "comparison-screenshots")
+        fun screenshot(name: String) {
+            if (!capture) return
+            directory.mkdirs()
+            val image = ui.onRoot().captureToImage().asAndroidBitmap()
+            try {
+                File(directory, "$name.png").outputStream().use {
+                    check(image.compress(Bitmap.CompressFormat.PNG, 100, it))
+                }
+            } finally {
+                image.recycle()
+            }
+        }
+
+        editor.beforePreview = { stage ->
+            entered[stage]?.complete(Unit)
+            release[stage]?.await()
+        }
+        editor.onEntryDraw = { draws.add(SystemClock.elapsedRealtime() to it) }
+        try {
+            screenshot("p1a-s04-before")
+            val started = SystemClock.elapsedRealtime()
+            ui.onNodeWithTag("page-$page").performClick()
+            var first: WorkspaceVisualBounds? = null
+            for (stage in stages) {
+                ui.waitUntil(20_000) { entered.getValue(stage).isCompleted }
+                ui.onNodeWithTag("editor-entry-preview").assertIsDisplayed()
+                assertEntryPixels("workspace-visual-canvas")
+                val frame = entryFrame()
+                assertEquals(1, frame.layers)
+                assertEquals((1123f * 512 / 1911).roundToInt().toDouble(), frame.detail.toDouble(), 1.0)
+                val image = checkNotNull(frame.image)
+                assertEquals(1123.0 / 1911.0, image.width.toDouble() / image.height, .001)
+                val baseline = first
+                if (baseline == null) {
+                    first = frame
+                    screenshot("p1a-s05-first-image")
+                } else {
+                    assertEquals(baseline.image, frame.image)
+                    assertEquals(baseline.viewport, frame.viewport)
+                    assertEquals(baseline.bottomHeight, frame.bottomHeight)
+                }
+                (0..4).forEach { ui.onNodeWithTag("editor-tab-$it").assertIsNotEnabled() }
+                ui.onNodeWithTag("editor-done").assertIsNotEnabled()
+                ui.runOnIdle {
+                    editor.setPanel(EditorPanel.AI)
+                    editor.finish(true)
+                    assertNull(editor.state.value.bitmap)
+                }
+                if (stage == EditorPreviewStage.BITMAP) {
+                    ui.waitUntil(5_000) {
+                        ui.onAllNodes(hasTestTag("editor-preview-progress")).fetchSemanticsNodes().isNotEmpty()
+                    }
+                    assertEntryPixels("workspace-visual-canvas")
+                    screenshot("p1a-s05-slow")
+                }
+                release.getValue(stage).complete(Unit)
+            }
+            awaitEnabled("editor-done")
+            ui.onNodeWithTag("editor-entry-preview").assertDoesNotExist()
+            ui.onNodeWithTag("editor-preview-progress").assertDoesNotExist()
+            assertEntryPixels("workspace-visual-canvas")
+            val ready = entryFrame()
+            val baseline = checkNotNull(first)
+            assertEquals(baseline.image, ready.image)
+            assertEquals(baseline.viewport, ready.viewport)
+            assertEquals(baseline.bottomHeight, ready.bottomHeight)
+            assertTrue(ready.detail > baseline.detail)
+            val samples = ui.runOnIdle { draws.toList() }
+            val firstImage = samples.indexOfFirst { it.second.temporary && it.second.image != null }
+            assertTrue(firstImage >= 0)
+            assertTrue(samples.drop(firstImage).all { (_, draw) -> draw.image != null })
+            assertTrue(samples.drop(firstImage).any { (_, draw) -> !draw.temporary && draw.detail > baseline.detail })
+            screenshot("p1a-s05-ready")
+            if (capture) File(directory, "p1a-entry-draws.csv").writeText(
+                "ms_after_click,temporary,width,left,top,right,bottom\n" +
+                    samples.joinToString("\n", postfix = "\n") { (time, draw) ->
+                        val bounds = draw.image
+                        "${time - started},${draw.temporary},${draw.detail}," +
+                            "${bounds?.left},${bounds?.top},${bounds?.right},${bounds?.bottom}"
+                    }
+            )
+        } finally {
+            editor.onEntryDraw = null
+            editor.beforePreview = {}
+            release.values.forEach { it.complete(Unit) }
+        }
+    }
+
+    @Test fun s04FastEntryUsesCommittedCropRotationAndRestorationPixels() {
+        val page = seedPage(width = 1133, height = 1589, color = Color.YELLOW)
+        val source = data()
+        runBlocking {
+            val initial = source.documents.renderSnapshot(page)
+            val cropped = GeometryEdits.crop(initial.geometry, .12f, .14f, .88f, .84f)
+            val geometry = GeometryEdits.rotateRight(cropped)
+            val draft = source.documents.saveEditorChange(source.documents.beginDraft(page), geometry, null)
+            val bytes = ByteArrayOutputStream().use { out ->
+                val image = Bitmap.createBitmap(geometry.width, geometry.height, Bitmap.Config.ARGB_8888)
+                try {
+                    image.eraseColor(entryColor)
+                    check(image.compress(Bitmap.CompressFormat.PNG, 100, out))
+                } finally {
+                    image.recycle()
+                }
+                out.toByteArray()
+            }
+            val asset = source.assets.ingest("RESTORATION") { ByteArrayInputStream(bytes) }
+            val restored = source.documents.applyRestorationCandidate(draft, draft.workingRevisionId,
+                RestorationRow("p1a-$page", geometry.id, initial.page.sourceAssetId, asset.id,
+                    "ci-synthetic", "1", "hash", "{}", "CPU", geometry.width, geometry.height, true))
+            source.documents.commitDraft(page, restored.token, restored.generation)
+        }
+        awaitGridPixels(page)
+        val editor = editor()
+        val draws = mutableListOf<EditorEntryDraw>()
+        editor.onEntryDraw = { draws.add(it) }
+        try {
+            click("page-$page")
+            awaitEnabled("editor-done")
+            val frame = entryFrame()
+            val samples = ui.runOnIdle { draws.toList() }
+            // A fast render may coalesce the two states into a single official draw.
+            assertTrue(samples.any { it.image != null && !it.temporary })
+            val first = samples.indexOfFirst { it.image != null }
+            assertTrue(samples.drop(first).all { it.image == frame.image })
+            val image = checkNotNull(frame.image)
+            assertTrue(image.width > image.height)
+            assertEntryPixels("workspace-visual-canvas")
+            ui.onNodeWithTag("editor-preview-progress").assertDoesNotExist()
+            click("editor-back")
+            awaitEnabled("page-$page")
+            click("page-$page")
+            awaitEnabled("editor-done")
+            assertEntryPixels("workspace-visual-canvas")
+        } finally {
+            editor.onEntryDraw = null
+        }
+    }
+
+    @Test fun s04RecoveredDraftRejectsThumbnailAndPreviewFailureCanRetry() {
+        val page = seedPage(width = 901, height = 1401, color = entryColor)
+        val source = data()
+        val working = runBlocking {
+            val snapshot = source.documents.renderSnapshot(page)
+            source.documents.saveEditorChange(source.documents.beginDraft(page),
+                GeometryEdits.rotateRight(snapshot.geometry), null)
+        }
+        awaitGridPixels(page)
+        val editor = editor()
+        val bitmapStarted = CompletableDeferred<Unit>()
+        val fail = CompletableDeferred<Unit>()
+        editor.beforePreview = {
+            if (it == EditorPreviewStage.BITMAP) {
+                bitmapStarted.complete(Unit)
+                fail.await()
+                error("Injected entry render failure")
+            }
+        }
+        val draws = mutableListOf<EditorEntryDraw>()
+        editor.onEntryDraw = { draws.add(it) }
+        try {
+            click("page-$page")
+            ui.waitUntil(20_000) { bitmapStarted.isCompleted }
+            ui.onNodeWithTag("editor-entry-preview").assertDoesNotExist()
+            ui.onNodeWithTag("editor-preview-progress").assertIsDisplayed()
+            ui.onNodeWithTag("editor-done").assertIsNotEnabled()
+            assertEquals(working.workingRevisionId, editor.state.value.snapshot?.revision?.id)
+            assertTrue(ui.runOnIdle { draws.none { it.image != null } })
+            fail.complete(Unit)
+            awaitEnabled("editor-preview-retry")
+            ui.onNodeWithTag("editor-entry-preview").assertDoesNotExist()
+            editor.beforePreview = {}
+            click("editor-preview-retry")
+            awaitEnabled("editor-done")
+            val image = checkNotNull(entryFrame().image)
+            assertTrue(image.width > image.height)
+            assertEntryPixels("workspace-visual-canvas")
+        } finally {
+            editor.onEntryDraw = null
+            editor.beforePreview = {}
+            fail.complete(Unit)
+        }
+    }
+
+    @Test fun s04ThumbnailFailureUsesNormalPreviewLoading() {
+        val page = seedPage(width = 825, height = 1209, color = entryColor)
+        val renderer = data().renderer
+        val editor = editor()
+        val entered = CompletableDeferred<Unit>()
+        val release = CompletableDeferred<Unit>()
+        renderer.onLayerRender = {
+            if (it.maxEdge == 512) error("Injected thumbnail failure")
+        }
+        editor.beforePreview = {
+            if (it == EditorPreviewStage.BITMAP) {
+                entered.complete(Unit)
+                release.await()
+            }
+        }
+        try {
+            click("document-${checkNotNull(documentId)}")
+            ui.waitUntil(20_000) {
+                ui.onAllNodes(hasText(ui.activity.getString(R.string.preview_failed))).fetchSemanticsNodes().isNotEmpty()
+            }
+            click("page-$page")
+            ui.waitUntil(20_000) { entered.isCompleted }
+            ui.onNodeWithTag("editor-entry-preview").assertDoesNotExist()
+            ui.onNodeWithTag("editor-preview-progress").assertIsDisplayed()
+            release.complete(Unit)
+            awaitEnabled("editor-done")
+            assertEntryPixels("workspace-visual-canvas")
+        } finally {
+            renderer.onLayerRender = null
+            editor.beforePreview = {}
+            release.complete(Unit)
+        }
+    }
+
+    @Test fun s04RejectsAlreadyDrawnThumbnailAfterCommittedRevisionChanges() {
+        val page = seedPage(width = 995, height = 1481, color = entryColor)
+        awaitGridPixels(page)
+        val source = data()
+        val editor = editor()
+        val entered = CompletableDeferred<Unit>()
+        val release = CompletableDeferred<Unit>()
+        editor.beforePreview = {
+            if (it == EditorPreviewStage.BITMAP) {
+                entered.complete(Unit)
+                release.await()
+            }
+        }
+        val draws = mutableListOf<EditorEntryDraw>()
+        editor.onEntryDraw = { draws.add(it) }
+        try {
+            val click = ui.onNodeWithTag("page-$page").fetchSemanticsNode().config[SemanticsActions.OnClick]
+            // Hold UI publication in this test so the tap sees the old, already drawn raster.
+            ui.runOnIdle {
+                runBlocking {
+                    val old = source.documents.renderSnapshot(page)
+                    val draft = source.documents.saveEditorChange(source.documents.beginDraft(page),
+                        GeometryEdits.rotateRight(old.geometry), null)
+                    source.documents.commitDraft(page, draft.token, draft.generation)
+                }
+                check(click.action?.invoke() == true)
+            }
+            ui.waitUntil(20_000) { entered.isCompleted }
+            ui.onNodeWithTag("editor-entry-preview").assertDoesNotExist()
+            ui.onNodeWithTag("editor-preview-progress").assertIsDisplayed()
+            assertTrue(ui.runOnIdle { draws.none { it.temporary } })
+            release.complete(Unit)
+            awaitEnabled("editor-done")
+            val image = checkNotNull(entryFrame().image)
+            assertTrue(image.width > image.height)
+        } finally {
+            editor.onEntryDraw = null
+            editor.beforePreview = {}
+            release.complete(Unit)
+        }
+    }
+
+    @Test fun s04EntryThumbnailIsDroppedOnRecreateAndLateFailureRemainsRetryable() {
+        val page = seedPage(width = 897, height = 1409, color = entryColor)
+        awaitGridPixels(page)
+        val editor = editor()
+        val entered = CompletableDeferred<Unit>()
+        val release = CompletableDeferred<Unit>()
+        editor.beforePreview = {
+            if (it == EditorPreviewStage.BITMAP) {
+                entered.complete(Unit)
+                release.await()
+                error("Injected failure after configuration change")
+            }
+        }
+        try {
+            click("page-$page")
+            ui.waitUntil(20_000) { entered.isCompleted }
+            ui.onNodeWithTag("editor-entry-preview").assertIsDisplayed()
+            assertEntryPixels("workspace-visual-canvas")
+            ui.activityRule.scenario.recreate()
+            ui.onNodeWithTag("editor-entry-preview").assertDoesNotExist()
+            ui.onNodeWithTag("editor-preview-progress").assertIsDisplayed()
+            release.complete(Unit)
+            awaitEnabled("editor-preview-retry")
+            editor.beforePreview = {}
+            click("editor-preview-retry")
+            awaitEnabled("editor-done")
+            assertEntryPixels("workspace-visual-canvas")
+        } finally {
+            editor.beforePreview = {}
+            release.complete(Unit)
+        }
     }
 
     @Test fun s04EntryPageSwitchAndExitKeepBottomChromeStable() {

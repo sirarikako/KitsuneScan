@@ -25,7 +25,7 @@ private class BrushHintSnackbar(override val message: String) : SnackbarVisuals 
 }
 
 @Composable
-fun EditorScreen(
+internal fun EditorScreen(
     pageId: String,
     session: String,
     close: (String?) -> Unit,
@@ -36,11 +36,13 @@ fun EditorScreen(
     initialPageIds: List<String> = emptyList(),
     initialPagePosition: Int = 0,
     initialPageTotal: Int = 0,
-    onInitialHandwritingConsumed: () -> Unit = {}
+    onInitialHandwritingConsumed: () -> Unit = {},
+    entryPreview: EditorEntryPreview? = null
 ) {
     val state by vm.state.collectAsStateWithLifecycle()
     val compareState = rememberSaveableStateHolder()
-    LaunchedEffect(pageId, session) { vm.open(pageId, session, initialImportChoice, initialPageIds) }
+    DisposableEffect(entryPreview) { onDispose { entryPreview?.clear() } }
+    LaunchedEffect(pageId, session) { vm.open(pageId, session, initialImportChoice, initialPageIds, entryPreview) }
     val sessionReady = state.sessionId == session && state.pageId == pageId
     val fallbackPageIds = remember(pageId, initialPageIds, state.pageIds) {
         initialPageIds.takeIf { pageId in it } ?: state.pageIds.takeIf { pageId in it }.orEmpty()
@@ -66,7 +68,7 @@ fun EditorScreen(
     var sizeOpen by rememberSaveable(session) { mutableStateOf(false) }
     val snapshot = displayState.snapshot
     val visualIdentity = displayState.previewIdentity
-    val ordinaryAnchor = rememberWorkspaceAnchor(pageId, snapshot?.geometry)
+    val ordinaryAnchor = rememberWorkspaceAnchor(pageId, snapshot?.geometry ?: entryPreview?.visible?.geometry)
     val separateFlow = workspace.mode == WorkspaceMode.HISTORY
     val snack = remember(session) { SnackbarHostState() }
     val snackScope = rememberCoroutineScope()
@@ -289,6 +291,7 @@ fun EditorScreen(
                 workspaceHost,
                 ordinaryAnchor,
                 visualIdentity,
+                entryPreview = entryPreview,
                 initialPagePosition = initialPagePosition,
                 initialPageTotal = initialPageTotal,
                 onUnavailableBrushClick = ::showBrushHint,

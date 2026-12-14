@@ -5,6 +5,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
@@ -13,6 +14,7 @@ import androidx.compose.ui.unit.dp
 import com.kitsunescan.R
 import com.kitsunescan.core.designsystem.*
 import com.kitsunescan.engine.renderer.*
+import kotlinx.coroutines.delay
 
 internal fun resolveEditorPageCount(
     pageId: String?,
@@ -36,6 +38,7 @@ internal fun DraftWorkspace(
     workspaceHost: EditorWorkspaceHost,
     ordinaryAnchor: MutableState<CanvasAnchor>,
     visualIdentity: PreviewIdentity?,
+    entryPreview: EditorEntryPreview? = null,
     initialPagePosition: Int = 0,
     initialPageTotal: Int = 0,
     onUnavailableBrushClick: (String) -> Unit = {},
@@ -52,9 +55,21 @@ internal fun DraftWorkspace(
             vm::discardParameters, vm::continueEditing, vm::retryParameterExit)
     }
     val editorBitmap = state.bitmap
+    val thumbnail = entryPreview?.visible?.takeIf {
+        mainEntryPreviewMatches(state, entryPreview, it)
+    }
+    val pendingEntry = entryPreview?.candidate != null && editorBitmap == null && !state.previewFailed
+    var showEntryProgress by remember(pendingEntry) { mutableStateOf(false) }
+    LaunchedEffect(pendingEntry) {
+        if (pendingEntry) {
+            delay(ENTRY_PREVIEW_PROGRESS_DELAY_MS)
+            showEntryProgress = true
+        }
+    }
     val enabled = state.toolsEnabled && !state.parameterExitPending
     val canNavigateDraft = state.canNavigateDraft
     val mainEditor = state.workspace == EditorWorkspace.main
+    val entryDraw = vm.onEntryDraw
     val retry = stringResource(R.string.retry)
     var pageMenu by remember { mutableStateOf(false) }
     val index = state.pageIds.indexOf(state.pageId)
@@ -83,7 +98,7 @@ internal fun DraftWorkspace(
                             Modifier.testTag("adjust-reset"), visualReady && enabled && parameters.value != reset)
                     }
                 }
-                if (snapshot?.restoration?.actualBackend == "MOCK") {
+                if (snapshot?.restoration?.actualBackend == "MOCK" || thumbnail?.mock == true) {
                     Text(
                         stringResource(R.string.mock_applied),
                         color = MaterialTheme.colorScheme.error,
@@ -94,11 +109,12 @@ internal fun DraftWorkspace(
             }
         },
         canvas = { visit ->
-            if (snapshot != null && !state.previewFailed) {
+            val geometry = snapshot?.geometry ?: thumbnail?.geometry
+            if (geometry != null && !state.previewFailed) {
                 WorkspaceCanvas(
-                    revision = snapshot.revision.id,
-                    content = PreviewPixels.of(checkNotNull(state.sessionId), snapshot, RenderSpec()),
-                    pixels = IntSize(snapshot.geometry.width, snapshot.geometry.height),
+                    revision = snapshot?.revision?.id ?: thumbnail?.head?.revisionId,
+                    content = snapshot?.let { PreviewPixels.of(checkNotNull(state.sessionId), it, RenderSpec()) },
+                    pixels = IntSize(geometry.width, geometry.height),
                     anchor = ordinaryAnchor,
                     preview = editorBitmap,
                     busy = state.busy || state.parameterExitPending,
@@ -106,8 +122,13 @@ internal fun DraftWorkspace(
                     cropReturn = state.cropReturn,
                     onCropReturnConsumed = vm::consumeCropReturn,
                     preparingCrop = state.geometryPreparing,
-                    modifier = Modifier.fillMaxSize()
-                ) { vm.renderNative(snapshot) }
+                    modifier = Modifier.fillMaxSize(),
+                    entryPreview = thumbnail?.bitmap,
+                    showProgress = if (thumbnail != null) editorBitmap == null && showEntryProgress
+                        else state.busy || state.parameterExitPending,
+                    onEntryReplaced = { entryPreview?.clear() },
+                    onEntryDraw = entryDraw
+                ) { vm.renderNative(checkNotNull(snapshot)) }
                 if (state.parameterPreviewFailed && !state.exitFailed) {
                     Surface(Modifier.align(Alignment.Center)) {
                         TextButton(onClick = vm::retryParameterPreview, modifier = Modifier.testTag("parameter-preview-retry")) {
@@ -117,7 +138,12 @@ internal fun DraftWorkspace(
                 }
             } else {
                 Box(
-                    Modifier.fillMaxSize().background(LocalCanvasTone.current.color),
+                    Modifier.fillMaxSize().background(LocalCanvasTone.current.color).then(
+                        if (entryDraw == null) Modifier else Modifier.drawWithContent {
+                            drawContent()
+                            entryDraw(EditorEntryDraw(null, 0, false))
+                        }
+                    ),
                     contentAlignment = Alignment.Center
                 ) {
                     val held = visit.source
@@ -128,7 +154,9 @@ internal fun DraftWorkspace(
                             visit.present(this, held.reposition(destination, viewport), ready = false)
                         }
                     }
-                    if (state.busy && held == null) CircularProgressIndicator()
+                    if (state.busy && held == null && (!pendingEntry || showEntryProgress)) {
+                        CircularProgressIndicator()
+                    }
                     // The snackbar occupies the bottom of the canvas during a failed
                     // candidate handoff. Keep the retry button clear of its hit area.
                     else if (!state.busy) Surface(Modifier.align(Alignment.Center)) {
@@ -228,3 +256,11 @@ internal fun DraftWorkspace(
         identity = visualIdentity
     ))
 }
+
+internal const val ENTRY_PREVIEW_PROGRESS_DELAY_MS = 250L
+
+private fun mainEntryPreviewMatches(state: EditorState, entry: EditorEntryPreview, raster: PageThumbnailRaster): Boolean =
+    entry.session == state.sessionId && raster.page.id == state.pageId &&
+        state.workspace == EditorWorkspace.main && !state.closed && !state.previewFailed &&
+        (state.draft == null || state.draft.workingRevisionId == raster.head.revisionId) &&
+        (state.snapshot == null || raster.matches(state.snapshot))
