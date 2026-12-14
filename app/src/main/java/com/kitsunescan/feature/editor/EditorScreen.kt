@@ -339,7 +339,7 @@ internal fun EditorScreen(
                 visualIdentity,
                 entryPreview = entryPreview,
                 pageTurn = turn.takeUnless { targetFailed },
-                heldPage = turn.takeIf { waitingForImage && it.frame != null },
+                heldPage = turn?.takeIf { waitingForImage && it.frame != null },
                 showTurnProgress = waitingForImage && delayedProgress,
                 retryOpen = if (openedByPageTurn && displayState.error && displayState.draft == null) {
                     { vm.retryPageTurnOpen(pageId, session, initialPageIds) }
