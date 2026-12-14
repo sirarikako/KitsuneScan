@@ -326,3 +326,10 @@ Android 端已接入共享预处理、单页和批量选择、Room v6 以及 S36
 - [Android #300（固定签名 vc3001）](https://github.com/sirarikako/KitsuneScan/actions/runs/49056062055) 完成 API 36 四分片回归、覆盖安装及 Standard 与私有 QNN 交付，[正式引擎检查](https://github.com/sirarikako/KitsuneScan/actions/runs/49056062027)通过。Room v6 与 `engine-v1.0.0-rc5` 不变。
 - 2026-12-13，所有者确认 `abd3e463bbfbbec3dd5e3082dd06fce4f5b83d9a` 的真机验收和独立 Review 通过。P2 校准临时恢复边距与 P3 安全区 115 mm 临界值精度问题均已修复并复核。本次未记录打印机实测误差数值。
 - 随后同步包含 #60、#57、#59 的 main，保留分享选择器修复、编辑器与批量去手写改动、文档预览与排序功能。
+
+## P1-A 文档详情进入单页编辑器（[PR #65](https://github.com/sirarikako/KitsuneScan/pull/65)）
+
+- 设计与 Android 实现已同步。S04 点按已绘制的缩略图时立即进入 S05，经草稿事务确认身份后借用缩略图，在同一 8dp Fit 矩形内由正式预览接管。此阶段覆盖 S04 点按进入 S05。
+- [Android #337](https://github.com/sirarikako/KitsuneScan/actions/runs/49239396196) 通过 API 36 四分片回归、固定签名覆盖安装及 Standard 与私有 QNN 交付。[正式引擎检查](https://github.com/sirarikako/KitsuneScan/actions/runs/49239396195)通过。
+- 2026-12-14，所有者确认分支 `ui/p1-a-thumbnail-handoff` 的 `b77a96ea3bf37e297b48f9db8208f5b1bf714706`（固定签名 `versionCode 3371`）真机验收通过，独立代码 Review 已完成并批准合并。
+- 已知边界：草稿事务完成身份校验前，画布理论上可能短暂显示中性背景，保留身份校验；快速加载测试尚未严格验证 250ms 内进度圈全程不出现；首次画布绘制采样可能混用局部坐标与根布局坐标。这三项作为验收记录保留。
