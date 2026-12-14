@@ -673,6 +673,17 @@ class EditorBottomChromeStabilityTest {
             }
         }
         val brushRequiresResult = context.getString(R.string.brush_requires_result)
+        val editorError = context.getString(R.string.editor_error)
+
+        fun expireActiveErrorSnackbar() {
+            ui.mainClock.autoAdvance = false
+            try {
+                ui.mainClock.advanceTimeBy(5_000)
+            } finally {
+                ui.mainClock.autoAdvance = true
+            }
+            ui.onNodeWithText(editorError).assertDoesNotExist()
+        }
 
         ui.setContent {
             MaterialTheme {
@@ -709,6 +720,9 @@ class EditorBottomChromeStabilityTest {
             assertEquals(baselineBottom, heightOf("workspace-bottom"), 1f)
             assertEquals(baselineCanvas, heightOf("workspace-visual-canvas"), 1f)
 
+            expireActiveErrorSnackbar()
+            assertEquals(baselineBottom, heightOf("workspace-bottom"), 1f)
+            assertEquals(baselineCanvas, heightOf("workspace-visual-canvas"), 1f)
             ui.onNodeWithTag("editor-tab-4").performClick()
             assertSnackbarAboveBottom(brushRequiresResult)
             assertEquals(baselineBottom, heightOf("workspace-bottom"), 1f)
@@ -734,11 +748,15 @@ class EditorBottomChromeStabilityTest {
             assertEquals(baselineBottom, heightOf("workspace-bottom"), 1f)
             assertEquals(baselineCanvas, heightOf("workspace-visual-canvas"), 1f)
 
+            expireActiveErrorSnackbar()
+            assertEquals(baselineBottom, heightOf("workspace-bottom"), 1f)
+            assertEquals(baselineCanvas, heightOf("workspace-visual-canvas"), 1f)
             ui.onNodeWithTag("editor-tab-4").performClick()
             assertSnackbarAboveBottom(brushRequiresResult)
             assertEquals(baselineBottom, heightOf("workspace-bottom"), 1f)
             assertEquals(baselineCanvas, heightOf("workspace-visual-canvas"), 1f)
         } finally {
+            ui.mainClock.autoAdvance = true
             editor.beforePreview = {}
             ui.runOnIdle { editor.viewModelScope.cancel() }
             runBlocking { source.documents.deleteDocuments(setOf(document.id)) }
