@@ -67,13 +67,27 @@ class PhaseOneFlowTest {
     }
 
     private fun seedPage(
-        count: Int = 1, width: Int = 80, height: Int = 120, color: Int = Color.LTGRAY
+        count: Int = 1, width: Int = 80, height: Int = 120, color: Int = Color.LTGRAY,
+        finePrint: Boolean = false
     ): String = runBlocking {
         val data = data()
         val doc = data.documents.createDocument("CI-" + UUID.randomUUID())
         documentId = doc.id
         val bitmap = Bitmap.createBitmap(width,height,Bitmap.Config.ARGB_8888)
         bitmap.eraseColor(color)
+        if (finePrint) {
+            val canvas = android.graphics.Canvas(bitmap)
+            val paint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+                this.color = Color.WHITE
+                textSize = width * .035f
+            }
+            canvas.drawText("KitsuneScan preview sample", width * .08f, height * .12f, paint)
+            repeat(16) { line ->
+                paint.textSize = width * (.014f + line % 3 * .004f)
+                canvas.drawText("Fine print   1234567890   ABCDEFGHIJKLMNOPQRSTUVWXYZ",
+                    width * .08f, height * (.59f + line * .019f), paint)
+            }
+        }
         val bytes = ByteArrayOutputStream().use {
             bitmap.compress(Bitmap.CompressFormat.PNG,100,it)
             bitmap.recycle(); it.toByteArray()
@@ -915,7 +929,7 @@ class PhaseOneFlowTest {
     }
 
     @Test fun s04DrawnThumbnailSurvivesAllEntryStagesAndIsReplacedInPlace() {
-        val page = seedPage(width = 1123, height = 1911, color = entryColor)
+        val page = seedPage(width = 1123, height = 1911, color = entryColor, finePrint = true)
         awaitGridPixels(page)
         val editor = editor()
         val stages = listOf(EditorPreviewStage.DRAFT, EditorPreviewStage.SNAPSHOT, EditorPreviewStage.BITMAP)
@@ -998,11 +1012,8 @@ class PhaseOneFlowTest {
             assertTrue(samples.drop(firstImage).any { (_, draw) -> !draw.temporary && draw.detail > baseline.detail })
             screenshot("p1a-s05-ready")
             if (capture) File(directory, "p1a-entry-draws.csv").writeText(
-                "ms_after_click,temporary,width,left,top,right,bottom
-" +
-                    samples.joinToString("
-", postfix = "
-") { (time, draw) ->
+                "ms_after_click,temporary,width,left,top,right,bottom\n" +
+                    samples.joinToString("\n", postfix = "\n") { (time, draw) ->
                         val bounds = draw.image
                         "${time - started},${draw.temporary},${draw.detail}," +
                             "${bounds?.left},${bounds?.top},${bounds?.right},${bounds?.bottom}"

@@ -391,7 +391,7 @@ class EditorViewModel(app: Application, private val savedState: SavedStateHandle
                     val (draft, matches) = source.documents.beginDraftFromThumbnail(entry.first, entry.second)
                     currentCoroutineContext().ensureActive()
                     if (editor.scope !== scope) return@launch
-                    entryPreview?.verify(matches)
+                    entryPreview.verify(matches)
                     // Gate publication of the draft, after its committed identity has been verified.
                     editor.beforePreview(EditorPreviewStage.DRAFT)
                     draft
