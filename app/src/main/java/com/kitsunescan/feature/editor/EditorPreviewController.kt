@@ -113,7 +113,7 @@ internal class EditorPreviewController(private val editor: EditorSession) {
         return BrushImages(preview, original, result, input)
     }
 
-    suspend fun refresh() {
+    suspend fun refresh(entryPreview: EditorEntryPreview? = null) {
         val source = checkNotNull(editor.data)
         val active = checkNotNull(editor.draft)
         val session = editor.id
@@ -128,6 +128,7 @@ internal class EditorPreviewController(private val editor: EditorSession) {
             val snapshot = source.documents.renderSnapshot(active.pageId, active.workingRevisionId)
             currentCoroutineContext().ensureActive()
             if (session != editor.id || active != editor.draft) return
+            if (entryPreview?.visible?.matches(snapshot) == false) entryPreview.clear()
             val previous = editor.current.bitmap.takeIf {
                 editor.current.snapshot?.geometry?.hasEquivalentCropGeometry(snapshot.geometry) == true
             }

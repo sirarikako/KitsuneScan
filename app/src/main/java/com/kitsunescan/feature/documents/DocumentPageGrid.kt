@@ -30,6 +30,7 @@ import com.kitsunescan.R
 import com.kitsunescan.core.data.*
 import com.kitsunescan.core.designsystem.ScanIcon
 import com.kitsunescan.core.designsystem.ScanSpacing
+import com.kitsunescan.feature.editor.PageThumbnailRaster
 import kotlinx.coroutines.delay
 
 private class PageDrag(
@@ -74,7 +75,7 @@ private suspend fun AwaitPointerEventScope.heldStill(down: PointerInputChange): 
 internal fun ColumnScope.PageList(
     data: ScanData, document: DocumentRow, pages: List<PageRow>, info: List<RenderSnapshot?>,
     blocked: Boolean, selecting: Boolean, active: Set<String>, vm: DocumentsViewModel,
-    toggle: (String) -> Unit, edit: (String) -> Unit
+    toggle: (String) -> Unit, edit: (String, PageThumbnailRaster?) -> Unit
 ) {
     val grid = rememberLazyGridState()
     val haptics = LocalHapticFeedback.current
@@ -188,6 +189,7 @@ internal fun ColumnScope.PageList(
                 scaleX = 1.04f
                 scaleY = 1.04f
             }
+            val thumbnail = rememberPageThumbnail(data, page)
             val checked = page.id in active
             val up = stringResource(R.string.action_move_up)
             val down = stringResource(R.string.action_move_down)
@@ -207,10 +209,13 @@ internal fun ColumnScope.PageList(
                             }
                         }
                     }
-                    .clickable(enabled = !blocked) { if (selecting) toggle(page.id) else edit(page.id) }
+                    .clickable(enabled = !blocked) {
+                        if (selecting) toggle(page.id)
+                        else edit(page.id, thumbnail.raster?.takeIf { it.drawn && it.page.documentId == document.id })
+                    }
             ) {
                 Box(Modifier.fillMaxSize()) {
-                    PageThumbnail(data, page, Modifier.fillMaxSize())
+                    PageThumbnail(thumbnail, Modifier.fillMaxSize())
                     val badge = Modifier.padding(ScanSpacing.small)
                         .background(MaterialTheme.colorScheme.surface.copy(alpha = .9f), CircleShape)
                     Box(Modifier.align(Alignment.BottomStart).then(badge).defaultMinSize(24.dp, 24.dp),

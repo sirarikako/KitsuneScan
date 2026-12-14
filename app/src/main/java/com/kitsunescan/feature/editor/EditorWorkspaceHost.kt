@@ -174,7 +174,8 @@ internal class WorkspaceVisit(
 
     /** Draw and record the same layer list. Only geometry handoffs can present two pages. */
     fun present(scope: DrawScope, frame: WorkspaceFrame, ready: Boolean = true,
-        cropReturn: CropReturn? = null, entrySelection: Rect? = null, guides: WorkspaceFrame? = null) {
+        cropReturn: CropReturn? = null, entrySelection: Rect? = null, guides: WorkspaceFrame? = null,
+        recordForTransition: Boolean = true) {
         if (frame.image.isEmpty || frame.viewport.isEmpty) return
         val target = if (ready) frame.copy(identity = identity) else frame
         val outgoing = source
@@ -203,7 +204,7 @@ internal class WorkspaceVisit(
         paintedImage = visible.image
         paintedDetail = visible.detail
         paintedLayers = visible.layers.size
-        recordVisible(visible)
+        if (recordForTransition) recordVisible(visible)
         sourceUse = when {
             preserveDetail -> SourceUse.DETAIL
             ready && progress == 1f -> SourceUse.FINISHED

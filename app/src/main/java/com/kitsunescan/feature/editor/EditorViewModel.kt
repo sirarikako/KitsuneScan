@@ -24,6 +24,7 @@ class EditorViewModel(app: Application, private val savedState: SavedStateHandle
     internal val state = editor.state
     internal val brushPresentation get() = editor.brushPresentation
     internal var beforePreview by editor::beforePreview
+    internal var onEntryDraw: ((EditorEntryDraw) -> Unit)? = null
     private val previews = EditorPreviewController(editor)
 
     init {
@@ -341,11 +342,12 @@ class EditorViewModel(app: Application, private val savedState: SavedStateHandle
     suspend fun renderComparison(snapshot: RenderSnapshot, candidate: RestorationCandidate) =
         previews.comparison(snapshot, candidate)
 
-    fun open(
+    internal fun open(
         id: String,
         session: String,
         initialImportChoice: ProcessingChoice? = null,
-        initialPageIds: List<String> = emptyList()
+        initialPageIds: List<String> = emptyList(),
+        entryPreview: EditorEntryPreview? = null
     ) {
         if (editor.id == session && editor.current.pageId == id) return
         val previousPageIds = editor.current.pageIds
@@ -372,21 +374,36 @@ class EditorViewModel(app: Application, private val savedState: SavedStateHandle
         val scope = editor.scope
         scope.launch {
             try {
-                editor.beforePreview(EditorPreviewStage.DRAFT)
-                currentCoroutineContext().ensureActive()
+                val entry = entryPreview?.candidate?.takeIf {
+                    entryPreview.session == session && it.page.id == id && automaticChoice == null
+                }?.let { it.page to it.head }
+                if (entry == null) {
+                    entryPreview?.clear()
+                    editor.beforePreview(EditorPreviewStage.DRAFT)
+                    currentCoroutineContext().ensureActive()
+                }
                 val source = ScanData.get(getApplication())
                 currentCoroutineContext().ensureActive()
                 editor.data = source
                 editor.current = editor.current.copy(aiParams = source.aiPreferences.current)
                 restoration.startAiObservers(source)
-                val working = source.documents.beginDraft(id)
+                val working = if (entry != null) {
+                    val (draft, matches) = source.documents.beginDraftFromThumbnail(entry.first, entry.second)
+                    currentCoroutineContext().ensureActive()
+                    if (editor.scope !== scope) return@launch
+                    entryPreview?.verify(matches)
+                    // Gate publication of the draft, after its committed identity has been verified.
+                    editor.beforePreview(EditorPreviewStage.DRAFT)
+                    draft
+                } else source.documents.beginDraft(id)
                 currentCoroutineContext().ensureActive()
                 if (editor.scope !== scope) return@launch
                 transactions.restore(working)
-                previews.refresh()
+                previews.refresh(entryPreview)
             } catch (e: CancellationException) {
                 throw e
             } catch (_: Exception) {
+                entryPreview?.clear()
                 if (editor.scope === scope) {
                     editor.current = editor.current.copy(error = true, message = EditorMessage(), errorNonce = editor.current.errorNonce + 1)
                 }

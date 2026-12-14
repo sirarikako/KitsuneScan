@@ -116,8 +116,8 @@ private data class WorkspaceDetail(val content: PreviewPixels? = null, val bitma
 
 @Composable
 internal fun WorkspaceCanvas(
-    revision: String,
-    content: PreviewPixels,
+    revision: String?,
+    content: PreviewPixels?,
     pixels: IntSize,
     anchor: MutableState<CanvasAnchor>,
     preview: Bitmap?,
@@ -127,6 +127,10 @@ internal fun WorkspaceCanvas(
     onCropReturnConsumed: (CropReturn) -> Unit,
     preparingCrop: Boolean,
     modifier: Modifier = Modifier,
+    entryPreview: Bitmap? = null,
+    showProgress: Boolean = busy,
+    onEntryReplaced: () -> Unit = {},
+    onEntryDraw: ((EditorEntryDraw) -> Unit)? = null,
     render: suspend () -> Bitmap
 ) {
     val tone = LocalCanvasTone.current.color
@@ -143,7 +147,8 @@ internal fun WorkspaceCanvas(
             showCropHint = true
         }
     }
-    val interactive by rememberUpdatedState(visit.interactive && !preparingCrop)
+    val interactive by rememberUpdatedState(visit.interactive && !preparingCrop &&
+        (entryPreview == null || preview != null && !busy))
     BoxWithConstraints(
         modifier.clipToBounds().background(tone).testTag("editor-canvas"),
         contentAlignment = Alignment.Center
@@ -179,7 +184,7 @@ internal fun WorkspaceCanvas(
         val drawn = if (from != null && !visit.interactive)
             rectBetween(from, display.image, visit.progress.value) else display.image
         val enlarged = observation.scale > 0f
-        val nativeRequested = enlarged && preview != null && !transient && !busy
+        val nativeRequested = enlarged && preview != null && !transient && !busy && content != null
         // Keep a matching native layer during loading/committing and prefer the current fast preview while dragging.
         val detail by produceState(WorkspaceDetail(), content, enlarged, nativeRequested) {
             if (!enlarged || this.value.content != content) this.value = WorkspaceDetail()
@@ -197,13 +202,15 @@ internal fun WorkspaceCanvas(
             }
         }
         val native = detail.bitmap.takeIf { detail.content == content && enlarged && !transient }
-        val bitmap = native ?: preview
+        val bitmap = native ?: preview ?: entryPreview
+        val temporary = bitmap != null && native == null && preview == null
         Canvas(
             Modifier.fillMaxSize()
                 .onGloballyPositioned { origin = it.positionInRoot() }
                 .semantics { contentDescription = description }
                 .testTag(when {
                     native != null -> "editor-native-${native.width}x${native.height}"
+                    temporary -> "editor-entry-preview"
                     bitmap != null -> "editor-preview"
                     else -> "editor-preview-empty"
                 })
@@ -221,20 +228,36 @@ internal fun WorkspaceCanvas(
                     })
                 }
         ) {
-            val root = origin ?: return@Canvas
+            val root = origin ?: if (entryPreview != null) visit.viewport?.topLeft else null
+            if (root == null) {
+                // These entry pixels already have a local Fit rectangle on the first layout.
+                // Root coordinates are needed for workspace recording, not to paint that rectangle.
+                if (entryPreview != null && bitmap != null && !drawn.isEmpty) {
+                    drawBrushPage(bitmap, drawn, drawn)
+                    onEntryDraw?.invoke(EditorEntryDraw(drawn, bitmap.width, temporary))
+                } else {
+                    onEntryDraw?.invoke(EditorEntryDraw(null, 0, false))
+                }
+                return@Canvas
+            }
             val visible = Rect(root, size)
             if (bitmap != null && !drawn.isEmpty) {
                 val frame = WorkspaceFrame(drawn.translate(root), visible, observation,
                     content = WorkspaceContent(edited = transient), detail = bitmap.width) { rect, alpha ->
                     drawBrushPage(bitmap, rect, rect, alpha = alpha)
                 }
-                visit.present(this, frame, cropReturn = cropReturnMotion)
+                visit.present(this, frame, ready = !temporary, cropReturn = cropReturnMotion,
+                    recordForTransition = !temporary)
+                onEntryDraw?.invoke(EditorEntryDraw(visit.paintedImage, visit.paintedDetail, temporary))
+                if (!temporary && entryPreview != null) onEntryReplaced()
             } else if (source != null) {
                 visit.present(this, source.reposition(display.image.translate(root), visible), ready = false)
+            } else {
+                onEntryDraw?.invoke(EditorEntryDraw(null, 0, false))
             }
         }
-        if (busy) CircularProgressIndicator(Modifier.testTag("editor-preview-progress"))
-        else if (bitmap == null) Surface { Text(stringResource(R.string.preview_failed), Modifier.padding(8.dp)) }
+        if (showProgress) CircularProgressIndicator(Modifier.testTag("editor-preview-progress"))
+        else if (!busy && bitmap == null) Surface { Text(stringResource(R.string.preview_failed), Modifier.padding(8.dp)) }
         if (showCropHint || !preparingCrop && nativeRequested && native == null && !visit.prefersSourceDetail) {
             Surface(Modifier.align(Alignment.BottomCenter).padding(8.dp)
                 .then(if (showCropHint) Modifier.testTag("editor-crop-preparing") else Modifier),
