@@ -117,7 +117,7 @@ internal fun DraftWorkspace(
         },
         canvas = { visit ->
             val geometry = snapshot?.geometry ?: thumbnail?.geometry
-            if ((geometry != null || pageTurn != null) && !state.previewFailed) {
+            if (pageTurn != null || (geometry != null && !state.previewFailed)) {
                 WorkspaceCanvas(
                     revision = snapshot?.revision?.id ?: thumbnail?.head?.revisionId,
                     content = snapshot?.let { PreviewPixels.of(checkNotNull(state.sessionId), it, RenderSpec()) },
@@ -155,9 +155,11 @@ internal fun DraftWorkspace(
             } else {
                 Box(
                     Modifier.fillMaxSize().background(LocalCanvasTone.current.color).then(
-                        if (entryDraw == null) Modifier else Modifier.drawWithContent {
+                        Modifier.drawWithContent {
+                            visit.clearPaintedFrame()
                             drawContent()
-                            entryDraw(EditorEntryDraw(null, 0, false))
+                            entryDraw?.invoke(EditorEntryDraw(null, 0, false))
+                            visit.onCanvasDraw?.invoke()
                         }
                     ),
                     contentAlignment = Alignment.Center

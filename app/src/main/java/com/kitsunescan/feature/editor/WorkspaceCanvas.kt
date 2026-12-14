@@ -232,6 +232,7 @@ internal fun WorkspaceCanvas(
                     })
                 }
         ) {
+            visit.clearPaintedFrame()
             val root = origin ?: if (entryPreview != null || pageTurnPending) visit.viewport?.topLeft else null
             if (root == null) {
                 // These entry pixels already have a local Fit rectangle on the first layout.
@@ -242,6 +243,7 @@ internal fun WorkspaceCanvas(
                 } else {
                     onEntryDraw?.invoke(EditorEntryDraw(null, 0, false))
                 }
+                visit.onCanvasDraw?.invoke()
                 return@Canvas
             }
             val visible = Rect(root, size)
@@ -263,6 +265,7 @@ internal fun WorkspaceCanvas(
             } else {
                 onEntryDraw?.invoke(EditorEntryDraw(null, 0, false))
             }
+            visit.onCanvasDraw?.invoke()
         }
         if (showProgress) CircularProgressIndicator(Modifier.testTag("editor-preview-progress"))
         else if (!busy && bitmap == null) Surface { Text(stringResource(R.string.preview_failed), Modifier.padding(8.dp)) }

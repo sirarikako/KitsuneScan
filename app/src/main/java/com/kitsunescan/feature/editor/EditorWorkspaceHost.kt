@@ -17,7 +17,6 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
-import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.graphicsLayer
@@ -169,6 +168,15 @@ internal class WorkspaceVisit(
     var viewport: Rect? = null
     var identity: PreviewIdentity? = null
     var recordVisible: (WorkspaceFrame) -> Unit = {}
+    var onCanvasDraw: (() -> Unit)? = null
+
+    fun clearPaintedFrame() {
+        paintedImage = null
+        paintedIdentity = null
+        paintedRasterId = null
+        paintedDetail = 0
+        paintedLayers = 0
+    }
 
     private fun handoff(outgoing: WorkspaceFrame, target: WorkspaceFrame): CanvasHandoff {
         if (mode == WorkspaceVisualMode.CROP || fromMode == WorkspaceVisualMode.CROP ||
@@ -396,6 +404,7 @@ private fun WorkspaceShell(scene: WorkspaceScene, slots: WorkspaceSlots, snackba
     SideEffect {
         scene.previousSlots = slots
         visit.identity = slots.identity
+        visit.onCanvasDraw = slots.onDraw?.let { observe -> { observe(visit, scene.bottom) } }
         // Record the current mixture so retargeting starts from the last visible chrome.
         scene.chrome = layers.filter { it.alpha > 0f }
     }
@@ -432,15 +441,6 @@ private fun WorkspaceShell(scene: WorkspaceScene, slots: WorkspaceSlots, snackba
             val area = this
             Column(Modifier.fillMaxSize()) {
                 Box(Modifier.weight(1f).fillMaxWidth().clipToBounds().background(canvasTone)
-                    .then(slots.onDraw?.let { trace ->
-                        Modifier.drawWithContent {
-                            visit.paintedImage = null
-                            visit.paintedIdentity = null
-                            visit.paintedRasterId = null
-                            drawContent()
-                            trace(visit, scene.bottom)
-                        }
-                    } ?: Modifier)
                     .testTag("workspace-visual-canvas")
                     .semantics {
                         this[WorkspaceVisualBoundsKey] = {

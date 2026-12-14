@@ -1490,7 +1490,10 @@ class PhaseOneFlowTest {
             assertTrue("Blank or wrong page in $throughReady", throughReady.all {
                 it.image != null && it.rasterId != null && it.imagePage in setOf(from, target)
             })
-            assertTrue(samples.subList(firstReady, samples.size).all { it.imagePage == target && !it.temporary })
+            val afterReady = samples.subList(firstReady, samples.size)
+            assertTrue("Unexpected draws after target took over: $afterReady", afterReady.all {
+                it.imagePage == target && !it.temporary
+            })
             val latency = throughReady.last().uptime - start
             android.util.Log.i("S05PageTurn", "$label click to target draw: ${latency}ms")
             if (capture) File(output, "p1b-draws.csv").appendText(samples.joinToString("\n", postfix = "\n") {
@@ -1558,8 +1561,12 @@ class PhaseOneFlowTest {
             val slow = record("next_slow", start, first, second)
             assertTrue(slow.any { it.temporary && it.page == second && it.progress })
             assertTrue(slow.filter { it.progress }.all { it.uptime - start >= 250 })
-            assertTrue(slow.all { it.viewport == source.viewport && it.bottomHeight == source.bottomHeight })
-            assertTrue(slow.filter { it.imagePage == first }.all { it.image == source.image && it.rasterId == sourceId })
+            assertTrue("Canvas or bottom bounds changed: $slow", slow.all {
+                it.viewport == source.viewport && it.bottomHeight == source.bottomHeight
+            })
+            assertTrue("Retained image changed: $slow", slow.filter { it.imagePage == first }.all {
+                it.image == source.image && it.rasterId == sourceId
+            })
             assertNotEquals(sourceId, slow.last().rasterId)
             assertFalse(slow.last().progress)
             val geometry = checkNotNull(editor.state.value.snapshot).geometry
