@@ -458,6 +458,8 @@ class EditorViewModel(app: Application, private val savedState: SavedStateHandle
                 editor.current = editor.current.copy(aiParams = source.aiPreferences.current)
                 restoration.startAiObservers(source)
                 val working = if (entry != null) {
+                    editor.beforePreview(EditorPreviewStage.DRAFT_LOOKUP)
+                    currentCoroutineContext().ensureActive()
                     val (draft, matches) = source.documents.beginDraftFromThumbnail(entry.first, entry.second)
                     currentCoroutineContext().ensureActive()
                     if (editor.scope !== scope) return@launch

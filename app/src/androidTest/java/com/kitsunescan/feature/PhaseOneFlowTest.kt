@@ -1006,6 +1006,37 @@ class PhaseOneFlowTest {
         }
     }
 
+    @Test fun loadingBackBeforeDetailDraftIsCreatedContinuesWithOneRequest() {
+        val page = seedPage(color = entryColor)
+        awaitGridPixels(page)
+        val editor = editor()
+        val entered = CompletableDeferred<Unit>()
+        val identify = CompletableDeferred<Unit>()
+        val bitmaps = AtomicInteger()
+        editor.beforePreview = { stage ->
+            if (stage == EditorPreviewStage.DRAFT_LOOKUP) {
+                entered.complete(Unit)
+                identify.await()
+            }
+            if (stage == EditorPreviewStage.BITMAP) bitmaps.incrementAndGet()
+        }
+        try {
+            click("page-$page")
+            ui.waitUntil(20_000) { entered.isCompleted }
+            assertFalse(runBlocking { data().documents.hasActiveDraft(page) })
+            ui.onNodeWithTag("editor-entry-preview").assertDoesNotExist()
+            click("editor-back")
+            ui.onNodeWithTag("editor-back").assertIsDisplayed()
+            ui.onNodeWithTag("editor-discard").assertDoesNotExist()
+            identify.complete(Unit)
+            assertDetailAfterLoadingBack(page)
+            assertEquals(0, bitmaps.get())
+        } finally {
+            identify.complete(Unit)
+            editor.beforePreview = {}
+        }
+    }
+
     @Test fun loadingBackWithVerifiedThumbnailSurvivesRecreationAndDraftFailure() {
         val page = seedPage(color = entryColor)
         awaitGridPixels(page)
@@ -1048,6 +1079,18 @@ class PhaseOneFlowTest {
         val editor = editor()
         val entered = CompletableDeferred<Unit>()
         val cancelled = CompletableDeferred<Unit>()
+        fun screenshot(name: String) {
+            if (InstrumentationRegistry.getArguments().getString("comparisonScreenshots") != "true") return
+            val directory = File(ui.activity.cacheDir, "comparison-screenshots").apply { mkdirs() }
+            val image = ui.onRoot().captureToImage().asAndroidBitmap()
+            try {
+                File(directory, name).outputStream().use {
+                    check(image.compress(Bitmap.CompressFormat.PNG, 100, it))
+                }
+            } finally {
+                image.recycle()
+            }
+        }
         editor.beforePreview = { stage ->
             if (stage == EditorPreviewStage.SNAPSHOT) {
                 entered.complete(Unit)
@@ -1062,8 +1105,11 @@ class PhaseOneFlowTest {
             click("page-$page")
             ui.waitUntil(20_000) { entered.isCompleted }
             ui.onNodeWithTag("editor-entry-preview").assertIsDisplayed()
+            ui.onNodeWithTag("editor-back").assertIsEnabled()
+            screenshot("p1c1-s05-snapshot.png")
             systemEditorBack(times = 2)
             assertDetailAfterLoadingBack(page)
+            screenshot("p1c1-s04-returned.png")
             ui.waitUntil(20_000) { cancelled.isCompleted }
         } finally {
             editor.beforePreview = {}

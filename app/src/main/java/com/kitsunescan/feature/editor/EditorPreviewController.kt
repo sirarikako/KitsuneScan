@@ -127,6 +127,7 @@ internal class EditorPreviewController(private val editor: EditorSession) {
             editor.current = editor.current.copy(pageIds = pages)
 
             editor.beforePreview(EditorPreviewStage.SNAPSHOT)
+            currentCoroutineContext().ensureActive()
             val snapshot = source.documents.renderSnapshot(active.pageId, active.workingRevisionId)
             currentCoroutineContext().ensureActive()
             if (session != editor.id || active != editor.draft) return

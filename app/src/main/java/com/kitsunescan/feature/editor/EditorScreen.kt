@@ -43,11 +43,13 @@ internal fun EditorScreen(
     val state by vm.state.collectAsStateWithLifecycle()
     val compareState = rememberSaveableStateHolder()
     DisposableEffect(entryPreview) { onDispose { entryPreview?.clear() } }
+    var backBeforeOpen by rememberSaveable(pageId, session) { mutableStateOf(false) }
+    val allowLoadingBack = !openedByPageTurn && initialImportChoice == null
     LaunchedEffect(pageId, session) {
         vm.beforePreview(EditorPreviewStage.SCREEN_OPEN)
         vm.open(pageId, session, initialImportChoice, initialPageIds, entryPreview)
+        if (backBeforeOpen && vm.requestOpeningBack(session)) backBeforeOpen = false
     }
-    var backBeforeOpen by rememberSaveable(pageId, session) { mutableStateOf(false) }
     val sessionReady = state.sessionId == session && state.pageId == pageId
     val fallbackPageIds = remember(pageId, initialPageIds, state.pageIds) {
         initialPageIds.takeIf { pageId in it } ?: state.pageIds.takeIf { pageId in it }.orEmpty()
@@ -215,12 +217,12 @@ internal fun EditorScreen(
     fun back() {
         val live = vm.state.value
         if (live.sessionId != session || live.pageId != pageId) {
-            if (!sessionReady && !openedByPageTurn) backBeforeOpen = true
+            if (!sessionReady && allowLoadingBack) backBeforeOpen = true
             return
         }
         // Duplicate callbacks from a departing panel must not also exit its parent.
         if (workspace != live.workspace || askExit) return
-        if (!openedByPageTurn && vm.requestOpeningBack(session)) return
+        if (allowLoadingBack && vm.requestOpeningBack(session)) return
         if (!vm.handleDraftBack()) leave(null)
     }
 
@@ -388,7 +390,7 @@ internal fun EditorScreen(
                 onBrushHintAvailabilityChanged = ::dismissBrushHintIfNot,
                 leave = ::leave,
                 back = ::back,
-                backWhileOpening = !openedByPageTurn && displayState.opening != null &&
+                backWhileOpening = allowLoadingBack && displayState.opening != null &&
                     !displayState.openingBackRequested && !backBeforeOpen,
                 onDone = {
                     if (pageTurn == null && vm.state.value.sessionId == session && vm.state.value.pageId == pageId) {

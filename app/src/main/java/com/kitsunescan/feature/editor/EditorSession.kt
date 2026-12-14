@@ -85,7 +85,7 @@ internal data class BrushSession(
     val key: Any = Any()
 ) : EditorTool
 
-internal enum class EditorPreviewStage { SCREEN_OPEN, DRAFT, SNAPSHOT, BITMAP, PARAMETERS, NATIVE, GEOMETRY, BRUSH_CHECK, BRUSH_LOW, BRUSH_HIGH, BRUSH_PATCH, CANDIDATE }
+internal enum class EditorPreviewStage { SCREEN_OPEN, DRAFT_LOOKUP, DRAFT, SNAPSHOT, BITMAP, PARAMETERS, NATIVE, GEOMETRY, BRUSH_CHECK, BRUSH_LOW, BRUSH_HIGH, BRUSH_PATCH, CANDIDATE }
 
 internal data class EditorState(
     val sessionId: String? = null,
