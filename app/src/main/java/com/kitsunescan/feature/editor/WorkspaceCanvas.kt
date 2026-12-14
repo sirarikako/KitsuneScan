@@ -131,6 +131,9 @@ internal fun WorkspaceCanvas(
     showProgress: Boolean = busy,
     onEntryReplaced: () -> Unit = {},
     onEntryDraw: ((EditorEntryDraw) -> Unit)? = null,
+    heldPageFrame: WorkspaceFrame? = null,
+    pageTurnPending: Boolean = false,
+    onPageTurnDraw: () -> Unit = {},
     render: suspend () -> Bitmap
 ) {
     val tone = LocalCanvasTone.current.color
@@ -147,7 +150,7 @@ internal fun WorkspaceCanvas(
             showCropHint = true
         }
     }
-    val interactive by rememberUpdatedState(visit.interactive && !preparingCrop &&
+    val interactive by rememberUpdatedState(visit.interactive && !preparingCrop && !pageTurnPending &&
         (entryPreview == null || preview != null && !busy))
     BoxWithConstraints(
         modifier.clipToBounds().background(tone).testTag("editor-canvas"),
@@ -209,6 +212,7 @@ internal fun WorkspaceCanvas(
                 .onGloballyPositioned { origin = it.positionInRoot() }
                 .semantics { contentDescription = description }
                 .testTag(when {
+                    heldPageFrame != null -> "editor-page-turn-preview"
                     native != null -> "editor-native-${native.width}x${native.height}"
                     temporary -> "editor-entry-preview"
                     bitmap != null -> "editor-preview"
@@ -228,7 +232,7 @@ internal fun WorkspaceCanvas(
                     })
                 }
         ) {
-            val root = origin ?: if (entryPreview != null) visit.viewport?.topLeft else null
+            val root = origin ?: if (entryPreview != null || pageTurnPending) visit.viewport?.topLeft else null
             if (root == null) {
                 // These entry pixels already have a local Fit rectangle on the first layout.
                 // Root coordinates are needed for workspace recording, not to paint that rectangle.
@@ -241,15 +245,19 @@ internal fun WorkspaceCanvas(
                 return@Canvas
             }
             val visible = Rect(root, size)
-            if (bitmap != null && !drawn.isEmpty) {
+            if (heldPageFrame != null) {
+                val destination = heldPageFrame.image.translate(visible.center - heldPageFrame.viewport.center)
+                visit.present(this, heldPageFrame.reposition(destination, visible), ready = false, recordForTransition = false)
+            } else if (bitmap != null && !drawn.isEmpty) {
                 val frame = WorkspaceFrame(drawn.translate(root), visible, observation,
                     content = WorkspaceContent(edited = transient), detail = bitmap.width) { rect, alpha ->
                     drawBrushPage(bitmap, rect, rect, alpha = alpha)
                 }
-                visit.present(this, frame, ready = !temporary, cropReturn = cropReturnMotion,
+                visit.present(this, frame.copy(rasterId = System.identityHashCode(bitmap)), ready = !temporary, cropReturn = cropReturnMotion,
                     recordForTransition = !temporary)
                 onEntryDraw?.invoke(EditorEntryDraw(visit.paintedImage, visit.paintedDetail, temporary))
                 if (!temporary && entryPreview != null) onEntryReplaced()
+                if (!temporary && pageTurnPending) onPageTurnDraw()
             } else if (source != null) {
                 visit.present(this, source.reposition(display.image.translate(root), visible), ready = false)
             } else {

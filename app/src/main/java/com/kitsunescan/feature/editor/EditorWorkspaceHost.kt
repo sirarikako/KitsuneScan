@@ -17,6 +17,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.graphicsLayer
@@ -65,7 +66,8 @@ internal class WorkspaceSlots(
     val canShowWithoutFrame: Boolean = false,
     val keepSource: Boolean = false,
     val readyToTransition: Boolean = true,
-    val identity: PreviewIdentity? = null
+    val identity: PreviewIdentity? = null,
+    val onDraw: ((WorkspaceVisit, Int) -> Unit)? = null
 )
 
 /** A borrowed visual can be replayed after its composing screen has gone away. */
@@ -95,7 +97,8 @@ internal data class WorkspaceFrame(
     val content: WorkspaceContent = WorkspaceContent(),
     val detail: Int = 0,
     val crop: CropFrameMapping? = null,
-    val result: WorkspaceResultRaster? = null
+    val result: WorkspaceResultRaster? = null,
+    val rasterId: Int? = null
 ) {
     constructor(
         image: Rect,
@@ -159,6 +162,8 @@ internal class WorkspaceVisit(
     val prefersSourceDetail get() = sourceUse == SourceUse.DETAIL
     val canReleaseSource get() = sourceUse == SourceUse.FINISHED
     var paintedImage: Rect? = null
+    var paintedIdentity: PreviewIdentity? = null
+    var paintedRasterId: Int? = null
     var paintedDetail = 0
     var paintedLayers = 0
     var viewport: Rect? = null
@@ -201,6 +206,8 @@ internal class WorkspaceVisit(
         with(scope) {
             translate(-frame.viewport.left, -frame.viewport.top) { visible.draw(this) }
         }
+        paintedIdentity = visible.identity
+        paintedRasterId = visible.rasterId
         paintedImage = visible.image
         paintedDetail = visible.detail
         paintedLayers = visible.layers.size
@@ -247,6 +254,22 @@ private class WorkspaceScene {
     var chrome: List<Chrome> = emptyList()
     var top = 0
     var bottom by mutableIntStateOf(0)
+
+    fun pageFrame(session: String, page: String): WorkspaceFrame? = front?.frame?.takeIf {
+        current?.mode == WorkspaceVisualMode.EDITOR && current?.interactive == true &&
+            it.identity?.session == session && it.identity.page == page && it.leases.isEmpty()
+    }
+
+    fun forgetPageFrame(session: String) {
+        if (front?.frame?.identity?.session == session) {
+            release(front)
+            front = null
+        }
+        if (outgoing?.frame?.identity?.session == session) {
+            current?.source = null
+            settle()
+        }
+    }
 
     fun pinCropSource(): CanvasAnchor? {
         clearCropSource()
@@ -347,6 +370,8 @@ internal class EditorWorkspaceHost(snackbar: SnackbarHostState) {
     @Composable
     operator fun invoke(slots: WorkspaceSlots) = content(slots)
 
+    fun pageFrame(session: String, page: String) = scene.pageFrame(session, page)
+    fun forgetPageFrame(session: String) = scene.forgetPageFrame(session)
     fun pinCropSource() = scene.pinCropSource()
     fun clearCropSource() = scene.clearCropSource()
     fun dispose() = scene.dispose()
@@ -407,6 +432,15 @@ private fun WorkspaceShell(scene: WorkspaceScene, slots: WorkspaceSlots, snackba
             val area = this
             Column(Modifier.fillMaxSize()) {
                 Box(Modifier.weight(1f).fillMaxWidth().clipToBounds().background(canvasTone)
+                    .then(slots.onDraw?.let { trace ->
+                        Modifier.drawWithContent {
+                            visit.paintedImage = null
+                            visit.paintedIdentity = null
+                            visit.paintedRasterId = null
+                            drawContent()
+                            trace(visit, scene.bottom)
+                        }
+                    } ?: Modifier)
                     .testTag("workspace-visual-canvas")
                     .semantics {
                         this[WorkspaceVisualBoundsKey] = {

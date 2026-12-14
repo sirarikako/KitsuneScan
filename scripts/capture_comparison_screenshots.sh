@@ -84,6 +84,8 @@ adb shell cmd locale set-app-locales "$app" --user 0 --locales en-US
 if [[ "$group" == all || "$group" == motion ]]; then
   capture p1a-entry 'com.kitsunescan.feature.PhaseOneFlowTest#s04DrawnThumbnailSurvivesAllEntryStagesAndIsReplacedInPlace' \
     p1a-s04-before.png p1a-s05-first-image.png p1a-s05-slow.png p1a-s05-ready.png p1a-entry-draws.csv
+  capture p1b-page-turn 'com.kitsunescan.feature.PhaseOneFlowTest#s05PageTurnRecordsEveryDrawAcrossCloseOpenAndReady' \
+    p1b-before.png p1b-closing.png p1b-slow.png p1b-ready.png p1b-draws.csv
   capture w7-crop 'com.kitsunescan.feature.editor.EditorWorkspaceVisualTest#realEditorKeepsItsImageAndCoordinatesWhileCropChromeMovesBothWays' \
     w7-crop-editor-start.png w7-crop-waiting-layout.png w7-crop-enter-middle.png w7-crop-enter-end.png \
     w7-crop-return-start.png w7-crop-return-middle.png w7-crop-return-end.png \

@@ -365,7 +365,7 @@ fun DocumentScreen(
     if (editing != null) {
         val activeSession = editorSession
         val editorVm: EditorViewModel = viewModel(key = "page-editor")
-        editorInterface.SaveableStateProvider(activeSession) {
+        editorInterface.SaveableStateProvider("page-editor") {
             EditorScreen(
                 pageId = editing,
                 session = activeSession,
@@ -379,7 +379,6 @@ fun DocumentScreen(
                 close = { target ->
                     editorEntryPreview?.clear()
                     editorEntryPreview = null
-                    editorInterface.removeState(activeSession)
                     editorImportChoice = null
                     if (target != null) {
                         val latestPages = editorVm.state.value.pageIds
@@ -387,6 +386,7 @@ fun DocumentScreen(
                         setEditorPageHint(knownPages, target)
                         editorSession = UUID.randomUUID().toString()
                     } else {
+                        editorInterface.removeState("page-editor")
                         clearEditorPageHint()
                     }
                     editorPage = target

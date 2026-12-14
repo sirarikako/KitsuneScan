@@ -1,5 +1,6 @@
 package com.kitsunescan.feature.editor
 
+import android.os.SystemClock
 import com.kitsunescan.engine.ai.ProcessingChoice
 import androidx.activity.compose.BackHandler
 import androidx.compose.material3.*
@@ -16,6 +17,7 @@ import com.kitsunescan.engine.output.MmSize
 import com.kitsunescan.feature.output.PhysicalSizeDialog
 import com.kitsunescan.feature.settings.SettingsStart
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 private class BrushHintSnackbar(override val message: String) : SnackbarVisuals {
@@ -68,9 +70,11 @@ internal fun EditorScreen(
     var sizeOpen by rememberSaveable(session) { mutableStateOf(false) }
     val snapshot = displayState.snapshot
     val visualIdentity = displayState.previewIdentity
-    val ordinaryAnchor = rememberWorkspaceAnchor(pageId, snapshot?.geometry ?: entryPreview?.visible?.geometry)
+    val ordinaryAnchor = key(session) {
+        rememberWorkspaceAnchor(pageId, snapshot?.geometry ?: entryPreview?.visible?.geometry)
+    }
     val separateFlow = workspace.mode == WorkspaceMode.HISTORY
-    val snack = remember(session) { SnackbarHostState() }
+    val snack = remember { SnackbarHostState() }
     val snackScope = rememberCoroutineScope()
     var hintJob by remember(session) { mutableStateOf<Job?>(null) }
     var pendingHintText by remember(session) { mutableStateOf<String?>(null) }
@@ -122,7 +126,31 @@ internal fun EditorScreen(
             vm.clearClosedSession(session)
         }
     }
-    val workspaceHost = key(pageId, session, separateFlow) { rememberEditorWorkspaceHost(snack) }
+    val workspaceHost = key(separateFlow) { rememberEditorWorkspaceHost(snack) }
+    var pageTurn by remember { mutableStateOf<EditorPageTurn?>(null) }
+    val turn = pageTurn
+    val openingTarget = turn != null && session != turn.sourceSession && pageId == turn.target
+    val targetFailed = openingTarget && sessionReady && (displayState.previewFailed ||
+        !displayState.busy && displayState.bitmap == null)
+    val waitingForImage = turn != null && !targetFailed && (!openingTarget || displayState.bitmap == null)
+    var delayedProgress by remember(turn) { mutableStateOf(false) }
+    LaunchedEffect(turn) {
+        if (turn != null) {
+            delay((ENTRY_PREVIEW_PROGRESS_DELAY_MS - (SystemClock.uptimeMillis() - turn.started)).coerceAtLeast(0))
+            delayedProgress = true
+        }
+    }
+    SideEffect {
+        if (turn != null && turn === pageTurn) {
+            if (openingTarget) workspaceHost.forgetPageFrame(turn.sourceSession)
+            val live = vm.state.value
+            val outgoingFailed = session == turn.sourceSession && live.sessionId == session && !live.busy && !live.closed
+            if (outgoingFailed) destination = null
+            if (targetFailed || outgoingFailed || session != turn.sourceSession && !openingTarget) {
+                pageTurn = null
+            }
+        }
+    }
     LaunchedEffect(workspaceHost, displayState.geometryPreparing, workspace.mode) {
         if (!displayState.geometryPreparing && workspace.mode != WorkspaceMode.GEOMETRY) workspaceHost.clearCropSource()
     }
@@ -143,7 +171,24 @@ internal fun EditorScreen(
         }
     }
 
+    fun finishExit(save: Boolean) {
+        val target = destination
+        val departing = vm.state.value
+        if (target != null && departing.sessionId == session && departing.canNavigateDraft) {
+            pageTurn = EditorPageTurn(
+                sourceSession = session,
+                target = target,
+                started = SystemClock.uptimeMillis(),
+                frame = workspaceHost.pageFrame(session, pageId),
+                pageCount = resolveEditorPageCount(pageId, departing.pageIds, initialPagePosition, initialPageTotal),
+                mock = departing.snapshot?.restoration?.actualBackend == "MOCK"
+            )
+        }
+        vm.finish(save)
+    }
+
     fun leave(target: String?) {
+        if (pageTurn != null && target != null) return
         when (vm.requestExit(session)) {
             DraftExit.BLOCKED -> return
             DraftExit.CLOSE -> close(target)
@@ -153,7 +198,7 @@ internal fun EditorScreen(
             }
             DraftExit.DISCARD -> {
                 destination = target
-                vm.finish(false)
+                finishExit(false)
             }
         }
     }
@@ -185,7 +230,7 @@ internal fun EditorScreen(
             confirmButton = {
                 ScanDialogActionRow {
                     ScanDialogAction(ScanDialogActionRole.Destructive,
-                        onClick = { askExit = false; vm.finish(false) },
+                        onClick = { askExit = false; finishExit(false) },
                         modifier = Modifier.testTag("editor-discard")
                     ) { Text(stringResource(R.string.editor_discard)) }
                     ScanDialogAction(ScanDialogActionRole.Secondary,
@@ -193,7 +238,7 @@ internal fun EditorScreen(
                         modifier = Modifier.testTag("editor-continue")
                     ) { Text(stringResource(R.string.editor_continue)) }
                     ScanDialogAction(ScanDialogActionRole.Primary,
-                        onClick = { askExit = false; vm.finish(true) },
+                        onClick = { askExit = false; finishExit(true) },
                         modifier = Modifier.testTag("editor-save")
                     ) { Text(stringResource(R.string.save)) }
                 }
@@ -292,6 +337,12 @@ internal fun EditorScreen(
                 ordinaryAnchor,
                 visualIdentity,
                 entryPreview = entryPreview,
+                pageTurn = turn.takeUnless { targetFailed },
+                heldPage = turn.takeIf { waitingForImage && it.frame != null },
+                showTurnProgress = waitingForImage && delayedProgress,
+                onTargetDraw = {
+                    if (openingTarget && turn === pageTurn) pageTurn = null
+                },
                 initialPagePosition = initialPagePosition,
                 initialPageTotal = initialPageTotal,
                 onUnavailableBrushClick = ::showBrushHint,
@@ -299,7 +350,7 @@ internal fun EditorScreen(
                 leave = ::leave,
                 back = ::back,
                 onDone = {
-                    if (vm.state.value.sessionId == session && vm.state.value.pageId == pageId) {
+                    if (pageTurn == null && vm.state.value.sessionId == session && vm.state.value.pageId == pageId) {
                         destination = null
                         vm.finish(true)
                     }
