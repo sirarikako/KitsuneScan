@@ -227,6 +227,16 @@ internal class EditorTransactionController(
         previews.clear()
         clear()
         editor.saveAutoChoice(editor.id, null)
-        editor.current = EditorState(sessionId = editor.id, pageId = active.pageId, busy = false, closed = true)
+        val latest = editor.current
+        editor.current = EditorState(
+            sessionId = editor.id,
+            pageId = active.pageId,
+            busy = false,
+            snapshot = latest.snapshot,
+            bitmap = latest.bitmap,
+            previewFailed = latest.previewFailed,
+            closed = true,
+            pageIds = latest.pageIds
+        )
     }
 }

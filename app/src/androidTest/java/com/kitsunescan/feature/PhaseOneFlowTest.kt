@@ -29,6 +29,7 @@ import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.ViewModelProvider
+import com.kitsunescan.feature.editor.EditorPreviewStage
 import com.kitsunescan.feature.editor.EditorViewModel
 import kotlinx.coroutines.awaitCancellation
 import com.kitsunescan.feature.editor.CropRatio
@@ -844,5 +845,79 @@ class PhaseOneFlowTest {
         click("editor-done")
         awaitEnabled("page-"+page)
         assertEquals(120,currentWidth(page))
+    }
+
+    @Test fun s04EntryPageSwitchAndExitKeepBottomChromeStable() {
+        val firstPage = seedPage(count = 2)
+        val docId = checkNotNull(documentId)
+        val pages = runBlocking { data().documents.pages(docId).map { it.id } }
+        assertEquals(2, pages.size)
+        assertEquals(firstPage, pages[0])
+        val secondPage = pages[1]
+
+        click("document-$docId")
+        awaitEnabled("page-$secondPage")
+        val previewDescription = ui.activity.getString(R.string.preview)
+        ui.waitUntil(20_000) {
+            ui.onAllNodesWithContentDescription(previewDescription, useUnmergedTree = true).fetchSemanticsNodes().size == 2
+        }
+
+        val editor = editor()
+        var enteredBitmap = CompletableDeferred<Unit>()
+        var releaseBitmap = CompletableDeferred<Unit>()
+        editor.beforePreview = { stage ->
+            if (stage == EditorPreviewStage.BITMAP) {
+                enteredBitmap.complete(Unit)
+                releaseBitmap.await()
+            }
+        }
+
+        try {
+            ui.onNodeWithTag("page-$secondPage").performClick()
+            ui.waitUntil(20_000) { enteredBitmap.isCompleted }
+
+            ui.onNodeWithTag("editor-page-count").assertIsDisplayed().assertIsNotEnabled()
+                .assertTextEquals(ui.activity.getString(R.string.editor_page_count, 2, 2))
+            ui.onNodeWithTag("editor-main-tools", useUnmergedTree = true).assertIsDisplayed()
+            (0..4).forEach { ui.onNodeWithTag("editor-tab-$it").assertIsDisplayed().assertIsNotEnabled() }
+            ui.onNodeWithTag("editor-brush-reason").assertIsDisplayed()
+            val loadingBottom = ui.onNodeWithTag("workspace-bottom").fetchSemanticsNode().boundsInRoot.height
+            val loadingCanvas = ui.onNodeWithTag("workspace-visual-canvas").fetchSemanticsNode().boundsInRoot.height
+
+            releaseBitmap.complete(Unit)
+            awaitEnabled("editor-done")
+            awaitEnabled("editor-previous")
+            assertEquals(loadingBottom, ui.onNodeWithTag("workspace-bottom").fetchSemanticsNode().boundsInRoot.height, 1f)
+            assertEquals(loadingCanvas, ui.onNodeWithTag("workspace-visual-canvas").fetchSemanticsNode().boundsInRoot.height, 1f)
+
+            enteredBitmap = CompletableDeferred()
+            releaseBitmap = CompletableDeferred()
+            ui.onNodeWithTag("editor-previous").performClick()
+            ui.waitUntil(20_000) { enteredBitmap.isCompleted }
+
+            ui.onNodeWithTag("editor-page-count").assertIsDisplayed().assertIsNotEnabled()
+                .assertTextEquals(ui.activity.getString(R.string.editor_page_count, 1, 2))
+            ui.onNodeWithTag("editor-main-tools", useUnmergedTree = true).assertIsDisplayed()
+            (0..4).forEach { ui.onNodeWithTag("editor-tab-$it").assertIsDisplayed().assertIsNotEnabled() }
+            assertEquals(loadingBottom, ui.onNodeWithTag("workspace-bottom").fetchSemanticsNode().boundsInRoot.height, 1f)
+            assertEquals(loadingCanvas, ui.onNodeWithTag("workspace-visual-canvas").fetchSemanticsNode().boundsInRoot.height, 1f)
+
+            releaseBitmap.complete(Unit)
+            awaitEnabled("editor-done")
+            awaitEnabled("editor-next")
+            assertEquals(loadingBottom, ui.onNodeWithTag("workspace-bottom").fetchSemanticsNode().boundsInRoot.height, 1f)
+            assertEquals(loadingCanvas, ui.onNodeWithTag("workspace-visual-canvas").fetchSemanticsNode().boundsInRoot.height, 1f)
+
+            ui.activityRule.scenario.onActivity { it.onBackPressedDispatcher.onBackPressed() }
+            awaitEnabled("page-$firstPage")
+
+            click("page-$firstPage")
+            awaitEnabled("editor-done")
+            click("editor-done")
+            awaitEnabled("page-$firstPage")
+        } finally {
+            releaseBitmap.complete(Unit)
+            editor.beforePreview = {}
+        }
     }
 }

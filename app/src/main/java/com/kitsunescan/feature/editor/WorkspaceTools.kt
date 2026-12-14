@@ -63,16 +63,23 @@ internal fun <Panel> WorkspaceTools(panel: Panel, content: @Composable (Panel, B
 }
 
 @Composable
-internal fun WorkspaceMainTools(snapshot: RenderSnapshot, vm: EditorViewModel, enabled: Boolean,
-    previewReady: Boolean, busy: Boolean, openCrop: () -> Unit) {
-    val access = brushAccess(snapshot, vm)
-    val brushReason = access.reason?.let { stringResource(it) }
+internal fun WorkspaceMainTools(
+    snapshot: RenderSnapshot?,
+    vm: EditorViewModel,
+    enabled: Boolean,
+    previewReady: Boolean,
+    busy: Boolean,
+    initialBrushAccess: BrushAccess? = null,
+    openCrop: () -> Unit
+) {
+    val access = snapshot?.let { brushAccess(it, vm) } ?: initialBrushAccess
+    val brushReason = access?.reason?.let { stringResource(it) }
     val unavailableReason = brushReason ?: when {
         busy -> stringResource(R.string.brush_wait_for_edit)
         !previewReady -> stringResource(R.string.preview_failed)
         else -> null
     }
-    val canUseTools = enabled && previewReady
+    val canUseTools = enabled && snapshot != null && previewReady
     Column(Modifier.fillMaxWidth()) {
         if (brushReason != null) Text(
             brushReason,

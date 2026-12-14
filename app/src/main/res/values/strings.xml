@@ -209,6 +209,7 @@
     <string name="drag_reorder">Drag to reorder pages</string>
     <string name="restored_page">Restored page</string>
     <string name="editor_page_count">%1$d / %2$d</string>
+    <string name="editor_page_count_unknown" translatable="false">— / —</string>
     <string name="editor_reset">Reset</string>
     <string name="editor_rotate_left">Rotate left</string>
     <string name="editor_hd_loading">Loading original pixels…</string>

@@ -63,7 +63,10 @@ import com.kitsunescan.feature.batch.BatchProgressScreen
 import com.kitsunescan.feature.batch.RecoveryCenterDialog
 import com.kitsunescan.feature.settings.SettingsScreen
 import com.kitsunescan.feature.settings.SettingsStart
+import com.kitsunescan.feature.editor.BrushAccess
 import com.kitsunescan.feature.editor.EditorScreen
+import com.kitsunescan.feature.editor.EditorViewModel
+import com.kitsunescan.feature.editor.brushCapability
 import com.kitsunescan.feature.output.OutputScreen
 import com.kitsunescan.feature.output.ShareContent
 import com.kitsunescan.feature.output.ShareController
@@ -255,6 +258,8 @@ fun DocumentScreen(
     var editorPage by rememberSaveable { mutableStateOf<String?>(null) }
     var editorSession by rememberSaveable { mutableStateOf("") }
     var editorImportChoice by rememberSaveable { mutableStateOf<ProcessingChoice?>(null) }
+    var editorPageIds by rememberSaveable { mutableStateOf(arrayListOf<String>()) }
+    var editorBrushHints by remember { mutableStateOf<Map<String, BrushAccess>>(emptyMap()) }
     var showRecovery by rememberSaveable { mutableStateOf(false) }
     var batchSheetOpen by rememberSaveable { mutableStateOf(false) }
     var batchImportChoice by rememberSaveable { mutableStateOf<ProcessingChoice?>(null) }
@@ -346,21 +351,36 @@ fun DocumentScreen(
     val editing = editorPage
     if (editing != null) {
         val activeSession = editorSession
+        val editorVm: EditorViewModel = viewModel(key = "page-editor")
         editorInterface.SaveableStateProvider(activeSession) {
             EditorScreen(
                 pageId = editing,
                 session = activeSession,
                 initialImportChoice = editorImportChoice,
+                initialPageIds = editorPageIds,
+                initialBrushAccess = editorBrushHints[editing],
                 onInitialHandwritingConsumed = { editorImportChoice = null },
                 hasActiveBatchJob = runningBatchJob != null,
                 close = { target ->
                     editorInterface.removeState(activeSession)
                     editorImportChoice = null
-                    if (target != null) editorSession = UUID.randomUUID().toString()
+                    if (target != null) {
+                        val latestState = editorVm.state.value
+                        if (target in latestState.pageIds) editorPageIds = ArrayList(latestState.pageIds)
+                        val closedSnapshot = latestState.snapshot
+                        if (closedSnapshot == null || closedSnapshot.page.id != editing ||
+                            closedSnapshot.brushCapability() != editorBrushHints[editing]) {
+                            editorBrushHints = editorBrushHints - editing
+                        }
+                        editorSession = UUID.randomUUID().toString()
+                    } else {
+                        editorPageIds = arrayListOf()
+                        editorBrushHints = emptyMap()
+                    }
                     editorPage = target
                 },
                 openSettings = { start -> settingsStart = start.name },
-                vm = viewModel(key = "page-editor")
+                vm = editorVm
             )
         }
         return
@@ -378,6 +398,8 @@ fun DocumentScreen(
             onOpenDraft = { item ->
                 vm.select(item.documentId)
                 showRecovery = false
+                editorPageIds = arrayListOf()
+                editorBrushHints = emptyMap()
                 editorImportChoice = null
                 editorSession = UUID.randomUUID().toString()
                 editorPage = item.pageId
@@ -426,6 +448,19 @@ fun DocumentScreen(
         }.collectAsStateWithLifecycle(emptyList())
         current
     }
+    val pageInfo = pages.map { page ->
+        key(page.id) {
+            val head by remember(source, page.id) { source.documents.observeHead(page.id) }.collectAsStateWithLifecycle(null)
+            val snapshot by produceState<RenderSnapshot?>(null, source, page.id, head?.revisionId) {
+                value = null
+                val revision = head?.revisionId ?: return@produceState
+                try { value = source.documents.renderSnapshot(page.id, revision) }
+                catch (e: CancellationException) { throw e }
+                catch (_: Exception) { value = null }
+            }
+            snapshot
+        }
+    }
     LaunchedEffect(postScanHandoff, document?.id, pages, lifecycleState) {
         if (lifecycleState != Lifecycle.State.RESUMED) return@LaunchedEffect
         val handoff = postScanHandoff ?: return@LaunchedEffect
@@ -435,9 +470,18 @@ fun DocumentScreen(
         }
         if (!vm.consumePostScanHandoff(handoff)) return@LaunchedEffect
         if (handoff.pageIds.size == 1) {
+            val pageId = handoff.pageIds.single()
+            val draftPageIds = recoverable.mapTo(mutableSetOf()) { it.pageId }
+            editorPageIds = pages.mapTo(arrayListOf()) { it.id }
+            editorBrushHints = buildMap {
+                pageInfo.filterNotNull()
+                    .filter { it.page.id !in draftPageIds }
+                    .forEach { put(it.page.id, it.brushCapability()) }
+                if (pageId !in draftPageIds) putIfAbsent(pageId, BrushAccess.NO_ALIGNED_RESULT)
+            }
             editorImportChoice = handoff.choice
             editorSession = UUID.randomUUID().toString()
-            editorPage = handoff.pageIds.single()
+            editorPage = pageId
         } else {
             chosen = ArrayList(handoff.pageIds)
             batchSheetSelection = ArrayList(handoff.pageIds)
@@ -551,19 +595,6 @@ fun DocumentScreen(
                 }
             }
         )
-    }
-    val pageInfo = pages.map { page ->
-        key(page.id) {
-            val head by remember(source, page.id) { source.documents.observeHead(page.id) }.collectAsStateWithLifecycle(null)
-            val snapshot by produceState<RenderSnapshot?>(null, source, page.id, head?.revisionId) {
-                value = null
-                val revision = head?.revisionId ?: return@produceState
-                try { value = source.documents.renderSnapshot(page.id, revision) }
-                catch (e: CancellationException) { throw e }
-                catch (_: Exception) { value = null }
-            }
-            snapshot
-        }
     }
     fun openPrint(ids: Set<String>) {
         outputDocuments = arrayListOf()
@@ -863,8 +894,14 @@ fun DocumentScreen(
                     }
                 }
                 PageList(source, document, pages, pageInfo, blocked, selecting, active, vm, toggle) { pageId ->
+                    val draftPageIds = recoverable.mapTo(mutableSetOf()) { it.pageId }
+                    editorPageIds = pages.mapTo(arrayListOf()) { it.id }
+                    editorBrushHints = pageInfo.filterNotNull()
+                        .filter { it.page.id !in draftPageIds }
+                        .associate { it.page.id to it.brushCapability() }
                     editorImportChoice = null
-                    editorSession = UUID.randomUUID().toString(); editorPage = pageId
+                    editorSession = UUID.randomUUID().toString()
+                    editorPage = pageId
                 }
             }
         }

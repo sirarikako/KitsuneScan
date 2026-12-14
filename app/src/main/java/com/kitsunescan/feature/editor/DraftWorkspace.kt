@@ -22,6 +22,7 @@ internal fun DraftWorkspace(
     workspaceHost: EditorWorkspaceHost,
     ordinaryAnchor: MutableState<CanvasAnchor>,
     visualIdentity: PreviewIdentity?,
+    initialBrushAccess: BrushAccess? = null,
     leave: (String?) -> Unit,
     back: () -> Unit,
     onDone: () -> Unit,
@@ -50,7 +51,7 @@ internal fun DraftWorkspace(
                     EditorPanel.FILTER -> R.string.editor_filters
                     else -> R.string.editor_title
                 }
-                WorkspaceTopBar(title, "editor", visualReady && !state.busy && !state.parameterExitPending, back,
+                WorkspaceTopBar(title, "editor", visualReady && !state.busy && !state.closed && !state.parameterExitPending, back,
                     enabled && (history?.past?.isNotEmpty() ?: (mainEditor && state.canUndo)),
                     enabled && (history?.future?.isNotEmpty() ?: (mainEditor && state.canRedo)),
                     vm::undo, vm::redo) {
@@ -127,73 +128,77 @@ internal fun DraftWorkspace(
         },
         bottom = { visualReady ->
             val parameterHeight = (maxHeight - 96.dp).coerceAtLeast(96.dp)
-            if (state.draft != null) {
-                WorkspaceTools(state.draftPanel) { displayed, interactive ->
-                    val toolEnabled = visualReady && enabled && interactive
-                    when (displayed) {
-                        EditorPanel.ADJUST -> if (snapshot != null) AdjustmentPanel(
-                            Adjustment.parse(snapshot.adjustment?.parametersJson),
-                            toolEnabled,
-                            parameterHeight,
-                            vm
-                        )
-                        EditorPanel.FILTER -> if (snapshot != null) {
-                            FilterPanel(snapshot, toolEnabled, parameterHeight, vm)
+            WorkspaceTools(state.draftPanel) { displayed, interactive ->
+                val toolEnabled = visualReady && enabled && interactive
+                when (displayed) {
+                    EditorPanel.ADJUST -> if (snapshot != null) AdjustmentPanel(
+                        Adjustment.parse(snapshot.adjustment?.parametersJson),
+                        toolEnabled,
+                        parameterHeight,
+                        vm
+                    )
+                    EditorPanel.FILTER -> if (snapshot != null) {
+                        FilterPanel(snapshot, toolEnabled, parameterHeight, vm)
+                    }
+                    else -> {
+                        Row(
+                            Modifier.fillMaxWidth().heightIn(min = 48.dp).padding(horizontal = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            ScanIconButton(
+                                ScanIcon.PREVIOUS,
+                                stringResource(R.string.action_previous),
+                                { state.pageIds.getOrNull(index - 1)?.let(leave) },
+                                Modifier.testTag("editor-previous"),
+                                visualReady && canNavigateDraft && interactive && index > 0
+                            )
+                            Box {
+                                TextButton(
+                                    enabled = toolEnabled,
+                                    onClick = { pageMenu = true },
+                                    modifier = Modifier.testTag("editor-page-count")
+                                ) {
+                                    val pageCountKnown = index >= 0 && state.pageIds.isNotEmpty()
+                                    Text(
+                                        if (pageCountKnown) {
+                                            stringResource(R.string.editor_page_count, index + 1, state.pageIds.size)
+                                        } else {
+                                            stringResource(R.string.editor_page_count_unknown)
+                                        }
+                                    )
+                                }
+                                DropdownMenu(expanded = pageMenu && toolEnabled, onDismissRequest = { pageMenu = false }) {
+                                    DropdownMenuItem(
+                                        text = { Text(stringResource(R.string.output_original_size)) },
+                                        onClick = { pageMenu = false; onSize() },
+                                        modifier = Modifier.testTag("editor-size")
+                                    )
+                                    DropdownMenuItem(
+                                        text = { Text(stringResource(R.string.history_title)) },
+                                        onClick = { pageMenu = false; vm.setPanel(EditorPanel.HISTORY) },
+                                        modifier = Modifier.testTag("editor-history")
+                                    )
+                                }
+                            }
+                            ScanIconButton(
+                                ScanIcon.NEXT,
+                                stringResource(R.string.action_next),
+                                { state.pageIds.getOrNull(index + 1)?.let(leave) },
+                                Modifier.testTag("editor-next"),
+                                visualReady && canNavigateDraft && interactive && index >= 0 && index < state.pageIds.lastIndex
+                            )
                         }
-                        else -> {
-                            Row(
-                                Modifier.fillMaxWidth().heightIn(min = 48.dp).padding(horizontal = 8.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.SpaceBetween
-                            ) {
-                                ScanIconButton(
-                                    ScanIcon.PREVIOUS,
-                                    stringResource(R.string.action_previous),
-                                    { leave(state.pageIds.getOrNull(index - 1)) },
-                                    Modifier.testTag("editor-previous"),
-                                    visualReady && canNavigateDraft && interactive && index > 0
-                                )
-                                Box {
-                                    TextButton(
-                                        enabled = toolEnabled,
-                                        onClick = { pageMenu = true },
-                                        modifier = Modifier.testTag("editor-page-count")
-                                    ) {
-                                        Text(
-                                            stringResource(
-                                                R.string.editor_page_count,
-                                                (index + 1).coerceAtLeast(1),
-                                                state.pageIds.size.coerceAtLeast(1)
-                                            )
-                                        )
-                                    }
-                                    DropdownMenu(expanded = pageMenu, onDismissRequest = { pageMenu = false }) {
-                                        DropdownMenuItem(
-                                            text = { Text(stringResource(R.string.output_original_size)) },
-                                            onClick = { pageMenu = false; onSize() },
-                                            modifier = Modifier.testTag("editor-size")
-                                        )
-                                        DropdownMenuItem(
-                                            text = { Text(stringResource(R.string.history_title)) },
-                                            onClick = { pageMenu = false; vm.setPanel(EditorPanel.HISTORY) },
-                                            modifier = Modifier.testTag("editor-history")
-                                        )
-                                    }
-                                }
-                                ScanIconButton(
-                                    ScanIcon.NEXT,
-                                    stringResource(R.string.action_next),
-                                    { leave(state.pageIds.getOrNull(index + 1)) },
-                                    Modifier.testTag("editor-next"),
-                                    visualReady && canNavigateDraft && interactive && index >= 0 && index < state.pageIds.lastIndex
-                                )
-                            }
-                            if (snapshot != null) {
-                                WorkspaceMainTools(snapshot, vm, toolEnabled, editorBitmap != null, state.busy) {
-                                    workspaceHost.pinCropSource()?.let { ordinaryAnchor.value = it }
-                                    vm.openGeometry(ordinaryAnchor.value)
-                                }
-                            }
+                        WorkspaceMainTools(
+                            snapshot = snapshot,
+                            vm = vm,
+                            enabled = toolEnabled,
+                            previewReady = editorBitmap != null,
+                            busy = state.busy,
+                            initialBrushAccess = initialBrushAccess.takeUnless { state.previewFailed || state.error }
+                        ) {
+                            workspaceHost.pinCropSource()?.let { ordinaryAnchor.value = it }
+                            vm.openGeometry(ordinaryAnchor.value)
                         }
                     }
                 }
