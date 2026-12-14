@@ -148,7 +148,7 @@ class EditorViewModel(app: Application, private val savedState: SavedStateHandle
         val snapshot = current.snapshot ?: return
         if (current.bitmap == null) return
         val identity = editor.current.previewIdentity ?: return
-        if (current.busy || current.geometryPreparing || current.workspace != EditorWorkspace.main) return
+        if (current.busy || current.closed || current.draft == null || current.geometryPreparing || current.workspace != EditorWorkspace.main) return
         brushOpenJob?.cancel()
         val request = geometryPreviews.begin(identity)
         editor.current = current.copy(geometryPreparing = true)
@@ -204,8 +204,10 @@ class EditorViewModel(app: Application, private val savedState: SavedStateHandle
 
     suspend fun renderFilter(snapshot: RenderSnapshot, filter: PageFilter) = previews.filter(snapshot, filter)
 
-    internal suspend fun hasReadableBrushReference(snapshot: RenderSnapshot): Boolean =
-        editor.data?.renderer?.hasReadableBrushReference(snapshot) == true
+    internal suspend fun hasReadableBrushReference(snapshot: RenderSnapshot): Boolean {
+        editor.beforePreview(EditorPreviewStage.BRUSH_CHECK)
+        return editor.data?.renderer?.hasReadableBrushReference(snapshot) == true
+    }
 
     internal fun openWorkspaceBrush(sliding: Boolean = false, stillAllowed: () -> Boolean = { true }) {
         val requested = editor.current.previewIdentity ?: return
@@ -339,8 +341,14 @@ class EditorViewModel(app: Application, private val savedState: SavedStateHandle
     suspend fun renderComparison(snapshot: RenderSnapshot, candidate: RestorationCandidate) =
         previews.comparison(snapshot, candidate)
 
-    fun open(id: String, session: String, initialImportChoice: ProcessingChoice? = null) {
+    fun open(
+        id: String,
+        session: String,
+        initialImportChoice: ProcessingChoice? = null,
+        initialPageIds: List<String> = emptyList()
+    ) {
         if (editor.id == session && editor.current.pageId == id) return
+        val previousPageIds = editor.current.pageIds
         brushOpenJob?.cancel()
         cancelGeometryPreparation()
         restoration.releaseCandidate(editor.current)
@@ -351,10 +359,21 @@ class EditorViewModel(app: Application, private val savedState: SavedStateHandle
             .takeIf { savedState.get<String>("autoAiSession") == session }
         val automaticChoice = restoredChoice ?: initialImportChoice
         editor.saveAutoChoice(session, automaticChoice)
-        editor.reset(EditorState(sessionId = session, pageId = id, pendingImportChoice = automaticChoice))
+        val knownPageIds = initialPageIds.takeIf { id in it }
+            ?: previousPageIds.takeIf { id in it }.orEmpty()
+        editor.reset(
+            EditorState(
+                sessionId = session,
+                pageId = id,
+                pageIds = knownPageIds,
+                pendingImportChoice = automaticChoice
+            )
+        )
         val scope = editor.scope
         scope.launch {
             try {
+                editor.beforePreview(EditorPreviewStage.DRAFT)
+                currentCoroutineContext().ensureActive()
                 val source = ScanData.get(getApplication())
                 currentCoroutineContext().ensureActive()
                 editor.data = source
@@ -374,6 +393,18 @@ class EditorViewModel(app: Application, private val savedState: SavedStateHandle
             } finally {
                 if (editor.scope === scope) editor.current = editor.current.copy(busy = false)
             }
+        }
+    }
+
+    internal fun clearClosedSession(session: String) {
+        val current = editor.current
+        if (current.sessionId == session && current.closed) {
+            editor.current = EditorState(
+                sessionId = current.sessionId,
+                pageId = current.pageId,
+                busy = false,
+                closed = true
+            )
         }
     }
 

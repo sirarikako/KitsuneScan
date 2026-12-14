@@ -64,6 +64,7 @@ import com.kitsunescan.feature.batch.RecoveryCenterDialog
 import com.kitsunescan.feature.settings.SettingsScreen
 import com.kitsunescan.feature.settings.SettingsStart
 import com.kitsunescan.feature.editor.EditorScreen
+import com.kitsunescan.feature.editor.EditorViewModel
 import com.kitsunescan.feature.output.OutputScreen
 import com.kitsunescan.feature.output.ShareContent
 import com.kitsunescan.feature.output.ShareController
@@ -255,6 +256,20 @@ fun DocumentScreen(
     var editorPage by rememberSaveable { mutableStateOf<String?>(null) }
     var editorSession by rememberSaveable { mutableStateOf("") }
     var editorImportChoice by rememberSaveable { mutableStateOf<ProcessingChoice?>(null) }
+    var editorPageIds by remember { mutableStateOf<List<String>>(emptyList()) }
+    var editorPagePosition by rememberSaveable { mutableIntStateOf(0) }
+    var editorPageTotal by rememberSaveable { mutableIntStateOf(0) }
+    fun setEditorPageHint(ids: List<String>, targetPageId: String) {
+        editorPageIds = ids
+        val pos = ids.indexOf(targetPageId) + 1
+        editorPagePosition = if (pos > 0) pos else 0
+        editorPageTotal = if (pos > 0) ids.size else 0
+    }
+    fun clearEditorPageHint() {
+        editorPageIds = emptyList()
+        editorPagePosition = 0
+        editorPageTotal = 0
+    }
     var showRecovery by rememberSaveable { mutableStateOf(false) }
     var batchSheetOpen by rememberSaveable { mutableStateOf(false) }
     var batchImportChoice by rememberSaveable { mutableStateOf<ProcessingChoice?>(null) }
@@ -346,21 +361,32 @@ fun DocumentScreen(
     val editing = editorPage
     if (editing != null) {
         val activeSession = editorSession
+        val editorVm: EditorViewModel = viewModel(key = "page-editor")
         editorInterface.SaveableStateProvider(activeSession) {
             EditorScreen(
                 pageId = editing,
                 session = activeSession,
                 initialImportChoice = editorImportChoice,
+                initialPageIds = editorPageIds,
+                initialPagePosition = editorPagePosition,
+                initialPageTotal = editorPageTotal,
                 onInitialHandwritingConsumed = { editorImportChoice = null },
                 hasActiveBatchJob = runningBatchJob != null,
                 close = { target ->
                     editorInterface.removeState(activeSession)
                     editorImportChoice = null
-                    if (target != null) editorSession = UUID.randomUUID().toString()
+                    if (target != null) {
+                        val latestPages = editorVm.state.value.pageIds
+                        val knownPages = latestPages.takeIf { target in it } ?: editorPageIds.takeIf { target in it }.orEmpty()
+                        setEditorPageHint(knownPages, target)
+                        editorSession = UUID.randomUUID().toString()
+                    } else {
+                        clearEditorPageHint()
+                    }
                     editorPage = target
                 },
                 openSettings = { start -> settingsStart = start.name },
-                vm = viewModel(key = "page-editor")
+                vm = editorVm
             )
         }
         return
@@ -378,6 +404,7 @@ fun DocumentScreen(
             onOpenDraft = { item ->
                 vm.select(item.documentId)
                 showRecovery = false
+                clearEditorPageHint()
                 editorImportChoice = null
                 editorSession = UUID.randomUUID().toString()
                 editorPage = item.pageId
@@ -435,9 +462,11 @@ fun DocumentScreen(
         }
         if (!vm.consumePostScanHandoff(handoff)) return@LaunchedEffect
         if (handoff.pageIds.size == 1) {
+            val pageId = handoff.pageIds.single()
+            setEditorPageHint(pages.map { it.id }, pageId)
             editorImportChoice = handoff.choice
             editorSession = UUID.randomUUID().toString()
-            editorPage = handoff.pageIds.single()
+            editorPage = pageId
         } else {
             chosen = ArrayList(handoff.pageIds)
             batchSheetSelection = ArrayList(handoff.pageIds)
@@ -863,8 +892,10 @@ fun DocumentScreen(
                     }
                 }
                 PageList(source, document, pages, pageInfo, blocked, selecting, active, vm, toggle) { pageId ->
+                    setEditorPageHint(pages.map { it.id }, pageId)
                     editorImportChoice = null
-                    editorSession = UUID.randomUUID().toString(); editorPage = pageId
+                    editorSession = UUID.randomUUID().toString()
+                    editorPage = pageId
                 }
             }
         }

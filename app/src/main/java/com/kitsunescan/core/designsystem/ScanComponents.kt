@@ -2,15 +2,19 @@ package com.kitsunescan.core.designsystem
 
 import androidx.annotation.DrawableRes
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
@@ -96,11 +100,28 @@ fun ScanTopBar(title: @Composable () -> Unit, navigationIcon: @Composable () -> 
 
 /** Shared equal-width icon/label tool, with explicit selection semantics for editor modes. */
 @Composable
-fun ScanTool(icon: ScanIcon, label: String, onClick: () -> Unit, modifier: Modifier = Modifier,
-    enabled: Boolean = true, selected: Boolean? = null, emphasized: Boolean = false,
-    compactLabel: String? = null) {
-    val action = if (selected == null) Modifier.clickable(enabled = enabled, role = Role.Button, onClick = onClick)
-        else Modifier.selectable(selected = selected, enabled = enabled, role = Role.Tab, onClick = onClick)
+fun ScanTool(
+    icon: ScanIcon,
+    label: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+    selected: Boolean? = null,
+    emphasized: Boolean = false,
+    compactLabel: String? = null,
+    onDisabledClick: (() -> Unit)? = null
+) {
+    val currentDisabledClick by rememberUpdatedState(onDisabledClick)
+    val disabledTap = if (!enabled && selected == null && onDisabledClick != null) {
+        Modifier.pointerInput(Unit) {
+            detectTapGestures(onTap = { currentDisabledClick?.invoke() })
+        }
+    } else Modifier
+    val action = if (selected == null) {
+        Modifier.clickable(enabled = enabled, role = Role.Button, onClick = onClick).then(disabledTap)
+    } else {
+        Modifier.selectable(selected = selected, enabled = enabled, role = Role.Tab, onClick = onClick)
+    }
     val highlighted = selected == true || emphasized
     Surface(modifier = modifier.heightIn(min = 72.dp).then(action),
         shape = MaterialTheme.shapes.medium,

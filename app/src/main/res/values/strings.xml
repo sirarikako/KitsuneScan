@@ -209,6 +209,7 @@
     <string name="drag_reorder">Drag to reorder pages</string>
     <string name="restored_page">Restored page</string>
     <string name="editor_page_count">%1$d / %2$d</string>
+    <string name="editor_page_count_unknown" translatable="false">— / —</string>
     <string name="editor_reset">Reset</string>
     <string name="editor_rotate_left">Rotate left</string>
     <string name="editor_hd_loading">Loading original pixels…</string>
@@ -396,10 +397,10 @@
     <string name="history_load_failed">Unable to load version history.</string>
     <string name="brush_title">Local touch-up</string>
     <string name="brush_toolbar_label">Touch-up</string>
-    <string name="brush_requires_result">Run handwriting removal on this page to use touch-up.</string>
+    <string name="brush_requires_result">Run handwriting removal on this page first</string>
     <string name="brush_wait_for_edit">Wait for the current edit to finish.</string>
-    <string name="brush_checking_sources">Checking brush sources…</string>
-    <string name="brush_no_sources">Brush reference unavailable. Retry or reprocess this page.</string>
+    <string name="brush_checking_sources">Checking touch-up availability, please wait</string>
+    <string name="brush_no_sources">Touch-up reference unavailable. Run handwriting removal again</string>
     <string name="brush_original">Original</string>
     <string name="brush_result">Result</string>
     <string name="brush_restore">Restore</string>

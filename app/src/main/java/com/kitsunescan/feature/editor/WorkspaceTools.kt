@@ -15,9 +15,8 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.pointer.PointerEventPass
@@ -63,66 +62,73 @@ internal fun <Panel> WorkspaceTools(panel: Panel, content: @Composable (Panel, B
 }
 
 @Composable
-internal fun WorkspaceMainTools(snapshot: RenderSnapshot, vm: EditorViewModel, enabled: Boolean,
-    previewReady: Boolean, busy: Boolean, openCrop: () -> Unit) {
-    val access = brushAccess(snapshot, vm)
-    val brushReason = access.reason?.let { stringResource(it) }
+internal fun WorkspaceMainTools(
+    snapshot: RenderSnapshot?,
+    vm: EditorViewModel,
+    enabled: Boolean,
+    previewReady: Boolean,
+    busy: Boolean,
+    onUnavailableBrushClick: (String) -> Unit,
+    onBrushHintAvailabilityChanged: (String?) -> Unit = {},
+    openCrop: () -> Unit
+) {
+    val access = snapshot?.let { brushAccess(it, vm) }
+    val brushReason = access?.reason?.let { stringResource(it) }
     val unavailableReason = brushReason ?: when {
         busy -> stringResource(R.string.brush_wait_for_edit)
         !previewReady -> stringResource(R.string.preview_failed)
         else -> null
     }
-    val canUseTools = enabled && previewReady
-    Column(Modifier.fillMaxWidth()) {
-        if (brushReason != null) Text(
-            brushReason,
-            modifier = Modifier.padding(horizontal = 8.dp).testTag("editor-brush-reason"),
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            style = MaterialTheme.typography.labelMedium
+    val canUseTools = enabled && snapshot != null && previewReady
+    val brushAvailable = canUseTools && access == BrushAccess.AVAILABLE
+    val activeBrushHint = brushReason.takeIf { canUseTools && !brushAvailable }
+    LaunchedEffect(activeBrushHint) {
+        onBrushHintAvailabilityChanged(activeBrushHint)
+    }
+    val brushHintClick = activeBrushHint?.let { hint -> { onUnavailableBrushClick(hint) } }
+    Row(
+        Modifier.fillMaxWidth().padding(horizontal = 8.dp).testTag("editor-main-tools"),
+        horizontalArrangement = Arrangement.spacedBy(4.dp)
+    ) {
+        ScanTool(
+            ScanIcon.CROP,
+            stringResource(R.string.editor_crop),
+            openCrop,
+            Modifier.weight(1f).testTag("editor-tab-0"),
+            canUseTools
         )
-        Row(
-            Modifier.fillMaxWidth().padding(horizontal = 8.dp).testTag("editor-main-tools"),
-            horizontalArrangement = Arrangement.spacedBy(4.dp)
-        ) {
-            ScanTool(
-                ScanIcon.CROP,
-                stringResource(R.string.editor_crop),
-                openCrop,
-                Modifier.weight(1f).testTag("editor-tab-0"),
-                canUseTools
-            )
-            ScanTool(
-                ScanIcon.ADJUST,
-                stringResource(R.string.editor_adjust),
-                { vm.setPanel(EditorPanel.ADJUST) },
-                Modifier.weight(1f).testTag("editor-tab-1"),
-                canUseTools
-            )
-            ScanTool(
-                ScanIcon.PALETTE,
-                stringResource(R.string.editor_filters),
-                { vm.setPanel(EditorPanel.FILTER) },
-                Modifier.weight(1f).testTag("editor-tab-2"),
-                canUseTools
-            )
-            ScanTool(
-                ScanIcon.AI,
-                stringResource(R.string.editor_tool_ai),
-                { vm.setPanel(EditorPanel.AI) },
-                Modifier.weight(1f).testTag("editor-tab-3"),
-                canUseTools
-            )
-            val fullBrushLabel = stringResource(R.string.brush_title)
-            ScanTool(
-                ScanIcon.ERASER,
-                stringResource(R.string.brush_toolbar_label),
-                { vm.openWorkspaceBrush() },
-                Modifier.weight(1f).testTag("editor-tab-4").semantics {
-                    contentDescription = fullBrushLabel
-                    if (unavailableReason != null) stateDescription = unavailableReason
-                },
-                canUseTools && access == BrushAccess.AVAILABLE
-            )
-        }
+        ScanTool(
+            ScanIcon.ADJUST,
+            stringResource(R.string.editor_adjust),
+            { vm.setPanel(EditorPanel.ADJUST) },
+            Modifier.weight(1f).testTag("editor-tab-1"),
+            canUseTools
+        )
+        ScanTool(
+            ScanIcon.PALETTE,
+            stringResource(R.string.editor_filters),
+            { vm.setPanel(EditorPanel.FILTER) },
+            Modifier.weight(1f).testTag("editor-tab-2"),
+            canUseTools
+        )
+        ScanTool(
+            ScanIcon.AI,
+            stringResource(R.string.editor_tool_ai),
+            { vm.setPanel(EditorPanel.AI) },
+            Modifier.weight(1f).testTag("editor-tab-3"),
+            canUseTools
+        )
+        val fullBrushLabel = stringResource(R.string.brush_title)
+        ScanTool(
+            ScanIcon.ERASER,
+            stringResource(R.string.brush_toolbar_label),
+            { vm.openWorkspaceBrush() },
+            Modifier.weight(1f).testTag("editor-tab-4").semantics {
+                contentDescription = fullBrushLabel
+                if (unavailableReason != null) stateDescription = unavailableReason
+            },
+            enabled = brushAvailable,
+            onDisabledClick = brushHintClick
+        )
     }
 }

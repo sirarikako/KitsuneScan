@@ -25,10 +25,13 @@ import com.kitsunescan.R
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.asAndroidBitmap
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.ViewModelProvider
+import com.kitsunescan.feature.editor.EditorPreviewStage
 import com.kitsunescan.feature.editor.EditorViewModel
 import kotlinx.coroutines.awaitCancellation
 import com.kitsunescan.feature.editor.CropRatio
@@ -420,10 +423,18 @@ class PhaseOneFlowTest {
                 assertTrue(target.left >= toolbar.left && target.right <= toolbar.right)
             }
             targets.zipWithNext().forEach { (left, right) -> assertTrue(left.right <= right.left) }
-            ui.onNodeWithTag("editor-tab-4").assertIsNotEnabled().assert(
-                SemanticsMatcher.keyIsDefined(SemanticsProperties.StateDescription)
-            )
-            ui.onNodeWithTag("editor-brush-reason").assertIsDisplayed()
+            val brushTitle = ui.activity.getString(R.string.brush_title)
+            val brushReason = ui.activity.getString(R.string.brush_requires_result)
+            val brushTab = ui.onNodeWithTag("editor-tab-4").assertIsNotEnabled()
+            brushTab.assert(SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Button))
+            brushTab.assert(SemanticsMatcher("brush contentDescription contains $brushTitle") { node ->
+                node.config.getOrNull(SemanticsProperties.ContentDescription)?.any { brushTitle in it } == true
+            })
+            brushTab.assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, brushReason))
+            brushTab.assert(SemanticsMatcher("disabled brush advertises no custom click label") { node ->
+                node.config.getOrNull(SemanticsActions.OnClick)?.label == null
+            })
+            ui.onNodeWithTag("editor-brush-reason").assertDoesNotExist()
             val canvas = ui.onNodeWithTag("editor-canvas")
             val minimumCanvas = with(ui.density) { 96.dp.toPx() } - 1
             fun assertCanvas() {
@@ -432,6 +443,17 @@ class PhaseOneFlowTest {
             }
             assertCanvas()
             observe("s05-workspace", started)
+
+            val bottomBeforeHint = ui.onNodeWithTag("workspace-bottom").fetchSemanticsNode().boundsInRoot.height
+            val canvasBeforeHint = ui.onNodeWithTag("workspace-visual-canvas").fetchSemanticsNode().boundsInRoot.height
+            brushTab.performTouchInput { click(center) }
+            val hintNode = ui.onNodeWithText(brushReason).assertIsDisplayed()
+            val hintBounds = hintNode.fetchSemanticsNode().boundsInRoot
+            val bottomBounds = ui.onNodeWithTag("workspace-bottom").fetchSemanticsNode().boundsInRoot
+            assertTrue("Expected Snackbar above bottom bar (${hintBounds.bottom} <= ${bottomBounds.top})", hintBounds.bottom <= bottomBounds.top + 1f)
+            ui.onNodeWithTag("brush-canvas").assertDoesNotExist()
+            assertEquals(bottomBeforeHint, bottomBounds.height, 1f)
+            assertEquals(canvasBeforeHint, ui.onNodeWithTag("workspace-visual-canvas").fetchSemanticsNode().boundsInRoot.height, 1f)
 
             started = SystemClock.elapsedRealtime()
             enterGeometry()
@@ -478,8 +500,13 @@ class PhaseOneFlowTest {
     @Test fun zoomRequestsNativeResolution() {
         val page = seedPage(width = 1800, height = 2400)
         open(page)
-        ui.onNodeWithTag("editor-tab-4").assertIsDisplayed().assertIsNotEnabled()
-        ui.onNodeWithTag("editor-brush-reason").assertIsDisplayed()
+        ui.onNodeWithTag("editor-tab-4").assertIsDisplayed().assertIsNotEnabled().assert(
+            SemanticsMatcher.expectValue(
+                SemanticsProperties.StateDescription,
+                ui.activity.getString(R.string.brush_requires_result)
+            )
+        )
+        ui.onNodeWithTag("editor-brush-reason").assertDoesNotExist()
         ui.waitUntil(20_000) { ui.onAllNodesWithTag("editor-preview", useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty() }
         ui.onNodeWithTag("editor-canvas").performTouchInput { doubleClick() }
         fun awaitNative() = ui.waitUntil(20_000) {
@@ -844,5 +871,158 @@ class PhaseOneFlowTest {
         click("editor-done")
         awaitEnabled("page-"+page)
         assertEquals(120,currentWidth(page))
+    }
+
+    @Test fun s04EntryPageSwitchAndExitKeepBottomChromeStable() {
+        val firstPage = seedPage(count = 2)
+        val docId = checkNotNull(documentId)
+        val pages = runBlocking { data().documents.pages(docId).map { it.id } }
+        assertEquals(2, pages.size)
+        assertEquals(firstPage, pages[0])
+        val secondPage = pages[1]
+
+        click("document-$docId")
+        awaitEnabled("page-$secondPage")
+
+        val editor = editor()
+        var enteredDraft = CompletableDeferred<Unit>()
+        var releaseDraft = CompletableDeferred<Unit>()
+        var enteredSnapshot = CompletableDeferred<Unit>()
+        var releaseSnapshot = CompletableDeferred<Unit>()
+        var enteredBitmap = CompletableDeferred<Unit>()
+        var releaseBitmap = CompletableDeferred<Unit>()
+        editor.beforePreview = { stage ->
+            when (stage) {
+                EditorPreviewStage.DRAFT -> {
+                    enteredDraft.complete(Unit)
+                    releaseDraft.await()
+                }
+                EditorPreviewStage.SNAPSHOT -> {
+                    enteredSnapshot.complete(Unit)
+                    releaseSnapshot.await()
+                }
+                EditorPreviewStage.BITMAP -> {
+                    enteredBitmap.complete(Unit)
+                    releaseBitmap.await()
+                }
+                else -> Unit
+            }
+        }
+
+        fun assertLoadingChrome(expectedPosition: Int, brushReason: String, baselineBottom: Float?, baselineCanvas: Float?): Pair<Float, Float> {
+            ui.onNodeWithTag("editor-page-count").assertIsDisplayed().assertIsNotEnabled()
+                .assertTextEquals(ui.activity.getString(R.string.editor_page_count, expectedPosition, 2))
+            ui.onNodeWithTag("editor-main-tools", useUnmergedTree = true).assertIsDisplayed()
+            (0..4).forEach { ui.onNodeWithTag("editor-tab-$it").assertIsDisplayed().assertIsNotEnabled() }
+            ui.onNodeWithTag("editor-brush-reason").assertDoesNotExist()
+            ui.onNodeWithTag("editor-tab-4").performTouchInput { click(center) }
+            ui.onNodeWithText(brushReason).assertDoesNotExist()
+            ui.onNodeWithTag("brush-canvas").assertDoesNotExist()
+            val bottom = ui.onNodeWithTag("workspace-bottom").fetchSemanticsNode().boundsInRoot.height
+            val canvas = ui.onNodeWithTag("workspace-visual-canvas").fetchSemanticsNode().boundsInRoot.height
+            if (baselineBottom != null && baselineCanvas != null) {
+                assertEquals(baselineBottom, bottom, 1f)
+                assertEquals(baselineCanvas, canvas, 1f)
+            }
+            return bottom to canvas
+        }
+
+        try {
+            val brushReason = ui.activity.getString(R.string.brush_requires_result)
+            ui.onNodeWithTag("page-$secondPage").performClick()
+
+            ui.waitUntil(20_000) { enteredDraft.isCompleted }
+            val (baselineBottom, baselineCanvas) = assertLoadingChrome(2, brushReason, null, null)
+
+            releaseDraft.complete(Unit)
+            ui.waitUntil(20_000) { enteredSnapshot.isCompleted }
+            assertLoadingChrome(2, brushReason, baselineBottom, baselineCanvas)
+
+            releaseSnapshot.complete(Unit)
+            ui.waitUntil(20_000) { enteredBitmap.isCompleted }
+            assertLoadingChrome(2, brushReason, baselineBottom, baselineCanvas)
+
+            releaseBitmap.complete(Unit)
+            awaitEnabled("editor-done")
+            awaitEnabled("editor-previous")
+            ui.onNodeWithTag("editor-brush-reason").assertDoesNotExist()
+            assertEquals(baselineBottom, ui.onNodeWithTag("workspace-bottom").fetchSemanticsNode().boundsInRoot.height, 1f)
+            assertEquals(baselineCanvas, ui.onNodeWithTag("workspace-visual-canvas").fetchSemanticsNode().boundsInRoot.height, 1f)
+
+            ui.onNodeWithTag("editor-tab-4").performTouchInput { click(center) }
+            val snackBounds = ui.onNodeWithText(brushReason).assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+            val bottomBounds = ui.onNodeWithTag("workspace-bottom").fetchSemanticsNode().boundsInRoot
+            assertTrue("Expected Snackbar above bottom bar (${snackBounds.bottom} <= ${bottomBounds.top})", snackBounds.bottom <= bottomBounds.top + 1f)
+            ui.onNodeWithTag("brush-canvas").assertDoesNotExist()
+            assertEquals(baselineBottom, bottomBounds.height, 1f)
+            assertEquals(baselineCanvas, ui.onNodeWithTag("workspace-visual-canvas").fetchSemanticsNode().boundsInRoot.height, 1f)
+
+            enteredDraft = CompletableDeferred()
+            releaseDraft = CompletableDeferred()
+            enteredSnapshot = CompletableDeferred()
+            releaseSnapshot = CompletableDeferred()
+            enteredBitmap = CompletableDeferred()
+            releaseBitmap = CompletableDeferred()
+            ui.onNodeWithTag("editor-previous").performClick()
+
+            ui.waitUntil(20_000) { enteredDraft.isCompleted }
+            ui.onNodeWithText(brushReason).assertDoesNotExist()
+            assertLoadingChrome(1, brushReason, baselineBottom, baselineCanvas)
+
+            releaseDraft.complete(Unit)
+            ui.waitUntil(20_000) { enteredSnapshot.isCompleted }
+            assertLoadingChrome(1, brushReason, baselineBottom, baselineCanvas)
+
+            releaseSnapshot.complete(Unit)
+            ui.waitUntil(20_000) { enteredBitmap.isCompleted }
+            assertLoadingChrome(1, brushReason, baselineBottom, baselineCanvas)
+
+            releaseBitmap.complete(Unit)
+            awaitEnabled("editor-done")
+            awaitEnabled("editor-next")
+            ui.onNodeWithTag("editor-brush-reason").assertDoesNotExist()
+            assertEquals(baselineBottom, ui.onNodeWithTag("workspace-bottom").fetchSemanticsNode().boundsInRoot.height, 1f)
+            assertEquals(baselineCanvas, ui.onNodeWithTag("workspace-visual-canvas").fetchSemanticsNode().boundsInRoot.height, 1f)
+
+            editor.beforePreview = {}
+            ui.activityRule.scenario.recreate()
+            awaitEnabled("editor-done")
+            awaitEnabled("editor-next")
+            ui.onNodeWithTag("editor-page-count").assertTextEquals(ui.activity.getString(R.string.editor_page_count, 1, 2))
+            ui.onNodeWithTag("editor-brush-reason").assertDoesNotExist()
+            assertEquals(baselineBottom, ui.onNodeWithTag("workspace-bottom").fetchSemanticsNode().boundsInRoot.height, 1f)
+            assertEquals(baselineCanvas, ui.onNodeWithTag("workspace-visual-canvas").fetchSemanticsNode().boundsInRoot.height, 1f)
+
+            ui.activityRule.scenario.recreateWithoutRetainedViewModels()
+            awaitEnabled("editor-done")
+            awaitEnabled("editor-next")
+            ui.onNodeWithTag("editor-page-count").assertTextEquals(ui.activity.getString(R.string.editor_page_count, 1, 2))
+            ui.onNodeWithTag("editor-brush-reason").assertDoesNotExist()
+            assertEquals(baselineBottom, ui.onNodeWithTag("workspace-bottom").fetchSemanticsNode().boundsInRoot.height, 1f)
+            assertEquals(baselineCanvas, ui.onNodeWithTag("workspace-visual-canvas").fetchSemanticsNode().boundsInRoot.height, 1f)
+
+            ui.activityRule.scenario.onActivity { it.onBackPressedDispatcher.onBackPressed() }
+            awaitEnabled("page-$firstPage")
+
+            click("page-$firstPage")
+            awaitEnabled("editor-done")
+            assertEquals(baselineBottom, ui.onNodeWithTag("workspace-bottom").fetchSemanticsNode().boundsInRoot.height, 1f)
+            assertEquals(baselineCanvas, ui.onNodeWithTag("workspace-visual-canvas").fetchSemanticsNode().boundsInRoot.height, 1f)
+            click("editor-back")
+            awaitEnabled("page-$firstPage")
+
+            click("page-$firstPage")
+            awaitEnabled("editor-done")
+            assertEquals(baselineBottom, ui.onNodeWithTag("workspace-bottom").fetchSemanticsNode().boundsInRoot.height, 1f)
+            assertEquals(baselineCanvas, ui.onNodeWithTag("workspace-visual-canvas").fetchSemanticsNode().boundsInRoot.height, 1f)
+            click("editor-done")
+            awaitEnabled("page-$firstPage")
+        } finally {
+            releaseDraft.complete(Unit)
+            releaseSnapshot.complete(Unit)
+            releaseBitmap.complete(Unit)
+            editor.beforePreview = {}
+            runCatching { editor().beforePreview = {} }
+        }
     }
 }

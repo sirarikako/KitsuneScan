@@ -286,4 +286,61 @@ class EditorWorkspaceTest {
         assertEquals(frame, expandCropBounds(frame, full))
         assertEquals(null, axisAlignedSelection(listOf(.1f, 0f, .9f, 0f, 1f, 1f, 0f, 1f)))
     }
+
+    @Test fun initialLoadingEditorStateAllowsBottomMainPanelWhileToolsRemainDisabled() {
+        val loading = EditorState(
+            sessionId = "session-1",
+            pageId = "page-1",
+            pageIds = listOf("page-1", "page-2")
+        )
+        assertTrue(loading.busy)
+        assertEquals(EditorPanel.MAIN, loading.draftPanel)
+        assertFalse(loading.canNavigateDraft)
+        assertFalse(loading.toolsEnabled)
+        assertFalse(loading.dirty)
+        assertEquals(listOf("page-1", "page-2"), loading.pageIds)
+    }
+
+    @Test fun closingEditorStateDisablesToolsAndNavigationWhileKeepingVisualFrame() {
+        val closing = EditorState(
+            sessionId = "session-1",
+            pageId = "page-1",
+            busy = false,
+            previewFailed = false,
+            closed = true,
+            pageIds = listOf("page-1", "page-2")
+        )
+        assertEquals(EditorPanel.MAIN, closing.draftPanel)
+        assertFalse(closing.canNavigateDraft)
+        assertFalse(closing.toolsEnabled)
+        assertFalse(closing.dirty)
+        assertEquals(listOf("page-1", "page-2"), closing.pageIds)
+    }
+
+    @Test fun resolveEditorPageCountPrefersAuthoritativeListFallsBackToSavedCountsAndAvoidsFakeDefaults() {
+        assertEquals(
+            2 to 3,
+            resolveEditorPageCount(
+                pageId = "page-2",
+                pageIds = listOf("page-1", "page-2", "page-3"),
+                initialPosition = 1,
+                initialTotal = 1
+            )
+        )
+        assertEquals(
+            2 to 3,
+            resolveEditorPageCount(
+                pageId = "page-2",
+                pageIds = emptyList(),
+                initialPosition = 2,
+                initialTotal = 3
+            )
+        )
+        assertEquals(null, resolveEditorPageCount("page-2", emptyList(), 0, 0))
+        assertEquals(null, resolveEditorPageCount("page-2", emptyList(), 3, 2))
+        assertEquals(null, resolveEditorPageCount("page-2", emptyList(), -1, 2))
+        assertEquals(null, resolveEditorPageCount("missing", listOf("page-1", "page-2"), 0, 0))
+        assertEquals(null, resolveEditorPageCount("missing", listOf("page-1", "page-2"), 2, 2))
+        assertEquals(null, resolveEditorPageCount(null, listOf("page-1", "page-2"), 1, 2))
+    }
 }
