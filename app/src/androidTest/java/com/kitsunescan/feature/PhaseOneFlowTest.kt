@@ -1496,7 +1496,7 @@ class PhaseOneFlowTest {
             if (capture) File(output, "p1b-draws.csv").appendText(samples.joinToString("
 ", postfix = "
 ") {
-                listOf(label, it.uptime - start, it.session, it.page, it.requestedPage, it.imagePage, it.rasterId,
+                listOf(label, it.uptime - start, it.session, it.page, it.closed, it.requestedPage, it.imagePage, it.rasterId,
                     it.temporary, it.image.csv(), it.viewport.csv(), it.bottomHeight, it.progress).joinToString(",")
             })
             return throughReady
@@ -1511,7 +1511,7 @@ class PhaseOneFlowTest {
             turnColor(red = false)
             screenshot("before")
             if (capture) File(output, "p1b-draws.csv").writeText(
-                "turn,ms_after_click,session,editor_page,requested_page,image_page,raster_id,temporary," +
+                "turn,ms_after_click,session,editor_page,session_closed,requested_page,image_page,raster_id,temporary," +
                     "image_left,image_top,image_right,image_bottom,canvas_left,canvas_top,canvas_right,canvas_bottom,bottom_height,progress
 "
             )
@@ -1559,6 +1559,7 @@ class PhaseOneFlowTest {
             val ready = entryFrame()
             val slow = record("next_slow", start, first, second)
             assertTrue(slow.any { it.temporary && it.page == second && it.progress })
+            assertTrue(slow.filter { it.progress }.all { it.uptime - start >= 250 })
             assertTrue(slow.all { it.viewport == source.viewport && it.bottomHeight == source.bottomHeight })
             assertTrue(slow.filter { it.imagePage == first }.all { it.image == source.image && it.rasterId == sourceId })
             assertNotEquals(sourceId, slow.last().rasterId)
@@ -1684,6 +1685,38 @@ class PhaseOneFlowTest {
             click("page-$first")
             awaitEnabled("editor-next")
             turnColor(red = false)
+        } finally {
+            editor.beforePreview = {}
+            release.complete(Unit)
+        }
+    }
+
+    @Test fun s05TargetDraftOpenFailureClearsPreviousImageAndCanRetry() {
+        val (first, second) = seedPageTurnPair()
+        val editor = editor()
+        open(first)
+        val entered = CompletableDeferred<Unit>()
+        val release = CompletableDeferred<Unit>()
+        try {
+            editor.beforePreview = {
+                if (it == EditorPreviewStage.DRAFT) {
+                    entered.complete(Unit)
+                    release.await()
+                    throw IOException("Injected target draft failure")
+                }
+            }
+            click("editor-next")
+            ui.waitUntil(20_000) { entered.isCompleted }
+            ui.onNodeWithTag("editor-page-turn-preview").assertIsDisplayed()
+            release.complete(Unit)
+            awaitEnabled("editor-preview-retry")
+            ui.onNodeWithTag("editor-page-turn-preview").assertDoesNotExist()
+            assertEquals(second, editor.state.value.pageId)
+            assertNull(editor.state.value.draft)
+            editor.beforePreview = {}
+            click("editor-preview-retry")
+            awaitEnabled("editor-previous")
+            turnColor(red = true)
         } finally {
             editor.beforePreview = {}
             release.complete(Unit)

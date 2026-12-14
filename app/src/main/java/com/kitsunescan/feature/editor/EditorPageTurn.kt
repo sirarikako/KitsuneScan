@@ -17,6 +17,7 @@ internal data class EditorPageDraw(
     val uptime: Long,
     val session: String?,
     val page: String?,
+    val closed: Boolean,
     val requestedPage: String?,
     val imagePage: String?,
     val rasterId: Int?,

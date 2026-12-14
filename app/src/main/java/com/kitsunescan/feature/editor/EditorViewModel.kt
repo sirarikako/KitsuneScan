@@ -351,6 +351,23 @@ class EditorViewModel(app: Application, private val savedState: SavedStateHandle
         entryPreview: EditorEntryPreview? = null
     ) {
         if (editor.id == session && editor.current.pageId == id) return
+        startOpen(id, session, initialImportChoice, initialPageIds, entryPreview)
+    }
+
+    internal fun retryPageTurnOpen(id: String, session: String, initialPageIds: List<String>) {
+        val current = editor.current
+        if (current.pageId != id || current.sessionId != session || current.busy || current.closed ||
+            current.draft != null || !current.error) return
+        startOpen(id, session, null, initialPageIds, null)
+    }
+
+    private fun startOpen(
+        id: String,
+        session: String,
+        initialImportChoice: ProcessingChoice?,
+        initialPageIds: List<String>,
+        entryPreview: EditorEntryPreview?
+    ) {
         val previousPageIds = editor.current.pageIds
         brushOpenJob?.cancel()
         cancelGeometryPreparation()

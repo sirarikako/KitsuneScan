@@ -44,6 +44,7 @@ internal fun DraftWorkspace(
     pageTurn: EditorPageTurn? = null,
     heldPage: EditorPageTurn? = null,
     showTurnProgress: Boolean = false,
+    retryOpen: (() -> Unit)? = null,
     onTargetDraw: () -> Unit = {},
     initialPagePosition: Int = 0,
     initialPageTotal: Int = 0,
@@ -177,8 +178,10 @@ internal fun DraftWorkspace(
                     else if (!state.busy) Surface(Modifier.align(Alignment.Center)) {
                         Column(Modifier.padding(8.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                             Text(stringResource(R.string.preview_failed))
-                            if (state.previewFailed && state.draft != null) {
-                                TextButton(onClick = vm::retryWorkspacePreview, modifier = Modifier.testTag("editor-preview-retry")) {
+                            val retryPreview = if (state.previewFailed && state.draft != null) vm::retryWorkspacePreview
+                                else retryOpen
+                            if (retryPreview != null) {
+                                TextButton(onClick = retryPreview, modifier = Modifier.testTag("editor-preview-retry")) {
                                     Text(retry)
                                 }
                             }
@@ -272,7 +275,7 @@ internal fun DraftWorkspace(
         onDraw = vm.onPageDraw?.let { observe ->
             { visit, bottom ->
                 observe(EditorPageDraw(
-                    SystemClock.uptimeMillis(), state.sessionId, state.pageId, pageTurn?.target,
+                    SystemClock.uptimeMillis(), state.sessionId, state.pageId, state.closed, pageTurn?.target,
                     visit.paintedIdentity?.page, visit.paintedRasterId, heldPage != null, visit.paintedImage,
                     visit.viewport, bottom,
                     if (pageTurn != null) showTurnProgress

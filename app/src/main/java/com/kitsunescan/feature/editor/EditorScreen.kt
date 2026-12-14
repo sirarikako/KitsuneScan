@@ -39,7 +39,8 @@ internal fun EditorScreen(
     initialPagePosition: Int = 0,
     initialPageTotal: Int = 0,
     onInitialHandwritingConsumed: () -> Unit = {},
-    entryPreview: EditorEntryPreview? = null
+    entryPreview: EditorEntryPreview? = null,
+    openedByPageTurn: Boolean = false
 ) {
     val state by vm.state.collectAsStateWithLifecycle()
     val compareState = rememberSaveableStateHolder()
@@ -340,6 +341,9 @@ internal fun EditorScreen(
                 pageTurn = turn.takeUnless { targetFailed },
                 heldPage = turn.takeIf { waitingForImage && it.frame != null },
                 showTurnProgress = waitingForImage && delayedProgress,
+                retryOpen = if (openedByPageTurn && displayState.error && displayState.draft == null) {
+                    { vm.retryPageTurnOpen(pageId, session, initialPageIds) }
+                } else null,
                 onTargetDraw = {
                     if (openingTarget && turn === pageTurn) pageTurn = null
                 },

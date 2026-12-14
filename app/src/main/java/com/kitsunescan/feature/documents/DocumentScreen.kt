@@ -257,6 +257,7 @@ fun DocumentScreen(
     val failedCount = pending.count { it.error != null }
     var editorPage by rememberSaveable { mutableStateOf<String?>(null) }
     var editorSession by rememberSaveable { mutableStateOf("") }
+    var editorOpenedByPageTurn by rememberSaveable { mutableStateOf(false) }
     var editorEntryPreview by remember { mutableStateOf<EditorEntryPreview?>(null) }
     var editorImportChoice by rememberSaveable { mutableStateOf<ProcessingChoice?>(null) }
     var editorPageIds by remember { mutableStateOf<List<String>>(emptyList()) }
@@ -370,6 +371,7 @@ fun DocumentScreen(
                 pageId = editing,
                 session = activeSession,
                 entryPreview = editorEntryPreview?.takeIf { it.session == activeSession },
+                openedByPageTurn = editorOpenedByPageTurn,
                 initialImportChoice = editorImportChoice,
                 initialPageIds = editorPageIds,
                 initialPagePosition = editorPagePosition,
@@ -389,6 +391,7 @@ fun DocumentScreen(
                         editorInterface.removeState("page-editor")
                         clearEditorPageHint()
                     }
+                    editorOpenedByPageTurn = target != null
                     editorPage = target
                 },
                 openSettings = { start -> settingsStart = start.name },
