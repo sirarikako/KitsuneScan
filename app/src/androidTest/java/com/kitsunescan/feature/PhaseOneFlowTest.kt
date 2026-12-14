@@ -1605,7 +1605,6 @@ class PhaseOneFlowTest {
         val time = MutableStateFlow(0L)
         val timerDeadline = MutableStateFlow<Long?>(null)
         val draws = mutableListOf<EditorPageDraw>()
-        open(first)
         ui.runOnIdle {
             editor.pageTurnClock = object : EditorPageTurnClock {
                 override fun now() = time.value
@@ -1653,6 +1652,7 @@ class PhaseOneFlowTest {
             }
         }
         try {
+            open(first)
             turn("editor-next", second, "editor-previous", showAtThreshold = false)
             turn("editor-previous", first, "editor-next", showAtThreshold = true)
         } finally {
