@@ -38,6 +38,7 @@ import androidx.lifecycle.ViewModelProvider
 import com.kitsunescan.feature.editor.CanvasAnchor
 import com.kitsunescan.feature.editor.EditorEntryDraw
 import com.kitsunescan.feature.editor.EditorPageDraw
+import com.kitsunescan.feature.editor.EditorPageTurnClock
 import com.kitsunescan.feature.editor.WorkspaceCanvasLayout
 import com.kitsunescan.feature.editor.EditorPanel
 import com.kitsunescan.feature.editor.EditorPreviewStage
@@ -47,6 +48,7 @@ import com.kitsunescan.feature.editor.EditorViewModel
 import kotlinx.coroutines.awaitCancellation
 import com.kitsunescan.feature.editor.CropRatio
 import com.kitsunescan.feature.editor.fittedGeometryImage
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import org.junit.After
@@ -1509,6 +1511,7 @@ class PhaseOneFlowTest {
             ui.waitUntil(5_000) { ui.onAllNodesWithTag("editor-native-100x190", useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty() }
             val source = entryFrame()
             val sourceId = ui.runOnIdle { draws.last().rasterId }
+            assertNotEquals(System.identityHashCode(editor.state.value.bitmap), sourceId)
             turnColor(red = false)
             screenshot("before")
             if (capture) File(output, "p1b-draws.csv").writeText(
@@ -1583,7 +1586,9 @@ class PhaseOneFlowTest {
             awaitEnabled("editor-next")
             ui.onNodeWithTag("editor-previous").assertIsNotEnabled()
             val fast = record("previous_unblocked", fastStart, second, first)
-            assertTrue("Progress was painted during unblocked switch: $fast", fast.none { it.progress })
+            assertTrue("Early progress during unblocked switch: $fast",
+                fast.none { it.progress && it.uptime - fastStart < 250 })
+            assertFalse(fast.last().progress)
             turnColor(red = false)
         } finally {
             editor.onPageDraw = null
@@ -1591,6 +1596,137 @@ class PhaseOneFlowTest {
             editor.beforePreview = {}
             writeRelease.complete(Unit)
             release.values.forEach { it.complete(Unit) }
+        }
+    }
+
+    @Test fun s05PageTurnProgressUsesTheExactDelayAndClearsOnTakeover() {
+        val (first, second) = seedPageTurnPair()
+        val editor = editor()
+        val time = MutableStateFlow(0L)
+        val timerDeadline = MutableStateFlow<Long?>(null)
+        val draws = mutableListOf<EditorPageDraw>()
+        open(first)
+        ui.runOnIdle {
+            editor.pageTurnClock = object : EditorPageTurnClock {
+                override fun now() = time.value
+                override suspend fun await(deadline: Long) {
+                    timerDeadline.value = deadline
+                    time.first { it >= deadline }
+                }
+            }
+            editor.onPageDraw = { draws += it }
+        }
+        fun turn(button: String, target: String, readyButton: String, showAtThreshold: Boolean) {
+            val entered = CompletableDeferred<Unit>()
+            val release = CompletableDeferred<Unit>()
+            try {
+                val start = time.value
+                editor.beforePreview = {
+                    if (it == EditorPreviewStage.BITMAP) {
+                        entered.complete(Unit)
+                        release.await()
+                    }
+                }
+                ui.runOnIdle { draws.clear() }
+                click(button)
+                ui.waitUntil(20_000) { entered.isCompleted && timerDeadline.value == start + 250L }
+                ui.runOnIdle { time.value = start + 249L }
+                ui.onNodeWithTag("editor-preview-progress").assertDoesNotExist()
+                assertTrue(ui.runOnIdle { draws.none { it.progress } })
+
+                if (showAtThreshold) {
+                    ui.runOnIdle { time.value = start + 250L }
+                    ui.waitUntil(5_000) { ui.onAllNodesWithTag("editor-preview-progress").fetchSemanticsNodes().isNotEmpty() }
+                    ui.waitUntil(5_000) { ui.runOnIdle { draws.any { it.progress && it.temporary } } }
+                }
+
+                release.complete(Unit)
+                awaitEnabled(readyButton)
+                ui.onNodeWithTag("editor-preview-progress").assertDoesNotExist()
+                ui.waitUntil(5_000) { ui.runOnIdle { draws.any { it.imagePage == target && !it.temporary } } }
+                val samples = ui.runOnIdle { draws.toList() }
+                val firstReady = samples.indexOfFirst { it.imagePage == target && !it.temporary }
+                assertFalse(samples[firstReady].progress)
+                if (!showAtThreshold) assertTrue(samples.none { it.progress })
+            } finally {
+                release.complete(Unit)
+            }
+        }
+        try {
+            turn("editor-next", second, "editor-previous", showAtThreshold = false)
+            turn("editor-previous", first, "editor-next", showAtThreshold = true)
+        } finally {
+            editor.beforePreview = {}
+            ui.runOnIdle {
+                editor.pageTurnClock = EditorPageTurnClock
+                editor.onPageDraw = null
+            }
+        }
+    }
+
+    @Test fun s05TurningDirectlyFromAFailedEditNeverBorrowsTheHistoricalImage() {
+        val (first, second) = seedPageTurnPair()
+        val editor = editor()
+        open(first)
+        turnColor(red = false)
+        val entered = CompletableDeferred<Unit>()
+        val release = CompletableDeferred<Unit>()
+        val draws = mutableListOf<EditorPageDraw>()
+        try {
+            editor.beforePreview = { if (it == EditorPreviewStage.BITMAP) throw IOException("Edited preview failed") }
+            ui.runOnIdle { editor.physicalSize(MmSize(55.0, 104.5)) }
+            awaitEnabled("editor-preview-retry")
+            assertTrue(editor.state.value.dirty)
+            assertNull(editor.state.value.bitmap)
+
+            editor.beforePreview = {
+                if (it == EditorPreviewStage.DRAFT) {
+                    entered.complete(Unit)
+                    release.await()
+                }
+            }
+            editor.onPageDraw = { draws += it }
+            click("editor-next")
+            ui.runOnIdle { draws.clear() }
+            click("editor-discard")
+            ui.waitUntil(20_000) { entered.isCompleted }
+            ui.onNodeWithTag("editor-page-turn-preview").assertDoesNotExist()
+            ui.onNodeWithTag("editor-preview-empty").assertIsDisplayed()
+            ui.waitUntil(5_000) { ui.runOnIdle { draws.any { it.page == second && it.image == null } } }
+            release.complete(Unit)
+            awaitEnabled("editor-previous")
+            turnColor(red = true)
+            assertTrue(ui.runOnIdle { draws.none { it.imagePage == first || it.temporary } })
+        } finally {
+            editor.onPageDraw = null
+            editor.beforePreview = {}
+            release.complete(Unit)
+        }
+    }
+
+    @Test fun s05CropResourcesSettleBeforeRepeatedPageTurns() {
+        val (first, second) = seedPageTurnPair()
+        val editor = editor()
+        open(first)
+        enterGeometry()
+        click("geometry-back")
+        awaitEnabled("editor-next")
+        fun assertSettled(page: String) {
+            assertEquals(page, editor.state.value.pageId)
+            ui.waitUntil(5_000) {
+                val frame = entryFrame()
+                !frame.hasOutgoingChrome && !frame.hasOutgoingFrame
+            }
+        }
+
+        assertSettled(first)
+        repeat(2) {
+            click("editor-next")
+            awaitEnabled("editor-previous")
+            assertSettled(second)
+            click("editor-previous")
+            awaitEnabled("editor-next")
+            assertSettled(first)
         }
     }
 

@@ -1,6 +1,5 @@
 package com.kitsunescan.feature.editor
 
-import android.os.SystemClock
 import com.kitsunescan.engine.ai.ProcessingChoice
 import androidx.activity.compose.BackHandler
 import androidx.compose.material3.*
@@ -17,7 +16,6 @@ import com.kitsunescan.engine.output.MmSize
 import com.kitsunescan.feature.output.PhysicalSizeDialog
 import com.kitsunescan.feature.settings.SettingsStart
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 private class BrushHintSnackbar(override val message: String) : SnackbarVisuals {
@@ -130,6 +128,7 @@ internal fun EditorScreen(
     val workspaceHost = key(separateFlow) { rememberEditorWorkspaceHost(snack) }
     var pageTurn by remember { mutableStateOf<EditorPageTurn?>(null) }
     val turn = pageTurn
+    val pageTurnClock = vm.pageTurnClock
     val openingTarget = turn != null && session != turn.sourceSession && pageId == turn.target
     val targetFailed = openingTarget && sessionReady && (displayState.previewFailed ||
         !displayState.busy && displayState.bitmap == null)
@@ -137,7 +136,7 @@ internal fun EditorScreen(
     var delayedProgress by remember(turn) { mutableStateOf(false) }
     LaunchedEffect(turn) {
         if (turn != null) {
-            delay((ENTRY_PREVIEW_PROGRESS_DELAY_MS - (SystemClock.uptimeMillis() - turn.started)).coerceAtLeast(0))
+            pageTurnClock.await(turn.started + ENTRY_PREVIEW_PROGRESS_DELAY_MS)
             delayedProgress = true
         }
     }
@@ -176,11 +175,16 @@ internal fun EditorScreen(
         val target = destination
         val departing = vm.state.value
         if (target != null && departing.sessionId == session && departing.canNavigateDraft) {
+            val overview = departing.bitmap
+            val identity = departing.previewIdentity?.takeIf { it.revision == departing.draft?.workingRevisionId }
+            val frame = if (!departing.previewFailed && overview != null && identity != null) {
+                workspaceHost.pageFrame(identity, overview)
+            } else null
             pageTurn = EditorPageTurn(
                 sourceSession = session,
                 target = target,
-                started = SystemClock.uptimeMillis(),
-                frame = workspaceHost.pageFrame(session, pageId),
+                started = pageTurnClock.now(),
+                frame = frame,
                 pageCount = resolveEditorPageCount(pageId, departing.pageIds, initialPagePosition, initialPageTotal),
                 mock = departing.snapshot?.restoration?.actualBackend == "MOCK"
             )

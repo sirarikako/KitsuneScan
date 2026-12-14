@@ -1,6 +1,18 @@
 package com.kitsunescan.feature.editor
 
+import android.os.SystemClock
 import androidx.compose.ui.geometry.Rect
+import kotlinx.coroutines.delay
+
+internal interface EditorPageTurnClock {
+    fun now(): Long
+    suspend fun await(deadline: Long)
+
+    companion object : EditorPageTurnClock {
+        override fun now() = SystemClock.uptimeMillis()
+        override suspend fun await(deadline: Long) = delay((deadline - now()).coerceAtLeast(0))
+    }
+}
 
 /** One S05 composition owns a read-only frame across the outgoing draft and incoming load. */
 internal class EditorPageTurn(

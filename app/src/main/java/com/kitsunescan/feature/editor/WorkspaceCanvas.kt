@@ -46,6 +46,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
+import java.lang.ref.WeakReference
 
 internal data class CanvasAnchor(val center: Offset = Offset(.5f, .5f), val scale: Float = 0f)
 
@@ -207,6 +208,7 @@ internal fun WorkspaceCanvas(
         val native = detail.bitmap.takeIf { detail.content == content && enlarged && !transient }
         val bitmap = native ?: preview ?: entryPreview
         val temporary = bitmap != null && native == null && preview == null
+        val overview = remember(preview) { preview?.let(::WeakReference) }
         Canvas(
             Modifier.fillMaxSize()
                 .onGloballyPositioned { origin = it.positionInRoot() }
@@ -257,10 +259,11 @@ internal fun WorkspaceCanvas(
                 }
                 visit.present(this, frame.copy(rasterId = System.identityHashCode(bitmap)), ready = !temporary, cropReturn = cropReturnMotion,
                     recordForTransition = !temporary)
+                if (!transient && !temporary && visit.paintedIdentity == visit.identity) visit.paintedOverview = overview
                 onEntryDraw?.invoke(EditorEntryDraw(visit.paintedImage, visit.paintedDetail, temporary))
                 if (!temporary && entryPreview != null) onEntryReplaced()
                 if (!temporary && pageTurnPending) onPageTurnDraw()
-            } else if (source != null) {
+            } else if (source != null && !pageTurnPending) {
                 visit.present(this, source.reposition(display.image.translate(root), visible), ready = false)
             } else {
                 onEntryDraw?.invoke(EditorEntryDraw(null, 0, false))

@@ -24,6 +24,7 @@ class EditorViewModel(app: Application, private val savedState: SavedStateHandle
     internal val state = editor.state
     internal val brushPresentation get() = editor.brushPresentation
     internal var beforePreview by editor::beforePreview
+    internal var pageTurnClock: EditorPageTurnClock = EditorPageTurnClock
     internal var onPageDraw: ((EditorPageDraw) -> Unit)? = null
     internal var onEntryDraw: ((EditorEntryDraw) -> Unit)? = null
     private val previews = EditorPreviewController(editor)

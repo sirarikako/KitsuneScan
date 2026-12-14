@@ -337,4 +337,5 @@ Android 端已接入共享预处理、单页和批量选择、Room v6 以及 S36
 ## P1-B S05 主工作区内部翻页（[PR #66](https://github.com/sirarikako/KitsuneScan/pull/66)）
 
 - 设计与 Android 实现已同步。S05 继续逐页关闭和建立草稿会话，界面可暂存上一页最后绘制的图片及对应页码。目标正式预览按自身几何直接接管。250ms 延迟提示、失败重试和配置重建均纳入自动化验证。
-- 等待当前 HEAD 的完整 CI、固定签名 APK、独立 Review 和真机验收。
+- 2026-12-14，所有者确认 `a6c857e6a556a1c61386e167af0f7e36fafb50f6`（versionCode `3441`）通过真机视觉和交互验收。[Android #344](https://github.com/sirarikako/KitsuneScan/actions/runs/49260320898) 已通过完整 CI、固定签名覆盖安装和 Standard／私有 QNN 交付。
+- 独立 Review 提出失效画面借用、跨会话过渡引用和快速翻页测试时序三个问题。差分修正后的验证和交付见 [PR #66](https://github.com/sirarikako/KitsuneScan/pull/66)，独立差分 Review 待完成。

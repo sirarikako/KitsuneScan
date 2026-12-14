@@ -1261,6 +1261,10 @@ class EditorLocalAiAndTouchUpTest {
             sampleMotion(returnMode, "$label-return", bottom)
             editor.beforePreview = {}
             ui.mainClock.autoAdvance = true
+            ui.waitUntil(5_000) {
+                val settled = frame()
+                !settled.hasOutgoingChrome && !settled.hasOutgoingFrame
+            }
         }
 
         val systemMotion = motion.scaleFactor
