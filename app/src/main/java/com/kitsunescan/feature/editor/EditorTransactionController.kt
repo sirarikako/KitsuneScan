@@ -36,6 +36,7 @@ internal class EditorTransactionController(
     private fun operation(
         candidateId: String? = null,
         @androidx.annotation.StringRes failureText: Int = R.string.editor_error,
+        interruptedPreview: Boolean = false,
         action: suspend (ScanData, EditDraftRow) -> Unit
     ) {
         val source = editor.data ?: return
@@ -66,6 +67,7 @@ internal class EditorTransactionController(
                     val committed = latest.transactionResult == EditorTransactionResult.COMMITTED
                     editor.current = latest.copy(
                         error = true,
+                        previewFailed = latest.previewFailed || interruptedPreview,
                         exitFailed = !committed && latest.tool != null,
                         message = if (latest.tool == null) EditorMessage(failureText) else null,
                         errorNonce = latest.errorNonce + 1,
@@ -219,24 +221,25 @@ internal class EditorTransactionController(
         })
     }
 
-    fun finish(save: Boolean, stopObservers: () -> Unit) = operation { source, active ->
-        if (save && active.workingRevisionId != active.baseRevisionId) source.documents.commitDraft(active.pageId, active.token, active.generation)
-        else source.documents.discardDraft(active.pageId, active.token, active.generation)
-        currentCoroutineContext().ensureActive()
-        stopObservers()
-        previews.clear()
-        clear()
-        editor.saveAutoChoice(editor.id, null)
-        val latest = editor.current
-        editor.current = EditorState(
-            sessionId = editor.id,
-            pageId = active.pageId,
-            busy = false,
-            snapshot = latest.snapshot,
-            bitmap = latest.bitmap,
-            previewFailed = latest.previewFailed,
-            closed = true,
-            pageIds = latest.pageIds
-        )
-    }
+    fun finish(save: Boolean, stopObservers: () -> Unit, interruptedPreview: Boolean = false) =
+        operation(interruptedPreview = interruptedPreview) { source, active ->
+            if (save && active.workingRevisionId != active.baseRevisionId) source.documents.commitDraft(active.pageId, active.token, active.generation)
+            else source.documents.discardDraft(active.pageId, active.token, active.generation)
+            currentCoroutineContext().ensureActive()
+            stopObservers()
+            previews.clear()
+            clear()
+            editor.saveAutoChoice(editor.id, null)
+            val latest = editor.current
+            editor.current = EditorState(
+                sessionId = editor.id,
+                pageId = active.pageId,
+                busy = false,
+                snapshot = latest.snapshot,
+                bitmap = latest.bitmap,
+                previewFailed = latest.previewFailed,
+                closed = true,
+                pageIds = latest.pageIds
+            )
+        }
 }

@@ -24,6 +24,7 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.withContext
 import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicReference
 import com.kitsunescan.R
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -934,6 +935,291 @@ class PhaseOneFlowTest {
     private fun entryFrame(): WorkspaceVisualBounds {
         val read = ui.onNodeWithTag("workspace-visual-canvas").fetchSemanticsNode().config[WorkspaceVisualBoundsKey]
         return ui.runOnIdle { read() }
+    }
+
+    private fun systemEditorBack(times: Int = 1) {
+        ui.activityRule.scenario.onActivity { activity ->
+            repeat(times) { activity.onBackPressedDispatcher.onBackPressed() }
+        }
+    }
+
+    private fun assertDetailAfterLoadingBack(page: String) {
+        awaitEnabled("page-$page")
+        ui.onNodeWithTag("editor-back").assertDoesNotExist()
+        ui.onNodeWithTag("editor-entry-preview").assertDoesNotExist()
+        ui.onNodeWithTag("editor-discard").assertDoesNotExist()
+        assertFalse(runBlocking { data().documents.hasActiveDraft(page) })
+    }
+
+    private fun seedDirtyDraft(page: String) = runBlocking {
+        val documents = data().documents
+        val original = documents.renderSnapshot(page)
+        documents.saveEditorChange(documents.beginDraft(page), GeometryEdits.rotateRight(original.geometry), null)
+    }
+
+    @Test fun loadingBackBeforeScreenOpenWaitsForDraftIdentity() {
+        val page = seedPage()
+        val dirty = seedDirtyDraft(page)
+        val name = runBlocking { data().documents.observeDocuments().first().first { it.id == documentId }.name }
+        click("recover-drafts")
+        val editor = editor()
+        val screen = CompletableDeferred<Unit>()
+        val open = CompletableDeferred<Unit>()
+        val draft = CompletableDeferred<Unit>()
+        val identify = CompletableDeferred<Unit>()
+        val snapshots = AtomicInteger()
+        editor.beforePreview = { stage ->
+            when (stage) {
+                EditorPreviewStage.SCREEN_OPEN -> {
+                    screen.complete(Unit)
+                    open.await()
+                }
+                EditorPreviewStage.DRAFT -> {
+                    draft.complete(Unit)
+                    identify.await()
+                }
+                EditorPreviewStage.SNAPSHOT -> snapshots.incrementAndGet()
+                else -> Unit
+            }
+        }
+        try {
+            val position = ui.activity.getString(R.string.page_number, 1)
+            ui.onNodeWithText("$name · $position").performClick()
+            ui.waitUntil(20_000) { screen.isCompleted }
+            assertNull(editor.state.value.sessionId)
+            awaitEnabled("editor-back")
+            systemEditorBack(times = 2)
+            open.complete(Unit)
+            ui.waitUntil(20_000) { draft.isCompleted && editor.state.value.openingBackRequested }
+            ui.onNodeWithTag("editor-discard").assertDoesNotExist()
+            assertNull(editor.state.value.draft)
+            identify.complete(Unit)
+            awaitEnabled("editor-discard")
+            assertEquals(dirty, editor.state.value.draft)
+            assertEquals(0, snapshots.get())
+            click("editor-discard")
+            assertDetailAfterLoadingBack(page)
+        } finally {
+            editor.beforePreview = {}
+            open.complete(Unit)
+            identify.complete(Unit)
+        }
+    }
+
+    @Test fun loadingBackWithVerifiedThumbnailSurvivesRecreationAndDraftFailure() {
+        val page = seedPage(color = entryColor)
+        awaitGridPixels(page)
+        val editor = editor()
+        val draft = CompletableDeferred<Unit>()
+        val fail = CompletableDeferred<Unit>()
+        val writes = AtomicInteger()
+        editor.beforeWrite = { writes.incrementAndGet() }
+        editor.beforePreview = { stage ->
+            if (stage == EditorPreviewStage.DRAFT) {
+                draft.complete(Unit)
+                fail.await()
+                throw IOException("Initialization interrupted after draft identity was checked")
+            }
+        }
+        try {
+            click("page-$page")
+            ui.waitUntil(20_000) { draft.isCompleted }
+            ui.onNodeWithTag("editor-entry-preview").assertIsDisplayed()
+            click("editor-back")
+            ui.waitUntil(20_000) { editor.state.value.openingBackRequested }
+            ui.activityRule.scenario.recreate()
+            ui.onNodeWithTag("editor-entry-preview").assertDoesNotExist()
+            ui.onNodeWithTag("editor-discard").assertDoesNotExist()
+            fail.complete(Unit)
+            assertDetailAfterLoadingBack(page)
+            ui.activityRule.scenario.recreate()
+            awaitEnabled("page-$page")
+            assertEquals(1, writes.get())
+        } finally {
+            editor.beforePreview = {}
+            editor.beforeWrite = {}
+            fail.complete(Unit)
+        }
+    }
+
+    @Test fun loadingBackCancelsSnapshotWithoutReleasingItsGate() {
+        val page = seedPage(color = entryColor)
+        awaitGridPixels(page)
+        val editor = editor()
+        val entered = CompletableDeferred<Unit>()
+        val cancelled = CompletableDeferred<Unit>()
+        editor.beforePreview = { stage ->
+            if (stage == EditorPreviewStage.SNAPSHOT) {
+                entered.complete(Unit)
+                try {
+                    awaitCancellation()
+                } finally {
+                    cancelled.complete(Unit)
+                }
+            }
+        }
+        try {
+            click("page-$page")
+            ui.waitUntil(20_000) { entered.isCompleted }
+            ui.onNodeWithTag("editor-entry-preview").assertIsDisplayed()
+            systemEditorBack(times = 2)
+            assertDetailAfterLoadingBack(page)
+            ui.waitUntil(20_000) { cancelled.isCompleted }
+        } finally {
+            editor.beforePreview = {}
+        }
+    }
+
+    @Test fun loadingBackIgnoresLateBitmapAndReentersSamePage() = loadingBackWithLateRender(fail = false)
+
+    @Test fun loadingBackIgnoresLateFailureAndReentersAnotherPage() = loadingBackWithLateRender(fail = true)
+
+    private fun loadingBackWithLateRender(fail: Boolean) {
+        val (first, second) = seedPageTurnPair()
+        click("document-${checkNotNull(documentId)}")
+        val editor = editor()
+        val entered = CompletableDeferred<Unit>()
+        val release = CompletableDeferred<Unit>()
+        val returned = AtomicReference<Bitmap>()
+        editor.renderOverview = { render ->
+            val bitmap = render()
+            withContext(NonCancellable) {
+                entered.complete(Unit)
+                release.await()
+            }
+            returned.set(bitmap)
+            if (fail) {
+                bitmap.recycle()
+                throw IOException("Obsolete render failure")
+            }
+            bitmap
+        }
+        try {
+            click("page-$first")
+            ui.waitUntil(20_000) { entered.isCompleted }
+            if (fail) systemEditorBack() else click("editor-back")
+            // This must complete even when the old renderer cannot return yet.
+            assertDetailAfterLoadingBack(first)
+            assertFalse(release.isCompleted)
+            assertNull(returned.get())
+
+            val target = if (fail) second else first
+            editor.renderOverview = { render -> render() }
+            click("page-$target")
+            awaitEnabled("editor-done")
+            val latest = editor.state.value
+            assertEquals(target, latest.snapshot?.page?.id)
+            turnColor(red = fail)
+            release.complete(Unit)
+            ui.waitUntil(20_000) { returned.get()?.isRecycled == true }
+            ui.runOnIdle {
+                val live = editor.state.value
+                assertEquals(latest.sessionId, live.sessionId)
+                assertSame(latest.bitmap, live.bitmap)
+                assertFalse(live.error)
+                assertFalse(live.closed)
+            }
+            turnColor(red = fail)
+            click("editor-back")
+            assertDetailAfterLoadingBack(target)
+        } finally {
+            release.complete(Unit)
+            editor.renderOverview = { render -> render() }
+        }
+    }
+
+    @Test fun loadingBackCanSaveRestoredDraftWithoutWaitingForBitmap() = loadingBackWithDirtyDraft("editor-save")
+
+    @Test fun loadingBackCanDiscardRestoredDraftWithoutWaitingForBitmap() = loadingBackWithDirtyDraft("editor-discard")
+
+    @Test fun loadingBackCancelKeepsRestoredDraftAndAllowsPreview() = loadingBackWithDirtyDraft("editor-continue")
+
+    @Test fun loadingBackRetainsDraftConfirmationAfterPreviewFailure() {
+        val page = seedPage(color = entryColor)
+        val dirty = seedDirtyDraft(page)
+        awaitGridPixels(page)
+        val editor = editor()
+        val entered = CompletableDeferred<Unit>()
+        val fail = CompletableDeferred<Unit>()
+        editor.beforePreview = { stage ->
+            if (stage == EditorPreviewStage.BITMAP) {
+                entered.complete(Unit)
+                fail.await()
+                throw IOException("Preview failed during exit confirmation")
+            }
+        }
+        try {
+            click("page-$page")
+            ui.waitUntil(20_000) { entered.isCompleted }
+            systemEditorBack()
+            awaitEnabled("editor-discard")
+            fail.complete(Unit)
+            ui.waitUntil(20_000) { editor.state.value.previewFailed && !editor.state.value.busy }
+            assertEquals(dirty, editor.state.value.draft)
+            click("editor-discard")
+            assertDetailAfterLoadingBack(page)
+        } finally {
+            editor.beforePreview = {}
+            fail.complete(Unit)
+        }
+    }
+
+    private fun loadingBackWithDirtyDraft(action: String) {
+        val page = seedPage(color = entryColor)
+        val dirty = seedDirtyDraft(page)
+        awaitGridPixels(page)
+        val editor = editor()
+        val entered = CompletableDeferred<Unit>()
+        val bitmap = CompletableDeferred<Unit>()
+        val writing = CompletableDeferred<Unit>()
+        val write = CompletableDeferred<Unit>()
+        val writes = AtomicInteger()
+        editor.beforePreview = { stage ->
+            if (stage == EditorPreviewStage.BITMAP) {
+                entered.complete(Unit)
+                bitmap.await()
+            }
+        }
+        editor.beforeWrite = {
+            writes.incrementAndGet()
+            writing.complete(Unit)
+            write.await()
+        }
+        try {
+            click("page-$page")
+            ui.waitUntil(20_000) { entered.isCompleted }
+            click("editor-back")
+            awaitEnabled(action)
+            assertEquals(dirty, editor.state.value.draft)
+            assertEquals(dirty.baseRevisionId, runBlocking { data().documents.renderSnapshot(page).revision.id })
+            click(action)
+            if (action == "editor-continue") {
+                ui.onNodeWithTag("editor-save").assertDoesNotExist()
+                assertEquals(0, writes.get())
+                assertTrue(runBlocking { data().documents.hasActiveDraft(page) })
+                bitmap.complete(Unit)
+                awaitEnabled("editor-done")
+                assertEquals(dirty.workingRevisionId, editor.state.value.snapshot?.revision?.id)
+                click("editor-back")
+                click("editor-discard")
+            }
+            ui.waitUntil(20_000) { writing.isCompleted }
+            ui.onNodeWithTag("editor-back").assertIsNotEnabled()
+            systemEditorBack(times = 2)
+            ui.runOnIdle { editor.finish(action != "editor-save") }
+            assertEquals(1, writes.get())
+            assertTrue(runBlocking { data().documents.hasActiveDraft(page) })
+            write.complete(Unit)
+            assertDetailAfterLoadingBack(page)
+            if (action != "editor-continue") assertFalse(bitmap.isCompleted)
+            val expectedHead = if (action == "editor-save") dirty.workingRevisionId else dirty.baseRevisionId
+            assertEquals(expectedHead, runBlocking { data().documents.renderSnapshot(page).revision.id })
+        } finally {
+            editor.beforePreview = {}
+            editor.beforeWrite = {}
+            bitmap.complete(Unit)
+            write.complete(Unit)
+        }
     }
 
     @Test fun s04DrawnThumbnailSurvivesAllEntryStagesAndIsReplacedInPlace() {

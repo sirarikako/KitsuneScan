@@ -52,6 +52,7 @@ internal fun DraftWorkspace(
     onBrushHintAvailabilityChanged: (String?) -> Unit = {},
     leave: (String?) -> Unit,
     back: () -> Unit,
+    backWhileOpening: Boolean,
     onDone: () -> Unit,
     onSize: () -> Unit
 ) {
@@ -91,7 +92,9 @@ internal fun DraftWorkspace(
                     EditorPanel.FILTER -> R.string.editor_filters
                     else -> R.string.editor_title
                 }
-                WorkspaceTopBar(title, "editor", visualReady && !state.busy && !state.closed && !state.parameterExitPending, back,
+                val backEnabled = backWhileOpening ||
+                    (visualReady && !state.busy && !state.closed && !state.parameterExitPending)
+                WorkspaceTopBar(title, "editor", backEnabled, back,
                     enabled && (history?.past?.isNotEmpty() ?: (mainEditor && state.canUndo)),
                     enabled && (history?.future?.isNotEmpty() ?: (mainEditor && state.canRedo)),
                     vm::undo, vm::redo) {

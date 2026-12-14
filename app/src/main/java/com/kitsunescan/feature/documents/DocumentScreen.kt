@@ -378,7 +378,8 @@ fun DocumentScreen(
                 initialPageTotal = editorPageTotal,
                 onInitialHandwritingConsumed = { editorImportChoice = null },
                 hasActiveBatchJob = runningBatchJob != null,
-                close = { target ->
+                close = closeEditor@{ target ->
+                    if (editorSession != activeSession || editorPage != editing) return@closeEditor
                     editorEntryPreview?.clear()
                     editorEntryPreview = null
                     editorImportChoice = null

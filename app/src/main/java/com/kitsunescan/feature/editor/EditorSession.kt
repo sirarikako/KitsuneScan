@@ -15,6 +15,8 @@ import kotlinx.coroutines.flow.asStateFlow
 
 internal enum class DraftExit { BLOCKED, CLOSE, CONFIRM, DISCARD }
 
+internal enum class EditorOpening { DRAFT, PREVIEW }
+
 /** Each occurrence has its own identity, including two consecutive identical failures. */
 internal class EditorMessage(
     @StringRes val text: Int = R.string.editor_error,
@@ -83,12 +85,14 @@ internal data class BrushSession(
     val key: Any = Any()
 ) : EditorTool
 
-internal enum class EditorPreviewStage { DRAFT, SNAPSHOT, BITMAP, PARAMETERS, NATIVE, GEOMETRY, BRUSH_CHECK, BRUSH_LOW, BRUSH_HIGH, BRUSH_PATCH, CANDIDATE }
+internal enum class EditorPreviewStage { SCREEN_OPEN, DRAFT, SNAPSHOT, BITMAP, PARAMETERS, NATIVE, GEOMETRY, BRUSH_CHECK, BRUSH_LOW, BRUSH_HIGH, BRUSH_PATCH, CANDIDATE }
 
 internal data class EditorState(
     val sessionId: String? = null,
     val pageId: String? = null,
     val busy: Boolean = true,
+    val opening: EditorOpening? = null,
+    val openingBackRequested: Boolean = false,
     val snapshot: RenderSnapshot? = null,
     val bitmap: Bitmap? = null,
     val transientPreview: Boolean = false,
@@ -137,7 +141,7 @@ internal data class EditorState(
     val geometryEdit get() = tool as? GeometryEdit
     val brushSession get() = tool as? BrushSession
     val restorationRunning get() = workspace.overlay == WorkspaceOverlay.PROCESSING
-    val canNavigateDraft get() = !busy && !geometryPreparing && !closed && workspace.target == WorkspaceObject.Draft && draft != null
+    val canNavigateDraft get() = !busy && !openingBackRequested && !geometryPreparing && !closed && workspace.target == WorkspaceObject.Draft && draft != null
     val handlesDraftBack get() = when (workspace.mode) {
         WorkspaceMode.EDIT, WorkspaceMode.ADJUST, WorkspaceMode.FILTER -> true
         else -> false

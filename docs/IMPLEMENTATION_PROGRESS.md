@@ -341,3 +341,9 @@ Android 端已接入共享预处理、单页和批量选择、Room v6 以及 S36
 - Review 修正覆盖三项问题。R1 校验实际绘制帧与当前正式预览及草稿修订的对应关系，保留有效的高清帧借用。R2 在工作区过渡完成后释放旧工具栏闭包和退役访问的画面引用。R3 使用受控时钟验证 250 ms 提示规则，保留实际翻页耗时和逐次绘制记录。
 - 2026-12-14，所有者确认 `7ceebf888cd83aa1dd9c127077b106974d9ef66f`（versionCode `3471`）通过独立差分 Review，R1–R3 均已修正。两个版本的四张翻页 CI 截图经独立 SHA-256 比较完全一致，沿用 versionCode `3441` 的真机验收结论。
 - [Android #347](https://github.com/sirarikako/KitsuneScan/actions/runs/49296778694) 通过构建、单元测试、Lint、API 36 四分片（291 项通过）、Standard 固定签名覆盖安装、Standard 与私有 QNN 交付及 Required verification。[正式引擎门禁](https://github.com/sirarikako/KitsuneScan/actions/runs/49296778781)通过。[翻页截图与绘制记录](https://github.com/sirarikako/KitsuneScan/actions/runs/49296778694/artifacts/16757941164)记录了正常翻页和受控慢加载的自动化结果。
+
+
+## P1-C1 S04 进入 S05 后的加载期返回
+
+- Android 实现区分草稿身份确认和初次预览。顶栏与系统返回共用当前会话的退出保护，已知无修改的草稿经事务清理，恢复草稿使用原有确认弹窗。已接收的返回无需等待正式位图。
+- 加入真实详情入口与编辑器的异步门控回归。CI、独立 Review 和大图真机验收以本阶段 PR 记录为准。
