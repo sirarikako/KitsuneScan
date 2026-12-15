@@ -130,6 +130,7 @@ internal fun WorkspaceCanvas(
     modifier: Modifier = Modifier,
     entryPreview: Bitmap? = null,
     showProgress: Boolean = busy,
+    showEmptyFailure: Boolean = true,
     onEntryReplaced: () -> Unit = {},
     onEntryDraw: ((EditorEntryDraw) -> Unit)? = null,
     heldPageFrame: WorkspaceFrame? = null,
@@ -271,7 +272,7 @@ internal fun WorkspaceCanvas(
             visit.onCanvasDraw?.invoke()
         }
         if (showProgress) CircularProgressIndicator(Modifier.testTag("editor-preview-progress"))
-        else if (!busy && bitmap == null) Surface { Text(stringResource(R.string.preview_failed), Modifier.padding(8.dp)) }
+        else if (showEmptyFailure && !busy && bitmap == null) Surface { Text(stringResource(R.string.preview_failed), Modifier.padding(8.dp)) }
         if (showCropHint || !preparingCrop && nativeRequested && native == null && !visit.prefersSourceDetail) {
             Surface(Modifier.align(Alignment.BottomCenter).padding(8.dp)
                 .then(if (showCropHint) Modifier.testTag("editor-crop-preparing") else Modifier),

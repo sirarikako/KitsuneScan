@@ -16,6 +16,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 
@@ -34,11 +35,15 @@ class EditorViewModel(app: Application, private val savedState: SavedStateHandle
         viewModelScope.coroutineContext[Job]?.invokeOnCompletion { app.unregisterComponentCallbacks(previews.cache) }
     }
 
+    internal var renderOverview by previews::renderOverview
+
     private val transactions = EditorTransactionController(editor, previews)
     private val restoration = EditorRestorationController(app, editor, previews, transactions)
     internal var beforeWrite by transactions::beforeWrite
     internal var afterHistoryDelete by transactions::afterHistoryDelete
     internal var beforeFilterRender by previews::beforeFilterRender
+    private var openingJob: Job? = null
+    private var deliveredClose: String? = null
     private var geometryJob: Job? = null
     private var brushOpenJob: Job? = null
     private val geometryPreviews = PreviewRequests()
@@ -66,12 +71,57 @@ class EditorViewModel(app: Application, private val savedState: SavedStateHandle
     internal fun requestExit(session: String): DraftExit {
         val current = editor.current
         return when {
-            session != current.sessionId || current.busy || current.closed || current.geometryPreparing ||
+            session != current.sessionId || current.busy || current.closed || current.openingBackRequested || current.geometryPreparing ||
                 (current.workspace != EditorWorkspace.main && !current.previewFailed) -> DraftExit.BLOCKED
             current.draft == null -> DraftExit.CLOSE
             current.dirty -> DraftExit.CONFIRM
             else -> DraftExit.DISCARD
         }
+    }
+
+    internal fun requestOpeningBack(session: String): Boolean {
+        val current = editor.current
+        if (current.sessionId != session) return false
+        if (current.openingBackRequested) return true
+        if (current.opening == null || current.closed) return false
+        editor.current = current.copy(openingBackRequested = true)
+        if (current.opening == EditorOpening.PREVIEW && !current.dirty) finishOpeningExit(session, save = false)
+        return true
+    }
+
+    internal fun cancelOpeningExit(session: String) {
+        val current = editor.current
+        if (current.sessionId == session && current.openingBackRequested && current.opening != EditorOpening.DRAFT) {
+            editor.current = current.copy(openingBackRequested = false)
+        }
+    }
+
+    internal fun finishOpeningExit(session: String, save: Boolean) {
+        val current = editor.current
+        if (current.sessionId != session || !current.openingBackRequested || current.opening == EditorOpening.DRAFT) return
+        // Draft acquisition has finished. Stop only the read/render job, then
+        // run the existing token-checked closing transaction in the live scope.
+        editor.current = current.copy(opening = null)
+        openingJob?.cancel()
+        editor.current = current.copy(opening = null, openingBackRequested = false, busy = false)
+        if (current.draft == null) closeWithoutDraft(session)
+        else transactions.finish(save, restoration::stopObservers, interruptedPreview = current.bitmap == null)
+    }
+
+    internal fun closeWithoutDraft(session: String) {
+        val current = editor.current
+        if (requestExit(session) != DraftExit.CLOSE) return
+        restoration.stopObservers()
+        previews.clear()
+        editor.saveAutoChoice(session, null)
+        editor.current = current.copy(closed = true)
+    }
+
+    internal fun takeClose(session: String, pageId: String): Boolean {
+        val current = editor.current
+        if (current.sessionId != session || current.pageId != pageId || !current.closed || deliveredClose == session) return false
+        deliveredClose = session
+        return true
     }
 
     /** Full-screen tools own their own back handlers. Top and system back share this draft path. */
@@ -386,12 +436,13 @@ class EditorViewModel(app: Application, private val savedState: SavedStateHandle
             EditorState(
                 sessionId = session,
                 pageId = id,
+                opening = EditorOpening.DRAFT,
                 pageIds = knownPageIds,
                 pendingImportChoice = automaticChoice
             )
         )
         val scope = editor.scope
-        scope.launch {
+        openingJob = scope.launch {
             try {
                 val entry = entryPreview?.candidate?.takeIf {
                     entryPreview.session == session && it.page.id == id && automaticChoice == null
@@ -407,27 +458,48 @@ class EditorViewModel(app: Application, private val savedState: SavedStateHandle
                 editor.current = editor.current.copy(aiParams = source.aiPreferences.current)
                 restoration.startAiObservers(source)
                 val working = if (entry != null) {
+                    editor.beforePreview(EditorPreviewStage.DRAFT_LOOKUP)
+                    currentCoroutineContext().ensureActive()
                     val (draft, matches) = source.documents.beginDraftFromThumbnail(entry.first, entry.second)
                     currentCoroutineContext().ensureActive()
                     if (editor.scope !== scope) return@launch
                     entryPreview.verify(matches)
-                    // Gate publication of the draft, after its committed identity has been verified.
-                    editor.beforePreview(EditorPreviewStage.DRAFT)
                     draft
                 } else source.documents.beginDraft(id)
                 currentCoroutineContext().ensureActive()
                 if (editor.scope !== scope) return@launch
                 transactions.restore(working)
+                if (entry != null) {
+                    // Preserve the verified handoff while the draft is still initializing.
+                    editor.beforePreview(EditorPreviewStage.DRAFT)
+                    currentCoroutineContext().ensureActive()
+                }
+                editor.current = editor.current.copy(opening = EditorOpening.PREVIEW)
+                if (editor.current.openingBackRequested) {
+                    if (!editor.current.dirty) {
+                        finishOpeningExit(session, save = false)
+                        return@launch
+                    }
+                    state.first { !it.openingBackRequested }
+                }
                 previews.refresh(entryPreview)
             } catch (e: CancellationException) {
                 throw e
             } catch (_: Exception) {
+                currentCoroutineContext().ensureActive()
                 entryPreview?.clear()
                 if (editor.scope === scope) {
-                    editor.current = editor.current.copy(error = true, message = EditorMessage(), errorNonce = editor.current.errorNonce + 1)
+                    val current = editor.current
+                    editor.current = current.copy(error = true, message = EditorMessage(), errorNonce = current.errorNonce + 1)
                 }
             } finally {
-                if (editor.scope === scope) editor.current = editor.current.copy(busy = false)
+                if (editor.scope === scope && editor.current.opening != null) {
+                    val current = editor.current
+                    editor.current = current.copy(opening = null, busy = false)
+                    if (current.openingBackRequested && !current.dirty) {
+                        finishOpeningExit(session, save = false)
+                    }
+                }
             }
         }
     }

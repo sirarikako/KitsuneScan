@@ -38,18 +38,26 @@ internal fun EditorScreen(
     initialPageTotal: Int = 0,
     onInitialHandwritingConsumed: () -> Unit = {},
     entryPreview: EditorEntryPreview? = null,
-    openedByPageTurn: Boolean = false
+    openedByPageTurn: Boolean = false,
+    detailBackRequested: Boolean = false,
+    onDetailBackConsumed: () -> Unit = {}
 ) {
     val state by vm.state.collectAsStateWithLifecycle()
     val compareState = rememberSaveableStateHolder()
     DisposableEffect(entryPreview) { onDispose { entryPreview?.clear() } }
-    LaunchedEffect(pageId, session) { vm.open(pageId, session, initialImportChoice, initialPageIds, entryPreview) }
+    var backBeforeOpen by rememberSaveable(pageId, session) { mutableStateOf(false) }
+    val allowLoadingBack = !openedByPageTurn && initialImportChoice == null
+    LaunchedEffect(pageId, session) {
+        vm.beforePreview(EditorPreviewStage.SCREEN_OPEN)
+        vm.open(pageId, session, initialImportChoice, initialPageIds, entryPreview)
+        if (backBeforeOpen && vm.requestOpeningBack(session)) backBeforeOpen = false
+    }
     val sessionReady = state.sessionId == session && state.pageId == pageId
     val fallbackPageIds = remember(pageId, initialPageIds, state.pageIds) {
         initialPageIds.takeIf { pageId in it } ?: state.pageIds.takeIf { pageId in it }.orEmpty()
     }
     val displayState = if (sessionReady) state else remember(pageId, session, fallbackPageIds) {
-        EditorState(sessionId = session, pageId = pageId, pageIds = fallbackPageIds)
+        EditorState(sessionId = session, pageId = pageId, pageIds = fallbackPageIds, opening = EditorOpening.DRAFT)
     }
     // Consume only after this session has finished initialization. A retained VM
     // keeps the pending request through rotation; restored navigation cannot replay it.
@@ -60,7 +68,7 @@ internal fun EditorScreen(
     }
     var destination by rememberSaveable(session) { mutableStateOf<String?>(null) }
     LaunchedEffect(session, sessionReady, displayState.closed) {
-        if (sessionReady && displayState.closed && vm.state.value.sessionId == session && vm.state.value.closed) {
+        if (sessionReady && displayState.closed && vm.takeClose(session, pageId)) {
             close(destination)
         }
     }
@@ -196,7 +204,7 @@ internal fun EditorScreen(
         if (pageTurn != null && target != null) return
         when (vm.requestExit(session)) {
             DraftExit.BLOCKED -> return
-            DraftExit.CLOSE -> close(target)
+            DraftExit.CLOSE -> vm.closeWithoutDraft(session)
             DraftExit.CONFIRM -> {
                 destination = target
                 askExit = true
@@ -209,9 +217,23 @@ internal fun EditorScreen(
     }
 
     fun back() {
+        val live = vm.state.value
+        if (live.sessionId != session || live.pageId != pageId) {
+            if (!sessionReady && allowLoadingBack) backBeforeOpen = true
+            return
+        }
         // Duplicate callbacks from a departing panel must not also exit its parent.
-        if (vm.state.value.sessionId != session || vm.state.value.pageId != pageId || workspace != vm.state.value.workspace) return
+        if (workspace != live.workspace || askExit) return
+        if (allowLoadingBack && vm.requestOpeningBack(session)) return
         if (!vm.handleDraftBack()) leave(null)
+    }
+
+    LaunchedEffect(session, pageId, sessionReady, backBeforeOpen, detailBackRequested) {
+        if (sessionReady && (backBeforeOpen || detailBackRequested)) {
+            backBeforeOpen = false
+            if (detailBackRequested) onDetailBackConsumed()
+            back()
+        }
     }
 
     BackHandler(enabled = displayState.handlesDraftBack) {
@@ -227,23 +249,37 @@ internal fun EditorScreen(
         )
     }
 
-    if (askExit) {
+    val confirmOpeningExit = displayState.openingBackRequested && displayState.opening != EditorOpening.DRAFT
+    fun cancelExit() {
+        if (confirmOpeningExit) vm.cancelOpeningExit(session)
+        askExit = false
+        destination = null
+    }
+    fun confirmExit(save: Boolean) {
+        if (confirmOpeningExit) vm.finishOpeningExit(session, save)
+        else if (askExit && vm.state.value.sessionId == session) {
+            askExit = false
+            finishExit(save)
+        }
+    }
+
+    if (askExit || confirmOpeningExit) {
         ScanDialog(
-            onDismissRequest = { askExit = false; destination = null },
+            onDismissRequest = ::cancelExit,
             title = { Text(stringResource(R.string.editor_exit)) },
             text = { Text(stringResource(R.string.editor_exit_message)) },
             confirmButton = {
                 ScanDialogActionRow {
                     ScanDialogAction(ScanDialogActionRole.Destructive,
-                        onClick = { askExit = false; finishExit(false) },
+                        onClick = { confirmExit(false) },
                         modifier = Modifier.testTag("editor-discard")
                     ) { Text(stringResource(R.string.editor_discard)) }
                     ScanDialogAction(ScanDialogActionRole.Secondary,
-                        onClick = { askExit = false; destination = null },
+                        onClick = ::cancelExit,
                         modifier = Modifier.testTag("editor-continue")
                     ) { Text(stringResource(R.string.editor_continue)) }
                     ScanDialogAction(ScanDialogActionRole.Primary,
-                        onClick = { askExit = false; finishExit(true) },
+                        onClick = { confirmExit(true) },
                         modifier = Modifier.testTag("editor-save")
                     ) { Text(stringResource(R.string.save)) }
                 }
@@ -357,6 +393,8 @@ internal fun EditorScreen(
                 onBrushHintAvailabilityChanged = ::dismissBrushHintIfNot,
                 leave = ::leave,
                 back = ::back,
+                backWhileOpening = allowLoadingBack && displayState.opening != null &&
+                    !displayState.openingBackRequested && !backBeforeOpen,
                 onDone = {
                     if (pageTurn == null && vm.state.value.sessionId == session && vm.state.value.pageId == pageId) {
                         destination = null

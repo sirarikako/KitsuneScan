@@ -113,6 +113,8 @@ internal class EditorPreviewController(private val editor: EditorSession) {
         return BrushImages(preview, original, result, input)
     }
 
+    @Volatile var renderOverview: suspend (suspend () -> Bitmap) -> Bitmap = { render -> render() }
+
     suspend fun refresh(entryPreview: EditorEntryPreview? = null) {
         val source = checkNotNull(editor.data)
         val active = checkNotNull(editor.draft)
@@ -125,6 +127,7 @@ internal class EditorPreviewController(private val editor: EditorSession) {
             editor.current = editor.current.copy(pageIds = pages)
 
             editor.beforePreview(EditorPreviewStage.SNAPSHOT)
+            currentCoroutineContext().ensureActive()
             val snapshot = source.documents.renderSnapshot(active.pageId, active.workingRevisionId)
             currentCoroutineContext().ensureActive()
             if (session != editor.id || active != editor.draft) return
@@ -135,11 +138,16 @@ internal class EditorPreviewController(private val editor: EditorSession) {
             editor.current = editor.current.copy(snapshot = snapshot, bitmap = previous, transientPreview = false)
 
             editor.beforePreview(EditorPreviewStage.BITMAP)
+            currentCoroutineContext().ensureActive()
             val rendered = try {
-                pixels(snapshot, RenderSpec(maxEdge = 1440))
+                val spec = RenderSpec(maxEdge = 1440)
+                pixels(snapshot, spec) { renderOverview { renderer.render(snapshot, spec) } }
             } catch (failure: OutOfMemoryError) {
                 throw IllegalStateException("Unable to allocate editor preview", failure)
             }
+            // An automatic sheet may follow the initial preview. Let the exit
+            // decision finish before publishing either the image or the sheet.
+            if (editor.current.openingBackRequested) editor.state.first { !it.openingBackRequested }
             if (session != editor.id || active != editor.draft || !currentCoroutineContext().isActive) {
                 currentCoroutineContext().ensureActive()
                 return
@@ -158,6 +166,7 @@ internal class EditorPreviewController(private val editor: EditorSession) {
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
+            currentCoroutineContext().ensureActive()
             if (session == editor.id && active == editor.draft) {
                 stableBitmap = null
                 val current = editor.current
