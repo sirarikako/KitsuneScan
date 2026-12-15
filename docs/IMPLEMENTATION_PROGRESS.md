@@ -148,7 +148,7 @@ PR #17 Review 修正（P2-01）：从 S31 返回 S13 刷新候选比较预览期
 
 - Room v3→v4 非破坏性迁移：新增 `ProcessingJobRow`（`processing_jobs`）与 `ProcessingJobItemRow`（`processing_job_items`，级联外键），`ProcessingJobDao` 及显式 `MIGRATION_3_4`（保留 v1/v2/v3 历史 Schema 与数据，不清空数据库）；创建任务时冻结默认模型身份（ID/版本/SHA-256）、后端/参数配置以及每页已提交的 `PageHead`（`revisionId`/`generation`）与 `geometryId`。
 - 串行批量协调与前台服务：实现 `BatchRestorationManager` 与 `BatchRestorationService`（`FOREGROUND_SERVICE_MEDIA_PROCESSING`），跨页复用引擎 Session，逐页经 `DocumentRepository.commitBatchRestoration` 原子发布新版本；存在活动编辑草稿或几何/版本变更的页面标记 `SKIPPED_CONFLICT` 自动跳过，绝不覆盖未保存草稿；支持通知栏实时页/分块进度、通知点击重入 S12、通知/页面取消（保留已完成页）、Android 15+ `onTimeout` 优雅暂停为 `PAUSED_INTERRUPTED`，以及 `ScanData` 启动恢复与冻结模型一致性校验（恢复时不重复推理已完成页，模型被删除时不静默替换）。
-- UI（S04 / S11 / S12 / S34）：S04 底栏按设计顺序开放「去手写 / 导出 / 打印」+ 嵌入添加页 FAB，多选顶栏同步支持所选页批量去手写；S11 批量弹层展示范围页数、本地 AI 模型卡、处理设置入口、逐页自动保存确认与草稿跳过提示；S12 展示总进度、实时分块进度、逐页状态列表及「后台运行 / 取消 / 继续未完成页 / 重试失败页」动作；S01/S04 统一 S34 恢复中心同时覆盖未提交草稿与中断批量任务，运行中展示可点击重入横幅。
+- UI（S04 / S11 / S12 / S34）：S04 底栏按设计顺序开放「去手写 / 导出 / 打印」+ 嵌入添加页 FAB，多选顶栏同步支持所选页批量去手写；S11 批量弹层展示范围页数、本地 AI 模型卡、处理设置入口与草稿跳过提示，点击开始后逐页自动保存为新版本；S12 展示总进度、实时分块进度、逐页状态列表及「后台运行 / 取消 / 继续未完成页 / 重试失败页」动作；S01/S04 统一 S34 恢复中心同时覆盖未提交草稿与中断批量任务，运行中展示可点击重入横幅。
 
 测试覆盖：`DatabaseMigrationTest`（v1→v4、v2→v4、v3→v4 显式迁移及级联删除）、`BatchRestorationIntegrationTest`（API 36 模拟器多页真实合成 ONNX 批量原子提交、草稿冲突跳过与仅重试失败页、模拟中断启动恢复且不重跑已完成页、冻结模型缺失拒绝静默替换与取消保留已完成页）与 `BatchProcessingUiTest`（S04→S11→真实 `BatchRestorationService`→S12 全流程与 S01→S34 恢复继续端到端 Compose 测试）。本环境无本地 Android SDK/真机，未执行本地 Gradle 与真机截图；待 GitHub Actions CI、Room v4 Schema 核对、固定签名 APK 覆盖安装验证及真机验收。
 

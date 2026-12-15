@@ -8,6 +8,7 @@ import com.kitsunescan.core.data.*
 import com.kitsunescan.engine.renderer.Adjustment
 import com.kitsunescan.engine.renderer.GeometryEdits
 import com.kitsunescan.engine.renderer.PageFilter
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
@@ -285,6 +286,44 @@ class BatchRestorationIntegrationTest {
         assertEquals(2, finished.completedItems)
         assertEquals(committedRev1, data.documents.renderSnapshot(pages[0]).revision.id)
         assertEquals("CPU", data.documents.renderSnapshot(pages[1]).restoration?.actualBackend)
+    }
+
+    @Test
+    fun cancellingOnSecondPageKeepsFirstRevisionAndOriginals() = runBlocking {
+        importSyntheticModel()
+        val (docId, pages) = seedDocument(2)
+        val data = data()
+        val before = pages.map { data.documents.renderSnapshot(it) }
+        val originals = before.map { snapshot ->
+            data.assets.openVerified(snapshot.page.sourceAssetId).use { it.readBytes() }
+        }
+        val job = data.batch.createJob(docId)
+        jobIds.add(job.id)
+
+        // Cancel the runner (not the test) as soon as page 2 starts, without racing inference.
+        launch {
+            data.batch.runJob(job.id) { progress ->
+                if (progress.currentIndex == 2 && progress.stage == BatchStage.PREPARING) {
+                    launch(start = CoroutineStart.UNDISPATCHED) { data.batch.cancelJob(job.id) }
+                }
+            }
+        }.join()
+
+        val cancelled = checkNotNull(data.batch.getJob(job.id))
+        assertEquals(BatchJobStatus.CANCELLED, cancelled.status)
+        assertEquals(1, cancelled.completedItems)
+        val items = data.batch.getItems(job.id)
+        assertEquals(listOf(BatchItemStatus.COMPLETED, BatchItemStatus.CANCELLED), items.map { it.status })
+        val after = pages.map { data.documents.renderSnapshot(it) }
+        assertNotEquals(before[0].revision.id, after[0].revision.id)
+        assertEquals(items[0].outputRestorationId, checkNotNull(after[0].restoration).id)
+        assertEquals(before[1].revision, after[1].revision)
+        for ((index, snapshot) in after.withIndex()) {
+            assertEquals(before[index].page.sourceAssetId, snapshot.page.sourceAssetId)
+            data.assets.openVerified(snapshot.page.sourceAssetId).use {
+                assertArrayEquals(originals[index], it.readBytes())
+            }
+        }
     }
 
     @Test

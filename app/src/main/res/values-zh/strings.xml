@@ -333,8 +333,6 @@
     <string name="batch_notification_page_tile">第 %1$d / %2$d 页 · 分块 %3$d / %4$d</string>
     <string name="batch_scope_all">处理范围：全部 %1$d 页</string>
     <string name="batch_scope_selected">处理范围：已选 %1$d 页</string>
-    <string name="batch_auto_apply_label">逐页自动保存为新版本</string>
-    <string name="batch_auto_apply_desc">每页完成后立即提交，原图保持不变；存在未提交编辑草稿的页面将自动跳过。</string>
     <string name="batch_draft_warning">当前范围中有 %1$d 页存在未提交编辑草稿，批量处理将跳过这些页面以免覆盖草稿。</string>
     <string name="batch_start_button">开始处理（%1$d 页）</string>
     <string name="batch_progress_title">处理进度</string>

@@ -334,8 +334,6 @@
     <string name="batch_notification_page_tile">Page %1$d / %2$d · Tiles %3$d / %4$d</string>
     <string name="batch_scope_all">Scope: All %1$d page(s)</string>
     <string name="batch_scope_selected">Scope: %1$d selected page(s)</string>
-    <string name="batch_auto_apply_label">Auto-save each page as a new revision</string>
-    <string name="batch_auto_apply_desc">Each page is committed when completed. Original scans remain intact; pages with uncommitted drafts are skipped.</string>
     <string name="batch_draft_warning">%1$d page(s) in this scope have uncommitted edit drafts and will be skipped to protect unsaved edits.</string>
     <string name="batch_start_button">Start processing (%1$d pages)</string>
     <string name="batch_progress_title">Processing progress</string>
