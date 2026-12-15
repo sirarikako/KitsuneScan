@@ -521,12 +521,18 @@ internal fun BatchProgressScreen(
 }
 
 @Composable
-private fun BatchOverallProgressBar(job: ProcessingJobRow, live: BatchLiveProgress?) {
+internal fun rememberBatchProgress(job: ProcessingJobRow, live: BatchLiveProgress?): Float {
     // Keep the last displayed fraction if the live stream clears before Room reports completion.
     // A new job, pause or retry starts from its own persisted counts.
     var previous by remember(job.id, job.status) { mutableFloatStateOf(0f) }
     val progress = job.overallProgress(live, previous)
     SideEffect { previous = progress }
+    return progress
+}
+
+@Composable
+private fun BatchOverallProgressBar(job: ProcessingJobRow, live: BatchLiveProgress?) {
+    val progress = rememberBatchProgress(job, live)
     if (job.status == BatchJobStatus.QUEUED && progress == 0f) {
         LinearProgressIndicator(Modifier.fillMaxWidth())
     } else {

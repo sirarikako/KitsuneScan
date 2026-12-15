@@ -356,7 +356,6 @@
     <string name="batch_summary_counts">已完成 %1$d / %2$d · 失败或跳过 %3$d</string>
     <string name="batch_live_page_tile">正在处理第 %1$d 页（%2$d / %3$d）· 分块 %4$d / %5$d</string>
     <string name="batch_live_page_stage">正在处理第 %1$d 页（%2$d / %3$d）</string>
-    <string name="batch_banner_running">正在批量去手写：%1$s（%2$d / %3$d）· 查看进度</string>
     <string name="batch_banner_interrupted">未完成批量任务：%1$s（%2$d / %3$d）</string>
     <string name="batch_active_conflict">当前已有批量任务正在运行。</string>
     <string name="recover_center_title">草稿与中断任务恢复</string>

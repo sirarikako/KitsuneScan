@@ -239,6 +239,9 @@ class BatchProcessingUiTest {
             checkFooter("batch-background", "batch-cancel")
             capture("s12-follow")
             click("batch-background")
+            awaitTag("batch-status-banner")
+            ui.onNodeWithTag("batch-banner-value", useUnmergedTree = true).assertTextEquals("95%")
+            capture("s01-batch-running")
             click("batch-status-banner")
             awaitLast()
         } finally {

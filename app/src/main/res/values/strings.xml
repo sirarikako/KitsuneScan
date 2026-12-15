@@ -357,7 +357,6 @@
     <string name="batch_summary_counts">Completed %1$d / %2$d · Failed/skipped %3$d</string>
     <string name="batch_live_page_tile">Processing page %1$d (%2$d / %3$d) · Tiles %4$d / %5$d</string>
     <string name="batch_live_page_stage">Processing page %1$d (%2$d / %3$d)</string>
-    <string name="batch_banner_running">Batch AI running: %1$s (%2$d / %3$d) · View</string>
     <string name="batch_banner_interrupted">Interrupted batch task: %1$s (%2$d / %3$d)</string>
     <string name="batch_active_conflict">Another batch task is currently running.</string>
     <string name="recover_center_title">Drafts &amp; interrupted tasks</string>

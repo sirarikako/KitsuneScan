@@ -67,6 +67,7 @@ import com.google.mlkit.vision.documentscanner.GmsDocumentScanningResult
 import com.kitsunescan.R
 import com.kitsunescan.core.designsystem.*
 import com.kitsunescan.feature.batch.BatchAiSheet
+import com.kitsunescan.feature.batch.BatchStatusBanner
 import com.kitsunescan.feature.batch.BatchProgressScreen
 import com.kitsunescan.feature.batch.RecoveryCenterDialog
 import com.kitsunescan.feature.settings.SettingsScreen
@@ -887,21 +888,8 @@ fun DocumentScreen(
             if (failedCount > 0) Text(stringResource(R.string.failed_imports, failedCount),
                 color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(vertical = ScanSpacing.small))
             if (runningBatchJob != null && !selecting) {
-                FilledTonalButton(
-                    onClick = { activeBatchJobId = runningBatchJob.id },
-                    modifier = Modifier.fillMaxWidth().padding(bottom = ScanSpacing.small).testTag("batch-status-banner")
-                ) {
-                    Text(
-                        stringResource(
-                            R.string.batch_banner_running,
-                            runningBatchJob.documentName,
-                            runningBatchJob.completedItems + runningBatchJob.failedItems,
-                            runningBatchJob.totalItems
-                        ),
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
+                BatchStatusBanner(runningBatchJob, source.batch.liveProgress,
+                    onOpen = { activeBatchJobId = runningBatchJob.id })
             }
             val totalRecoverableCount = recoverableScope.size + recoverableJobsScope.size
             if (document == null && totalRecoverableCount > 0 && !selecting) {
