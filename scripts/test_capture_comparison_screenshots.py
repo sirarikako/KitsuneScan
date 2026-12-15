@@ -55,6 +55,9 @@ esac
         self.assertFalse(any(reuse_test in cmd for cmd in commands))
         self.assertIn("portrait-font-200/share/s37-share.png", layouts)
         self.assertIn("landscape-font-200/workspace/s05-workspace.png", layouts)
+        for stage in ("before", "same", "far"):
+            for extension in ("png", "txt"):
+                self.assertIn(f"p1c2-grid-return/p1c2-{stage}.{extension}", motion)
         self.assertIn("w7-crop/w7-crop-pss.csv", motion)
         self.assertIn("w8-brush/w8-compare-brush-ready.png", motion)
         first_test = next(i for i, cmd in enumerate(commands) if cmd.startswith("shell am instrument"))
