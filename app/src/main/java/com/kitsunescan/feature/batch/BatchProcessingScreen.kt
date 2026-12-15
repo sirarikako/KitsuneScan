@@ -16,7 +16,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -54,7 +53,6 @@ internal fun BatchAiSheet(
     val models by remember(source) { source.models.observeModels() }.collectAsStateWithLifecycle(emptyList())
     val aiParams by remember(source) { source.aiPreferences.state }.collectAsStateWithLifecycle(source.aiPreferences.current)
     val defaultModel = remember(models) { models.firstOrNull { it.isDefault } ?: models.firstOrNull() }
-    var autoApplyConfirmed by remember { mutableStateOf(true) }
 
     val backendLabel = when (aiParams.backend) {
         LocalBackendChoice.AUTO -> stringResource(R.string.ai_backend_auto)
@@ -140,30 +138,6 @@ internal fun BatchAiSheet(
                 modifier = Modifier.testTag("batch-ai-open-settings")
             )
 
-            Row(
-                Modifier
-                    .fillMaxWidth()
-                    .clickable(role = Role.Checkbox) { autoApplyConfirmed = !autoApplyConfirmed }
-                    .padding(vertical = 4.dp)
-                    .testTag("batch-auto-apply-row"),
-                verticalAlignment = Alignment.Top,
-                horizontalArrangement = Arrangement.spacedBy(ScanSpacing.small)
-            ) {
-                Checkbox(
-                    checked = autoApplyConfirmed,
-                    onCheckedChange = null,
-                    modifier = Modifier.testTag("batch-auto-apply-checkbox")
-                )
-                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    Text(stringResource(R.string.batch_auto_apply_label), style = MaterialTheme.typography.bodyMedium)
-                    Text(
-                        stringResource(R.string.batch_auto_apply_desc),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-            }
-
             if (draftCountInScope > 0) {
                 Surface(
                     color = MaterialTheme.colorScheme.secondaryContainer,
@@ -188,7 +162,7 @@ internal fun BatchAiSheet(
             }
 
             Button(
-                enabled = defaultModel != null && totalTargetPages > 0 && autoApplyConfirmed && !hasActiveBatchJob,
+                enabled = defaultModel != null && totalTargetPages > 0 && !hasActiveBatchJob,
                 onClick = { onStartBatch(taskParams) },
                 modifier = Modifier.fillMaxWidth().testTag("batch-ai-start")
             ) {

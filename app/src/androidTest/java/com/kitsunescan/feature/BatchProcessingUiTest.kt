@@ -20,6 +20,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
+import java.io.File
 import java.util.UUID
 
 /**
@@ -117,6 +118,21 @@ class BatchProcessingUiTest {
         click("document-$docId")
         click("document-ai")
         awaitTag("batch-ai-local-card")
+        ui.onNodeWithTag("batch-auto-apply-row").assertDoesNotExist()
+        ui.onNodeWithTag("batch-auto-apply-checkbox", useUnmergedTree = true).assertDoesNotExist()
+        ui.onNodeWithTag("batch-ai-start").assertIsEnabled()
+        if (InstrumentationRegistry.getArguments().getString("comparisonScreenshots") == "true") {
+            ui.onNodeWithTag("batch-ai-start").performScrollTo().assertIsDisplayed()
+            ui.awaitScreenshotFrames("s11-batch")
+            val image = checkNotNull(inst.uiAutomation.takeScreenshot())
+            try {
+                val file = File(context.cacheDir, "comparison-screenshots/s11-batch.png")
+                file.parentFile?.mkdirs()
+                file.outputStream().use { check(image.compress(Bitmap.CompressFormat.PNG, 100, it)) }
+            } finally {
+                image.recycle()
+            }
+        }
         ui.onNodeWithTag("quality-preset-REMOVE_HANDWRITING").assertDoesNotExist()
         ui.onNodeWithTag("quality-advanced").assertDoesNotExist()
         ui.onNodeWithTag("paper-mode").performScrollTo().performClick()
