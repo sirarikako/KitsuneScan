@@ -730,6 +730,10 @@ class EditorLocalAiAndTouchUpTest {
         ui.onNodeWithTag("ai-run").performScrollTo().assertIsDisplayed()
             .performSemanticsAction(SemanticsActions.OnClick)
         awaitEnabled("compare-slide-toggle", timeoutMs = 45_000)
+        val topActions = listOf("compare-undo", "compare-redo", "compare-more").map { tag ->
+            ui.onNodeWithTag(tag).assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+        }
+        topActions.zipWithNext().forEach { (left, right) -> assertTrue(left.right <= right.left) }
         val slide = ui.onNodeWithTag("compare-slide-toggle").assertIsOff()
         ui.onNodeWithTag("compare-handle").assertDoesNotExist()
         slide.performClick().assertIsOn()

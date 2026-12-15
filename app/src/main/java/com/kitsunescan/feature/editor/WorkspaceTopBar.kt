@@ -25,6 +25,7 @@ internal fun WorkspaceTopBar(
     canRedo: Boolean,
     undo: () -> Unit,
     redo: () -> Unit,
+    beforeUndo: @Composable RowScope.() -> Unit = {},
     extra: @Composable RowScope.() -> Unit = {}
 ) {
     ScanTopBar(
@@ -40,6 +41,7 @@ internal fun WorkspaceTopBar(
                 Modifier.testTag("$prefix-back"), enabled)
         },
         actions = {
+            beforeUndo()
             ScanIconButton(ScanIcon.UNDO, stringResource(R.string.action_undo), undo,
                 Modifier.testTag("$prefix-undo"), enabled && canUndo)
             ScanIconButton(ScanIcon.REDO, stringResource(R.string.action_redo), redo,
