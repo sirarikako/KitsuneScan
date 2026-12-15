@@ -36,7 +36,7 @@ import com.kitsunescan.core.designsystem.ScanTool
 
 @Composable
 internal fun <Panel> WorkspaceTools(panel: Panel, content: @Composable (Panel, Boolean) -> Unit) {
-    val travel = with(LocalDensity.current) { 8.dp.roundToPx() }
+    val travel = with(LocalDensity.current) { ScanMotion.workspaceToolTravel.roundToPx() }
     AnimatedContent(
         targetState = panel,
         modifier = Modifier.fillMaxWidth(),

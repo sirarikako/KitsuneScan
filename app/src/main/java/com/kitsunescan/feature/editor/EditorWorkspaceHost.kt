@@ -418,6 +418,11 @@ private fun WorkspaceShell(scene: WorkspaceScene, slots: WorkspaceSlots, snackba
     val startBottom = remember(visit) { scene.bottom }
     var outgoingChrome by remember(visit) { mutableStateOf(scene.chrome) }
     val progress = visit.progress.value
+    val slideBottomTools = when (visit.fromMode) {
+        WorkspaceVisualMode.EDITOR -> slots.mode == WorkspaceVisualMode.CROP || slots.mode == WorkspaceVisualMode.BRUSH
+        WorkspaceVisualMode.CROP, WorkspaceVisualMode.BRUSH -> slots.mode == WorkspaceVisualMode.EDITOR
+        else -> false
+    }
     val layers = if (visit.interactive) listOf(Chrome(slots, 1f)) else
         outgoingChrome.map { it.copy(alpha = it.alpha * (1f - progress)) } + Chrome(slots, progress)
     SideEffect {
@@ -480,6 +485,7 @@ private fun WorkspaceShell(scene: WorkspaceScene, slots: WorkspaceSlots, snackba
 
                 }
                 WorkspaceChrome(layers, slots, startBottom, progress, Alignment.BottomStart,
+                    slideTools = slideBottomTools,
                     onTargetMeasured = { visit.bottomMeasured = true }, onHeight = { scene.bottom = it },
                     modifier = Modifier.testTag("workspace-bottom")) { layer, enabled ->
                     layer.bottom(area, enabled)
@@ -501,6 +507,7 @@ private fun WorkspaceChrome(
     onTargetMeasured: () -> Unit,
     onHeight: (Int) -> Unit,
     modifier: Modifier = Modifier,
+    slideTools: Boolean = false,
     content: @Composable (WorkspaceSlots, Boolean) -> Unit
 ) {
     // Keep one instance of a mode when an interrupted animation reverses toward it.
@@ -514,10 +521,15 @@ private fun WorkspaceChrome(
                 val entries = grouped.getValue(mode)
                 val isTarget = mode == active.mode
                 val enabled = isTarget && progress == 1f
-                val alpha = entries.sumOf { it.alpha.toDouble() }.toFloat().coerceIn(0f, 1f)
+                val layerAlpha = entries.sumOf { it.alpha.toDouble() }.toFloat().coerceIn(0f, 1f)
                 key(mode) {
                     Box(Modifier.fillMaxWidth().workspaceChromeInteraction(enabled)
-                        .workspaceChromeAlpha(alpha)) {
+                        .graphicsLayer {
+                            alpha = layerAlpha
+                            // The grouped opacity already includes the visible mix on reversal.
+                            // Move only the painted tools, never the measured bar or the canvas.
+                            translationY = if (slideTools) ScanMotion.workspaceToolTravel.toPx() * (1f - layerAlpha) else 0f
+                        }) {
                         content(if (isTarget) active else entries.last().slots, enabled)
                     }
                 }
@@ -544,6 +556,3 @@ private fun Modifier.workspaceChromeInteraction(enabled: Boolean): Modifier = if
             while (true) awaitPointerEvent(PointerEventPass.Initial).changes.forEach { it.consume() }
         }
     }
-
-private fun Modifier.workspaceChromeAlpha(alpha: Float): Modifier =
-    this.then(Modifier.graphicsLayer { this.alpha = alpha })
