@@ -819,7 +819,7 @@ fun DocumentScreen(
                     } else {
                         ScanTool(ScanIcon.ADD, stringResource(R.string.document_add_pages),
                             { requestTarget = document.id; showAdd = true },
-                            Modifier.weight(1f).testTag("document-add"), !blocked, emphasized = true,
+                            Modifier.weight(1f).testTag("document-add"), !blocked, iconTint = MaterialTheme.colorScheme.primary,
                             compactLabel = stringResource(R.string.document_add_compact))
                     }
                 }

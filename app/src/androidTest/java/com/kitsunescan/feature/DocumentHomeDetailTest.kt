@@ -4,6 +4,8 @@ import android.graphics.Bitmap
 import android.graphics.Color
 import androidx.compose.ui.MotionDurationScale
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.toPixelMap
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
@@ -305,6 +307,18 @@ class DocumentHomeDetailTest {
         fun bounds(tag: String) = ui.onNodeWithTag(tag).fetchSemanticsNode().boundsInRoot
         tags.forEach(::await)
         val normal = tags.map(::bounds)
+        val minTouch = with(ui.density) { 48.dp.toPx() }
+        normal.forEach {
+            assertTrue(it.width >= minTouch && it.height >= minTouch)
+            assertEquals(normal.first().top, it.top, 1f)
+            assertEquals(normal.first().bottom, it.bottom, 1f)
+        }
+        // Compare an interior point outside the glyph, away from the rounded corners.
+        fun background(tag: String): androidx.compose.ui.graphics.Color {
+            val image = ui.onNodeWithTag(tag).captureToImage()
+            return image.toPixelMap()[image.width / 8, image.height / 3]
+        }
+        assertEquals(background("document-share"), background("document-add"))
         assertTrue(normal.zipWithNext().all { (a, b) -> a.left < b.left && kotlin.math.abs(a.width - b.width) <= 1 })
         ui.onNodeWithTag("page-${pages.first()}").performSemanticsAction(SemanticsActions.OnLongClick)
         await("selection-delete")
@@ -338,6 +352,8 @@ class DocumentHomeDetailTest {
         await("document-add")
         ui.onNodeWithTag("selection-close").assertDoesNotExist()
         ui.onNodeWithTag("page-${pages.first()}").assertIsDisplayed()
+        ui.onNodeWithTag("document-add").performTouchInput { click(center) }
+        await("import-pdf")
     }
 
     @Test fun detailDragAndSelectionKeepCommittedPageOrder() {

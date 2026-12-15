@@ -107,7 +107,7 @@ fun ScanTool(
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
     selected: Boolean? = null,
-    emphasized: Boolean = false,
+    iconTint: Color? = null,
     compactLabel: String? = null,
     onDisabledClick: (() -> Unit)? = null
 ) {
@@ -122,7 +122,7 @@ fun ScanTool(
     } else {
         Modifier.selectable(selected = selected, enabled = enabled, role = Role.Tab, onClick = onClick)
     }
-    val highlighted = selected == true || emphasized
+    val highlighted = selected == true
     Surface(modifier = modifier.heightIn(min = 72.dp).then(action),
         shape = MaterialTheme.shapes.medium,
         color = if (highlighted) MaterialTheme.colorScheme.primaryContainer else Color.Transparent,
@@ -132,7 +132,7 @@ fun ScanTool(
         Column(Modifier.fillMaxWidth().padding(horizontal = 2.dp, vertical = verticalPadding),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterVertically)) {
-            ScanGlyph(icon)
+            ScanGlyph(icon, tint = if (enabled && iconTint != null) iconTint else LocalContentColor.current)
             val style = MaterialTheme.typography.labelMedium
             if (compactLabel == null) {
                 Text(label, style = style, textAlign = TextAlign.Center)
