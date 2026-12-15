@@ -120,6 +120,8 @@ class EditorWorkspaceVisualTest {
             ui.onAllNodes(hasTestTag(tag) and isEnabled()).fetchSemanticsNodes().isNotEmpty()
         }
         fun advance(milliseconds: Long) = ui.mainClock.advanceTimeBy(milliseconds)
+        // Read the actual rows, not the changing height or clip of the bottom bar.
+        fun rowTop(tag: String) = ui.onNodeWithTag(tag, useUnmergedTree = true).getUnclippedBoundsInRoot().top.value
         fun settleMotion(mode: WorkspaceVisualMode, instant: Boolean = false) {
             repeat(34) {
                 ui.mainClock.advanceTimeByFrame()
@@ -156,6 +158,7 @@ class EditorWorkspaceVisualTest {
             awaitEnabled("editor-tab-0")
             ui.mainClock.autoAdvance = false
             val ordinary = frame()
+            val editorTop = rowTop("editor-main-tools")
             capture("w7-crop-editor-start")
             startCrop()
             val waiting = frame()
@@ -169,10 +172,14 @@ class EditorWorkspaceVisualTest {
             releaseLayout()
             advance(96)
             val entering = frame()
+            val enteringCropTop = rowTop("geometry-tools")
+            assertEquals(editorTop + 8f * entering.progress, rowTop("editor-main-tools"), 1f)
             capture("w7-crop-enter-middle")
             advance(360)
             val crop = frame()
             assertBetween(ordinary, entering, crop)
+            val cropTop = rowTop("geometry-tools")
+            assertEquals(cropTop + 8f * (1f - entering.progress), enteringCropTop, 1f)
             ui.onNodeWithTag("editor-tab-0").assertDoesNotExist()
             ui.onNodeWithTag("geometry-back").assertIsEnabled()
             capture("w7-crop-enter-end")
@@ -191,6 +198,8 @@ class EditorWorkspaceVisualTest {
             releaseLayout()
             advance(96)
             val middle = frame()
+            assertEquals(cropTop + 8f * middle.progress, rowTop("geometry-tools"), 1f)
+            assertEquals(editorTop + 8f * (1f - middle.progress), rowTop("editor-main-tools"), 1f)
             capture("w7-crop-return-middle")
             advance(360)
             val settled = frame()
@@ -231,6 +240,8 @@ class EditorWorkspaceVisualTest {
             advance(96)
             val interrupted = frame()
             assertTrue(interrupted.progress in 0.01f..0.99f)
+            val interruptedEditorTop = rowTop("editor-main-tools")
+            val interruptedCropTop = rowTop("geometry-tools")
             val interruptedPixels = canvasPixels()
             ui.runOnIdle { layoutReady.value = false }
             inst.sendKeyDownUpSync(KeyEvent.KEYCODE_BACK)
@@ -238,6 +249,8 @@ class EditorWorkspaceVisualTest {
             assertEquals(WorkspaceVisualMode.EDITOR, frame().mode)
             assertSameImagePosition(interrupted.image, frame().image)
             assertFramePixels(interruptedPixels, canvasPixels())
+            assertEquals(interruptedEditorTop, rowTop("editor-main-tools"), .5f)
+            assertEquals(interruptedCropTop, rowTop("geometry-tools"), .5f)
             releaseLayout()
             settleMotion(WorkspaceVisualMode.EDITOR)
             assertSameImagePosition(ordinary.image, frame().image)
@@ -246,6 +259,7 @@ class EditorWorkspaceVisualTest {
             startCrop()
             releaseLayout()
             settleMotion(WorkspaceVisualMode.CROP, instant = true)
+            assertEquals(cropTop, rowTop("geometry-tools"), .5f)
             ui.runOnIdle { layoutReady.value = false }
             ui.onNodeWithTag("geometry-back").assertIsEnabled().performClick()
             advance(64)
@@ -253,6 +267,7 @@ class EditorWorkspaceVisualTest {
             assertEquals(0f, frame().progress, .001f)
             releaseLayout()
             settleMotion(WorkspaceVisualMode.EDITOR, instant = true)
+            assertEquals(editorTop, rowTop("editor-main-tools"), .5f)
             ui.onNodeWithTag("editor-tab-0").assertIsEnabled()
             assertSameImagePosition(ordinary.image, frame().image)
             assertFalse(editor.state.value.dirty)

@@ -1228,8 +1228,11 @@ class EditorLocalAiAndTouchUpTest {
                 if (index == 2) atMiddle()
             }
         }
+        fun toolTop(tag: String) = ui.onNodeWithTag(tag, useUnmergedTree = true).getUnclippedBoundsInRoot().top.value
         fun transition(entry: String, returnMode: WorkspaceVisualMode, label: String, releaseDuring: Boolean) {
             val initial = frame()
+            val travel = if (returnMode == WorkspaceVisualMode.EDITOR) 8f else 0f
+            val entryTop = toolTop(entry)
             assertMarker(initial)
             val bottom = checkNotNull(initial.viewport).bottom + initial.bottomHeight
             val entered = CompletableDeferred<Unit>()
@@ -1245,6 +1248,7 @@ class EditorLocalAiAndTouchUpTest {
             advanceTo(WorkspaceVisualMode.BRUSH, 0f)
             ui.waitUntil(20_000) { entered.isCompleted }
             sampleMotion(WorkspaceVisualMode.BRUSH, "$label-entry", bottom) {
+                assertEquals(entryTop + travel * frame().progress, toolTop(entry), 1f)
                 if (releaseDuring) release.complete(Unit)
             }
             if (!releaseDuring) {
@@ -1257,8 +1261,13 @@ class EditorLocalAiAndTouchUpTest {
             assertMarker(frame())
             screenshot("$label-ready", captureComposeFrame = true)
             ui.mainClock.autoAdvance = false
+            val brushTop = toolTop("brush-tool-erase")
             ui.onNodeWithTag("brush-back").performClick()
-            sampleMotion(returnMode, "$label-return", bottom)
+            sampleMotion(returnMode, "$label-return", bottom) {
+                val progress = frame().progress
+                assertEquals(brushTop + travel * progress, toolTop("brush-tool-erase"), 1f)
+                assertEquals(entryTop + travel * (1f - progress), toolTop(entry), 1f)
+            }
             editor.beforePreview = {}
             ui.mainClock.autoAdvance = true
             ui.waitUntil(5_000) {
@@ -1277,11 +1286,15 @@ class EditorLocalAiAndTouchUpTest {
             ui.mainClock.autoAdvance = false
             ui.onNodeWithTag("editor-tab-4").performClick()
             val interrupted = advanceTo(WorkspaceVisualMode.BRUSH, .49f)
+            val interruptedBrush = toolTop("brush-tool-erase")
+            val interruptedEditor = toolTop("editor-tab-4")
             assertMarker(interrupted)
             inst.sendKeyDownUpSync(android.view.KeyEvent.KEYCODE_BACK)
             val reversed = advanceTo(WorkspaceVisualMode.EDITOR, 0f)
             assertEquals(0f, reversed.progress, .001f)
             assertEquals(interrupted.image, reversed.image)
+            assertEquals(interruptedBrush, toolTop("brush-tool-erase"), .5f)
+            assertEquals(interruptedEditor, toolTop("editor-tab-4"), .5f)
             assertMarker(reversed)
             canceled.complete(Unit)
             assertMarker(advanceTo(WorkspaceVisualMode.EDITOR, 1f))
