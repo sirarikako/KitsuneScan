@@ -42,7 +42,6 @@ internal data class DetailGridViewport(
     val columns: Int,
     val firstVisibleSlot: Int,
     val lastVisibleSlot: Int,
-    val entryPageId: String,
     val layoutKey: String,
     val targetPageId: String
 ) : java.io.Serializable {
@@ -55,7 +54,7 @@ internal data class DetailGridViewport(
         val rowStart = anchor - anchor % columns
         val targetSlot = target - rowStart
         if (target >= 0 && (matchedAnchor == null || !sameLayout ||
-                ((targetPageId != entryPageId || anchor != anchorIndex) && targetSlot !in firstVisibleSlot..lastVisibleSlot))) {
+                targetSlot !in firstVisibleSlot..lastVisibleSlot)) {
             return target to 0
         }
         return anchor to if (sameLayout && matchedAnchor != null) offset else 0
@@ -73,14 +72,10 @@ internal data class DetailGridViewport(
             val anchor = visible.firstOrNull { it.index == index }
             val columns = (visible.maxOfOrNull { it.column } ?: 0).plus(1).coerceAtLeast(1)
             val rowStart = index - index % columns
-            val fullyVisible = visible.filter { item ->
-                layout != null && item.offset.y >= layout.viewportStartOffset &&
-                    item.offset.y + item.size.height <= layout.viewportEndOffset
-            }
             return DetailGridViewport(
                 documentId, anchor?.key as? String, index, grid?.firstVisibleItemScrollOffset ?: 0,
-                columns, (fullyVisible.minOfOrNull { it.index } ?: index) - rowStart,
-                (fullyVisible.maxOfOrNull { it.index } ?: (index - 1)) - rowStart, pageId, layoutKey, pageId
+                columns, (visible.minOfOrNull { it.index } ?: index) - rowStart,
+                (visible.maxOfOrNull { it.index } ?: (index - 1)) - rowStart, layoutKey, pageId
             )
         }
     }
