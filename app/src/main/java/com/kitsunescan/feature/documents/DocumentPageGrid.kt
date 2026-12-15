@@ -33,6 +33,52 @@ import com.kitsunescan.core.designsystem.ScanSpacing
 import com.kitsunescan.feature.editor.PageThumbnailRaster
 import kotlinx.coroutines.delay
 
+// Only the viewport, not page assets or the document's page list, survives an editor visit.
+internal data class DetailGridViewport(
+    val documentId: String,
+    val anchorId: String?,
+    val anchorIndex: Int,
+    val offset: Int,
+    val columns: Int,
+    val firstVisibleSlot: Int,
+    val lastVisibleSlot: Int,
+    val layoutKey: String,
+    val targetPageId: String
+) : java.io.Serializable {
+    fun initialPosition(pageIds: List<String>, currentLayoutKey: String): Pair<Int, Int> {
+        if (pageIds.isEmpty()) return 0 to 0
+        val anchor = pageIds.indexOf(anchorId).takeIf { it >= 0 }
+            ?: anchorIndex.coerceIn(0, pageIds.lastIndex)
+        val target = pageIds.indexOf(targetPageId)
+        val sameLayout = layoutKey == currentLayoutKey
+        val rowStart = anchor - anchor % columns
+        val targetSlot = target - rowStart
+        if (target >= 0 && (anchorId == null || !sameLayout ||
+                targetSlot !in firstVisibleSlot..lastVisibleSlot)) {
+            return target to 0
+        }
+        return anchor to if (sameLayout && anchorId != null) offset else 0
+    }
+
+    companion object {
+        fun capture(documentId: String, grid: LazyGridState?, layoutKey: String, pageId: String): DetailGridViewport {
+            val layout = grid?.layoutInfo
+            val visible = layout?.visibleItemsInfo.orEmpty().filter {
+                it.offset.y < layout!!.viewportEndOffset && it.offset.y + it.size.height > layout.viewportStartOffset
+            }
+            val index = grid?.firstVisibleItemIndex ?: 0
+            val anchor = visible.firstOrNull { it.index == index }
+            val columns = (visible.maxOfOrNull { it.column } ?: 0).plus(1).coerceAtLeast(1)
+            val rowStart = index - index % columns
+            return DetailGridViewport(
+                documentId, anchor?.key as? String, index, grid?.firstVisibleItemScrollOffset ?: 0,
+                columns, (visible.minOfOrNull { it.index } ?: index) - rowStart,
+                (visible.maxOfOrNull { it.index } ?: (index - 1)) - rowStart, layoutKey, pageId
+            )
+        }
+    }
+}
+
 private class PageDrag(
     val id: String, val start: Int, val origin: Offset, val down: Offset, val centerOffset: Offset
 ) {
@@ -75,9 +121,8 @@ private suspend fun AwaitPointerEventScope.heldStill(down: PointerInputChange): 
 internal fun ColumnScope.PageList(
     data: ScanData, document: DocumentRow, pages: List<PageRow>, info: List<RenderSnapshot?>,
     blocked: Boolean, selecting: Boolean, active: Set<String>, vm: DocumentsViewModel,
-    toggle: (String) -> Unit, edit: (String, PageThumbnailRaster?) -> Unit
+    grid: LazyGridState, toggle: (String) -> Unit, edit: (String, PageThumbnailRaster?) -> Unit
 ) {
-    val grid = rememberLazyGridState()
     val haptics = LocalHapticFeedback.current
     val ids = remember(pages) { pages.map { it.id } }
     val restored = remember(info) {
