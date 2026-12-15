@@ -12,6 +12,11 @@ import androidx.compose.foundation.Image
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.platform.LocalWindowInfo
+import androidx.compose.ui.text.TextRange
+import androidx.compose.ui.text.input.TextFieldValue
+import kotlinx.coroutines.flow.first
 import com.kitsunescan.engine.output.Paper
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.style.TextOverflow
@@ -317,7 +322,7 @@ fun DocumentScreen(
     var searchOpen by rememberSaveable { mutableStateOf(false) }
     var search by rememberSaveable { mutableStateOf("") }
     var renameId by rememberSaveable { mutableStateOf<String?>(null) }
-    var renameText by rememberSaveable { mutableStateOf("") }
+    var renameText by rememberSaveable(stateSaver = TextFieldValue.Saver) { mutableStateOf(TextFieldValue()) }
     var deleteIds by rememberSaveable { mutableStateOf(arrayListOf<String>()) }
     var deleteDocument by rememberSaveable { mutableStateOf(false) }
     var sizeOpen by rememberSaveable { mutableStateOf(false) }
@@ -506,9 +511,22 @@ fun DocumentScreen(
     if (renameId != null) {
         ScanDialog(onDismissRequest = { renameId = null },
             title = { Text(stringResource(R.string.rename)) },
-            text = { OutlinedTextField(renameText, { renameText = it }, singleLine = true) },
-            confirmButton = { ScanDialogAction(ScanDialogActionRole.Primary, enabled = renameText.isNotBlank(), onClick = {
-                renameId?.let { vm.rename(it, renameText) }; renameId = null
+            text = {
+                val focus = remember { FocusRequester() }
+                val window = LocalWindowInfo.current
+                val keyboard = LocalSoftwareKeyboardController.current
+                OutlinedTextField(renameText, { renameText = it }, singleLine = true,
+                    modifier = Modifier.focusRequester(focus).testTag("rename-input"))
+                LaunchedEffect(renameId) {
+                    // Wait for this dialog's window, not the outgoing dropdown, to own the IME.
+                    snapshotFlow { window.isWindowFocused }.first { it }
+                    focus.requestFocus()
+                    withFrameNanos { }
+                    keyboard?.show()
+                }
+            },
+            confirmButton = { ScanDialogAction(ScanDialogActionRole.Primary, enabled = renameText.text.isNotBlank(), onClick = {
+                renameId?.let { vm.rename(it, renameText.text) }; renameId = null
             }) { Text(stringResource(R.string.save)) } },
             dismissButton = { ScanDialogAction(ScanDialogActionRole.Neutral, onClick = { renameId = null }) { Text(stringResource(R.string.cancel)) } })
     }
@@ -663,7 +681,11 @@ fun DocumentScreen(
     fun askDelete(ids: Set<String>, docs: Boolean) {
         deleteIds = ArrayList(ids); deleteDocument = docs
     }
-    fun beginRename(doc: DocumentRow) { renameText = doc.name; renameId = doc.id }
+    fun beginRename(doc: DocumentRow) {
+        // Select only on explicit entry. Recomposition and recreation retain edits and selection.
+        renameText = TextFieldValue(doc.name, selection = TextRange(0, doc.name.length))
+        renameId = doc.id
+    }
     BackHandler(enabled = selecting || (document == null && searchOpen) || selected != null) {
         // The page click updates navigation before Compose replaces this callback.
         // Forward that back to the editor session instead of clearing the detail.

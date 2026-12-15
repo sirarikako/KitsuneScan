@@ -59,6 +59,7 @@
 
 - 所有居中确认弹窗使用 `ScanDialog` 和 `ScanDialogAction`；业务调用只指定语义、文案、enabled、回调及测试标识，不自行定义按钮颜色。主题色、error 色、禁用态、形状及 labelLarge 采用 M3。
 - 角色：Primary = 实心 Button；Secondary = OutlinedButton；Neutral = TextButton；Destructive = error 色 TextButton（非实心红色）。按钮采用 M3 默认视觉高度（40dp，长文案可自然增高），由 M3 minimumInteractiveComponentSize() 保证至少 48×48dp 触控目标；按钮间距 8dp；普通确认动作不附加图标。
+- S01 与 S04 的文档重命名弹窗打开时自动聚焦、请求软键盘并全选原名。每次主动打开仅初始化一次，编辑、光标移动和配置重建不重新全选。
 - 普通确认（重命名、尺寸、PDF 导入、预设保存、版本切换）：左侧取消 Neutral，右侧确认 Primary。
 - 删除文档、页面、历史版本、模型、预设，以及取消剩余批处理（S12／S34）、恢复原始范围（S06）：左侧 dismissButton 为取消 Secondary，右侧 confirmButton 为执行动作 Destructive。
 - 主编辑器退出及工具异常处理：横排靠右，左到右为放弃 Destructive、继续编辑 Secondary、保存／重试 Primary，间距 8dp；通过 ScanDialogActionRow 按文案固有宽度判断是否能横排。不足时全宽等宽纵排，上到下反序为 Primary、Secondary、Destructive；长文案自然换行，极短可用高度可滚动，不能裁切或隐藏按钮。

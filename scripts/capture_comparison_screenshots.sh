@@ -67,6 +67,8 @@ capture_portrait() {
   capture "$label" "$test_suite#brushesInheritComparisonAndOnlyConfirmWithNewStrokes" \
     s11-handwriting.png s13-result.png s13-more.png s13-slide.png s13-discard.png s36-result.png s36-erase.png s36-magnifier.png s36-magnifier-bottom.png
   capture_workspace "$label"
+  capture "$label/rename" 'com.kitsunescan.feature.DocumentHomeDetailTest#renameSelectsOnceFromHomeAndDetail' \
+    s01-rename.png s04-rename.png
   capture "$label/batch" 'com.kitsunescan.feature.BatchProcessingUiTest#documentDetailBatchRunsForegroundServiceAndCommitsAllPages' \
     s11-batch.png
   capture "$label/scanner" 'com.kitsunescan.feature.MlKitScannerSettingsTest#scannerSettingsKeepModeAndDpiWithoutPageFilterChoices' \

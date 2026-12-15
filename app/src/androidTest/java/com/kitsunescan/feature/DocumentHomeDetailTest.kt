@@ -4,6 +4,7 @@ import android.graphics.Bitmap
 import android.graphics.Color
 import androidx.compose.ui.MotionDurationScale
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.state.ToggleableState
@@ -66,6 +67,45 @@ class DocumentHomeDetailTest {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         UiPreferences(context).update { it.copy(homeGrid = true, homeSortByName = false) }
         if (ids.isNotEmpty()) data().documents.deleteDocuments(ids.toSet())
+    }
+
+    @Test fun renameSelectsOnceFromHomeAndDetail() {
+        val name = "Scan 文档 01"
+        val (doc, _) = seed(name, 1)
+        val field = ui.onNodeWithTag("rename-input")
+        fun openRename(screenshot: String) {
+            ui.onNodeWithText(ui.activity.getString(R.string.rename)).performClick()
+            ui.waitUntil(10_000) {
+                ui.onAllNodes(hasTestTag("rename-input") and isFocused()).fetchSemanticsNodes().isNotEmpty()
+            }
+            field.assertTextEquals(name)
+            assertEquals(TextRange(0, name.length),
+                field.fetchSemanticsNode().config[SemanticsProperties.TextSelectionRange])
+            captureLayout(screenshot)
+            field.performTextInput("ABC")
+            field.assertTextEquals("ABC")
+            field.performTextInputSelection(TextRange(1))
+            field.performTextInput("2")
+            field.assertTextEquals("A2BC")
+            assertEquals(TextRange(2), field.fetchSemanticsNode().config[SemanticsProperties.TextSelectionRange])
+        }
+        click("card-menu-$doc")
+        openRename("s01-rename")
+        ui.onNodeWithText(ui.activity.getString(R.string.cancel)).performClick()
+        click("document-$doc")
+        await("document-back")
+        ui.onNodeWithContentDescription(ui.activity.getString(R.string.more_actions)).performClick()
+        openRename("s04-rename")
+        ui.activityRule.scenario.recreate()
+        await("rename-input")
+        field.assertTextEquals("A2BC")
+        assertEquals(TextRange(2), field.fetchSemanticsNode().config[SemanticsProperties.TextSelectionRange])
+        field.performTextClearance()
+        ui.onNodeWithText(ui.activity.getString(R.string.save)).assertIsNotEnabled()
+        field.performTextInput("Renamed")
+        ui.onNodeWithText(ui.activity.getString(R.string.save)).performClick()
+        ui.waitUntil(10_000) { ui.onAllNodesWithText("Renamed").fetchSemanticsNodes().isNotEmpty() }
+        field.assertDoesNotExist()
     }
 
     @Test fun homeRestoresDisplayAndSortPreferences() {
@@ -537,7 +577,7 @@ class DocumentHomeDetailTest {
         ui.onNodeWithTag("output-mode-FIT").performScrollTo().performClick()
         ui.onNodeWithTag("output-more").performScrollTo().assertIsDisplayed()
         ui.onNodeWithTag("output-print").assertIsDisplayed()
-        capturePrint("s10-print")
+        captureLayout("s10-print")
         ui.onNodeWithTag("output-more").performClick()
         ui.onNodeWithTag("output-margin").performScrollTo().performTextReplacement("110")
         ui.onNodeWithTag("output-print").assertIsNotEnabled()
@@ -547,7 +587,7 @@ class DocumentHomeDetailTest {
         ui.onNodeWithTag("output-margin").assertDoesNotExist()
         ui.onNodeWithTag("output-manual").performScrollTo().performClick()
         ui.onNodeWithText(ui.activity.getString(R.string.output_horizontal),substring=true).performScrollTo()
-        capturePrint("s10-position")
+        captureLayout("s10-position")
         ui.onNodeWithTag("output-manual").performScrollTo().performClick()
         ui.onNodeWithText(ui.activity.getString(R.string.output_horizontal),substring=true).assertDoesNotExist()
         ui.onNodeWithTag("output-more").performScrollTo().performClick()
@@ -558,7 +598,7 @@ class DocumentHomeDetailTest {
         width.performScrollTo().assertTextContains("66.67")
         height.performScrollTo().assertTextContains("100.00")
         ui.onNodeWithTag("output-print").assertIsEnabled()
-        capturePrint("s10-custom")
+        captureLayout("s10-custom")
         width.performScrollTo().performTextReplacement("90")
         ui.onNodeWithTag("output-mode-FIT").performScrollTo().performClick()
         ui.onNodeWithTag("output-mode-CUSTOM_SIZE").performScrollTo().performClick()
@@ -566,7 +606,7 @@ class DocumentHomeDetailTest {
         height.assertTextContains("135.00")
     }
 
-    private fun capturePrint(name: String) {
+    private fun captureLayout(name: String) {
         if (InstrumentationRegistry.getArguments().getString("comparisonScreenshots") != "true") return
         ui.waitForIdle()
         ui.awaitScreenshotFrames(name)
@@ -602,7 +642,7 @@ class DocumentHomeDetailTest {
             preview.assertDoesNotExist()
             pdf.assertIsNotEnabled()
             print.performScrollTo().assertIsNotEnabled()
-            capturePrint("s30-margins")
+            captureLayout("s30-margins")
             recover.performScrollTo().performClick()
             limit.assertDoesNotExist()
             ui.onNodeWithTag("calibration-session").assertTextEquals(
@@ -610,7 +650,7 @@ class DocumentHomeDetailTest {
             pdf.assertIsEnabled()
             print.performScrollTo().assertIsEnabled()
             preview.assertIsDisplayed()
-            capturePrint("s30-recovered")
+            captureLayout("s30-recovered")
 
             ui.onNodeWithTag("calibration-undo").performScrollTo().performClick()
             pdf.assertIsNotEnabled()
@@ -628,7 +668,7 @@ class DocumentHomeDetailTest {
             preview.assertDoesNotExist()
             pdf.assertIsNotEnabled()
             print.performScrollTo().assertIsNotEnabled()
-            capturePrint("s30-small-paper")
+            captureLayout("s30-small-paper")
             assertEquals(name, prefs.defaultPreset())
             assertEquals(preset, prefs.presets().single { it.name == name }.rules)
             assertEquals(history, prefs.calibrations())
@@ -643,7 +683,7 @@ class DocumentHomeDetailTest {
         await("output-calibration-entry")
         ui.onNodeWithTag("output-calibration-entry").performScrollTo().performClick()
         await("calibration-printer")
-        capturePrint("s30-calibration")
+        captureLayout("s30-calibration")
         ui.onNodeWithTag("calibration-printer").performScrollTo().performTextReplacement("CI printer")
         ui.onNodeWithTag("calibration-x").performScrollTo().performTextReplacement("98.5")
         ui.onNodeWithTag("calibration-y").performScrollTo().performTextReplacement("101")
