@@ -40,6 +40,7 @@ import kotlinx.coroutines.flow.Flow
 // Optional instrumentation hooks. Normal use installs neither a layout probe nor a flow wrapper.
 internal object DetailGridTestHooks {
     @Volatile var onLayout: ((String, LazyGridState, String) -> Unit)? = null
+    @Volatile var onThumbnailDrawn: ((String, String) -> Unit)? = null
     @Volatile var pageFlow: ((String, Flow<List<PageRow>>) -> Flow<List<PageRow>>)? = null
 }
 
@@ -290,7 +291,15 @@ internal fun ColumnScope.PageList(
                     }
             ) {
                 Box(Modifier.fillMaxSize()) {
-                    PageThumbnail(thumbnail, Modifier.fillMaxSize())
+                    val thumbnailProbe = DetailGridTestHooks.onThumbnailDrawn?.let { observe ->
+                        Modifier.drawWithContent {
+                            drawContent()
+                            thumbnail.raster?.takeIf { it.drawn }?.let {
+                                observe(page.id, it.head.revisionId)
+                            }
+                        }
+                    } ?: Modifier
+                    PageThumbnail(thumbnail, Modifier.fillMaxSize().then(thumbnailProbe))
                     val badge = Modifier.padding(ScanSpacing.small)
                         .background(MaterialTheme.colorScheme.surface.copy(alpha = .9f), CircleShape)
                     Box(Modifier.align(Alignment.BottomStart).then(badge).defaultMinSize(24.dp, 24.dp),

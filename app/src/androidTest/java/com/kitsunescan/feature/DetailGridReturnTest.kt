@@ -17,6 +17,8 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import com.kitsunescan.MainActivity
 import com.kitsunescan.core.data.ScanData
+import com.kitsunescan.R
+import com.kitsunescan.engine.output.MmSize
 import com.kitsunescan.feature.documents.DetailGridTestHooks
 import com.kitsunescan.feature.editor.EditorPreviewStage
 import com.kitsunescan.feature.editor.EditorViewModel
@@ -40,6 +42,7 @@ import java.io.ByteArrayOutputStream
 import java.io.File
 import java.lang.ref.WeakReference
 import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.UUID
@@ -52,8 +55,10 @@ class DetailGridReturnTest {
     private var gridRef: WeakReference<LazyGridState>? = null
     private var returningIds: List<String>? = null
     private val layouts = CopyOnWriteArrayList<Observation>()
+    private val drawnRevisions = ConcurrentHashMap<String, String>()
 
     @Before fun observeGrid() {
+        DetailGridTestHooks.onThumbnailDrawn = { id, revision -> drawnRevisions[id] = revision }
         DetailGridTestHooks.onLayout = { _, state, phase ->
             gridRef = WeakReference(state)
             returningIds?.let { ids ->
@@ -66,6 +71,12 @@ class DetailGridReturnTest {
         val d = data()
         val doc = d.documents.createDocument("Viewport-" + UUID.randomUUID())
         docs.add(doc.id)
+        appendPages(doc.id, count)
+        doc.id to d.documents.observePages(doc.id).first().map { it.id }
+    }
+
+    private suspend fun appendPages(documentId: String, count: Int) {
+        val d = data()
         val bitmap = Bitmap.createBitmap(80, 120, Bitmap.Config.ARGB_8888)
         bitmap.eraseColor(Color.LTGRAY)
         val bytes = ByteArrayOutputStream().use {
@@ -73,13 +84,14 @@ class DetailGridReturnTest {
             bitmap.recycle()
             it.toByteArray()
         }
-        repeat(count) { d.importer.import(doc.id, "IMAGE") { ByteArrayInputStream(bytes) } }
-        doc.id to d.documents.observePages(doc.id).first().map { it.id }
+        repeat(count) { d.importer.import(documentId, "IMAGE") { ByteArrayInputStream(bytes) } }
     }
 
     @After fun clean() {
         DetailGridTestHooks.onLayout = null
         DetailGridTestHooks.pageFlow = null
+        DetailGridTestHooks.onThumbnailDrawn = null
+        drawnRevisions.clear()
         returningIds = null
         gridRef = null
         layouts.clear()
@@ -410,9 +422,83 @@ class DetailGridReturnTest {
             ui.waitUntil(30_000) { deliveries.get() > previous }
             ui.waitForIdle()
             assertSamePosition(scrolled, checkNotNull(sample(ids)))
+            val repeated = checkNotNull(sample(ids))
+            val changed = ids.first { scrolled.full(it) }
+            val repo = data().documents
+            val old = runBlocking { repo.renderSnapshot(changed) }
+            ui.waitUntil(30_000) { drawnRevisions[changed] == old.revision.id }
+            val mixed = ui.activity.getString(R.string.mixed_sizes)
+            assertFalse(summaryText().contains(mixed))
+            val newSize = if (old.geometry.physicalWidthMm == 80.0 && old.geometry.physicalHeightMm == 120.0)
+                MmSize(81.0, 121.0) else MmSize(80.0, 120.0)
+            val updated = runBlocking {
+                repo.setPhysicalSizes(doc, mapOf(changed to old.revision.id), newSize, false)
+                repo.renderSnapshot(changed)
+            }
+            assertNotEquals(old.revision.id, updated.revision.id)
+            ui.waitUntil(30_000) {
+                drawnRevisions[changed] == updated.revision.id && summaryText().contains(mixed)
+            }
+            ui.waitForIdle()
+            val refreshed = checkNotNull(sample(ids))
+            assertSamePosition(scrolled, refreshed)
             evidenceDir()?.let {
                 File(it, "p1c2-active-scroll.txt").writeText(
-                    "restored=$before\nuserScroll=$scrolled\nafterRepeat=${sample(ids)}\ndeliveries=${deliveries.get()}")
+                    "restored=$before\nuserScroll=$scrolled\nafterRepeat=$repeated\nafterRefresh=$refreshed" +
+                        "\ndeliveries=${deliveries.get()}\npage=$changed\noldRevision=${old.revision.id}" +
+                        "\nnewDrawnRevision=${drawnRevisions[changed]}\nsummary=${summaryText()}")
+            }
+        } finally {
+            release.complete(Unit)
+        }
+    }
+
+    private fun summaryText(): String = ui.onNodeWithTag("detail-summary").fetchSemanticsNode()
+        .config.getOrNull(SemanticsProperties.Text).orEmpty().joinToString(" ") { it.text }
+
+    @Test fun authoritativeEmptyRoomClearsRestoreBeforeNewPagesArrive() {
+        val (doc, ids) = seed(32)
+        val blockNext = AtomicBoolean(false)
+        val entered = CompletableDeferred<Unit>()
+        val release = CompletableDeferred<Unit>()
+        DetailGridTestHooks.pageFlow = { id, room ->
+            if (id != doc) room else flow {
+                if (blockNext.compareAndSet(true, false)) {
+                    entered.complete(Unit)
+                    release.await()
+                }
+                emitAll(room)
+            }
+        }
+        try {
+            click("document-$doc")
+            clickReadyGrid()
+            val before = middle(ids)
+            openPage(ids.first { before.full(it) })
+            blockNext.set(true)
+            systemBack()
+            ui.waitUntil(30_000) { entered.isCompleted }
+            ui.onNodeWithTag("pages-grid").assertDoesNotExist()
+            runBlocking { data().documents.deletePages(doc, ids.toSet()) }
+            release.complete(Unit)
+            clickReadyGrid()
+            ui.waitUntil(30_000) {
+                ui.runOnIdle { gridRef?.get()?.layoutInfo?.totalItemsCount == 0 }
+            }
+            assertTrue(runBlocking { data().documents.pages(doc).isEmpty() })
+            val fresh = runBlocking {
+                appendPages(doc, 20)
+                data().documents.pages(doc).map { it.id }
+            }
+            ui.waitUntil(30_000) {
+                ui.runOnIdle { gridRef?.get()?.layoutInfo?.totalItemsCount == fresh.size }
+            }
+            val after = checkNotNull(sample(fresh))
+            assertEquals(fresh.first(), after.firstId)
+            assertEquals(0, after.offset)
+            evidenceDir()?.let {
+                File(it, "p1c2-empty-room.txt").writeText(
+                    "entry=$before\nauthoritativeEmpty=true\nafterAppend=$after")
             }
         } finally {
             release.complete(Unit)

@@ -95,6 +95,8 @@ if [[ "$group" == all || "$group" == motion ]]; then
     p1c2-gap-{0,1,2}-{before,same,nearby}.{png,txt} p1c2-first-gap-{0,1,2}-{same,nearby}.txt
   capture p1c2-grid-room 'com.kitsunescan.feature.DetailGridReturnTest#delayedRoomAndRepeatedPublicationCannotReplayConsumedPosition' \
     p1c2-first-delayed.txt p1c2-active-scroll.txt
+  capture p1c2-grid-empty 'com.kitsunescan.feature.DetailGridReturnTest#authoritativeEmptyRoomClearsRestoreBeforeNewPagesArrive' \
+    p1c2-empty-room.txt
   capture p1c1-closed 'com.kitsunescan.feature.editor.EditorBottomChromeStabilityTest#snapshotCloseKeepsVerifiedEntryPixelsUntilUnmount' \
     p1c1-s05-closed.png
   capture w7-crop 'com.kitsunescan.feature.editor.EditorWorkspaceVisualTest#realEditorKeepsItsImageAndCoordinatesWhileCropChromeMovesBothWays' \

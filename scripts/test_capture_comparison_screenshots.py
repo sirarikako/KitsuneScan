@@ -68,6 +68,7 @@ esac
                 self.assertIn(f"p1c2-grid-gap/p1c2-first-gap-{case}-{stage}.txt", motion)
         self.assertIn("p1c2-grid-room/p1c2-first-delayed.txt", motion)
         self.assertIn("p1c2-grid-room/p1c2-active-scroll.txt", motion)
+        self.assertIn("p1c2-grid-empty/p1c2-empty-room.txt", motion)
         self.assertIn("w7-crop/w7-crop-pss.csv", motion)
         self.assertIn("w8-brush/w8-compare-brush-ready.png", motion)
         first_test = next(i for i, cmd in enumerate(commands) if cmd.startswith("shell am instrument"))
