@@ -445,8 +445,9 @@ class PhaseOneFlowTest {
             val tools = ui.onNodeWithTag("editor-main-tools", useUnmergedTree = true)
             tools.assert(SemanticsMatcher.keyNotDefined(SemanticsProperties.HorizontalScrollAxisRange))
             val toolbar = tools.fetchSemanticsNode().boundsInRoot
-            val targets = List(5) { index ->
-                ui.onNodeWithTag("editor-tab-$index").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+            // Stable action tags in visual order: handwriting, crop, touch-up, adjust, filter.
+            val targets = listOf(3, 0, 4, 1, 2).map { action ->
+                ui.onNodeWithTag("editor-tab-$action").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
             }
             val minimumTarget = with(ui.density) { 48.dp.toPx() } - 1
             for (target in targets) {

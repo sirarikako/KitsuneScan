@@ -913,7 +913,9 @@ class EditorLocalAiAndTouchUpTest {
         assertNotNull(committed.mask?.strokesJson)
 
         click("page-$pageId")
-        click("editor-tab-4")
+        awaitEnabled("editor-tab-4")
+        // Touch the row's physical center to verify the third slot actually opens S36.
+        ui.onNodeWithTag("editor-main-tools", useUnmergedTree = true).performTouchInput { click(center) }
         awaitTag("brush-canvas")
         ui.onNodeWithTag("brush-slide-toggle").assertIsOff()
         ui.onNodeWithTag("brush-compare-handle").assertDoesNotExist()
