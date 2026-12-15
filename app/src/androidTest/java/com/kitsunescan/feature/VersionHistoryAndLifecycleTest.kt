@@ -962,7 +962,9 @@ class VersionHistoryAndLifecycleTest {
             assertNull(editor.state.value.candidate)
             runBlocking {
                 val draft = source.documents.beginDraft(pageId)
-                val saved = source.documents.renderSnapshot(pageId, draft.workingRevisionId)
+                val saved = source.documents.renderSnapshot(pageId)
+                assertEquals(saved.revision.id, draft.baseRevisionId)
+                assertEquals(draft.baseRevisionId, draft.workingRevisionId)
                 assertEquals(candidate.row.id, saved.restoration?.id)
                 source.localEngine.discardCandidateAssets(candidate.row.outputAssetId, reference)
                 assertTrue(source.renderer.hasReadableBrushReference(saved))
@@ -973,6 +975,7 @@ class VersionHistoryAndLifecycleTest {
             awaitEnabled("editor-undo")
             assertEquals(EditorTransactionResult.COMMITTED, editor.state.value.transactionResult)
             assertEquals(candidate.row.id, editor.state.value.snapshot?.restoration?.id)
+            assertEquals(candidate.draft.baseGeneration + 1, runBlocking { source.documents.head(pageId).generation })
             awaitEnabled("editor-tab-4")
             click("editor-undo")
             awaitEnabled("editor-redo")

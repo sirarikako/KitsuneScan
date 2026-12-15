@@ -288,7 +288,23 @@ class DocumentRepository internal constructor(private val db: ScanDatabase, priv
                 prior.restorationId, prior.maskId, adjustment.id)
         }
 
-    /** Confirm a result against the exact draft that initiated processing, atomically. */
+    /**
+     * S13 saves a formal version without closing S05. The outer Room transaction also
+     * replaces the editor draft: late writes cannot reuse its old token, and a failure
+     * at any step leaves both the old head and the working draft intact for retry.
+     */
+    internal suspend fun commitRestorationAndContinue(
+        draft: EditDraftRow,
+        expectedRevisionId: String,
+        row: RestorationRow,
+        mask: MaskRow?
+    ): EditDraftRow = db.withTransaction {
+        val applied = applyRestorationCandidate(draft, expectedRevisionId, row, mask)
+        commitDraft(applied.pageId, applied.token, applied.generation)
+        createDraft(head(applied.pageId))
+    }
+
+    /** Stage a result against the exact draft that initiated processing, without advancing the head. */
     suspend fun applyRestorationCandidate(
         draft: EditDraftRow,
         expectedRevisionId: String,

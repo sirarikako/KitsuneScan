@@ -147,7 +147,7 @@ internal class EditorTransactionController(
         operation(candidate.row.id) { source, active ->
             val saved = try {
                 if (active != candidate.draft) throw EditConflictException()
-                source.documents.applyRestorationCandidate(active, candidate.inputRevisionId, candidate.row, mask)
+                source.documents.commitRestorationAndContinue(active, candidate.inputRevisionId, candidate.row, mask)
             } catch (e: EditConflictException) {
                 // The candidate is tied to a draft that can no longer accept this result.
                 currentCoroutineContext().ensureActive()
