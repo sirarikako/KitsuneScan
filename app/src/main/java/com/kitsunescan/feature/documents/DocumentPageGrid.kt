@@ -48,17 +48,17 @@ internal data class DetailGridViewport(
 ) : java.io.Serializable {
     fun initialPosition(pageIds: List<String>, currentLayoutKey: String): Pair<Int, Int> {
         if (pageIds.isEmpty()) return 0 to 0
-        val anchor = pageIds.indexOf(anchorId).takeIf { it >= 0 }
-            ?: anchorIndex.coerceIn(0, pageIds.lastIndex)
+        val matchedAnchor = anchorId?.let { pageIds.indexOf(it) }?.takeIf { it >= 0 }
+        val anchor = matchedAnchor ?: anchorIndex.coerceIn(0, pageIds.lastIndex)
         val target = pageIds.indexOf(targetPageId)
         val sameLayout = layoutKey == currentLayoutKey
         val rowStart = anchor - anchor % columns
         val targetSlot = target - rowStart
-        if (target >= 0 && (anchorId == null || !sameLayout ||
-                (targetPageId != entryPageId && targetSlot !in firstVisibleSlot..lastVisibleSlot))) {
+        if (target >= 0 && (matchedAnchor == null || !sameLayout ||
+                ((targetPageId != entryPageId || anchor != anchorIndex) && targetSlot !in firstVisibleSlot..lastVisibleSlot))) {
             return target to 0
         }
-        return anchor to if (sameLayout && anchorId != null) offset else 0
+        return anchor to if (sameLayout && matchedAnchor != null) offset else 0
     }
 
     companion object {
