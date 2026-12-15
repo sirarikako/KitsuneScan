@@ -341,6 +341,7 @@
     <string name="batch_cancel_remaining">Cancel remaining</string>
     <string name="batch_resume_unfinished">Continue unfinished</string>
     <string name="batch_retry_failed">Retry failed</string>
+    <string name="batch_other_document">Another document is being processed. Wait for the current task to finish.</string>
     <string name="batch_status_queued">Queued</string>
     <string name="batch_status_running">Processing</string>
     <string name="batch_status_paused">Interrupted · Resumable</string>

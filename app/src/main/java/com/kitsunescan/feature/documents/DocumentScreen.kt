@@ -811,17 +811,37 @@ fun DocumentScreen(
         bottomBar = {
             if (document != null) {
                 val canOutput = !blocked && pages.isNotEmpty() && (!selecting || active.isNotEmpty())
+                val ownBatch = runningBatchJob?.takeIf { it.documentId == document.id }
+                val conflict = if (canOutput && runningBatchJob != null && ownBatch == null)
+                    stringResource(R.string.batch_other_document) else null
+                val onConflict: (() -> Unit)? = if (conflict != null) key(document.id, runningBatchJob?.id) {
+                    // Leaving this document or finishing the task cancels even a queued hint.
+                    var requested by remember { mutableStateOf(false) }
+                    if (requested) LaunchedEffect(conflict) {
+                        snack.showSnackbar(conflict, duration = SnackbarDuration.Short)
+                        requested = false
+                    }
+                    val request = { requested = true }
+                    request
+                } else null
                 BottomAppBar {
                     ScanTool(
                         ScanIcon.AI,
                         stringResource(R.string.editor_tool_ai),
                         {
-                            batchSheetSelection = ArrayList(active)
-                            batchImportChoice = null
-                            batchSheetOpen = true
+                            if (ownBatch != null) {
+                                activeBatchJobId = ownBatch.id
+                            } else if (runningBatchJob == null) {
+                                batchSheetSelection = ArrayList(active)
+                                batchImportChoice = null
+                                batchSheetOpen = true
+                            }
                         },
-                        Modifier.weight(1f).testTag("document-ai"),
-                        canOutput && runningBatchJob == null
+                        Modifier.weight(1f).testTag("document-ai").semantics {
+                            if (conflict != null) stateDescription = conflict
+                        },
+                        enabled = if (ownBatch != null) !blocked else canOutput && runningBatchJob == null,
+                        onDisabledClick = onConflict
                     )
                     ScanTool(ScanIcon.SHARE, stringResource(R.string.output_share),
                         { openShare(listOf(document.id), active) }, Modifier.weight(1f).testTag("document-share"), canOutput)

@@ -340,6 +340,7 @@
     <string name="batch_cancel_remaining">取消剩余页</string>
     <string name="batch_resume_unfinished">继续未完成页</string>
     <string name="batch_retry_failed">重试失败页</string>
+    <string name="batch_other_document">正在处理其他文档，请等待当前任务完成</string>
     <string name="batch_status_queued">等待开始</string>
     <string name="batch_status_running">处理中</string>
     <string name="batch_status_paused">已中断 · 可继续</string>

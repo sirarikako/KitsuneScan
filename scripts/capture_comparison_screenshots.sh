@@ -73,6 +73,8 @@ capture_portrait() {
     s11-batch.png
   capture "$label/batch-follow" 'com.kitsunescan.feature.BatchProcessingUiTest#runningSelectionFollowsLastPageAndReopensAtItsActualId' \
     s12-follow.png s01-batch-running.png s01-batch-partial.png
+  capture "$label/batch-conflict" 'com.kitsunescan.feature.BatchProcessingUiTest#ownerReopensProgressWhileOtherDocumentExplainsConflictUntilEnd' \
+    s04-batch-conflict.png
   capture "$label/scanner" 'com.kitsunescan.feature.MlKitScannerSettingsTest#scannerSettingsKeepModeAndDpiWithoutPageFilterChoices' \
     s17-scanner.png
   capture "$label/reuse" "$test_suite#editorPreviewRoundTrips" editor-reuse.csv editor-reuse-nanos.txt

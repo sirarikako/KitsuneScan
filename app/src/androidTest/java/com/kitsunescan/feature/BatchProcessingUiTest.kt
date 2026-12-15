@@ -270,6 +270,44 @@ class BatchProcessingUiTest {
             .assertTextEquals(context.getString(label))
     }
 
+    @Test fun ownerReopensProgressWhileOtherDocumentExplainsConflictUntilEnd() = runBlocking {
+        importSyntheticModel()
+        val (owner, pages) = seedDocument(1)
+        val source = data()
+        try {
+            val (other, otherPages) = seedDocument(1)
+            val job = source.batch.createJob(owner)
+            awaitTag("batch-status-banner")
+            click("document-$owner")
+            click("document-ai")
+            awaitTag("batch-item-${pages.single()}")
+            click("batch-background")
+            click("document-back")
+            click("document-$other")
+            awaitTag("page-${otherPages.single()}")
+            val ai = ui.onNodeWithTag("document-ai")
+            ai.assertIsNotEnabled().performTouchInput { click(center) }
+            val explanation = context.getString(R.string.batch_other_document)
+            ui.waitUntil(10_000) { ui.onAllNodesWithText(explanation).fetchSemanticsNodes().isNotEmpty() }
+            ui.onNodeWithTag("batch-ai-start").assertDoesNotExist()
+            assertEquals(1, source.batch.observeJobs().first().count { it.status == BatchJobStatus.QUEUED })
+            capture("s04-batch-conflict")
+            source.batch.cancelJob(job.id)
+            awaitResult(R.string.batch_status_cancelled)
+            awaitEnabled("document-ai")
+            ui.waitUntil(10_000) { ui.onAllNodesWithText(explanation).fetchSemanticsNodes().isEmpty() }
+            click("document-ai")
+            awaitEnabled("batch-ai-start")
+        } finally {
+            source.batch.observeJobs().first().filter { it.documentId == owner }.forEach {
+                source.batch.cancelJob(it.id)
+                source.batch.dismissJob(it.id)
+            }
+            source.documents.deleteDocuments(setOf(owner))
+        }
+        Unit
+    }
+
     @Test fun terminalBannerIsRetainedUntilAcknowledgedAndNewerWorkWins() = runBlocking {
         importSyntheticModel()
         val (doc, pages) = seedDocument(1)
