@@ -42,6 +42,7 @@ internal data class DetailGridViewport(
     val columns: Int,
     val firstVisibleSlot: Int,
     val lastVisibleSlot: Int,
+    val entryPageId: String,
     val layoutKey: String,
     val targetPageId: String
 ) : java.io.Serializable {
@@ -54,7 +55,7 @@ internal data class DetailGridViewport(
         val rowStart = anchor - anchor % columns
         val targetSlot = target - rowStart
         if (target >= 0 && (anchorId == null || !sameLayout ||
-                targetSlot !in firstVisibleSlot..lastVisibleSlot)) {
+                (targetPageId != entryPageId && targetSlot !in firstVisibleSlot..lastVisibleSlot))) {
             return target to 0
         }
         return anchor to if (sameLayout && anchorId != null) offset else 0
@@ -63,17 +64,23 @@ internal data class DetailGridViewport(
     companion object {
         fun capture(documentId: String, grid: LazyGridState?, layoutKey: String, pageId: String): DetailGridViewport {
             val layout = grid?.layoutInfo
-            val visible = layout?.visibleItemsInfo.orEmpty().filter {
-                it.offset.y < layout!!.viewportEndOffset && it.offset.y + it.size.height > layout.viewportStartOffset
-            }
+            val visible = layout?.let { bounds ->
+                bounds.visibleItemsInfo.filter {
+                    it.offset.y < bounds.viewportEndOffset && it.offset.y + it.size.height > bounds.viewportStartOffset
+                }
+            }.orEmpty()
             val index = grid?.firstVisibleItemIndex ?: 0
             val anchor = visible.firstOrNull { it.index == index }
             val columns = (visible.maxOfOrNull { it.column } ?: 0).plus(1).coerceAtLeast(1)
             val rowStart = index - index % columns
+            val fullyVisible = visible.filter { item ->
+                layout != null && item.offset.y >= layout.viewportStartOffset &&
+                    item.offset.y + item.size.height <= layout.viewportEndOffset
+            }
             return DetailGridViewport(
                 documentId, anchor?.key as? String, index, grid?.firstVisibleItemScrollOffset ?: 0,
-                columns, (visible.minOfOrNull { it.index } ?: index) - rowStart,
-                (visible.maxOfOrNull { it.index } ?: (index - 1)) - rowStart, layoutKey, pageId
+                columns, (fullyVisible.minOfOrNull { it.index } ?: index) - rowStart,
+                (fullyVisible.maxOfOrNull { it.index } ?: (index - 1)) - rowStart, pageId, layoutKey, pageId
             )
         }
     }
