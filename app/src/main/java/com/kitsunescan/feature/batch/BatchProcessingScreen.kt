@@ -7,6 +7,7 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -350,12 +351,24 @@ internal fun BatchProgressScreen(
                 }
             }
 
+            val running = currentJob.status == BatchJobStatus.RUNNING
+            val target = remember(currentJob.id, running, items, activeLive?.currentItemId) {
+                if (running) batchFollowTarget(currentJob.id, items, activeLive?.currentItemId) else null
+            }
+            // Job and row flows arrive independently. Anchor the first non-empty frame on re-entry.
+            val listState = key(currentJob.id, items.isNotEmpty()) {
+                rememberLazyListState(initialFirstVisibleItemIndex = target?.index ?: 0)
+            }
+            val follow = if (running) key(currentJob.id) {
+                Modifier.batchListFollow(listState, target)
+            } else Modifier
             LazyColumn(
-                modifier = Modifier.weight(1f).fillMaxWidth().testTag("batch-items-list"),
+                state = listState,
+                modifier = Modifier.weight(1f).fillMaxWidth().testTag("batch-items-list").then(follow),
                 contentPadding = PaddingValues(horizontal = ScanSpacing.page, vertical = ScanSpacing.small),
                 verticalArrangement = Arrangement.spacedBy(ScanSpacing.small)
             ) {
-                items(items, key = { it.id }) { item ->
+                items(items, key = { it.pageId }) { item ->
                     val statusText = when (item.status) {
                         BatchItemStatus.PENDING -> stringResource(R.string.batch_item_pending)
                         BatchItemStatus.RUNNING -> stringResource(R.string.batch_item_running)

@@ -71,6 +71,8 @@ capture_portrait() {
     s01-rename.png s04-rename.png
   capture "$label/batch" 'com.kitsunescan.feature.BatchProcessingUiTest#documentDetailBatchRunsForegroundServiceAndCommitsAllPages' \
     s11-batch.png
+  capture "$label/batch-follow" 'com.kitsunescan.feature.BatchProcessingUiTest#runningSelectionFollowsLastPageAndReopensAtItsActualId' \
+    s12-follow.png
   capture "$label/scanner" 'com.kitsunescan.feature.MlKitScannerSettingsTest#scannerSettingsKeepModeAndDpiWithoutPageFilterChoices' \
     s17-scanner.png
   capture "$label/reuse" "$test_suite#editorPreviewRoundTrips" editor-reuse.csv editor-reuse-nanos.txt
