@@ -343,7 +343,9 @@ Android 端已接入共享预处理、单页和批量选择、Room v6 以及 S36
 - [Android #347](https://github.com/sirarikako/KitsuneScan/actions/runs/49296778694) 通过构建、单元测试、Lint、API 36 四分片（291 项通过）、Standard 固定签名覆盖安装、Standard 与私有 QNN 交付及 Required verification。[正式引擎门禁](https://github.com/sirarikako/KitsuneScan/actions/runs/49296778781)通过。[翻页截图与绘制记录](https://github.com/sirarikako/KitsuneScan/actions/runs/49296778694/artifacts/16757941164)记录了正常翻页和受控慢加载的自动化结果。
 
 
-## P1-C1 S04 进入 S05 后的加载期返回
+## P1-C1 S04 进入 S05 后的加载期返回（[PR #67](https://github.com/sirarikako/KitsuneScan/pull/67)）
 
 - Android 实现覆盖 S04 返回监听交接，区分草稿身份确认和初次预览。顶栏与系统返回共用当前会话的退出保护，已知无修改的草稿经事务清理，恢复草稿使用原有确认弹窗。已接收的返回无需等待正式位图。
 - 加入真实详情入口与编辑器的异步门控回归。CI、独立 Review 和大图真机验收以本阶段 PR 记录为准。
+- 所有者确认 `28f370352f3fb96773fa12622ec646821d30302a`（versionCode `3521`）的加载期返回与实际交互通过真机验收。[Android #352](https://github.com/sirarikako/KitsuneScan/actions/runs/49420063478) 通过完整 CI 与固定签名交付。
+- Review 修正保留提前退出的合法关闭帧，覆盖 SNAPSHOT／BITMAP 阶段、合法或不可用缩略图，以及中断预览后保存／放弃事务失败的恢复。修正后的提交等待独立差分 Review。

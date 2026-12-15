@@ -239,6 +239,7 @@ internal class EditorTransactionController(
                 bitmap = latest.bitmap,
                 previewFailed = latest.previewFailed,
                 closed = true,
+                closedEntryRevisionId = active.workingRevisionId.takeIf { interruptedPreview },
                 pageIds = latest.pageIds
             )
         }

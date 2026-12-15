@@ -134,9 +134,10 @@ internal fun DraftWorkspace(
                     preparingCrop = state.geometryPreparing,
                     modifier = Modifier.fillMaxSize(),
                     entryPreview = thumbnail?.bitmap,
+                    showEmptyFailure = !state.closed,
                     showProgress = when {
                         pageTurn != null -> showTurnProgress
-                        thumbnail != null -> editorBitmap == null && showEntryProgress
+                        thumbnail != null -> !state.closed && editorBitmap == null && showEntryProgress
                         else -> state.busy || state.parameterExitPending
                     },
                     heldPageFrame = heldPage?.frame,
@@ -180,7 +181,7 @@ internal fun DraftWorkspace(
                     }
                     // The snackbar occupies the bottom of the canvas during a failed
                     // candidate handoff. Keep the retry button clear of its hit area.
-                    else if (!state.busy) Surface(Modifier.align(Alignment.Center)) {
+                    else if (!state.busy && !state.closed) Surface(Modifier.align(Alignment.Center)) {
                         Column(Modifier.padding(8.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                             Text(stringResource(R.string.preview_failed))
                             val retryPreview = if (state.previewFailed && state.draft != null) vm::retryWorkspacePreview
@@ -284,7 +285,7 @@ internal fun DraftWorkspace(
                     visit.paintedIdentity?.page, visit.paintedRasterId, heldPage != null, visit.paintedImage,
                     visit.viewport, bottom,
                     if (pageTurn != null) showTurnProgress
-                    else if (thumbnail != null) editorBitmap == null && showEntryProgress
+                    else if (thumbnail != null) !state.closed && editorBitmap == null && showEntryProgress
                     else state.busy || state.parameterExitPending
                 ))
             }
@@ -296,6 +297,7 @@ internal const val ENTRY_PREVIEW_PROGRESS_DELAY_MS = 250L
 
 private fun mainEntryPreviewMatches(state: EditorState, entry: EditorEntryPreview, raster: PageThumbnailRaster): Boolean =
     entry.session == state.sessionId && raster.page.id == state.pageId &&
-        state.workspace == EditorWorkspace.main && !state.closed && !state.previewFailed &&
-        (state.draft == null || state.draft.workingRevisionId == raster.head.revisionId) &&
-        (state.snapshot == null || raster.matches(state.snapshot))
+        state.workspace == EditorWorkspace.main && !state.previewFailed &&
+        (state.snapshot == null || raster.matches(state.snapshot)) &&
+        (if (state.closed) state.closedEntryRevisionId == raster.head.revisionId
+        else state.draft == null || state.draft.workingRevisionId == raster.head.revisionId)

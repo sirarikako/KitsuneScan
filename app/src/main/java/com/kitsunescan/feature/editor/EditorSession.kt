@@ -107,6 +107,7 @@ internal data class EditorState(
     val message: EditorMessage? = null,
     val errorNonce: Long = 0L,
     val closed: Boolean = false,
+    val closedEntryRevisionId: String? = null,
     val pageIds: List<String> = emptyList(),
     val workspace: EditorWorkspace = EditorWorkspace.main,
     val tool: EditorTool? = null,

@@ -15,6 +15,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.MotionDurationScale
+import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.SemanticsActions
@@ -36,7 +37,9 @@ import com.kitsunescan.engine.output.MmSize
 import com.kitsunescan.engine.renderer.Adjustment
 import com.kitsunescan.engine.renderer.RenderSpec
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.*
 import org.junit.Rule
@@ -45,6 +48,7 @@ import org.junit.runner.RunWith
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import java.io.IOException
+import java.io.File
 import java.util.UUID
 
 @RunWith(AndroidJUnit4::class)
@@ -869,6 +873,118 @@ class EditorBottomChromeStabilityTest {
             assertNull(disposedState.snapshot)
             assertNull(disposedState.bitmap)
             assertTrue(disposedState.pageIds.isEmpty())
+        } finally {
+            ui.runOnIdle { editor.viewModelScope.cancel() }
+            runBlocking { source.documents.deleteDocuments(setOf(document.id)) }
+        }
+    }
+
+    @Test
+    fun snapshotCloseKeepsVerifiedEntryPixelsUntilUnmount() =
+        closeWhileLoading(EditorPreviewStage.SNAPSHOT, withThumbnail = true)
+
+    @Test
+    fun bitmapCloseKeepsVerifiedEntryPixelsUntilUnmount() =
+        closeWhileLoading(EditorPreviewStage.BITMAP, withThumbnail = true)
+
+    @Test
+    fun snapshotCloseWithoutThumbnailKeepsTheCanvasNeutral() =
+        closeWhileLoading(EditorPreviewStage.SNAPSHOT, withThumbnail = false)
+
+    @Test
+    fun bitmapCloseWithRejectedThumbnailKeepsTheCanvasNeutral() =
+        closeWhileLoading(EditorPreviewStage.BITMAP, withThumbnail = true, staleThumbnail = true)
+
+    private fun closeWhileLoading(
+        stage: EditorPreviewStage,
+        withThumbnail: Boolean,
+        staleThumbnail: Boolean = false
+    ) {
+        val app = context.applicationContext as Application
+        val source = runBlocking { ScanData.get(app) }
+        val document = runBlocking { source.documents.createDocument("S05 close during ${stage.name}") }
+        val page = seedPages(source, document.id, 1).single()
+        val session = "loading-close"
+        val entry = if (withThumbnail) runBlocking {
+            val head = checkNotNull(source.documents.observeHead(page).first())
+            val snapshot = source.documents.renderSnapshot(page)
+            val bitmap = source.renderer.render(snapshot, RenderSpec(maxEdge = 96))
+            val expectedHead = if (staleThumbnail) head.copy(generation = head.generation + 1) else head
+            EditorEntryPreview(session, PageThumbnailRaster(snapshot.page, expectedHead, snapshot.geometry, false, bitmap))
+        } else null
+        val editor = EditorViewModel(app, SavedStateHandle())
+        val previewEntered = CompletableDeferred<Unit>()
+        val previewCancelled = CompletableDeferred<Unit>()
+        editor.beforePreview = {
+            if (it == stage) {
+                previewEntered.complete(Unit)
+                try {
+                    awaitCancellation()
+                } finally {
+                    previewCancelled.complete(Unit)
+                }
+            }
+        }
+        var mounted by mutableStateOf(true)
+        var closeCount by mutableIntStateOf(0)
+        ui.setContent {
+            MaterialTheme {
+                if (mounted) EditorScreen(pageId = page, session = session, vm = editor,
+                    entryPreview = entry, close = { closeCount++ })
+            }
+        }
+
+        fun canvasPixel(): Int {
+            val bitmap = ui.onNodeWithTag("workspace-visual-canvas").captureToImage().asAndroidBitmap()
+            return try {
+                bitmap.getPixel(bitmap.width / 2, bitmap.height / 2)
+            } finally {
+                bitmap.recycle()
+            }
+        }
+
+        try {
+            ui.waitUntil(20_000) { previewEntered.isCompleted }
+            awaitEnabled("editor-back")
+            val validEntry = withThumbnail && !staleThumbnail
+            val thumbnail = ui.onNodeWithTag("editor-entry-preview")
+            val before = if (validEntry) {
+                thumbnail.assertIsDisplayed()
+                canvasPixel()
+            } else null
+            if (!validEntry) thumbnail.assertDoesNotExist()
+
+            ui.onNodeWithTag("editor-back").performClick()
+            // The host acknowledges close and deliberately keeps the editor mounted.
+            ui.waitUntil(20_000) { editor.state.value.closed && closeCount == 1 && previewCancelled.isCompleted }
+            assertNull(editor.state.value.bitmap)
+            ui.onNodeWithTag("workspace-visual-canvas").assertIsDisplayed()
+            ui.onNodeWithText(context.getString(R.string.preview_failed)).assertDoesNotExist()
+            ui.onNodeWithTag("editor-preview-progress").assertDoesNotExist()
+            ui.onNodeWithTag("editor-preview-retry").assertDoesNotExist()
+            if (validEntry) {
+                thumbnail.assertIsDisplayed()
+                assertEquals(before, canvasPixel())
+            } else {
+                thumbnail.assertDoesNotExist()
+                if (stage == EditorPreviewStage.BITMAP) ui.onNodeWithTag("editor-preview-empty").assertIsDisplayed()
+            }
+
+            if (InstrumentationRegistry.getArguments().getString("comparisonScreenshots") == "true" && stage == EditorPreviewStage.SNAPSHOT && validEntry) {
+                val directory = File(context.cacheDir, "comparison-screenshots").apply { mkdirs() }
+                val bitmap = ui.onRoot().captureToImage().asAndroidBitmap()
+                try {
+                    File(directory, "p1c1-s05-closed.png").outputStream().use {
+                        check(bitmap.compress(Bitmap.CompressFormat.PNG, 100, it))
+                    }
+                } finally {
+                    bitmap.recycle()
+                }
+            }
+            ui.runOnIdle { mounted = false }
+            ui.onNodeWithTag("workspace-visual-canvas").assertDoesNotExist()
+            assertNull(entry?.candidate)
+            assertEquals(1, closeCount)
         } finally {
             ui.runOnIdle { editor.viewModelScope.cancel() }
             runBlocking { source.documents.deleteDocuments(setOf(document.id)) }

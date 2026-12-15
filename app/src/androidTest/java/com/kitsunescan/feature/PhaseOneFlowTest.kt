@@ -1215,6 +1215,94 @@ class PhaseOneFlowTest {
         }
     }
 
+    @Test fun interruptedPreviewSaveFailureKeepsDraftAndAllowsRetry() =
+        loadingBackWriteFailureThenRetry("editor-save")
+
+    @Test fun interruptedPreviewDiscardFailureKeepsDraftAndAllowsRetry() =
+        loadingBackWriteFailureThenRetry("editor-discard")
+
+    private fun loadingBackWriteFailureThenRetry(action: String) {
+        val page = seedPage(color = entryColor)
+        val dirty = seedDirtyDraft(page)
+        awaitGridPixels(page)
+        val editor = editor()
+        val rendering = CompletableDeferred<Unit>()
+        val releaseObsolete = CompletableDeferred<Unit>()
+        val obsoleteReturned = CompletableDeferred<Unit>()
+        val retryWriting = CompletableDeferred<Unit>()
+        val releaseWrite = CompletableDeferred<Unit>()
+        val writes = AtomicInteger()
+        editor.beforePreview = { stage ->
+            if (stage == EditorPreviewStage.BITMAP) {
+                withContext(NonCancellable) {
+                    rendering.complete(Unit)
+                    releaseObsolete.await()
+                }
+                obsoleteReturned.complete(Unit)
+                throw IOException("Late error from the interrupted image load")
+            }
+        }
+        editor.beforeWrite = {
+            if (writes.incrementAndGet() == 1) throw IOException("Injected closing write failure")
+            retryWriting.complete(Unit)
+            releaseWrite.await()
+        }
+        try {
+            click("page-$page")
+            ui.waitUntil(20_000) { rendering.isCompleted }
+            val session = editor.state.value.sessionId
+            click("editor-back")
+            click(action)
+            awaitEnabled("editor-preview-retry")
+            val error = ui.activity.getString(R.string.editor_error)
+            ui.waitUntil(20_000) { ui.onAllNodes(hasText(error)).fetchSemanticsNodes().isNotEmpty() }
+            ui.onNodeWithText(error).assertIsDisplayed()
+            val failed = editor.state.value
+            assertTrue(failed.previewFailed)
+            assertFalse(failed.closed)
+            assertFalse(failed.busy)
+            assertEquals(session, failed.sessionId)
+            assertEquals(dirty, failed.draft)
+            val documents = data().documents
+            assertEquals(dirty, runBlocking { documents.observeDrafts().first().single { it.pageId == page } })
+            assertEquals(dirty.baseRevisionId, runBlocking { documents.renderSnapshot(page).revision.id })
+            assertEquals(1, writes.get())
+            assertFalse(obsoleteReturned.isCompleted)
+
+            editor.beforePreview = {}
+            click("editor-preview-retry")
+            awaitEnabled("editor-done")
+            val reloaded = editor.state.value
+            assertEquals(dirty.workingRevisionId, reloaded.snapshot?.revision?.id)
+            assertNotNull(reloaded.bitmap)
+            releaseObsolete.complete(Unit)
+            ui.waitUntil(20_000) { obsoleteReturned.isCompleted }
+            ui.runOnIdle {
+                assertEquals(session, editor.state.value.sessionId)
+                assertSame(reloaded.bitmap, editor.state.value.bitmap)
+                assertFalse(editor.state.value.previewFailed)
+                assertFalse(editor.state.value.closed)
+                assertEquals(dirty, editor.state.value.draft)
+            }
+
+            click("editor-back")
+            click(action)
+            ui.waitUntil(20_000) { retryWriting.isCompleted }
+            systemEditorBack(times = 2)
+            assertEquals(2, writes.get())
+            releaseWrite.complete(Unit)
+            assertDetailAfterLoadingBack(page)
+            val expectedHead = if (action == "editor-save") dirty.workingRevisionId else dirty.baseRevisionId
+            assertEquals(expectedHead, runBlocking { documents.renderSnapshot(page).revision.id })
+            assertEquals(2, writes.get())
+        } finally {
+            editor.beforePreview = {}
+            editor.beforeWrite = {}
+            releaseObsolete.complete(Unit)
+            releaseWrite.complete(Unit)
+        }
+    }
+
     private fun loadingBackWithDirtyDraft(action: String) {
         val page = seedPage(color = entryColor)
         val dirty = seedDirtyDraft(page)
