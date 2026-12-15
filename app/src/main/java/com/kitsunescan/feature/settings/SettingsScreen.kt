@@ -26,7 +26,6 @@ import androidx.compose.ui.unit.dp
 import com.kitsunescan.R
 import com.kitsunescan.core.data.ScanData
 import com.kitsunescan.core.designsystem.*
-import com.kitsunescan.engine.renderer.PageFilter
 import com.kitsunescan.feature.quality.QualityPresetSettingsContent
 import com.kitsunescan.feature.output.CalibrationOutput
 import kotlinx.coroutines.launch
@@ -150,12 +149,6 @@ fun SettingsScreen(activity: Activity, start: SettingsStart = SettingsStart.HOME
                         SettingsEntry(ScanIcon.SCAN, stringResource(R.string.settings_mlkit_mode),
                             { navigate(SettingsPage.MLKIT_MODE) }, Modifier.testTag("settings-mlkit-mode"),
                             stringResource(settings.mlKitScannerMode.labelRes()))
-                        SettingsGroup(stringResource(R.string.settings_default_filter))
-                        ChoiceGroup(listOf(PageFilter.ORIGINAL to R.string.editor_original,
-                            PageFilter.ENHANCE to R.string.editor_enhance, PageFilter.GRAYSCALE to R.string.editor_gray,
-                            PageFilter.BLACK_WHITE to R.string.editor_bw), settings.defaultFilter) { value ->
-                            prefs.update { it.copy(defaultFilter = value) }
-                        }
                         SettingsGroup(stringResource(R.string.pdf_quality))
                         Column(Modifier.selectableGroup()) {
                             listOf(150, 200, 300, 600).forEach { dpi ->

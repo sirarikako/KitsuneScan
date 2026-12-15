@@ -2,8 +2,6 @@ package com.kitsunescan.core.data
 
 import androidx.room.withTransaction
 import com.kitsunescan.engine.output.MmSize
-import com.kitsunescan.engine.renderer.Adjustment
-import com.kitsunescan.engine.renderer.PageFilter
 import com.kitsunescan.engine.renderer.Quad
 import kotlinx.coroutines.CancellationException
 import java.util.UUID
@@ -37,7 +35,6 @@ class DocumentRepository internal constructor(private val db: ScanDatabase, priv
         documentId: String, sourceAssetId: String, width: Int, height: Int,
         pdfPageIndex: Int? = null,
         physicalWidthMm: Double? = null, physicalHeightMm: Double? = null,
-        initialFilter: PageFilter = PageFilter.ORIGINAL,
         beforePageId: String? = null
     ): PageRow = db.withTransaction {
         checkNotNull(dao.document(documentId))
@@ -59,9 +56,7 @@ class DocumentRepository internal constructor(private val db: ScanDatabase, priv
             physicalWidthMm ?: inherited?.width, physicalHeightMm ?: inherited?.height,
             if (physicalWidthMm != null) "PDF" else if (inherited != null) "USER_DEFAULT" else "UNKNOWN")
         dao.insertGeometry(geometry)
-        val adjustment = if (initialFilter == PageFilter.ORIGINAL) null else
-            AdjustmentRow(id(), page.id, Adjustment(filter = initialFilter).json()).also { dao.insertAdjustment(it) }
-        val revision = EditRevisionRow(id(), page.id, geometry.id, adjustmentId = adjustment?.id, createdAt = now())
+        val revision = EditRevisionRow(id(), page.id, geometry.id, createdAt = now())
         dao.insertRevision(revision)
         dao.insertHead(PageHeadRow(page.id, revision.id))
         dao.touch(documentId, now())

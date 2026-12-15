@@ -219,7 +219,6 @@
     <string name="editor_straighten_reset">Reset angle to edit corners</string>
     <string name="editor_compare_handle">Drag comparison divider</string>
     <string name="editor_continue">Keep editing</string>
-    <string name="settings_default_filter">Default filter for new pages</string>
     <string name="output_print_layout">Print layout</string>
     <string name="output_format">File format</string>
     <string name="output_quality">Output quality</string>

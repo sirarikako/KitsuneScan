@@ -67,6 +67,8 @@ capture_portrait() {
   capture "$label" "$test_suite#brushesInheritComparisonAndOnlyConfirmWithNewStrokes" \
     s11-handwriting.png s13-result.png s13-more.png s13-slide.png s13-discard.png s36-result.png s36-erase.png s36-magnifier.png s36-magnifier-bottom.png
   capture_workspace "$label"
+  capture "$label/scanner" 'com.kitsunescan.feature.MlKitScannerSettingsTest#scannerSettingsKeepModeAndDpiWithoutPageFilterChoices' \
+    s17-scanner.png
   capture "$label/reuse" "$test_suite#editorPreviewRoundTrips" editor-reuse.csv editor-reuse-nanos.txt
   capture_share "$label"
   capture_print "$label"

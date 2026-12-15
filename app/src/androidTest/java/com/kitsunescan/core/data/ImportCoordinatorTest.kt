@@ -60,22 +60,35 @@ class ImportCoordinatorTest {
         } finally { pdf.close() }
     }
 
-    @Test fun defaultFilterOnlyAppliesToNewPages() = runBlocking {
-        var filter = PageFilter.ORIGINAL
-        val configured = ImportCoordinator(db, store, repo) { filter }
-        val doc = repo.createDocument("defaults")
-        configured.import(doc.id, "IMAGE") { ByteArrayInputStream(imageBytes()) }
-        filter = PageFilter.GRAYSCALE
-        configured.import(doc.id, "IMAGE") { ByteArrayInputStream(imageBytes()) }
-        val pages = repo.observePages(doc.id).first()
-        assertEquals(PageFilter.ORIGINAL, Adjustment.parse(repo.renderSnapshot(pages[0].id).adjustment?.parametersJson).filter)
-        assertEquals(PageFilter.GRAYSCALE, Adjustment.parse(repo.renderSnapshot(pages[1].id).adjustment?.parametersJson).filter)
-        filter = PageFilter.BLACK_WHITE
-        configured.import(doc.id, "PDF") { ByteArrayInputStream(pdfBytes()) }
-        assertEquals(PageFilter.GRAYSCALE, Adjustment.parse(repo.renderSnapshot(pages[1].id).adjustment?.parametersJson).filter)
-        assertTrue(repo.observePages(doc.id).first().drop(2).all {
-            Adjustment.parse(repo.renderSnapshot(it.id).adjustment?.parametersJson).filter == PageFilter.BLACK_WHITE
-        })
+    private suspend fun assertOriginal(pageId: String) {
+        assertNull(repo.current(pageId).adjustmentId)
+        val snapshot = repo.renderSnapshot(pageId)
+        assertEquals(PageFilter.ORIGINAL, Adjustment.parse(snapshot.adjustment?.parametersJson).filter)
+    }
+
+    private suspend fun saveFilter(pageId: String, filter: PageFilter): EditRevisionRow {
+        val adjustment = AdjustmentRow(UUID.randomUUID().toString(), pageId,
+            Adjustment(brightness = 20, filter = filter).json())
+        val draft = repo.saveEditorChange(repo.beginDraft(pageId), null, adjustment)
+        return repo.commitDraft(pageId, draft.token, draft.generation)
+    }
+
+    @Test fun appendingImagesAndPdfPagesStartsCleanAndPreservesExistingEdits() = runBlocking {
+        val doc = repo.createDocument("append")
+        val existing = importer.import(doc.id, "IMAGE") { ByteArrayInputStream(imageBytes()) }.single()
+        val history = saveFilter(existing, PageFilter.GRAYSCALE)
+        val current = saveFilter(existing, PageFilter.BLACK_WHITE)
+
+        val image = importer.import(doc.id, "IMAGE") { ByteArrayInputStream(imageBytes()) }.single()
+        val pdf = importer.import(doc.id, "PDF") { ByteArrayInputStream(pdfBytes()) }
+        assertEquals(2, pdf.size)
+        assertOriginal(image)
+        pdf.forEach { assertOriginal(it) }
+        assertEquals(current, repo.current(existing))
+        assertEquals(Adjustment(brightness = 20, filter = PageFilter.BLACK_WHITE),
+            Adjustment.parse(repo.renderSnapshot(existing).adjustment?.parametersJson))
+        assertEquals(Adjustment(brightness = 20, filter = PageFilter.GRAYSCALE),
+            Adjustment.parse(repo.renderSnapshot(existing, history.id).adjustment?.parametersJson))
     }
 
     @Test fun imageIsLinkedAndDocumentFinished() = runBlocking {
@@ -109,7 +122,7 @@ class ImportCoordinatorTest {
         assertNotNull(db.imports().get(asset.id))
         importer.recoverPending()
         importer.recoverPending()
-        assertEquals(1, repo.observePages(doc.id).first().size)
+        assertOriginal(repo.pages(doc.id).single().id)
         assertNull(db.imports().get(asset.id))
     }
 
@@ -126,6 +139,8 @@ class ImportCoordinatorTest {
         store.ingestForDocument("IMAGE", id, 300, assetId(0)) { ByteArrayInputStream(bytes) }
         importer.recoverPending()
         val firstPage = repo.pages(id).single()
+        assertOriginal(firstPage.id)
+        val edited = saveFilter(firstPage.id, PageFilter.ENHANCE)
         // Next asset was published but page linking had not committed.
         store.ingestForDocument("IMAGE", id, 300, assetId(1)) { ByteArrayInputStream(bytes) }
         // The last write was interrupted before its checksum was committed.
@@ -140,6 +155,8 @@ class ImportCoordinatorTest {
         assertEquals((0..2).map(::assetId), repo.pages(id).map { it.sourceAssetId })
         assertEquals(result, recovered.importExternal(request, "ignored on replay"))
         assertEquals(3, repo.pages(id).size)
+        assertEquals(edited, repo.current(firstPage.id))
+        repo.pages(id).drop(1).forEach { assertOriginal(it.id) }
         assertEquals(1, repo.observeDocuments().first().size)
         assertTrue(db.imports().pending().isEmpty())
     }
@@ -167,10 +184,12 @@ class ImportCoordinatorTest {
     @Test fun temporaryLinkFailureStopsLaterResourcesAndRetryReusesCommittedPages() = runBlocking {
         val request = stagedImages(4)
         var calls = 0
-        val temporarilyFailing = ImportCoordinator(db, store, repo) {
+        // Image size lookup runs inside the link transaction, after inserting the page.
+        val failingRepo = DocumentRepository(db) {
             if (++calls == 2) error("Injected link transaction failure")
-            PageFilter.ORIGINAL
+            null
         }
+        val temporarilyFailing = ImportCoordinator(db, store, failingRepo)
         try {
             temporarilyFailing.importExternal(request, "test")
             fail("Expected request to pause")

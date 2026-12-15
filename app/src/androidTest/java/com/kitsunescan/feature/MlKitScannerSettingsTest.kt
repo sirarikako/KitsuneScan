@@ -1,6 +1,8 @@
 package com.kitsunescan.feature
 
 import android.content.Context
+import android.graphics.Bitmap
+import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -17,6 +19,7 @@ import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
+import java.io.File
 
 @RunWith(AndroidJUnit4::class)
 class MlKitScannerSettingsTest {
@@ -62,6 +65,25 @@ class MlKitScannerSettingsTest {
     private fun click(tag: String) {
         ui.waitUntil(20_000) { ui.onAllNodes(hasTestTag(tag) and isEnabled()).fetchSemanticsNodes().isNotEmpty() }
         ui.onNodeWithTag(tag).performClick()
+    }
+
+    @Test fun scannerSettingsKeepModeAndDpiWithoutPageFilterChoices() {
+        click("settings-open")
+        click("settings-scanner")
+        ui.waitUntil(20_000) { ui.onAllNodesWithTag("settings-mlkit-mode").fetchSemanticsNodes().isNotEmpty() }
+        ui.onNodeWithTag("choice-dpi-300").assertExists()
+        listOf(R.string.editor_original, R.string.editor_enhance, R.string.editor_gray, R.string.editor_bw)
+            .forEach { ui.onNodeWithText(ui.activity.getString(it)).assertDoesNotExist() }
+        if (InstrumentationRegistry.getArguments().getString("comparisonScreenshots") == "true") {
+            val file = File(context.cacheDir, "comparison-screenshots/s17-scanner.png")
+            file.parentFile?.mkdirs()
+            val image = ui.onRoot().captureToImage().asAndroidBitmap()
+            try {
+                file.outputStream().use { check(image.compress(Bitmap.CompressFormat.PNG, 100, it)) }
+            } finally {
+                image.recycle()
+            }
+        }
     }
 
     @Test fun selectModeShowsCurrentValueAndSurvivesActivityRecreation() {

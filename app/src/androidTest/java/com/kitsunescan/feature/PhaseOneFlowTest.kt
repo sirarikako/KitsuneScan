@@ -1,5 +1,6 @@
 package com.kitsunescan.feature
 
+import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.Color
 import android.os.Debug
@@ -15,6 +16,7 @@ import androidx.test.platform.app.InstrumentationRegistry
 import com.kitsunescan.MainActivity
 import com.kitsunescan.core.data.RestorationRow
 import com.kitsunescan.core.data.ScanData
+import com.kitsunescan.core.designsystem.UiPreferences
 import com.kitsunescan.engine.output.MmSize
 import com.kitsunescan.engine.renderer.Adjustment
 import com.kitsunescan.engine.renderer.GeometryEdits
@@ -141,6 +143,32 @@ class PhaseOneFlowTest {
 
     @After fun clean() {
         documentId?.let { id -> runBlocking { data().documents.deleteDocuments(setOf(id)) } }
+    }
+
+    @Test fun legacyFilterIsIgnoredBySettingsAndProductionImporter() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val stored = context.getSharedPreferences("scan_ui", Context.MODE_PRIVATE)
+        val key = "default_filter"
+        val previous = stored.getString(key, null)
+        try {
+            stored.edit().putString(key, PageFilter.BLACK_WHITE.name).commit()
+            val page = seedPage()
+            assertNull(runBlocking { data().documents.current(page).adjustmentId })
+            // A stale value of the wrong type must not even be read as a string.
+            stored.edit().putInt(key, 7).commit()
+            ui.runOnIdle { UiPreferences(context).update { it } }
+            assertEquals(7, stored.getInt(key, -1))
+            runBlocking {
+                val scan = data()
+                val doc = checkNotNull(documentId)
+                val source = scan.documents.pages(doc).single().sourceAssetId
+                val bytes = scan.assets.openVerified(source).use { it.readBytes() }
+                val extra = scan.importer.import(doc, "IMAGE") { ByteArrayInputStream(bytes) }.single()
+                assertNull(scan.documents.current(extra).adjustmentId)
+            }
+        } finally {
+            stored.edit().putString(key, previous).commit()
+        }
     }
 
     @Test fun editUndoRedoCommitAndReopen() {
