@@ -9,7 +9,6 @@ import com.kitsunescan.core.data.DocumentRepository
 import com.kitsunescan.core.data.PendingImportRow
 import com.kitsunescan.core.data.ScanDatabase
 import com.kitsunescan.core.storage.AssetStore
-import com.kitsunescan.engine.renderer.PageFilter
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.sync.Mutex
@@ -27,8 +26,7 @@ private data class PageInfo(
 
 /** A reservation survives process death; READY assets are linked exactly once. */
 class ImportCoordinator internal constructor(
-    private val db: ScanDatabase, private val store: AssetStore, private val repo: DocumentRepository,
-    private val defaultFilter: () -> PageFilter = { PageFilter.ORIGINAL }
+    private val db: ScanDatabase, private val store: AssetStore, private val repo: DocumentRepository
 ) {
     private val mutex = Mutex()
     fun observeImports() = db.imports().observe()
@@ -159,12 +157,11 @@ class ImportCoordinator internal constructor(
         }
         return db.withTransaction {
             if (db.imports().get(asset.id) == null) return@withTransaction emptyList()
-            val filter = defaultFilter()
             val beforePageId = externalIds?.takeIf { pages.size == 1 && asset.kind == "IMAGE" }
                 ?.let { insertionAnchor(pending, it) }
             val pageIds = pages.map { page ->
                 repo.appendPage(pending.documentId, asset.id,
-                    page.width, page.height, page.pdfIndex, page.widthMm, page.heightMm, filter, beforePageId).id
+                    page.width, page.height, page.pdfIndex, page.widthMm, page.heightMm, beforePageId = beforePageId).id
             }
             repo.finishDocument(pending.documentId)
             check(db.imports().complete(asset.id) == 1)

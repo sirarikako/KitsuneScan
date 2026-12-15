@@ -23,6 +23,7 @@ import com.kitsunescan.core.data.ScanData
 import com.kitsunescan.feature.editor.EditorPreviewStage
 import com.kitsunescan.feature.editor.EditorTransactionResult
 import com.kitsunescan.feature.editor.EditorViewModel
+import com.kitsunescan.feature.editor.seedAlignedRestoration
 import com.kitsunescan.engine.output.MmSize
 import com.kitsunescan.engine.renderer.PageFilter
 import com.kitsunescan.engine.renderer.Adjustment
@@ -100,7 +101,7 @@ class VersionHistoryAndLifecycleTest {
         verifyCancelledPreviewRecovery(filter = true)
 
     private fun verifyCancelledPreviewRecovery(filter: Boolean) {
-        val (page, vm) = openDraftForPreviewFailure(Color.BLUE)
+        val (page, vm) = openDraftForPreviewFailure(Color.BLUE, withResult = true)
         ui.runOnIdle { vm.adjustment(Adjustment(contrast = 5)) }
         click("editor-undo")
         awaitEnabled("editor-redo")
@@ -164,7 +165,7 @@ class VersionHistoryAndLifecycleTest {
     }
 
     @Test fun failedOverviewExitRetriesUntilReadyAndCommitsOnlyOnce() {
-        val (page, vm) = openDraftForPreviewFailure()
+        val (page, vm) = openDraftForPreviewFailure(withResult = true)
         val before = checkNotNull(vm.state.value.draft)
         val count = runBlocking { vm.loadRevisionHistory().size }
         var writes = 0
@@ -211,7 +212,7 @@ class VersionHistoryAndLifecycleTest {
     }
 
     @Test fun failedOverviewCanDiscardOrChangeTargetAndHdFailureDoesNotBlockExit() {
-        val (page, vm) = openDraftForPreviewFailure()
+        val (page, vm) = openDraftForPreviewFailure(withResult = true)
         ui.runOnIdle { vm.adjustment(Adjustment(contrast = 4)) }
         click("editor-undo")
         awaitEnabled("editor-redo")
@@ -252,7 +253,7 @@ class VersionHistoryAndLifecycleTest {
     }
 
     @Test fun immediateExitSealsLastSliderValueAndContinueReusesMatchingFrame() {
-        val (_, vm) = openDraftForPreviewFailure()
+        val (_, vm) = openDraftForPreviewFailure(withResult = true)
         click("editor-tab-1")
         awaitEnabled("adjust-slider-" + R.string.editor_brightness)
         val target = Adjustment(brightness = -35, contrast = 12, sharpen = 55)
@@ -288,7 +289,7 @@ class VersionHistoryAndLifecycleTest {
 
     @Test
     fun lateParameterPreviewCannotPublishAfterUndoRetryOrExit() {
-        val (page, vm) = openDraftForPreviewFailure()
+        val (page, vm) = openDraftForPreviewFailure(withResult = true)
         val entry = checkNotNull(vm.state.value.draft)
         val original = checkNotNull(vm.state.value.bitmap)
         val started = CompletableDeferred<Unit>()
@@ -335,7 +336,7 @@ class VersionHistoryAndLifecycleTest {
 
     @Test
     fun sliderHistoryStaysInMemoryAndPreviewRetryKeepsOneCommittedAdjustment() {
-        val (page, editor) = openDraftForPreviewFailure()
+        val (page, editor) = openDraftForPreviewFailure(withResult = true)
         val original = checkNotNull(editor.state.value.draft)
         val bitmap = checkNotNull(editor.state.value.bitmap)
         click("editor-tab-1")
@@ -391,7 +392,7 @@ class VersionHistoryAndLifecycleTest {
 
     @Test
     fun adjustmentWriteFailureRetainsSessionAcrossRotationAndRetriesOnlyPreviewAfterCommit() {
-        val (page, editor) = openDraftForPreviewFailure()
+        val (page, editor) = openDraftForPreviewFailure(withResult = true)
         val source = data()
         val original = checkNotNull(editor.state.value.draft)
         click("editor-tab-1")
@@ -429,7 +430,7 @@ class VersionHistoryAndLifecycleTest {
 
     @Test
     fun equalAndAbandonedSessionsPreservePageRedoAndRepeatedVisitsAreSeparate() {
-        val (page, vm) = openDraftForPreviewFailure()
+        val (page, vm) = openDraftForPreviewFailure(withResult = true)
         fun versions() = runBlocking { vm.loadRevisionHistory().size }
         val count = versions()
         val head = runBlocking { data().documents.current(page) }
@@ -1033,8 +1034,12 @@ class VersionHistoryAndLifecycleTest {
         }
     }
 
-    private fun openDraftForPreviewFailure(color: Int = Color.WHITE): Pair<String, EditorViewModel> {
+    private fun openDraftForPreviewFailure(
+        color: Int = Color.WHITE,
+        withResult: Boolean = false
+    ): Pair<String, EditorViewModel> {
         val (document, page) = seedPage(count = 2, color = color)
+        if (withResult) seedAlignedRestoration(data(), page)
         click("document-$document")
         click("page-$page")
         awaitEnabled("editor-done")

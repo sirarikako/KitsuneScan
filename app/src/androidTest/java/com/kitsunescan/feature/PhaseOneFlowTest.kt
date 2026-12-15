@@ -1,5 +1,6 @@
 package com.kitsunescan.feature
 
+import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.Color
 import android.os.Debug
@@ -15,6 +16,7 @@ import androidx.test.platform.app.InstrumentationRegistry
 import com.kitsunescan.MainActivity
 import com.kitsunescan.core.data.RestorationRow
 import com.kitsunescan.core.data.ScanData
+import com.kitsunescan.core.designsystem.UiPreferences
 import com.kitsunescan.engine.output.MmSize
 import com.kitsunescan.engine.renderer.Adjustment
 import com.kitsunescan.engine.renderer.GeometryEdits
@@ -49,6 +51,7 @@ import com.kitsunescan.feature.editor.EditorViewModel
 import kotlinx.coroutines.awaitCancellation
 import com.kitsunescan.feature.editor.CropRatio
 import com.kitsunescan.feature.editor.fittedGeometryImage
+import com.kitsunescan.feature.editor.seedAlignedRestoration
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
@@ -140,6 +143,32 @@ class PhaseOneFlowTest {
 
     @After fun clean() {
         documentId?.let { id -> runBlocking { data().documents.deleteDocuments(setOf(id)) } }
+    }
+
+    @Test fun legacyFilterIsIgnoredBySettingsAndProductionImporter() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val stored = context.getSharedPreferences("scan_ui", Context.MODE_PRIVATE)
+        val key = "default_filter"
+        val previous = stored.getString(key, null)
+        try {
+            stored.edit().putString(key, PageFilter.BLACK_WHITE.name).commit()
+            val page = seedPage()
+            assertNull(runBlocking { data().documents.current(page).adjustmentId })
+            // A stale value of the wrong type must not even be read as a string.
+            stored.edit().putInt(key, 7).commit()
+            ui.runOnIdle { UiPreferences(context).update { it } }
+            assertEquals(7, stored.getInt(key, -1))
+            runBlocking {
+                val scan = data()
+                val doc = checkNotNull(documentId)
+                val source = scan.documents.pages(doc).single().sourceAssetId
+                val bytes = scan.assets.openVerified(source).use { it.readBytes() }
+                val extra = scan.importer.import(doc, "IMAGE") { ByteArrayInputStream(bytes) }.single()
+                assertNull(scan.documents.current(extra).adjustmentId)
+            }
+        } finally {
+            stored.edit().putString(key, previous).commit()
+        }
     }
 
     @Test fun editUndoRedoCommitAndReopen() {
@@ -244,10 +273,16 @@ class PhaseOneFlowTest {
         assertNull(runBlocking { data().documents.renderSnapshot(page).restoration })
         val saved = checkNotNull(editor().state.value.snapshot)
         assertEquals("MOCK", saved.restoration?.actualBackend)
+        awaitEnabled("editor-tab-4")
+        listOf(4, 1, 2).forEach { ui.onNodeWithTag("editor-tab-$it").assertIsEnabled() }
         click("editor-undo")
         awaitEnabled("editor-redo")
+        awaitEnabled("editor-tab-0")
+        listOf(4, 1, 2).forEach { ui.onNodeWithTag("editor-tab-$it").assertIsNotEnabled() }
         click("editor-redo")
         awaitEnabled("editor-undo")
+        awaitEnabled("editor-tab-4")
+        listOf(4, 1, 2).forEach { ui.onNodeWithTag("editor-tab-$it").assertIsEnabled() }
         click("editor-back")
         click("editor-continue")
         click("editor-back")
@@ -319,6 +354,7 @@ class PhaseOneFlowTest {
 
     @Test fun partialThumbnailsRestartOnRevisionChangeAndReuseCompletedPixels() {
         val page = seedPage()
+        seedAlignedRestoration(data(), page)
         open(page)
         val editor = editor()
         val renderer = data().renderer
@@ -373,6 +409,7 @@ class PhaseOneFlowTest {
 
     @Test fun adjustmentResetAndFilterUndoRedo() {
         val page = seedPage()
+        seedAlignedRestoration(data(), page)
         open(page)
         click("editor-tab-2")
         click("filter-GRAYSCALE")
@@ -406,7 +443,9 @@ class PhaseOneFlowTest {
     }
 
     @Test fun workspaceControlsAndCanvasRemainReachable() {
-        val page = seedPage(width = 1800, height = 2400)
+        val page = seedPage(count = 2, width = 1800, height = 2400)
+        val resultPage = runBlocking { data().documents.pages(checkNotNull(documentId)).last().id }
+        seedAlignedRestoration(data(), resultPage)
         val capture = InstrumentationRegistry.getArguments().getString("comparisonScreenshots") == "true"
         val directory = File(ui.activity.cacheDir, "comparison-screenshots")
         if (capture) directory.mkdirs()
@@ -457,6 +496,11 @@ class PhaseOneFlowTest {
             targets.zipWithNext().forEach { (left, right) -> assertTrue(left.right <= right.left) }
             val brushTitle = ui.activity.getString(R.string.brush_title)
             val brushReason = ui.activity.getString(R.string.brush_requires_result)
+            listOf(1, 2).forEach { action ->
+                ui.onNodeWithTag("editor-tab-$action").assertIsNotEnabled().assert(
+                    SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, brushReason)
+                )
+            }
             val brushTab = ui.onNodeWithTag("editor-tab-4").assertIsNotEnabled()
             brushTab.assert(SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Button))
             brushTab.assert(SemanticsMatcher("brush contentDescription contains $brushTitle") { node ->
@@ -493,6 +537,8 @@ class PhaseOneFlowTest {
             ui.onNodeWithTag("geometry-restore-source").assertIsDisplayed()
             observe("s06-workspace", started)
             click("geometry-back")
+            click("editor-next")
+            awaitEnabled("editor-tab-4")
 
             started = SystemClock.elapsedRealtime()
             click("editor-tab-1")
@@ -526,18 +572,15 @@ class PhaseOneFlowTest {
             }
         }
         click("editor-done")
-        awaitEnabled("page-" + page)
+        awaitEnabled("page-" + resultPage)
     }
 
     @Test fun zoomRequestsNativeResolution() {
         val page = seedPage(width = 1800, height = 2400)
+        seedAlignedRestoration(data(), page)
         open(page)
-        ui.onNodeWithTag("editor-tab-4").assertIsDisplayed().assertIsNotEnabled().assert(
-            SemanticsMatcher.expectValue(
-                SemanticsProperties.StateDescription,
-                ui.activity.getString(R.string.brush_requires_result)
-            )
-        )
+        awaitEnabled("editor-tab-4")
+        ui.onNodeWithTag("editor-tab-4").assertIsDisplayed().assertIsEnabled()
         ui.onNodeWithTag("editor-brush-reason").assertDoesNotExist()
         ui.waitUntil(20_000) { ui.onAllNodesWithTag("editor-preview", useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty() }
         ui.onNodeWithTag("editor-canvas").performTouchInput { doubleClick() }
@@ -651,6 +694,7 @@ class PhaseOneFlowTest {
 
     @Test fun freshEditorRestoresSavedEditsAndDropsUnconfirmedCrop() {
         val page = seedPage()
+        seedAlignedRestoration(data(), page)
         open(page)
         click("editor-tab-2")
         click("filter-GRAYSCALE")

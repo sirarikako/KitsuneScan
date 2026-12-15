@@ -7,7 +7,6 @@ import com.kitsunescan.feature.importing.ExternalImportQueue
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import com.kitsunescan.engine.renderer.PageRenderer
-import com.kitsunescan.core.designsystem.persistedDefaultFilter
 import com.kitsunescan.engine.ai.BatchRestorationManager
 import com.kitsunescan.engine.ai.EngineLifecycleEvent
 import com.kitsunescan.engine.ai.LocalRestorationAdapter
@@ -48,7 +47,7 @@ class ScanData private constructor(
                 val outputPreferences = OutputPreferences(appContext)
                 val aiPreferences = LocalAiPreferences(appContext)
                 val repository = DocumentRepository(db, outputPreferences::documentDefault)
-                val importer = ImportCoordinator(db, store, repository) { persistedDefaultFilter(appContext) }
+                val importer = ImportCoordinator(db, store, repository)
                 val managedExternal = withContext(Dispatchers.IO) {
                     ExternalImportQueue.managedDocumentIds(appContext.filesDir)
                 }

@@ -10,7 +10,6 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.core.view.WindowCompat
 import com.materialkolor.dynamicColorScheme
-import com.kitsunescan.engine.renderer.PageFilter
 
 enum class ThemeMode { SYSTEM, LIGHT, DARK }
 enum class ColorSource { BRAND, DYNAMIC, CUSTOM }
@@ -26,7 +25,6 @@ data class UiSettings(
     val canvas: CanvasTone = CanvasTone.DARK_GRAY,
     val scanner: ScannerChoice = ScannerChoice.GOOGLE,
     val pdfDpi: Int = 300,
-    val defaultFilter: PageFilter = PageFilter.ORIGINAL,
     val homeGrid: Boolean = true,
     val homeSortByName: Boolean = false,
     val mlKitScannerMode: MlKitScannerMode = MlKitScannerMode.FULL
@@ -45,7 +43,6 @@ class UiPreferences(context: Context) {
         canvas = read("canvas", CanvasTone.DARK_GRAY),
         scanner = read("scanner", ScannerChoice.GOOGLE),
         pdfDpi = prefs.getInt("pdf_dpi", 300).takeIf { it in listOf(150, 200, 300, 600) } ?: 300,
-        defaultFilter = read("default_filter", PageFilter.ORIGINAL),
         homeGrid = prefs.getBoolean("home_grid", true),
         homeSortByName = prefs.getBoolean("home_sort_by_name", false),
         mlKitScannerMode = MlKitScannerMode.fromStored(prefs.all["mlkit_scanner_mode"])
@@ -59,18 +56,11 @@ class UiPreferences(context: Context) {
         prefs.edit().putString("theme_mode", settings.mode.name)
             .putString("color_source", settings.source.name).putInt("seed", settings.seed)
             .putString("canvas", settings.canvas.name).putString("scanner", settings.scanner.name)
-            .putInt("pdf_dpi", settings.pdfDpi).putString("default_filter", settings.defaultFilter.name)
+            .putInt("pdf_dpi", settings.pdfDpi)
             .putBoolean("home_grid", settings.homeGrid)
             .putBoolean("home_sort_by_name", settings.homeSortByName)
             .putString("mlkit_scanner_mode", settings.mlKitScannerMode.name).apply()
     }
-}
-
-/** Read at import time without constructing Compose state. */
-fun persistedDefaultFilter(context: Context): PageFilter {
-    val name = context.applicationContext.getSharedPreferences("scan_ui", Context.MODE_PRIVATE)
-        .getString("default_filter", null)
-    return PageFilter.entries.firstOrNull { it.name == name } ?: PageFilter.ORIGINAL
 }
 
 val LocalUiPreferences = staticCompositionLocalOf<UiPreferences> { error("Missing UI preferences") }

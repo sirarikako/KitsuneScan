@@ -15,6 +15,7 @@ import com.kitsunescan.R
 import com.kitsunescan.core.data.GeometryRow
 import com.kitsunescan.core.data.hasEquivalentCropGeometry
 import com.kitsunescan.core.designsystem.*
+import com.kitsunescan.engine.renderer.Adjustment
 
 @Composable
 internal fun GeometryScreen(
@@ -42,7 +43,8 @@ internal fun GeometryScreen(
         when {
             next == null -> invalid = true
             next.hasEquivalentCropGeometry(original) -> onClose()
-            snapshot.restoration != null || snapshot.mask != null -> awaitingConfirmation = next
+            snapshot.restoration != null || snapshot.mask != null ||
+                Adjustment.parse(snapshot.adjustment?.parametersJson) != Adjustment() -> awaitingConfirmation = next
             else -> onApply(next)
         }
     }

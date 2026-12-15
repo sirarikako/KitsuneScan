@@ -5,7 +5,9 @@ import android.graphics.Color
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import com.kitsunescan.core.data.*
+import com.kitsunescan.engine.renderer.Adjustment
 import com.kitsunescan.engine.renderer.GeometryEdits
+import com.kitsunescan.engine.renderer.PageFilter
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
@@ -82,6 +84,12 @@ class BatchRestorationIntegrationTest {
         val data = data()
 
         data.aiPreferences.setBinarizationEnabled(true)
+        val previous = pages.associateWith { pageId ->
+            val edit = data.documents.saveEditorChange(data.documents.beginDraft(pageId), null,
+                AdjustmentRow(UUID.randomUUID().toString(), pageId,
+                    Adjustment(contrast = 15, filter = PageFilter.BLACK_WHITE).json()))
+            data.documents.commitDraft(pageId, edit.token, edit.generation)
+        }
         // Create an uncommitted edit draft on page 2 to verify conflict protection.
         val draft = data.documents.beginDraft(pages[1])
         val snap2 = data.documents.renderSnapshot(pages[1], draft.workingRevisionId)
@@ -108,7 +116,9 @@ class BatchRestorationIntegrationTest {
         val revPage1BeforeRetry = data.documents.renderSnapshot(pages[0]).revision.id
         val revPage3BeforeRetry = data.documents.renderSnapshot(pages[2]).revision.id
         assertNull(data.documents.renderSnapshot(pages[1]).restoration)
+        assertEquals(previous.getValue(pages[1]), data.documents.renderSnapshot(pages[1]).revision)
         for (pageId in listOf(pages[0], pages[2])) {
+            assertNull(data.documents.renderSnapshot(pageId).adjustment)
             val row = checkNotNull(data.documents.renderSnapshot(pageId).restoration)
             assertEquals(255, row.whiteBackground)
             data.assets.openVerified(checkNotNull(row.binaryReferenceAssetId)).use {
@@ -133,6 +143,10 @@ class BatchRestorationIntegrationTest {
         assertEquals(revPage1BeforeRetry, data.documents.renderSnapshot(pages[0]).revision.id)
         assertEquals(revPage3BeforeRetry, data.documents.renderSnapshot(pages[2]).revision.id)
         assertEquals("CPU", data.documents.renderSnapshot(pages[1]).restoration?.actualBackend)
+        assertNull(data.documents.renderSnapshot(pages[1]).adjustment)
+        for ((pageId, old) in previous) {
+            assertNotNull(data.documents.renderSnapshot(pageId, old.id).adjustment)
+        }
     }
 
     @Test fun autoResolvesEachPageWithFrozenSettingsAndOnlyStoresChangedRgb() = runBlocking {

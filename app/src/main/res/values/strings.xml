@@ -64,7 +64,7 @@
     <string name="editor_ai_unavailable">AI processing is not connected yet.</string>
     <string name="geometry_restore_source">Restore original range</string>
     <string name="geometry_restore_correction_warning">The full original cannot keep the current perspective or straighten correction without blank areas. Restore the full range, keep rotation and flips, and clear the physical size if necessary?</string>
-    <string name="editor_geometry_invalidates_ai">Changing the crop or image orientation will invalidate the current AI and manual edits. Continue?</string>
+    <string name="editor_geometry_invalidates_ai">Applying this crop or orientation change will clear handwriting removal, touch-ups, adjustments, and filters for this page. Continue?</string>
     <string name="editor_drag_corners">Drag the corners to the page boundary.</string>
     <string name="editor_ratio_free">Free</string>
     <string name="editor_ratio_original">Original ratio</string>
@@ -219,7 +219,6 @@
     <string name="editor_straighten_reset">Reset angle to edit corners</string>
     <string name="editor_compare_handle">Drag comparison divider</string>
     <string name="editor_continue">Keep editing</string>
-    <string name="settings_default_filter">Default filter for new pages</string>
     <string name="output_print_layout">Print layout</string>
     <string name="output_format">File format</string>
     <string name="output_quality">Output quality</string>

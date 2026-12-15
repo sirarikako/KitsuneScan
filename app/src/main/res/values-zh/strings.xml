@@ -64,7 +64,7 @@
     <string name="editor_ai_unavailable">AI 处理尚未接入。</string>
     <string name="geometry_restore_source">恢复原始范围</string>
     <string name="geometry_restore_correction_warning">完整原图无法在保留当前透视或拉正校正的同时避免留白。是否恢复完整范围，保留旋转及翻转，并清除不再可信的物理尺寸？</string>
-    <string name="editor_geometry_invalidates_ai">修改裁剪范围或图片方向后，当前的 AI 去手写及手动修整结果将失效。是否继续？</string>
+    <string name="editor_geometry_invalidates_ai">应用本次裁剪或方向变更后，将清除本页的去手写结果、局部修整、调整和滤镜。是否继续？</string>
     <string name="editor_drag_corners">拖动角点至页面边缘。</string>
     <string name="editor_ratio_free">自由</string>
     <string name="editor_ratio_original">原比例</string>
@@ -218,7 +218,6 @@
     <string name="editor_straighten_reset">角度归零后可继续调整角点</string>
     <string name="editor_compare_handle">拖动比较分割线</string>
     <string name="editor_continue">继续编辑</string>
-    <string name="settings_default_filter">新页面默认滤镜</string>
     <string name="output_print_layout">打印布局</string>
     <string name="output_format">文件格式</string>
     <string name="output_quality">输出质量</string>

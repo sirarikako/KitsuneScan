@@ -294,12 +294,18 @@ class EditorRendererTest {
         }
         val changed=repo.saveEditorChange(applied,GeometryEdits.flip(base.geometry,true),null)
         val current=repo.renderSnapshot(page.id,changed.workingRevisionId)
-        assertNull(current.restoration);assertNull(current.mask);assertEquals("gray",current.adjustment?.id)
+        assertNull(current.restoration);assertNull(current.mask);assertNull(current.adjustment)
         val restored=repo.selectDraftRevision(changed,applied.workingRevisionId)
         val historical = repo.renderSnapshot(page.id,restored.workingRevisionId)
         assertEquals("restore", historical.restoration?.id)
         assertEquals("mask", historical.mask?.id)
+        assertEquals("gray", historical.adjustment?.id)
         assertEquals(base.geometry.id, historical.geometry.id)
+        val resized = repo.savePhysicalSize(restored, com.kitsunescan.engine.output.MmSize(100.0, 150.0))
+        val sized = repo.renderSnapshot(page.id, resized.workingRevisionId)
+        assertEquals(historical.restoration?.outputAssetId, sized.restoration?.outputAssetId)
+        assertEquals(historical.mask?.regionsJson, sized.mask?.regionsJson)
+        assertEquals(historical.adjustment, sized.adjustment)
     }
 
     @Test fun rgbBrushPreviewMatchesOutputAndMissingAssetsCannotFallBack() = runBlocking {
