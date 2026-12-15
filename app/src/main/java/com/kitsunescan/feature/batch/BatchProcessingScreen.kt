@@ -425,22 +425,24 @@ internal fun BatchProgressScreen(
             Row(
                 Modifier
                     .fillMaxWidth()
-                    .navigationBarsPadding()
-                    .padding(ScanSpacing.page),
-                horizontalArrangement = Arrangement.spacedBy(ScanSpacing.small)
+                    // Scaffold already reserves the bottom system inset for this column.
+                    .testTag("batch-footer")
+                    .padding(horizontal = ScanSpacing.page, vertical = 4.dp),
+                horizontalArrangement = Arrangement.spacedBy(ScanSpacing.small),
+                verticalAlignment = Alignment.CenterVertically
             ) {
                 when {
                     isRunning -> {
                         OutlinedButton(
                             onClick = onClose,
-                            modifier = Modifier.weight(1f).testTag("batch-background")
+                            modifier = Modifier.weight(1f).heightIn(min = ScanSpacing.touch).testTag("batch-background")
                         ) {
                             Text(stringResource(R.string.batch_run_background))
                         }
                         Button(
                             enabled = !actionBusy,
                             onClick = { askCancel = true },
-                            modifier = Modifier.weight(1f).testTag("batch-cancel")
+                            modifier = Modifier.weight(1f).heightIn(min = ScanSpacing.touch).testTag("batch-cancel")
                         ) {
                             Text(stringResource(R.string.cancel))
                         }
@@ -449,7 +451,7 @@ internal fun BatchProgressScreen(
                         OutlinedButton(
                             enabled = !actionBusy,
                             onClick = { askCancel = true },
-                            modifier = Modifier.weight(1f).testTag("batch-cancel")
+                            modifier = Modifier.weight(1f).heightIn(min = ScanSpacing.touch).testTag("batch-cancel")
                         ) {
                             Text(stringResource(R.string.batch_cancel_remaining))
                         }
@@ -470,7 +472,7 @@ internal fun BatchProgressScreen(
                                     }
                                 }
                             },
-                            modifier = Modifier.weight(1f).testTag("batch-resume")
+                            modifier = Modifier.weight(1f).heightIn(min = ScanSpacing.touch).testTag("batch-resume")
                         ) {
                             Text(stringResource(R.string.batch_resume_unfinished))
                         }
@@ -478,7 +480,7 @@ internal fun BatchProgressScreen(
                     isRetryable -> {
                         OutlinedButton(
                             onClick = onClose,
-                            modifier = Modifier.weight(1f).testTag("batch-close")
+                            modifier = Modifier.weight(1f).heightIn(min = ScanSpacing.touch).testTag("batch-close")
                         ) {
                             Text(stringResource(R.string.close))
                         }
@@ -499,7 +501,7 @@ internal fun BatchProgressScreen(
                                     }
                                 }
                             },
-                            modifier = Modifier.weight(1f).testTag("batch-retry")
+                            modifier = Modifier.weight(1f).heightIn(min = ScanSpacing.touch).testTag("batch-retry")
                         ) {
                             Text(stringResource(R.string.batch_retry_failed))
                         }
@@ -507,7 +509,7 @@ internal fun BatchProgressScreen(
                     else -> {
                         Button(
                             onClick = onClose,
-                            modifier = Modifier.fillMaxWidth().testTag("batch-close")
+                            modifier = Modifier.fillMaxWidth().heightIn(min = ScanSpacing.touch).testTag("batch-close")
                         ) {
                             Text(stringResource(R.string.editor_done))
                         }

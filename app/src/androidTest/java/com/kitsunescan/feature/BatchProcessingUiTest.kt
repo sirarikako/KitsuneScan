@@ -22,6 +22,7 @@ import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -100,6 +101,20 @@ class BatchProcessingUiTest {
         node.performClick()
     }
 
+    private fun checkFooter(vararg actions: String) {
+        val bar = ui.onNodeWithTag("batch-footer").fetchSemanticsNode().boundsInRoot
+        val list = ui.onNodeWithTag("batch-items-list").fetchSemanticsNode().boundsInRoot
+        val gap = with(ui.density) { 4.dp.roundToPx().toFloat() }
+        val buttons = actions.map { ui.onNodeWithTag(it).fetchSemanticsNode() }
+        assertTrue(list.bottom <= bar.top + 1f)
+        buttons.forEach {
+            assertTrue(it.boundsInRoot.height >= with(ui.density) { 48.dp.toPx() } - 1f)
+        }
+        val tallest = buttons.maxBy { it.boundsInRoot.height }.boundsInRoot
+        assertEquals(gap, tallest.top - bar.top, 1f)
+        assertEquals(gap, bar.bottom - tallest.bottom, 1f)
+    }
+
     @After
     fun cleanup() = runBlocking {
         val data = data()
@@ -148,6 +163,7 @@ class BatchProcessingUiTest {
         awaitEnabled("batch-close", timeoutMs = 60_000)
         ui.onNodeWithTag("batch-item-${pages[0]}").assertExists()
         ui.onNodeWithTag("batch-item-${pages[1]}").assertExists()
+        checkFooter("batch-close")
         click("batch-close")
 
         awaitEnabled("document-ai")
@@ -220,6 +236,7 @@ class BatchProcessingUiTest {
             gates.getValue(items.first().id).countDown()
             ui.waitUntil(60_000) { waiting.get() == items.last().id }
             awaitLast()
+            checkFooter("batch-background", "batch-cancel")
             capture("s12-follow")
             click("batch-background")
             click("batch-status-banner")
@@ -229,6 +246,7 @@ class BatchProcessingUiTest {
             runner.join()
         }
         awaitEnabled("batch-retry")
+        checkFooter("batch-close", "batch-retry")
         assertEquals(BatchJobStatus.PARTIAL_FAILED, source.batch.getJob(job.id)?.status)
         assertEquals(2, source.batch.getJob(job.id)?.completedItems)
     }
