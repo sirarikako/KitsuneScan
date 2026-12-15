@@ -88,6 +88,8 @@ if [[ "$group" == all || "$group" == motion ]]; then
     p1b-before.png p1b-closing.png p1b-slow.png p1b-ready.png p1b-draws.csv
   capture p1c1-loading-back 'com.kitsunescan.feature.PhaseOneFlowTest#loadingBackCancelsSnapshotWithoutReleasingItsGate' \
     p1c1-s05-snapshot.png p1c1-s04-returned.png
+  capture p1c2-grid-return 'com.kitsunescan.feature.DetailGridReturnTest#sameAndFarPageReturnFromFirstLayout' \
+    p1c2-before.png p1c2-before.txt p1c2-same.png p1c2-same.txt p1c2-far.png p1c2-far.txt
   capture p1c1-closed 'com.kitsunescan.feature.editor.EditorBottomChromeStabilityTest#snapshotCloseKeepsVerifiedEntryPixelsUntilUnmount' \
     p1c1-s05-closed.png
   capture w7-crop 'com.kitsunescan.feature.editor.EditorWorkspaceVisualTest#realEditorKeepsItsImageAndCoordinatesWhileCropChromeMovesBothWays' \
