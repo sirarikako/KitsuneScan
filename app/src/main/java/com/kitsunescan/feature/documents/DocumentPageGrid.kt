@@ -12,12 +12,15 @@ import androidx.compose.foundation.lazy.grid.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.*
+import androidx.compose.ui.layout.layout
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
@@ -32,6 +35,69 @@ import com.kitsunescan.core.designsystem.ScanIcon
 import com.kitsunescan.core.designsystem.ScanSpacing
 import com.kitsunescan.feature.editor.PageThumbnailRaster
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.Flow
+
+// Optional instrumentation hooks. Normal use installs neither a layout probe nor a flow wrapper.
+internal object DetailGridTestHooks {
+    @Volatile var onLayout: ((String, LazyGridState, String) -> Unit)? = null
+    @Volatile var onThumbnailDrawn: ((String, String) -> Unit)? = null
+    @Volatile var pageFlow: ((String, Flow<List<PageRow>>) -> Flow<List<PageRow>>)? = null
+}
+
+// Only the viewport, not page assets or the document's page list, survives an editor visit.
+internal data class DetailGridViewport(
+    val documentId: String,
+    val anchorId: String?,
+    val anchorIndex: Int,
+    val offset: Int,
+    val columns: Int,
+    val firstVisibleSlot: Int,
+    val lastVisibleSlot: Int,
+    val layoutKey: String,
+    val targetPageId: String
+) : java.io.Serializable {
+    fun initialPosition(pageIds: List<String>, currentLayoutKey: String): Pair<Int, Int> {
+        if (pageIds.isEmpty()) return 0 to 0
+        val matchedAnchor = anchorId?.let { pageIds.indexOf(it) }?.takeIf { it >= 0 }
+        val anchor = matchedAnchor ?: anchorIndex.coerceIn(0, pageIds.lastIndex)
+        val target = pageIds.indexOf(targetPageId)
+        val sameLayout = layoutKey == currentLayoutKey
+        val rowStart = anchor - anchor % columns
+        val targetSlot = target - rowStart
+        if (target >= 0 && (matchedAnchor == null || !sameLayout ||
+                targetSlot !in firstVisibleSlot..lastVisibleSlot)) {
+            return target to 0
+        }
+        return anchor to if (sameLayout && matchedAnchor != null) offset else 0
+    }
+
+    companion object {
+        fun capture(
+            documentId: String, grid: LazyGridState?, pageIds: List<String>, layoutKey: String, pageId: String
+        ): DetailGridViewport {
+            val layout = grid?.layoutInfo
+            val measured = layout?.visibleItemsInfo.orEmpty().filter { it.row >= 0 && it.column >= 0 }
+            // A drag preview or stale measured order must not become a committed anchor.
+            val matchesOrder = layout != null && layout.totalItemsCount == pageIds.size &&
+                measured.isNotEmpty() && measured.all { pageIds.getOrNull(it.index) == it.key }
+            val visible = if (matchesOrder && layout != null) measured.filter {
+                it.offset.y < layout.viewportEndOffset &&
+                    it.offset.y + it.size.height > layout.viewportStartOffset
+            } else emptyList()
+            val index = grid?.firstVisibleItemIndex ?: 0
+            // The first scroll row can own trailing spacing even when its card
+            // body no longer intersects the viewport. Keep the two notions separate.
+            val anchorId = pageIds.getOrNull(index)?.takeIf { matchesOrder }
+            val columns = (layout?.maxSpan ?: 1).coerceAtLeast(1)
+            val rowStart = index - index % columns
+            return DetailGridViewport(
+                documentId, anchorId, index, grid?.firstVisibleItemScrollOffset ?: 0,
+                columns, (visible.minOfOrNull { it.index } ?: index) - rowStart,
+                (visible.maxOfOrNull { it.index } ?: (index - 1)) - rowStart, layoutKey, pageId
+            )
+        }
+    }
+}
 
 private class PageDrag(
     val id: String, val start: Int, val origin: Offset, val down: Offset, val centerOffset: Offset
@@ -75,9 +141,8 @@ private suspend fun AwaitPointerEventScope.heldStill(down: PointerInputChange): 
 internal fun ColumnScope.PageList(
     data: ScanData, document: DocumentRow, pages: List<PageRow>, info: List<RenderSnapshot?>,
     blocked: Boolean, selecting: Boolean, active: Set<String>, vm: DocumentsViewModel,
-    toggle: (String) -> Unit, edit: (String, PageThumbnailRaster?) -> Unit
+    grid: LazyGridState, toggle: (String) -> Unit, edit: (String, PageThumbnailRaster?) -> Unit
 ) {
-    val grid = rememberLazyGridState()
     val haptics = LocalHapticFeedback.current
     val ids = remember(pages) { pages.map { it.id } }
     val restored = remember(info) {
@@ -123,12 +188,23 @@ internal fun ColumnScope.PageList(
         }
     }
 
+    val probe = DetailGridTestHooks.onLayout?.let { observe ->
+        Modifier.layout { measurable, constraints ->
+            val placeable = measurable.measure(constraints)
+            Snapshot.withoutReadObservation { observe(document.id, grid, "measure") }
+            layout(placeable.width, placeable.height) { placeable.placeRelative(0, 0) }
+        }.drawWithContent {
+            Snapshot.withoutReadObservation { observe(document.id, grid, "draw") }
+            drawContent()
+        }
+    } ?: Modifier
+
     LazyVerticalGrid(
         columns = GridCells.Adaptive(144.dp), state = grid,
         contentPadding = PaddingValues(bottom = ScanSpacing.grid),
         horizontalArrangement = Arrangement.spacedBy(ScanSpacing.grid),
         verticalArrangement = Arrangement.spacedBy(ScanSpacing.grid),
-        modifier = Modifier.weight(1f).testTag("pages-grid").pointerInput(document.id, ids, blocked) {
+        modifier = Modifier.weight(1f).testTag("pages-grid").then(probe).pointerInput(document.id, ids, blocked) {
             if (blocked) return@pointerInput
             awaitEachGesture {
                 val down = awaitFirstDown(pass = PointerEventPass.Initial)
@@ -215,7 +291,15 @@ internal fun ColumnScope.PageList(
                     }
             ) {
                 Box(Modifier.fillMaxSize()) {
-                    PageThumbnail(thumbnail, Modifier.fillMaxSize())
+                    val thumbnailProbe = DetailGridTestHooks.onThumbnailDrawn?.let { observe ->
+                        Modifier.drawWithContent {
+                            drawContent()
+                            thumbnail.raster?.takeIf { it.drawn }?.let {
+                                observe(page.id, it.head.revisionId)
+                            }
+                        }
+                    } ?: Modifier
+                    PageThumbnail(thumbnail, Modifier.fillMaxSize().then(thumbnailProbe))
                     val badge = Modifier.padding(ScanSpacing.small)
                         .background(MaterialTheme.colorScheme.surface.copy(alpha = .9f), CircleShape)
                     Box(Modifier.align(Alignment.BottomStart).then(badge).defaultMinSize(24.dp, 24.dp),
