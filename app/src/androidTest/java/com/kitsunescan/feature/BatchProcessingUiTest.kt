@@ -3,6 +3,7 @@ package com.kitsunescan.feature
 import android.graphics.Bitmap
 import android.graphics.Color
 import androidx.compose.ui.test.*
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
@@ -10,7 +11,13 @@ import com.kitsunescan.MainActivity
 import com.kitsunescan.core.data.BatchJobStatus
 import com.kitsunescan.core.data.LocalAiPreferences
 import com.kitsunescan.core.data.ScanData
+import com.kitsunescan.engine.ai.BatchStage
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.first
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicReference
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -123,15 +130,7 @@ class BatchProcessingUiTest {
         ui.onNodeWithTag("batch-ai-start").assertIsEnabled()
         if (InstrumentationRegistry.getArguments().getString("comparisonScreenshots") == "true") {
             ui.onNodeWithTag("batch-ai-start").performScrollTo().assertIsDisplayed()
-            ui.awaitScreenshotFrames("s11-batch")
-            val image = checkNotNull(inst.uiAutomation.takeScreenshot())
-            try {
-                val file = File(context.cacheDir, "comparison-screenshots/s11-batch.png")
-                file.parentFile?.mkdirs()
-                file.outputStream().use { check(image.compress(Bitmap.CompressFormat.PNG, 100, it)) }
-            } finally {
-                image.recycle()
-            }
+            capture("s11-batch")
         }
         ui.onNodeWithTag("quality-preset-REMOVE_HANDWRITING").assertDoesNotExist()
         ui.onNodeWithTag("quality-advanced").assertDoesNotExist()
@@ -165,6 +164,73 @@ class BatchProcessingUiTest {
                 assertEquals(null, snap.restoration!!.whiteBackground)
             }
         }
+    }
+
+    private fun capture(name: String) {
+        if (InstrumentationRegistry.getArguments().getString("comparisonScreenshots") != "true") return
+        ui.awaitScreenshotFrames(name)
+        val image = checkNotNull(inst.uiAutomation.takeScreenshot())
+        try {
+            val file = File(context.cacheDir, "comparison-screenshots/$name.png")
+            file.parentFile?.mkdirs()
+            file.outputStream().use { check(image.compress(Bitmap.CompressFormat.PNG, 100, it)) }
+        } finally {
+            image.recycle()
+        }
+    }
+
+    @Test
+    fun runningSelectionFollowsLastPageAndReopensAtItsActualId() = runBlocking {
+        importSyntheticModel()
+        val (doc, pages) = seedDocument(40)
+        val selected = pages.filterIndexed { index, _ -> index % 2 == 1 }
+        val source = data()
+        // Conflict rows exercise skipped pages and dynamic error heights without 20 inferences.
+        selected.drop(1).dropLast(1).forEach { source.documents.beginDraft(it) }
+        val job = source.batch.createJob(doc, selected.toSet())
+        jobIds.add(job.id)
+        val items = source.batch.getItems(job.id)
+        assertEquals(selected, items.map { it.pageId })
+        val gates = listOf(items.first(), items.last()).associate { it.id to CountDownLatch(1) }
+        val waiting = AtomicReference<String?>()
+        val runner = launch(Dispatchers.IO) {
+            source.batch.runJob(job.id) { tick ->
+                if (tick.stage == BatchStage.PREPARING) tick.currentItemId?.let { id ->
+                    gates[id]?.let { gate ->
+                        waiting.set(id)
+                        check(gate.await(60, TimeUnit.SECONDS))
+                    }
+                }
+            }
+        }
+        val last = "batch-item-${selected.last()}"
+        fun awaitLast() {
+            ui.waitUntil(15_000) { ui.onNodeWithTag(last).isDisplayed() }
+            ui.waitForIdle()
+            ui.onNodeWithTag(last).assertIsDisplayed()
+            val listBottom = ui.onNodeWithTag("batch-items-list").fetchSemanticsNode().boundsInRoot.bottom
+            val rowBottom = ui.onNodeWithTag(last).fetchSemanticsNode().boundsInRoot.bottom
+            assertEquals(with(ui.density) { 8.dp.toPx() }, listBottom - rowBottom, 1f)
+        }
+        try {
+            ui.waitUntil(30_000) { waiting.get() == items.first().id }
+            click("batch-status-banner")
+            awaitTag("batch-item-${selected.first()}")
+            ui.onNodeWithTag(last).assertIsNotDisplayed()
+            gates.getValue(items.first().id).countDown()
+            ui.waitUntil(60_000) { waiting.get() == items.last().id }
+            awaitLast()
+            capture("s12-follow")
+            click("batch-background")
+            click("batch-status-banner")
+            awaitLast()
+        } finally {
+            gates.values.forEach { it.countDown() }
+            runner.join()
+        }
+        awaitEnabled("batch-retry")
+        assertEquals(BatchJobStatus.PARTIAL_FAILED, source.batch.getJob(job.id)?.status)
+        assertEquals(2, source.batch.getJob(job.id)?.completedItems)
     }
 
     @Test
