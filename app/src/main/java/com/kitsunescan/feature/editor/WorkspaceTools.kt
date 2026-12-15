@@ -90,12 +90,32 @@ internal fun WorkspaceMainTools(
         Modifier.fillMaxWidth().padding(horizontal = 8.dp).testTag("editor-main-tools"),
         horizontalArrangement = Arrangement.spacedBy(4.dp)
     ) {
+        // editor-tab-* identifies the action, not its current position in the row.
+        ScanTool(
+            ScanIcon.AI,
+            stringResource(R.string.editor_tool_ai),
+            { vm.setPanel(EditorPanel.AI) },
+            Modifier.weight(1f).testTag("editor-tab-3"),
+            canUseTools
+        )
         ScanTool(
             ScanIcon.CROP,
             stringResource(R.string.editor_crop),
             openCrop,
             Modifier.weight(1f).testTag("editor-tab-0"),
             canUseTools
+        )
+        val fullBrushLabel = stringResource(R.string.brush_title)
+        ScanTool(
+            ScanIcon.ERASER,
+            stringResource(R.string.brush_toolbar_label),
+            { vm.openWorkspaceBrush() },
+            Modifier.weight(1f).testTag("editor-tab-4").semantics {
+                contentDescription = fullBrushLabel
+                if (unavailableReason != null) stateDescription = unavailableReason
+            },
+            enabled = brushAvailable,
+            onDisabledClick = brushHintClick
         )
         ScanTool(
             ScanIcon.ADJUST,
@@ -110,25 +130,6 @@ internal fun WorkspaceMainTools(
             { vm.setPanel(EditorPanel.FILTER) },
             Modifier.weight(1f).testTag("editor-tab-2"),
             canUseTools
-        )
-        ScanTool(
-            ScanIcon.AI,
-            stringResource(R.string.editor_tool_ai),
-            { vm.setPanel(EditorPanel.AI) },
-            Modifier.weight(1f).testTag("editor-tab-3"),
-            canUseTools
-        )
-        val fullBrushLabel = stringResource(R.string.brush_title)
-        ScanTool(
-            ScanIcon.ERASER,
-            stringResource(R.string.brush_toolbar_label),
-            { vm.openWorkspaceBrush() },
-            Modifier.weight(1f).testTag("editor-tab-4").semantics {
-                contentDescription = fullBrushLabel
-                if (unavailableReason != null) stateDescription = unavailableReason
-            },
-            enabled = brushAvailable,
-            onDisabledClick = brushHintClick
         )
     }
 }
