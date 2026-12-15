@@ -3,7 +3,7 @@
 <rect x="0" y="64" width="360" height="516" rx="0" fill="#383838" stroke="none"/>
 <path d="M34 32H14m9-9-9 9 9 9" fill="none" stroke="#625C68" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
 <text x="53" y="39" font-size="22" fill="#211B2C" text-anchor="start">裁剪</text>
-<g stroke="#625C68" stroke-width="2" fill="none" stroke-linejoin="round"><path d="M241 32h-9v-9m0 9 5-5a9 9 0 0 1 15 8 M286 32h9v-9m0 9-5-5a9 9 0 0 0-15 8"/></g><path d="M325 29v-8h8m6 0h8v8m0 6v8h-8m-6 0h-8v-8" fill="none" stroke="#625C68" stroke-width="2"/>
+<path d="M229 29v-8h8m6 0h8v8m0 6v8h-8m-6 0h-8v-8" fill="none" stroke="#625C68" stroke-width="2"/><g stroke="#625C68" stroke-width="2" fill="none" stroke-linejoin="round"><path d="M287 32h-9v-9m0 9 5-5a9 9 0 0 1 15 8 M337 32h9v-9m0 9-5-5a9 9 0 0 0-15 8"/></g>
 
 <rect x="24.0" y="88" width="312" height="468" rx="2" fill="#FFFFFF" stroke="none"/>
 <rect x="61.44" y="119.2" width="199.68" height="2" rx="1" fill="#AAA" stroke="none"/>
