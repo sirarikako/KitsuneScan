@@ -97,6 +97,55 @@ class RestorationCoordinatorTest {
         }finally{recycle(candidate)}
     }
 
+    @Test fun singlePageApplyRollsBackEvenIfTheReplacementDraftCannotBeCreated() = runBlocking {
+        val page = page()
+        val head = repo.head(page.id)
+        val draft = repo.saveEditorChange(repo.beginDraft(page.id), null,
+            AdjustmentRow("before", page.id, Adjustment(brightness = 10).json()))
+        val input = repo.renderSnapshot(page.id, draft.workingRevisionId)
+        val candidate = coordinator.process(draft, input, model, config, Engine()) {}
+        val mask = MaskRow("fresh", input.geometry.id, "[[0,0,0.5,0.5]]")
+        val rows = db.documents()
+        val revisions = rows.revisions(page.id)
+        val sql = db.openHelper.writableDatabase
+        try {
+            // Fail after advancing the head and retiring the old token, not before the write.
+            sql.execSQL("""CREATE TRIGGER fail_reopen BEFORE INSERT ON edit_drafts
+                BEGIN SELECT RAISE(ABORT, 'cannot reopen'); END""")
+            try {
+                repo.commitRestorationAndContinue(draft, input.revision.id, candidate.row, mask)
+                fail("Expected failure creating a new draft")
+            } catch (_: android.database.sqlite.SQLiteConstraintException) {
+                assertEquals(head, repo.head(page.id))
+                assertEquals(draft, rows.draft(page.id))
+                assertEquals(revisions, rows.revisions(page.id))
+                assertNull(rows.restoration(candidate.row.id))
+                assertNull(rows.mask(mask.id))
+            } finally {
+                sql.execSQL("DROP TRIGGER fail_reopen")
+            }
+            val clean = repo.commitRestorationAndContinue(draft, input.revision.id, candidate.row, mask)
+            val saved = repo.renderSnapshot(page.id)
+            assertEquals(candidate.row, saved.restoration)
+            assertEquals(mask, saved.mask)
+            assertNull(saved.adjustment)
+            assertEquals(head.generation + 1, repo.head(page.id).generation)
+            assertEquals(revisions.size + 1, rows.revisions(page.id).size)
+            assertEquals(saved.revision.id, clean.baseRevisionId)
+            assertEquals(clean.baseRevisionId, clean.workingRevisionId)
+            assertNotEquals(draft.token, clean.token)
+            assertTrue(repo.hasActiveDraft(page.id))
+            assertTrue(repo.observeRecoverableDrafts().first().isEmpty())
+            assertArrayEquals(png(Color.RED), store.openVerified(page.sourceAssetId).use { it.readBytes() })
+            val reopened = DocumentRepository(db)
+            assertEquals(clean, reopened.beginDraft(page.id))
+            assertTrue(runCatching {
+                reopened.discardDraft(page.id, draft.token, draft.generation)
+            }.exceptionOrNull() is EditConflictException)
+            assertEquals(clean, rows.draft(page.id))
+        } finally { recycle(candidate) }
+    }
+
     @Test fun replacingResultPreviewsCleanPixelsAndOnlyCommitsNewEdits() = runBlocking {
         val page = page()
         val original = repo.renderSnapshot(page.id)

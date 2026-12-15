@@ -33,7 +33,10 @@ internal fun AdjustmentPanel(
     maxHeight: Dp,
     vm: EditorViewModel
 ) {
-    Column(Modifier.fillMaxWidth().heightIn(max = minOf(300.dp, maxHeight)).padding(horizontal = 16.dp)) {
+    Column(
+        Modifier.fillMaxWidth().heightIn(max = minOf(300.dp, maxHeight))
+            .padding(horizontal = 16.dp).padding(top = ScanSpacing.small)
+    ) {
         Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState())) {
             AdjustmentSlider(R.string.editor_brightness, value.brightness, -100..100,
                 enabled, AdjustmentField.BRIGHTNESS, vm)
@@ -60,7 +63,14 @@ private fun AdjustmentSlider(
         gesture = null
     }
     DisposableEffect(vm, field) { onDispose { finish() } }
-    Text(stringResource(label) + "  " + value, style = MaterialTheme.typography.labelMedium)
+    // A sign or extra digit must not add a line and move the canvas.
+    Text(
+        stringResource(label) + "  " + value,
+        modifier = Modifier.testTag("adjust-label-$label"),
+        maxLines = 1,
+        softWrap = false,
+        style = MaterialTheme.typography.labelMedium
+    )
     Slider(
         value.toFloat(),
         { amount ->

@@ -243,7 +243,7 @@ class PhaseOneFlowTest {
         ui.onNodeWithText(notice).assertDoesNotExist()
     }
 
-    @Test fun mockRejectThenApplyAndCommit() {
+    @Test fun mockRejectThenApplySavesImmediatelyAndOnlyLaterChangesNeedConfirmation() {
         val page=seedPage()
         open(page)
         click("editor-tab-3")
@@ -270,25 +270,34 @@ class PhaseOneFlowTest {
         click("mock-run")
         click("mock-apply")
         awaitEnabled("editor-undo")
-        assertNull(runBlocking { data().documents.renderSnapshot(page).restoration })
         val saved = checkNotNull(editor().state.value.snapshot)
+        assertEquals(saved.revision, runBlocking { data().documents.current(page) })
+        assertFalse(editor().state.value.dirty)
         assertEquals("MOCK", saved.restoration?.actualBackend)
         awaitEnabled("editor-tab-4")
         listOf(4, 1, 2).forEach { ui.onNodeWithTag("editor-tab-$it").assertIsEnabled() }
         click("editor-undo")
         awaitEnabled("editor-redo")
+        assertTrue(editor().state.value.dirty)
+        assertEquals(saved.revision, runBlocking { data().documents.current(page) })
         awaitEnabled("editor-tab-0")
         listOf(4, 1, 2).forEach { ui.onNodeWithTag("editor-tab-$it").assertIsNotEnabled() }
         click("editor-redo")
         awaitEnabled("editor-undo")
         awaitEnabled("editor-tab-4")
         listOf(4, 1, 2).forEach { ui.onNodeWithTag("editor-tab-$it").assertIsEnabled() }
+        assertFalse(editor().state.value.dirty)
+        click("editor-tab-2")
+        click("filter-GRAYSCALE")
+        click("editor-back")
+        awaitEnabled("editor-done")
+        assertTrue(editor().state.value.dirty)
         click("editor-back")
         click("editor-continue")
         click("editor-back")
-        click("editor-save")
-        awaitEnabled("page-"+page)
-        assertEquals("MOCK",runBlocking { data().documents.renderSnapshot(page).restoration?.actualBackend })
+        click("editor-discard")
+        awaitEnabled("page-" + page)
+        assertEquals(saved.revision, runBlocking { data().documents.current(page) })
     }
 
     @Test fun cropCancelAndNavigatePages() {
@@ -423,12 +432,16 @@ class PhaseOneFlowTest {
         click("editor-redo")
         awaitEnabled("editor-undo")
         click("editor-tab-1")
-        fun setSlider(tag: String) {
-            awaitEnabled(tag)
-            ui.onNodeWithTag(tag).performTouchInput { swipe(center, Offset(width * .8f, center.y)) }
+        awaitEnabled("adjust-slider-" + R.string.editor_brightness)
+        fun bounds(tag: String) = ui.onNodeWithTag(tag).fetchSemanticsNode().boundsInRoot
+        val panel = bounds("workspace-bottom")
+        val canvas = bounds("workspace-visual-canvas")
+        for (label in listOf(R.string.editor_brightness, R.string.editor_contrast, R.string.editor_sharpen)) {
+            val slider = ui.onNodeWithTag("adjust-slider-$label")
+            slider.performScrollTo().performTouchInput { swipe(center, Offset(width * .8f, center.y)) }
+            assertEquals(panel, bounds("workspace-bottom"))
+            assertEquals(canvas, bounds("workspace-visual-canvas"))
         }
-        setSlider("adjust-slider-" + R.string.editor_brightness)
-        setSlider("adjust-slider-" + R.string.editor_contrast)
         click("adjust-reset")
         ui.onNodeWithTag("adjust-reset").assertIsNotEnabled()
         click("editor-undo")
@@ -561,6 +574,10 @@ class PhaseOneFlowTest {
             awaitEnabled("adjust-slider-" + R.string.editor_brightness)
             assertTopActions("adjust-reset", "editor-undo", "editor-redo")
             assertCanvas()
+            val firstLabel = ui.onNodeWithTag("adjust-label-" + R.string.editor_brightness)
+                .assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+            val panelTop = ui.onNodeWithTag("workspace-bottom").fetchSemanticsNode().boundsInRoot.top
+            assertEquals(with(ui.density) { 8.dp.toPx() }, firstLabel.top - panelTop, 1f)
             observe("s07-workspace", started)
             click("editor-back")
 

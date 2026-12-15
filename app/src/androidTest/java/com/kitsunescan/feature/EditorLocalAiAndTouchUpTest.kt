@@ -118,6 +118,7 @@ class EditorLocalAiAndTouchUpTest {
         awaitEnabled("mock-apply", 45_000)
         val editor = editorViewModel()
         val candidate = checkNotNull(editor.state.value.candidate)
+        val before = runBlocking { data().documents.head(page) }
         editor.beforeWrite = { throw java.io.IOException("Injected candidate write failure") }
         click("mock-apply")
         awaitEnabled("mock-apply")
@@ -127,6 +128,7 @@ class EditorLocalAiAndTouchUpTest {
         assertTrue(message.fetchSemanticsNode().boundsInRoot.bottom <= bottom.top + 1f)
         assertSame(candidate, editor.state.value.candidate)
         assertEquals(candidate.draft, runBlocking { data().documents.beginDraft(page) })
+        assertEquals(before, runBlocking { data().documents.head(page) })
         editor.beforeWrite = {}
         ui.runOnIdle {
             editor.applyCandidate()
@@ -134,10 +136,12 @@ class EditorLocalAiAndTouchUpTest {
         }
         awaitEnabled("editor-done")
         assertNull(editor.state.value.candidate)
-        assertEquals(candidate.draft.baseGeneration, editor.state.value.draft?.baseGeneration)
-        assertTrue(editor.state.value.dirty)
-        assertNull(runBlocking { data().documents.renderSnapshot(page).restoration })
-        assertEquals(candidate.draft.generation + 1, editor.state.value.draft?.generation)
+        val next = checkNotNull(editor.state.value.draft)
+        assertEquals(before.generation + 1, next.baseGeneration)
+        assertTrue(candidate.draft.token != next.token)
+        assertFalse(editor.state.value.dirty)
+        assertEquals(next.workingRevisionId, runBlocking { data().documents.current(page).id })
+        assertEquals(candidate.row.id, runBlocking { data().documents.renderSnapshot(page).restoration?.id })
         assertEquals(candidate.row.id, editor.state.value.snapshot?.restoration?.id)
         message.assertDoesNotExist()
     }
@@ -568,16 +572,19 @@ class EditorLocalAiAndTouchUpTest {
         click("mock-apply")
         awaitEnabled("editor-undo")
         assertEquals(finalQuality.row.outputAssetId, editor.state.value.snapshot?.restoration?.outputAssetId)
-        assertNull(runBlocking { data().documents.renderSnapshot(pageId).restoration })
         val applied = checkNotNull(editor.state.value.snapshot)
+        assertEquals(applied.revision, runBlocking { data().documents.current(pageId) })
+        assertFalse(editor.state.value.dirty)
         click("editor-undo")
         awaitEnabled("editor-redo")
         assertEquals(draftBeforeBrush, editor.state.value.draft?.workingRevisionId)
+        assertTrue(editor.state.value.dirty)
+        assertEquals(applied.revision, runBlocking { data().documents.current(pageId) })
         click("editor-redo")
         awaitEnabled("editor-undo")
         assertEquals(applied.revision.id, editor.state.value.snapshot?.revision?.id)
         assertEquals(finalQuality.row.id, applied.restoration?.id)
-        assertTrue(editor.state.value.dirty)
+        assertFalse(editor.state.value.dirty)
 
         click("editor-tab-3")
         awaitTag("ai-local-card")
@@ -585,8 +592,10 @@ class EditorLocalAiAndTouchUpTest {
         systemBack()
         awaitEnabled("editor-done")
 
-        click("editor-done")
+        // The real result, crop and both sets of strokes are already saved. No S05 confirmation.
+        click("editor-back")
         awaitEnabled("page-$pageId")
+        assertFalse(runBlocking { data().documents.hasActiveDraft(pageId) })
 
         val committed = runBlocking { data().documents.renderSnapshot(pageId) }
         assertEquals(applied.revision.id, committed.revision.id)
@@ -1718,8 +1727,9 @@ class EditorLocalAiAndTouchUpTest {
         assertEquals(starting, runBlocking { data().documents.beginDraft(page) })
         click("mock-apply")
         awaitEnabled("editor-undo")
-        assertEquals(starting.baseGeneration, editor.state.value.draft?.baseGeneration)
-        assertTrue(editor.state.value.dirty)
+        assertEquals(starting.baseGeneration + 1, editor.state.value.draft?.baseGeneration)
+        assertFalse(editor.state.value.dirty)
+        assertEquals(candidateId, runBlocking { data().documents.renderSnapshot(page).restoration?.id })
         assertEquals(2, BrushStrokes.parse(editor.state.value.snapshot?.mask?.strokesJson).size)
     }
 
