@@ -44,8 +44,11 @@ internal data class CandidateSession(
 
     fun snapshot(input: RenderSnapshot): RenderSnapshot {
         require(input.revision.id == result.inputRevisionId && input.geometry.id == result.row.geometryId)
-        return input.copy(restoration = result.row, mask = BrushStrokes.mask(result.row.geometryId, strokes,
-            id = "candidate-mask-preview"))
+        return input.copy(
+            restoration = result.row,
+            mask = BrushStrokes.mask(result.row.geometryId, strokes, id = "candidate-mask-preview"),
+            adjustment = null
+        )
     }
 }
 

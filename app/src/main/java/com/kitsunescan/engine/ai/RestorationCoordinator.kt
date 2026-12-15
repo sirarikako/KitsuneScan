@@ -92,9 +92,9 @@ class RestorationCoordinator internal constructor(
             persistedConfigJson, actualBackend, snapshot.geometry.width, snapshot.geometry.height, true,
             binaryReferenceAssetId = output.binaryReferenceAssetId, whiteBackground = output.whiteBackground,
             rgbReferenceAssetId = output.rgbReferenceAssetId)
-        // Compare the unadjusted L1 against the edited result.
-        val baseline = snapshot.copy(restoration = null, mask = null)
-        val before = renderer.render(baseline.copy(adjustment = null), RenderSpec(maxEdge = 1024))
+        // Neither side of a new comparison inherits edits made to the previous result.
+        val baseline = snapshot.copy(restoration = null, mask = null, adjustment = null)
+        val before = renderer.render(baseline, RenderSpec(maxEdge = 1024))
         var after: Bitmap? = null
         try {
             currentCoroutineContext().ensureActive()

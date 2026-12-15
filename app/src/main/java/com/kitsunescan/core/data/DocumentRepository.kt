@@ -281,14 +281,16 @@ class DocumentRepository internal constructor(private val db: ScanDatabase, priv
             geometry?.let { require(it.pageId == draft.pageId) }
             val previousGeometry = checkNotNull(dao.geometry(prior.geometryId))
             val effectiveGeometry = geometry?.takeUnless { it.hasEquivalentCropGeometry(previousGeometry) }
-            if (effectiveGeometry == null && adjustment == null) return@withTransaction active
-            effectiveGeometry?.let { addGeometry(it) }
-            adjustment?.let { require(it.pageId == draft.pageId); addAdjustment(it) }
-            val changedGeometry = effectiveGeometry != null
-            saveDraft(draft.pageId, draft.token, draft.generation, effectiveGeometry?.id ?: prior.geometryId,
-                if (changedGeometry) null else prior.restorationId,
-                if (changedGeometry) null else prior.maskId,
-                adjustment?.id ?: prior.adjustmentId)
+            adjustment?.let { require(it.pageId == draft.pageId) }
+            if (effectiveGeometry != null) {
+                // A different L1 starts a new processing chain. Old L2–L4 belong to the old revision.
+                addGeometry(effectiveGeometry)
+                return@withTransaction saveDraft(active.pageId, active.token, active.generation, effectiveGeometry.id)
+            }
+            if (adjustment == null) return@withTransaction active
+            addAdjustment(adjustment)
+            saveDraft(active.pageId, active.token, active.generation, prior.geometryId,
+                prior.restorationId, prior.maskId, adjustment.id)
         }
 
     /** Confirm a result against the exact draft that initiated processing, atomically. */
@@ -309,7 +311,7 @@ class DocumentRepository internal constructor(private val db: ScanDatabase, priv
             }
             addRestoration(row)
             saveDraft(active.pageId, active.token, active.generation, prior.geometryId,
-                row.id, mask?.id, prior.adjustmentId)
+                row.id, mask?.id, adjustmentId = null)
         }
 
     /** Persist or clear an L3 recovery mask against the active draft's aligned restoration. */
@@ -362,7 +364,7 @@ class DocumentRepository internal constructor(private val db: ScanDatabase, priv
             geometryId = prior.geometryId,
             restorationId = row.id,
             maskId = null,
-            adjustmentId = prior.adjustmentId,
+            adjustmentId = null,
             createdAt = now()
         )
         validate(revision)

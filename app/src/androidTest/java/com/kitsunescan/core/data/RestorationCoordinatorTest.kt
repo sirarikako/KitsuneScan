@@ -8,6 +8,7 @@ import androidx.test.platform.app.InstrumentationRegistry
 import com.kitsunescan.core.storage.AssetStore
 import com.kitsunescan.engine.ai.*
 import com.kitsunescan.engine.renderer.*
+import com.kitsunescan.feature.editor.CandidateSession
 import com.kitsunescan.feature.importing.ImportCoordinator
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.awaitCancellation
@@ -94,6 +95,43 @@ class RestorationCoordinatorTest {
             val undone=repo.selectDraftRevision(applied,draft.baseRevisionId)
             assertNull(repo.renderSnapshot(page.id,undone.workingRevisionId).restoration)
         }finally{recycle(candidate)}
+    }
+
+    @Test fun replacingResultPreviewsCleanPixelsAndOnlyCommitsNewEdits() = runBlocking {
+        val page = page()
+        val original = repo.renderSnapshot(page.id)
+        val first = coordinator.process(repo.beginDraft(page.id), original, model, config, Engine()) {}
+        val masked = try {
+            coordinator.apply(first, MaskRow("old", original.geometry.id, "[[0,0,1,1]]"))
+        } finally { recycle(first) }
+        val draft = repo.saveEditorChange(masked, null, AdjustmentRow("dark", page.id,
+            Adjustment(brightness = -80, filter = PageFilter.GRAYSCALE).json()))
+        val prior = repo.renderSnapshot(page.id, draft.workingRevisionId)
+        val candidate = coordinator.process(draft, prior, model, config, Engine()) {}
+        try {
+            // Initial comparison, HD and brush replay must all start from the same clean result.
+            assertEquals(Color.RED, candidate.before.getPixel(10, 10))
+            assertEquals(Color.WHITE, candidate.after.getPixel(10, 10))
+            val preview = CandidateSession(candidate).snapshot(prior)
+            assertNull(preview.mask)
+            assertNull(preview.adjustment)
+            assertEquals(draft, repo.beginDraft(page.id))
+            val fresh = MaskRow("new", original.geometry.id, "[[0,0,0.5,0.5]]")
+            val applied = coordinator.apply(candidate, fresh)
+            val result = repo.renderSnapshot(page.id, applied.workingRevisionId)
+            assertEquals(candidate.row, result.restoration)
+            assertEquals(fresh, result.mask)
+            assertNull(result.adjustment)
+            val pixels = PageRenderer(store).render(result, RenderSpec())
+            try {
+                assertEquals(Color.RED, pixels.getPixel(10, 10))
+                assertEquals(Color.WHITE, pixels.getPixel(70, 10))
+            } finally { pixels.recycle() }
+            val undone = repo.selectDraftRevision(applied, prior.revision.id)
+            assertEquals(prior, repo.renderSnapshot(page.id, undone.workingRevisionId))
+            val redone = repo.selectDraftRevision(undone, result.revision.id)
+            assertEquals(result, repo.renderSnapshot(page.id, redone.workingRevisionId))
+        } finally { recycle(candidate) }
     }
 
     @Test fun lateResultCannotOverwriteChangedDraft()=runBlocking{

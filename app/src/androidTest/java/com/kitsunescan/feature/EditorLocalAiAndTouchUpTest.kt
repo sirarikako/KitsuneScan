@@ -15,6 +15,7 @@ import android.view.Window
 import androidx.compose.ui.MotionDurationScale
 import androidx.compose.ui.geometry.Offset
 import com.kitsunescan.engine.renderer.Adjustment
+import com.kitsunescan.engine.renderer.PageFilter
 import com.kitsunescan.core.data.AdjustmentRow
 import com.kitsunescan.core.data.MaskRow
 import androidx.compose.ui.graphics.asAndroidBitmap
@@ -630,7 +631,7 @@ class EditorLocalAiAndTouchUpTest {
             val mask = MaskRow(UUID.randomUUID().toString(), snapshot.geometry.id, "[[0.1,0.1,0.4,0.4]]")
             val masked = source.documents.saveMaskChange(draft, mask)
             val adjusted = source.documents.saveEditorChange(masked, null,
-                AdjustmentRow(UUID.randomUUID().toString(), pageId, Adjustment(brightness = 10).json()))
+                AdjustmentRow(UUID.randomUUID().toString(), pageId, Adjustment(brightness = 10, filter = PageFilter.GRAYSCALE).json()))
             source.documents.commitDraft(pageId, adjusted.token, adjusted.generation)
             source.documents.renderSnapshot(pageId)
         }
@@ -684,7 +685,7 @@ class EditorLocalAiAndTouchUpTest {
         val updated = draftSnapshot()
         assertNull(updated.restoration)
         assertNull(updated.mask)
-        assertEquals(original.adjustment?.id, updated.adjustment?.id)
+        assertNull(updated.adjustment)
         assertEquals(original.geometry.height, updated.geometry.width)
         click("editor-undo")
         awaitEnabled("editor-redo")
