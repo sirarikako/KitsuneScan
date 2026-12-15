@@ -12,6 +12,14 @@ class DetailGridViewportTest {
         assertEquals(20 to 37, entry.copy(targetPageId = "page-25").initialPosition(ids, "portrait"))
     }
 
+    @Test fun scrollAnchorCanOwnSpacingWithoutBeingActuallyVisible() {
+        val gap = entry.copy(offset = 167, firstVisibleSlot = 2, lastVisibleSlot = 7)
+        assertEquals(20 to 167, gap.initialPosition(ids, "portrait"))
+        assertEquals(20 to 167, gap.copy(targetPageId = "page-27").initialPosition(ids, "portrait"))
+        assertEquals(20 to 0, gap.copy(targetPageId = "page-20").initialPosition(ids, "portrait"))
+        assertEquals(28 to 0, gap.copy(targetPageId = "page-28").initialPosition(ids, "portrait"))
+    }
+
     @Test fun offscreenOrChangedLayoutUsesFinalPage() {
         assertEquals(37 to 0, entry.copy(targetPageId = "page-37").initialPosition(ids, "portrait"))
         assertEquals(22 to 0, entry.initialPosition(ids, "landscape"))

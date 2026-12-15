@@ -449,7 +449,8 @@ fun DocumentScreen(
     }
     fun captureDetailViewport(documentId: String, pageId: String) {
         detailViewport = DetailGridViewport.capture(
-            documentId, detailGrid.takeIf { document?.id == documentId }, detailLayoutKey, pageId
+            documentId, detailGrid.takeIf { document?.id == documentId },
+            if (document?.id == documentId) pages.map { it.id } else emptyList(), detailLayoutKey, pageId
         )
     }
     val recoverableScope = recoverable.filter { document == null || it.documentId == document.id }

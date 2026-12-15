@@ -61,19 +61,26 @@ internal data class DetailGridViewport(
     }
 
     companion object {
-        fun capture(documentId: String, grid: LazyGridState?, layoutKey: String, pageId: String): DetailGridViewport {
+        fun capture(
+            documentId: String, grid: LazyGridState?, pageIds: List<String>, layoutKey: String, pageId: String
+        ): DetailGridViewport {
             val layout = grid?.layoutInfo
-            val visible = layout?.let { bounds ->
-                bounds.visibleItemsInfo.filter {
-                    it.offset.y < bounds.viewportEndOffset && it.offset.y + it.size.height > bounds.viewportStartOffset
-                }
-            }.orEmpty()
+            val measured = layout?.visibleItemsInfo.orEmpty().filter { it.row >= 0 && it.column >= 0 }
+            // A drag preview or stale measured order must not become a committed anchor.
+            val matchesOrder = layout != null && layout.totalItemsCount == pageIds.size &&
+                measured.isNotEmpty() && measured.all { pageIds.getOrNull(it.index) == it.key }
+            val visible = if (matchesOrder && layout != null) measured.filter {
+                it.offset.y < layout.viewportEndOffset &&
+                    it.offset.y + it.size.height > layout.viewportStartOffset
+            } else emptyList()
             val index = grid?.firstVisibleItemIndex ?: 0
-            val anchor = visible.firstOrNull { it.index == index }
-            val columns = (visible.maxOfOrNull { it.column } ?: 0).plus(1).coerceAtLeast(1)
+            // The first scroll row can own trailing spacing even when its card
+            // body no longer intersects the viewport. Keep the two notions separate.
+            val anchorId = pageIds.getOrNull(index)?.takeIf { matchesOrder }
+            val columns = (layout?.maxSpan ?: 1).coerceAtLeast(1)
             val rowStart = index - index % columns
             return DetailGridViewport(
-                documentId, anchor?.key as? String, index, grid?.firstVisibleItemScrollOffset ?: 0,
+                documentId, anchorId, index, grid?.firstVisibleItemScrollOffset ?: 0,
                 columns, (visible.minOfOrNull { it.index } ?: index) - rowStart,
                 (visible.maxOfOrNull { it.index } ?: (index - 1)) - rowStart, layoutKey, pageId
             )
