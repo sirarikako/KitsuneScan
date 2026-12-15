@@ -18,7 +18,7 @@ import com.kitsunescan.feature.settings.SettingsStart
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 
-private class BrushHintSnackbar(override val message: String) : SnackbarVisuals {
+private class ResultToolHintSnackbar(override val message: String) : SnackbarVisuals {
     override val actionLabel: String? = null
     override val withDismissAction = false
     override val duration = SnackbarDuration.Short
@@ -86,26 +86,26 @@ internal fun EditorScreen(
     var hintJob by remember(session) { mutableStateOf<Job?>(null) }
     var pendingHintText by remember(session) { mutableStateOf<String?>(null) }
 
-    fun dismissBrushHint() {
+    fun dismissResultToolHint() {
         hintJob?.cancel()
         hintJob = null
         pendingHintText = null
-        if (snack.currentSnackbarData?.visuals is BrushHintSnackbar) {
+        if (snack.currentSnackbarData?.visuals is ResultToolHintSnackbar) {
             snack.currentSnackbarData?.dismiss()
         }
     }
 
-    fun dismissBrushHintIfNot(expectedText: String?) {
-        val current = snack.currentSnackbarData?.visuals as? BrushHintSnackbar
+    fun dismissResultToolHintIfNot(expectedText: String?) {
+        val current = snack.currentSnackbarData?.visuals as? ResultToolHintSnackbar
         val pending = pendingHintText
         val matchesCurrent = current == null || (expectedText != null && current.message == expectedText)
         val matchesPending = pending == null || (expectedText != null && pending == expectedText)
         if (!matchesCurrent || !matchesPending) {
-            dismissBrushHint()
+            dismissResultToolHint()
         }
     }
 
-    fun showBrushHint(text: String) {
+    fun showResultToolHint(text: String) {
         val currentState = vm.state.value
         if (currentState.sessionId != session || currentState.pageId != pageId) return
         if (!currentState.toolsEnabled || currentState.bitmap == null || currentState.parameterExitPending ||
@@ -113,13 +113,13 @@ internal fun EditorScreen(
         if (vm.pendingMessage(currentState)?.takeIf { !it.inSheet } != null) return
         val active = snack.currentSnackbarData
         if (active?.visuals is EditorSnackbar) return
-        if (active?.visuals is BrushHintSnackbar && active.visuals.message == text) return
+        if (active?.visuals is ResultToolHintSnackbar && active.visuals.message == text) return
         if (hintJob?.isActive == true && pendingHintText == text) return
-        dismissBrushHint()
+        dismissResultToolHint()
         pendingHintText = text
         hintJob = snackScope.launch {
             try {
-                snack.showSnackbar(BrushHintSnackbar(text))
+                snack.showSnackbar(ResultToolHintSnackbar(text))
             } finally {
                 if (pendingHintText == text) pendingHintText = null
             }
@@ -128,7 +128,7 @@ internal fun EditorScreen(
 
     DisposableEffect(vm, session) {
         onDispose {
-            dismissBrushHint()
+            dismissResultToolHint()
             snack.currentSnackbarData?.dismiss()
             vm.clearClosedSession(session)
         }
@@ -164,7 +164,7 @@ internal fun EditorScreen(
     }
     LaunchedEffect(session, pageId, workspace, displayState.closed, displayState.busy, displayState.previewFailed) {
         if (workspace != EditorWorkspace.main || displayState.closed || displayState.busy || displayState.previewFailed) {
-            dismissBrushHint()
+            dismissResultToolHint()
         }
     }
     val enabled = displayState.toolsEnabled
@@ -173,7 +173,7 @@ internal fun EditorScreen(
         val text = stringResource(message.text)
         LaunchedEffect(session, workspace, message) {
             if (vm.pendingMessage(displayState) === message) {
-                dismissBrushHint()
+                dismissResultToolHint()
                 snack.showSnackbar(EditorSnackbar(text) { vm.messageShown(message) })
             }
         }
@@ -389,8 +389,8 @@ internal fun EditorScreen(
                 },
                 initialPagePosition = initialPagePosition,
                 initialPageTotal = initialPageTotal,
-                onUnavailableBrushClick = ::showBrushHint,
-                onBrushHintAvailabilityChanged = ::dismissBrushHintIfNot,
+                onUnavailableResultToolClick = ::showResultToolHint,
+                onResultToolHintAvailabilityChanged = ::dismissResultToolHintIfNot,
                 leave = ::leave,
                 back = ::back,
                 backWhileOpening = allowLoadingBack && displayState.opening != null &&

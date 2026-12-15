@@ -1075,6 +1075,9 @@ class EditorLocalAiAndTouchUpTest {
     fun readableBinaryReferenceEnablesRestoreWithoutAWhiteBackground() {
         val page = seedAlignedRestoration(white = null)
         openEditor(page)
+        awaitEnabled("editor-tab-4")
+        ui.onNodeWithTag("editor-tab-1").assertIsEnabled()
+        ui.onNodeWithTag("editor-tab-2").assertIsEnabled()
         click("editor-tab-4")
         awaitEnabled("brush-tool-restore")
         ui.onNodeWithTag("brush-tool-erase").assertIsNotEnabled()
@@ -1085,6 +1088,9 @@ class EditorLocalAiAndTouchUpTest {
     fun recordedWhiteBackgroundEnablesEraseWithoutABinaryReference() {
         val page = seedAlignedRestoration(hasReference = false)
         openEditor(page)
+        awaitEnabled("editor-tab-4")
+        ui.onNodeWithTag("editor-tab-1").assertIsEnabled()
+        ui.onNodeWithTag("editor-tab-2").assertIsEnabled()
         click("editor-tab-4")
         awaitEnabled("brush-tool-erase")
         ui.onNodeWithTag("brush-tool-restore").assertIsNotEnabled()
