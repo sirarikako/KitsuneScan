@@ -12,12 +12,15 @@ import androidx.compose.foundation.lazy.grid.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.*
+import androidx.compose.ui.layout.layout
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
@@ -32,6 +35,13 @@ import com.kitsunescan.core.designsystem.ScanIcon
 import com.kitsunescan.core.designsystem.ScanSpacing
 import com.kitsunescan.feature.editor.PageThumbnailRaster
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.Flow
+
+// Optional instrumentation hooks. Normal use installs neither a layout probe nor a flow wrapper.
+internal object DetailGridTestHooks {
+    @Volatile var onLayout: ((String, LazyGridState, String) -> Unit)? = null
+    @Volatile var pageFlow: ((String, Flow<List<PageRow>>) -> Flow<List<PageRow>>)? = null
+}
 
 // Only the viewport, not page assets or the document's page list, survives an editor visit.
 internal data class DetailGridViewport(
@@ -177,12 +187,23 @@ internal fun ColumnScope.PageList(
         }
     }
 
+    val probe = DetailGridTestHooks.onLayout?.let { observe ->
+        Modifier.layout { measurable, constraints ->
+            val placeable = measurable.measure(constraints)
+            Snapshot.withoutReadObservation { observe(document.id, grid, "measure") }
+            layout(placeable.width, placeable.height) { placeable.placeRelative(0, 0) }
+        }.drawWithContent {
+            Snapshot.withoutReadObservation { observe(document.id, grid, "draw") }
+            drawContent()
+        }
+    } ?: Modifier
+
     LazyVerticalGrid(
         columns = GridCells.Adaptive(144.dp), state = grid,
         contentPadding = PaddingValues(bottom = ScanSpacing.grid),
         horizontalArrangement = Arrangement.spacedBy(ScanSpacing.grid),
         verticalArrangement = Arrangement.spacedBy(ScanSpacing.grid),
-        modifier = Modifier.weight(1f).testTag("pages-grid").pointerInput(document.id, ids, blocked) {
+        modifier = Modifier.weight(1f).testTag("pages-grid").then(probe).pointerInput(document.id, ids, blocked) {
             if (blocked) return@pointerInput
             awaitEachGesture {
                 val down = awaitFirstDown(pass = PointerEventPass.Initial)

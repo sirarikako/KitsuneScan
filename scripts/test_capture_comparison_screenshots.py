@@ -58,6 +58,16 @@ esac
         for stage in ("before", "same", "far"):
             for extension in ("png", "txt"):
                 self.assertIn(f"p1c2-grid-return/p1c2-{stage}.{extension}", motion)
+        for stage in ("same", "nearby", "far"):
+            self.assertIn(f"p1c2-grid-return/p1c2-first-{stage}.txt", motion)
+        for case in range(3):
+            for stage in ("before", "same", "nearby"):
+                for extension in ("png", "txt"):
+                    self.assertIn(f"p1c2-grid-gap/p1c2-gap-{case}-{stage}.{extension}", motion)
+            for stage in ("same", "nearby"):
+                self.assertIn(f"p1c2-grid-gap/p1c2-first-gap-{case}-{stage}.txt", motion)
+        self.assertIn("p1c2-grid-room/p1c2-first-delayed.txt", motion)
+        self.assertIn("p1c2-grid-room/p1c2-active-scroll.txt", motion)
         self.assertIn("w7-crop/w7-crop-pss.csv", motion)
         self.assertIn("w8-brush/w8-compare-brush-ready.png", motion)
         first_test = next(i for i, cmd in enumerate(commands) if cmd.startswith("shell am instrument"))

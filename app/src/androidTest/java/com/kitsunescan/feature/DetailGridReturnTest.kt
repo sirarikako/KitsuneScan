@@ -1,6 +1,9 @@
 package com.kitsunescan.feature
 
+import android.content.pm.ActivityInfo
+import android.content.res.Configuration
 import android.graphics.Bitmap
+import androidx.compose.foundation.lazy.grid.LazyGridState
 import android.graphics.Color
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
@@ -14,13 +17,20 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import com.kitsunescan.MainActivity
 import com.kitsunescan.core.data.ScanData
+import com.kitsunescan.feature.documents.DetailGridTestHooks
 import com.kitsunescan.feature.editor.EditorPreviewStage
 import com.kitsunescan.feature.editor.EditorViewModel
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.emitAll
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.runBlocking
 import org.junit.After
+import org.junit.Before
 import org.junit.Assert.*
 import org.junit.Rule
 import org.junit.Test
@@ -28,6 +38,10 @@ import org.junit.runner.RunWith
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import java.io.File
+import java.lang.ref.WeakReference
+import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
 import java.util.UUID
 import kotlin.math.roundToInt
 
@@ -35,6 +49,18 @@ import kotlin.math.roundToInt
 class DetailGridReturnTest {
     @get:Rule val ui = createAndroidComposeRule<MainActivity>()
     private val docs = mutableSetOf<String>()
+    private var gridRef: WeakReference<LazyGridState>? = null
+    private var returningIds: List<String>? = null
+    private val layouts = CopyOnWriteArrayList<Observation>()
+
+    @Before fun observeGrid() {
+        DetailGridTestHooks.onLayout = { _, state, phase ->
+            gridRef = WeakReference(state)
+            returningIds?.let { ids ->
+                snapshot(state, ids)?.let { layouts.add(Observation(phase, it)) }
+            }
+        }
+    }
     private fun data() = runBlocking { ScanData.get(InstrumentationRegistry.getInstrumentation().targetContext) }
     private fun seed(count: Int): Pair<String, List<String>> = runBlocking {
         val d = data()
@@ -52,6 +78,11 @@ class DetailGridReturnTest {
     }
 
     @After fun clean() {
+        DetailGridTestHooks.onLayout = null
+        DetailGridTestHooks.pageFlow = null
+        returningIds = null
+        gridRef = null
+        layouts.clear()
         if (docs.isNotEmpty()) runBlocking { data().documents.deleteDocuments(docs) }
     }
 
@@ -68,58 +99,85 @@ class DetailGridReturnTest {
         ui.activityRule.scenario.onActivity { it.onBackPressedDispatcher.onBackPressed() }
     }
 
+    private data class CardLayout(val id: String, val index: Int, val row: Int, val column: Int, val bounds: Rect)
     private data class Viewport(
-        val firstId: String, val index: Int, val offset: Int,
-        val grid: Rect, val bounds: Map<String, Rect>
+        val firstId: String, val index: Int, val offset: Int, val columns: Int, val spacing: Int,
+        val grid: Rect, val raw: List<CardLayout>, val bounds: Map<String, Rect>
     ) {
         fun full(id: String): Boolean = bounds[id]?.let {
             it.height > 0f && it.top >= grid.top - 1 && it.bottom <= grid.bottom + 1
         } == true
     }
+    private data class Observation(val phase: String, val viewport: Viewport)
 
-    private fun sample(ids: List<String>): Viewport? {
-        val grid = ui.onAllNodesWithTag("pages-grid").fetchSemanticsNodes().singleOrNull()?.boundsInRoot
-            ?: return null
-        val nodes = ui.onAllNodes(SemanticsMatcher("document page cards") {
-            it.config.getOrNull(SemanticsProperties.TestTag)?.startsWith("page-") == true
-        }).fetchSemanticsNodes()
-        // Position and measured size are unclipped; the clipped bounds select actually visible cards.
-        val visible = nodes.mapNotNull { node ->
-            val id = node.config.getOrNull(SemanticsProperties.TestTag)?.removePrefix("page-")
-                ?: return@mapNotNull null
-            val index = ids.indexOf(id)
-            val b = node.boundsInRoot
-            if (index < 0 || b.height <= 0f || b.bottom <= grid.top || b.top >= grid.bottom)
-                return@mapNotNull null
-            val p = node.positionInRoot
-            Triple(index, id, Rect(p.x, p.y, p.x + node.size.width, p.y + node.size.height))
-        }.sortedBy { it.first }
-        val first = visible.firstOrNull() ?: return null
-        return Viewport(first.second, first.first, (grid.top - first.third.top).roundToInt(),
-            grid, visible.associate { it.second to it.third })
+    // One layoutInfo read on the UI thread. All bounds are grid-local pixels.
+    private fun snapshot(state: LazyGridState, ids: List<String>): Viewport? {
+        val info = state.layoutInfo
+        if (info.totalItemsCount == 0) return null
+        val index = state.firstVisibleItemIndex
+        val grid = Rect(0f, info.viewportStartOffset.toFloat(),
+            info.viewportSize.width.toFloat(), info.viewportEndOffset.toFloat())
+        val raw = info.visibleItemsInfo.map { item ->
+            CardLayout(item.key as String, item.index, item.row, item.column,
+                Rect(item.offset.x.toFloat(), item.offset.y.toFloat(),
+                    (item.offset.x + item.size.width).toFloat(),
+                    (item.offset.y + item.size.height).toFloat()))
+        }
+        val measured = raw.filter { it.row >= 0 && it.column >= 0 }
+        measured.forEach { assertEquals("Measured page identity", ids.getOrNull(it.index), it.id) }
+        val visible = measured.filter {
+            it.bounds.bottom > grid.top && it.bounds.top < grid.bottom &&
+                it.bounds.right > grid.left && it.bounds.left < grid.right
+        }
+        return Viewport(ids[index], index, state.firstVisibleItemScrollOffset, info.maxSpan,
+            info.mainAxisItemSpacing, grid, raw, visible.associate { it.id to it.bounds })
     }
 
-    private fun firstReturningLayout(ids: List<String>): Viewport {
-        val clock = ui.mainClock
-        clock.autoAdvance = false
+    private fun sample(ids: List<String>): Viewport? = ui.runOnIdle {
+        gridRef?.get()?.let { snapshot(it, ids) }
+    }
+
+    private fun evidenceDir(): File? =
+        if (InstrumentationRegistry.getArguments().getString("comparisonScreenshots") == "true")
+            File(ui.activity.cacheDir, "comparison-screenshots").apply { mkdirs() }
+        else null
+
+    private fun firstReturningLayout(ids: List<String>, label: String, action: () -> Unit): List<Viewport> {
+        ui.runOnIdle {
+            layouts.clear()
+            returningIds = ids
+        }
         try {
-            var first: Viewport? = null
-            ui.waitUntil(30_000) {
-                clock.advanceTimeByFrame()
-                first = sample(ids)
-                first != null
-            }
-            return checkNotNull(first)
+            action()
+            ui.waitUntil(30_000) { layouts.isNotEmpty() }
+            ui.waitForIdle()
+            val observed = ui.runOnIdle { layouts.toList() }
+            evidenceDir()?.let { File(it, "p1c2-first-$label.txt").writeText(observed.joinToString("\n")) }
+            return observed.map { it.viewport }
         } finally {
-            clock.autoAdvance = true
+            ui.runOnIdle { returningIds = null }
         }
     }
 
     private fun assertSamePosition(before: Viewport, after: Viewport) {
-        assertEquals("First visible page ID", before.firstId, after.firstId)
-        assertEquals("First visible index", before.index, after.index)
+        assertEquals("Scroll anchor ID", before.firstId, after.firstId)
+        assertEquals("Scroll anchor index", before.index, after.index)
+        assertEquals("Grid columns", before.columns, after.columns)
         assertTrue("Pixel offset ${before.offset} -> ${after.offset}",
             kotlin.math.abs(before.offset - after.offset) <= 2)
+        assertEquals("Actually intersecting cards", before.bounds.keys, after.bounds.keys)
+        before.bounds.forEach { (id, expected) ->
+            val actual = checkNotNull(after.bounds[id])
+            assertTrue("Card $id: $expected -> $actual",
+                listOf(expected.left - actual.left, expected.top - actual.top,
+                    expected.right - actual.right, expected.bottom - actual.bottom)
+                    .all { kotlin.math.abs(it) <= 2f })
+        }
+    }
+
+    private fun assertSamePosition(before: Viewport, after: List<Viewport>) {
+        assertTrue(after.isNotEmpty())
+        after.forEach { assertSamePosition(before, it) }
     }
 
     private fun middle(ids: List<String>): Viewport {
@@ -146,16 +204,42 @@ class DetailGridReturnTest {
         }
     }
 
-    private fun evidence(name: String, viewport: Viewport) {
-        if (InstrumentationRegistry.getArguments().getString("comparisonScreenshots") != "true") return
-        val dir = File(ui.activity.cacheDir, "comparison-screenshots").apply { mkdirs() }
+    private fun evidence(name: String, ids: List<String>, expected: Viewport) {
+        val dir = evidenceDir() ?: return
+        val viewport = checkNotNull(sample(ids))
+        assertSamePosition(expected, viewport)
+        val gridNode = ui.onNodeWithTag("pages-grid").fetchSemanticsNode()
+        val clip = gridNode.boundsInRoot
+        val origin = gridNode.positionInRoot
+        val nodes = ui.onAllNodes(SemanticsMatcher("document page cards") {
+            it.config.getOrNull(SemanticsProperties.TestTag)?.startsWith("page-") == true
+        }).fetchSemanticsNodes()
+        val semantics = nodes.mapNotNull { node ->
+            val id = node.config.getOrNull(SemanticsProperties.TestTag)?.removePrefix("page-")
+                ?: return@mapNotNull null
+            if (id !in ids) return@mapNotNull null
+            val b = node.boundsInRoot
+            val visible = b.height > 0f && b.width > 0f && b.bottom > clip.top &&
+                b.top < clip.bottom && b.right > clip.left && b.left < clip.right
+            Triple(id, visible, "id=$id position=${node.positionInRoot} size=${node.size} clipped=$b intersects=$visible")
+        }
+        val semanticIds = semantics.filter { it.second }.map { it.first }.toSet()
         val image = ui.onRoot().captureToImage().asAndroidBitmap()
         try {
             File(dir, "$name.png").outputStream().use { check(image.compress(Bitmap.CompressFormat.PNG, 100, it)) }
         } finally {
             image.recycle()
         }
-        File(dir, "$name.txt").writeText(viewport.toString())
+        assertSamePosition(viewport, checkNotNull(sample(ids)))
+        File(dir, "$name.txt").writeText(buildString {
+            appendLine("grid-local layout=$viewport")
+            appendLine("root origin=$origin clip=$clip")
+            appendLine("layoutVisible=${viewport.bounds.keys}")
+            appendLine("semanticsVisible=$semanticIds")
+            appendLine("layoutOnly=${viewport.bounds.keys - semanticIds}")
+            appendLine("semanticsOnly=${semanticIds - viewport.bounds.keys}")
+            semantics.forEach { appendLine(it.third) }
+        })
     }
 
     @Test fun sameAndFarPageReturnFromFirstLayout() {
@@ -164,22 +248,19 @@ class DetailGridReturnTest {
         clickReadyGrid()
         val before = middle(ids)
         val target = ids.first { before.full(it) }
-        evidence("p1c2-before", before)
+        evidence("p1c2-before", ids, before)
 
         openPage(target)
-        systemBack()
-        val returned = firstReturningLayout(ids)
+        val returned = firstReturningLayout(ids, "same", ::systemBack)
         assertSamePosition(before, returned)
-        evidence("p1c2-same", returned)
+        evidence("p1c2-same", ids, before)
 
-        val nearby = ids.getOrNull(ids.indexOf(target) + 1)?.takeIf { before.full(it) }
-        if (nearby != null) {
-            openPage(target)
-            click("editor-next")
-            awaitPage(nearby)
-            click("editor-back")
-            assertSamePosition(before, firstReturningLayout(ids))
-        }
+        val nearby = ids[ids.indexOf(target) + 1]
+        assertTrue(before.full(nearby))
+        openPage(target)
+        click("editor-next")
+        awaitPage(nearby)
+        assertSamePosition(before, firstReturningLayout(ids, "nearby") { click("editor-back") })
 
         openPage(target)
         val far = ids[32]
@@ -188,10 +269,9 @@ class DetailGridReturnTest {
             awaitPage(ids[i])
         }
         assertFalse(before.bounds.containsKey(far))
-        click("editor-back")
-        val distant = firstReturningLayout(ids)
-        assertTrue("Final page not fully visible: $distant", distant.full(far))
-        evidence("p1c2-far", distant)
+        val distant = firstReturningLayout(ids, "far") { click("editor-back") }
+        assertTrue("Final page not visible in every layout: $distant", distant.all { it.full(far) })
+        evidence("p1c2-far", ids, distant.first())
 
         // An explicit user scroll after return must not be overridden by old state.
         ui.onNodeWithTag("pages-grid").performScrollToIndex(0)
@@ -216,8 +296,7 @@ class DetailGridReturnTest {
             click("editor-rotate")
             click("geometry-back")
             if (action != "editor-done") click("editor-back")
-            click(action)
-            assertSamePosition(before, firstReturningLayout(ids))
+            assertSamePosition(before, firstReturningLayout(ids, action) { click(action) })
         }
 
         val vm = editor()
@@ -231,8 +310,7 @@ class DetailGridReturnTest {
         try {
             click("page-$target")
             ui.waitUntil(30_000) { entered.isCompleted }
-            systemBack()
-            assertSamePosition(before, firstReturningLayout(ids))
+            assertSamePosition(before, firstReturningLayout(ids, "loading", ::systemBack))
         } finally {
             vm.beforePreview = {}
         }
@@ -248,15 +326,123 @@ class DetailGridReturnTest {
         openPage(target)
         ui.activityRule.scenario.recreate()
         awaitPage(target)
-        click("editor-back")
-        assertSamePosition(before, firstReturningLayout(pagesA))
+        assertSamePosition(before, firstReturningLayout(pagesA, "recreate") { click("editor-back") })
         click("document-back")
         click("document-$b")
         clickReadyGrid()
         assertEquals(pagesB.first(), checkNotNull(sample(pagesB)).firstId)
         openPage(pagesB.last())
-        click("editor-back")
-        assertEquals(pagesB.first(), firstReturningLayout(pagesB).firstId)
+        assertEquals(pagesB.first(), firstReturningLayout(pagesB, "short") { click("editor-back") }.first().firstId)
+    }
+
+    @Test fun gapBoundaryReturnPreservesExactViewport() {
+        val (doc, ids) = seed(40)
+        click("document-$doc")
+        clickReadyGrid()
+        ui.onNodeWithTag("pages-grid").performScrollToIndex(16)
+        val row = checkNotNull(sample(ids))
+        val height = row.raw.first { it.index == row.index }.bounds.height.roundToInt()
+        assertTrue(row.spacing > 1)
+        for ((case, offset) in listOf(height - 1, height + row.spacing / 2, height + row.spacing).withIndex()) {
+            ui.runOnIdle { checkNotNull(gridRef?.get()).requestScrollToItem(row.index, offset) }
+            ui.waitForIdle()
+            val before = checkNotNull(sample(ids))
+            when (case) {
+                0 -> { assertEquals(row.index, before.index); assertTrue(before.bounds.containsKey(row.firstId)) }
+                1 -> {
+                    assertEquals(row.index, before.index)
+                    assertEquals(offset, before.offset)
+                    assertFalse(before.bounds.containsKey(row.firstId))
+                }
+                2 -> { assertEquals(row.index + row.columns, before.index); assertEquals(0, before.offset) }
+            }
+            val pair = ids.zipWithNext().first { before.full(it.first) && before.full(it.second) }
+            evidence("p1c2-gap-$case-before", ids, before)
+            openPage(pair.first)
+            assertSamePosition(before, firstReturningLayout(ids, "gap-$case-same", ::systemBack))
+            evidence("p1c2-gap-$case-same", ids, before)
+            openPage(pair.first)
+            click("editor-next")
+            awaitPage(pair.second)
+            assertSamePosition(before, firstReturningLayout(ids, "gap-$case-nearby") { click("editor-back") })
+            evidence("p1c2-gap-$case-nearby", ids, before)
+        }
+    }
+
+    @Test fun delayedRoomAndRepeatedPublicationCannotReplayConsumedPosition() {
+        val (doc, ids) = seed(36)
+        val blockNext = AtomicBoolean(false)
+        val entered = CompletableDeferred<Unit>()
+        val release = CompletableDeferred<Unit>()
+        val repeats = MutableStateFlow(0)
+        val deliveries = AtomicInteger()
+        DetailGridTestHooks.pageFlow = { id, room ->
+            if (id != doc) room else flow {
+                if (blockNext.compareAndSet(true, false)) {
+                    entered.complete(Unit)
+                    release.await()
+                }
+                emitAll(combine(room, repeats) { pages, _ -> pages }.onEach { deliveries.incrementAndGet() })
+            }
+        }
+        try {
+            click("document-$doc")
+            clickReadyGrid()
+            val before = middle(ids)
+            openPage(ids.first { before.full(it) })
+            blockNext.set(true)
+            val returned = firstReturningLayout(ids, "delayed") {
+                systemBack()
+                ui.waitUntil(30_000) { entered.isCompleted }
+                ui.onNodeWithTag("pages-grid").assertDoesNotExist()
+                assertTrue(layouts.isEmpty())
+                release.complete(Unit)
+            }
+            assertSamePosition(before, returned)
+            ui.onNodeWithTag("pages-grid").performTouchInput {
+                swipe(center, center - Offset(0f, 180f), durationMillis = 600)
+            }
+            ui.waitForIdle()
+            val scrolled = checkNotNull(sample(ids))
+            assertTrue(scrolled.index != before.index || scrolled.offset != before.offset)
+            val previous = deliveries.get()
+            repeats.value += 1
+            ui.waitUntil(30_000) { deliveries.get() > previous }
+            ui.waitForIdle()
+            assertSamePosition(scrolled, checkNotNull(sample(ids)))
+            evidenceDir()?.let {
+                File(it, "p1c2-active-scroll.txt").writeText(
+                    "restored=$before\nuserScroll=$scrolled\nafterRepeat=${sample(ids)}\ndeliveries=${deliveries.get()}")
+            }
+        } finally {
+            release.complete(Unit)
+        }
+    }
+
+    @Test fun actualColumnChangeWhileEditingLocatesFinalPage() {
+        val (doc, ids) = seed(40)
+        click("document-$doc")
+        clickReadyGrid()
+        val before = middle(ids)
+        val target = ids.first { before.full(it) }
+        val orientation = ui.runOnIdle { ui.activity.resources.configuration.orientation }
+        val original = ui.runOnIdle { ui.activity.requestedOrientation }
+        openPage(target)
+        try {
+            ui.activityRule.scenario.onActivity {
+                it.requestedOrientation = if (orientation == Configuration.ORIENTATION_LANDSCAPE)
+                    ActivityInfo.SCREEN_ORIENTATION_PORTRAIT else ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE
+            }
+            ui.waitUntil(30_000) { ui.runOnIdle { ui.activity.resources.configuration.orientation != orientation } }
+            awaitPage(target)
+            firstReturningLayout(ids, "columns") { click("editor-back") }.forEach {
+                assertNotEquals(before.columns, it.columns)
+                assertTrue(it.bounds.containsKey(target))
+                assertEquals(0, it.offset)
+            }
+        } finally {
+            ui.activityRule.scenario.onActivity { it.requestedOrientation = original }
+        }
     }
 
     private fun clickReadyGrid() {

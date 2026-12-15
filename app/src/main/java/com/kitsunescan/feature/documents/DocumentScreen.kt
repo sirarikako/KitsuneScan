@@ -426,7 +426,10 @@ fun DocumentScreen(
     // the synthetic initial empty list.
     val loadedPages = key(document?.id) {
         val current: List<PageRow>? by remember(source, document?.id) {
-            document?.let { source.documents.observePages(it.id) } ?: flowOf(emptyList<PageRow>())
+            document?.let { doc ->
+                val room = source.documents.observePages(doc.id)
+                DetailGridTestHooks.pageFlow?.invoke(doc.id, room) ?: room
+            } ?: flowOf(emptyList<PageRow>())
         }.collectAsStateWithLifecycle(null)
         current
     }
