@@ -3,6 +3,7 @@ package com.kitsunescan.feature
 import android.graphics.Bitmap
 import android.graphics.Color
 import androidx.compose.ui.test.*
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
@@ -207,6 +208,9 @@ class BatchProcessingUiTest {
             ui.waitUntil(15_000) { ui.onNodeWithTag(last).isDisplayed() }
             ui.waitForIdle()
             ui.onNodeWithTag(last).assertIsDisplayed()
+            val listBottom = ui.onNodeWithTag("batch-items-list").fetchSemanticsNode().boundsInRoot.bottom
+            val rowBottom = ui.onNodeWithTag(last).fetchSemanticsNode().boundsInRoot.bottom
+            assertEquals(with(ui.density) { 8.dp.toPx() }, listBottom - rowBottom, 1f)
         }
         try {
             ui.waitUntil(30_000) { waiting.get() == items.first().id }

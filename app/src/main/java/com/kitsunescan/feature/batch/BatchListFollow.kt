@@ -1,6 +1,7 @@
 package com.kitsunescan.feature.batch
 
 import androidx.compose.foundation.gestures.animateScrollBy
+import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.lazy.LazyListLayoutInfo
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.runtime.*
@@ -33,15 +34,33 @@ internal fun batchFollowTarget(
     return BatchFollowTarget(pageId, index)
 }
 
-// null = offscreen. Reveal only the clipped edge; an oversized row need not fit.
-private fun LazyListLayoutInfo.revealDistance(pageId: String): Int? {
-    val row = visibleItemsInfo.firstOrNull { it.key == pageId } ?: return null
-    return when {
-        row.size > viewportEndOffset - viewportStartOffset -> 0
-        row.offset < viewportStartOffset -> row.offset - viewportStartOffset
-        row.offset + row.size > viewportEndOffset -> row.offset + row.size - viewportEndOffset
-        else -> 0
+private sealed interface FollowStep {
+    data object Locate : FollowStep
+    data class Shift(val pixels: Int) : FollowStep
+}
+
+private fun LazyListLayoutInfo.nextStep(target: BatchFollowTarget): FollowStep? {
+    val last = visibleItemsInfo.lastOrNull() ?: return null
+    val start = viewportStartOffset + beforeContentPadding
+    val end = viewportEndOffset - afterContentPadding
+    if (end <= start || target.index !in 0 until totalItemsCount) return null
+    val row = visibleItemsInfo.firstOrNull { it.key == target.pageId }
+    if (row == null) {
+        // A row ending at the content edge can leave its successor completely unmeasured.
+        // Expose just its first pixel, then use the real height rather than a row estimate.
+        // Allow an intervening row if a wrapped error displaced the previous target.
+        if (target.index - last.index in 1..2) {
+            val nextTop = last.offset + last.size + mainAxisItemSpacing
+            return FollowStep.Shift((nextTop - viewportEndOffset + 1).coerceAtLeast(1))
+        }
+        return FollowStep.Locate // distant re-entry or retry, including backwards jumps
     }
+
+    // Normal rows fit inside the padded viewport. Oversized rows may span both edges;
+    // do not alternate between trying to satisfy two incompatible bounds.
+    val bottomAligned = end - row.size
+    val nearest = row.offset.coerceIn(minOf(start, bottomAligned), maxOf(start, bottomAligned))
+    return if (nearest == row.offset) null else FollowStep.Shift(row.offset - nearest)
 }
 
 /** Scoped to a running visit, not a tile or an individual page. */
@@ -66,22 +85,34 @@ internal fun Modifier.batchListFollow(state: LazyListState, target: BatchFollowT
                 snapshotFlow { state.isScrollInProgress }.first { !it }
                 withFrameNanos { }
             } while (state.isScrollInProgress)
-            paused = current?.let { state.layoutInfo.revealDistance(it.pageId) == null } ?: true
+            paused = current?.let { state.layoutInfo.visibleItemsInfo.none { row -> row.key == it.pageId } } ?: true
             manual = false
         }
     } else if (!paused && target != null) {
         LaunchedEffect(state, target) {
-            // Observe geometry too: wrapped errors above the page can push it out of view.
+            var exhausted: FollowStep? = null
             snapshotFlow {
-                val layout = state.layoutInfo
-                !state.isScrollInProgress && layout.visibleItemsInfo.isNotEmpty() &&
-                    target.index < layout.totalItemsCount && layout.revealDistance(target.pageId) != 0
-            }.collect { needsScroll ->
-                if (needsScroll && !manual) {
-                    val delta = state.layoutInfo.revealDistance(target.pageId)
-                    if (delta == null) state.animateScrollToItem(target.index)
-                    else state.animateScrollBy(delta.toFloat())
+                if (state.isScrollInProgress) null else state.layoutInfo.nextStep(target)
+            }.collect { request ->
+                if (request == null) {
+                    exhausted = null
+                    return@collect
                 }
+                if (request == exhausted) return@collect
+                exhausted = null
+                // Do not rely on another flow emission: the same correction can be needed
+                // after a resize during animation. Bound retries even at a hard scroll limit.
+                repeat(4) {
+                    if (manual || state.isScrollInProgress) return@collect
+                    when (val step = state.layoutInfo.nextStep(target)) {
+                        null -> return@collect
+                        FollowStep.Locate -> state.animateScrollToItem(target.index)
+                        is FollowStep.Shift -> if (step.pixels == 1) state.scrollBy(1f)
+                            else state.animateScrollBy(step.pixels.toFloat())
+                    }
+                    withFrameNanos { }
+                }
+                exhausted = state.layoutInfo.nextStep(target)
             }
         }
     }
