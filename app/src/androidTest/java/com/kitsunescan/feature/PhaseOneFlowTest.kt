@@ -513,11 +513,27 @@ class PhaseOneFlowTest {
             ui.onNodeWithTag("editor-brush-reason").assertDoesNotExist()
             val canvas = ui.onNodeWithTag("editor-canvas")
             val minimumCanvas = with(ui.density) { 96.dp.toPx() } - 1
+            fun assertTopActions(first: String, second: String, third: String) {
+                val actions = listOf(first, second, third).map { tag ->
+                    ui.onNodeWithTag(tag).assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+                }
+                actions.forEach { bounds ->
+                    assertTrue("$first/$second/$third: $bounds", bounds.width >= minimumTarget && bounds.height >= minimumTarget)
+                }
+                actions.zipWithNext().forEach { (left, right) ->
+                    assertTrue("$first/$second/$third: $actions", left.right <= right.left)
+                    assertEquals(left.top, right.top, 1f)
+                    assertEquals(left.width, right.width, 1f)
+                    assertEquals(left.height, right.height, 1f)
+                }
+                assertEquals(actions[1].left - actions[0].right, actions[2].left - actions[1].right, 1f)
+            }
             fun assertCanvas() {
                 val bounds = canvas.assertIsDisplayed().fetchSemanticsNode().boundsInRoot
                 assertTrue("Expected 96dp canvas in $bounds", bounds.height >= minimumCanvas && bounds.width >= minimumCanvas)
             }
             assertCanvas()
+            assertTopActions("editor-undo", "editor-redo", "editor-done")
             observe("s05-workspace", started)
 
             val bottomBeforeHint = ui.onNodeWithTag("workspace-bottom").fetchSemanticsNode().boundsInRoot.height
@@ -534,7 +550,7 @@ class PhaseOneFlowTest {
             started = SystemClock.elapsedRealtime()
             enterGeometry()
             ui.onNodeWithTag("geometry-back").assertIsDisplayed()
-            ui.onNodeWithTag("geometry-restore-source").assertIsDisplayed()
+            assertTopActions("geometry-restore-source", "geometry-undo", "geometry-redo")
             observe("s06-workspace", started)
             click("geometry-back")
             click("editor-next")
@@ -543,7 +559,7 @@ class PhaseOneFlowTest {
             started = SystemClock.elapsedRealtime()
             click("editor-tab-1")
             awaitEnabled("adjust-slider-" + R.string.editor_brightness)
-            ui.onNodeWithTag("adjust-reset").assertIsDisplayed()
+            assertTopActions("adjust-reset", "editor-undo", "editor-redo")
             assertCanvas()
             observe("s07-workspace", started)
             click("editor-back")
@@ -553,6 +569,7 @@ class PhaseOneFlowTest {
             awaitEnabled("filter-GRAYSCALE")
             awaitThumbnails()
             assertCanvas()
+            ui.onNodeWithTag("adjust-reset").assertDoesNotExist()
             observe("s08-workspace", started)
             back()
 

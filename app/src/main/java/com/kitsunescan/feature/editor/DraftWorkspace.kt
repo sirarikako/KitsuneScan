@@ -97,15 +97,18 @@ internal fun DraftWorkspace(
                 WorkspaceTopBar(title, "editor", backEnabled, back,
                     enabled && (history?.past?.isNotEmpty() ?: (mainEditor && state.canUndo)),
                     enabled && (history?.future?.isNotEmpty() ?: (mainEditor && state.canRedo)),
-                    vm::undo, vm::redo) {
+                    vm::undo, vm::redo,
+                    beforeUndo = {
+                        if (!mainEditor && state.draftPanel == EditorPanel.ADJUST && parameters != null) {
+                            val reset = Adjustment(filter = parameters.value.filter)
+                            ScanIconButton(ScanIcon.RESET, stringResource(R.string.editor_reset), { vm.adjustment(reset) },
+                                Modifier.testTag("adjust-reset"), visualReady && enabled && parameters.value != reset)
+                        }
+                    }) {
                     if (mainEditor) {
                         ScanIconButton(ScanIcon.CHECK, stringResource(R.string.save), onDone,
                             Modifier.testTag("editor-done"), visualReady && canNavigateDraft,
                             colors = IconButtonDefaults.iconButtonColors(contentColor = MaterialTheme.colorScheme.primary))
-                    } else if (state.draftPanel == EditorPanel.ADJUST && parameters != null) {
-                        val reset = Adjustment(filter = parameters.value.filter)
-                        ScanIconButton(ScanIcon.RESET, stringResource(R.string.editor_reset), { vm.adjustment(reset) },
-                            Modifier.testTag("adjust-reset"), visualReady && enabled && parameters.value != reset)
                     }
                 }
                 if (heldPage?.mock ?: (snapshot?.restoration?.actualBackend == "MOCK" || thumbnail?.mock == true)) {

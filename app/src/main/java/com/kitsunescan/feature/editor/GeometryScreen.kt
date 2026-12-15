@@ -87,13 +87,14 @@ internal fun GeometryScreen(
         top = { visualReady ->
             val interactive = visualReady && !busy
             WorkspaceTopBar(R.string.editor_crop, "geometry", interactive, ::finish,
-                session.canUndo, session.canRedo, session::undo, session::redo) {
+                session.canUndo, session.canRedo, session::undo, session::redo,
+                beforeUndo = {
                     ScanIconButton(ScanIcon.RESTORE_RANGE, stringResource(R.string.geometry_restore_source), {
                         if (session.restoreNeedsConfirmation) restoreConfirmation = true
                         else session.restoreOriginalRange()
                     }, Modifier.testTag("geometry-restore-source"),
                         enabled = interactive && !session.isEditingGesture)
-            }
+                })
         },
         canvas = { visit ->
             GeometryCanvas(edit, viewport, panel == GeometryPanel.STRAIGHTEN,
