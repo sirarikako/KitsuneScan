@@ -31,6 +31,9 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -255,6 +258,15 @@ fun DocumentScreen(
     val document = documents.firstOrNull { it.id == selected }
     val pending by remember(source) { source.importer.observeImports() }.collectAsStateWithLifecycle(emptyList())
     val failedCount = pending.count { it.error != null }
+    var detailViewport by rememberSaveable { mutableStateOf<DetailGridViewport?>(null) }
+    // A restored selection can precede Room's first document emission.
+    LaunchedEffect(selected, loadedDocuments) {
+        val saved = detailViewport
+        if (saved != null && (saved.documentId != selected ||
+                (loadedDocuments != null && document == null))) {
+            detailViewport = null
+        }
+    }
     var editorPage by rememberSaveable { mutableStateOf<String?>(null) }
     var editorSession by rememberSaveable { mutableStateOf("") }
     var detailBackSession by rememberSaveable { mutableStateOf<String?>(null) }
@@ -395,6 +407,8 @@ fun DocumentScreen(
                         setEditorPageHint(knownPages, target)
                         editorSession = UUID.randomUUID().toString()
                     } else {
+                        // Internal page turns leave the entry viewport untouched.
+                        detailViewport = detailViewport?.copy(targetPageId = editing)
                         editorInterface.removeState("page-editor")
                         clearEditorPageHint()
                     }
@@ -407,6 +421,37 @@ fun DocumentScreen(
         }
         return
     }
+    // Null is the collector's initial value; an emitted empty list is an
+    // authoritative Room query result. Never create/consume a returning grid on
+    // the synthetic initial empty list.
+    val loadedPages = key(document?.id) {
+        val current: List<PageRow>? by remember(source, document?.id) {
+            document?.let { source.documents.observePages(it.id) } ?: flowOf(emptyList<PageRow>())
+        }.collectAsStateWithLifecycle(null)
+        current
+    }
+    val pages = loadedPages.orEmpty()
+    val configuration = LocalConfiguration.current
+    val density = LocalDensity.current
+    val detailLayoutKey = "${configuration.screenWidthDp}:${configuration.screenHeightDp}:" +
+        "${density.density}:${density.fontScale}"
+    val returnViewport = detailViewport?.takeIf { it.documentId == document?.id }
+    val detailGrid = if (document != null && loadedPages != null) key(document.id) {
+        val initial = returnViewport?.initialPosition(pages.map { it.id }, detailLayoutKey) ?: (0 to 0)
+        // The seed is installed before the first layout with data, not by a
+        // delayed scroll coroutine. Subsequent Room emissions cannot replay it.
+        rememberLazyGridState(initial.first, initial.second)
+    } else null
+    if (detailGrid != null && returnViewport != null) {
+        SideEffect {
+            if (detailViewport == returnViewport && editorPage == null) detailViewport = null
+        }
+    }
+    fun captureDetailViewport(documentId: String, pageId: String) {
+        detailViewport = DetailGridViewport.capture(
+            documentId, detailGrid.takeIf { document?.id == documentId }, detailLayoutKey, pageId
+        )
+    }
     val recoverableScope = recoverable.filter { document == null || it.documentId == document.id }
     val recoverableJobsScope = actionableBatchJobs.filter { document == null || it.documentId == document.id }
     if (showRecovery && recoverableScope.isEmpty() && recoverableJobsScope.isEmpty()) {
@@ -418,6 +463,7 @@ fun DocumentScreen(
             jobs = recoverableJobsScope,
             onDismiss = { showRecovery = false },
             onOpenDraft = { item ->
+                captureDetailViewport(item.documentId, item.pageId)
                 vm.select(item.documentId)
                 showRecovery = false
                 clearEditorPageHint()
@@ -463,12 +509,6 @@ fun DocumentScreen(
             dismissButton = { ScanDialogAction(ScanDialogActionRole.Neutral, onClick = { renameId = null }) { Text(stringResource(R.string.cancel)) } })
     }
 
-    val pages = key(document?.id) {
-        val current by remember(source, document?.id) {
-            document?.let { source.documents.observePages(it.id) } ?: flowOf(emptyList<PageRow>())
-        }.collectAsStateWithLifecycle(emptyList())
-        current
-    }
     LaunchedEffect(postScanHandoff, document?.id, pages, lifecycleState) {
         if (lifecycleState != Lifecycle.State.RESUMED) return@LaunchedEffect
         val handoff = postScanHandoff ?: return@LaunchedEffect
@@ -479,6 +519,7 @@ fun DocumentScreen(
         if (!vm.consumePostScanHandoff(handoff)) return@LaunchedEffect
         if (handoff.pageIds.size == 1) {
             val pageId = handoff.pageIds.single()
+            captureDetailViewport(handoff.documentId, pageId)
             setEditorPageHint(pages.map { it.id }, pageId)
             editorImportChoice = handoff.choice
             editorSession = UUID.randomUUID().toString()
@@ -912,7 +953,8 @@ fun DocumentScreen(
                     }
                 }
                 val editorVm: EditorViewModel = viewModel(key = "page-editor")
-                PageList(source, document, pages, pageInfo, blocked, selecting, active, vm, toggle) { pageId, thumbnail ->
+                if (detailGrid != null) PageList(source, document, pages, pageInfo, blocked, selecting, active, vm, detailGrid, toggle) { pageId, thumbnail ->
+                    captureDetailViewport(document.id, pageId)
                     setEditorPageHint(pages.map { it.id }, pageId)
                     editorImportChoice = null
                     editorSession = UUID.randomUUID().toString()
