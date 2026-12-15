@@ -344,6 +344,7 @@
     <string name="batch_status_running">处理中</string>
     <string name="batch_status_paused">已中断 · 可继续</string>
     <string name="batch_status_completed">已完成</string>
+    <string name="batch_banner_partial">部分失败</string>
     <string name="batch_status_partial_failed">部分完成</string>
     <string name="batch_status_cancelled">已取消</string>
     <string name="batch_status_failed">处理失败</string>

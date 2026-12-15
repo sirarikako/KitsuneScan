@@ -345,6 +345,7 @@
     <string name="batch_status_running">Processing</string>
     <string name="batch_status_paused">Interrupted · Resumable</string>
     <string name="batch_status_completed">Completed</string>
+    <string name="batch_banner_partial">Partial failure</string>
     <string name="batch_status_partial_failed">Completed with issues</string>
     <string name="batch_status_cancelled">Cancelled</string>
     <string name="batch_status_failed">Failed</string>

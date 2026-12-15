@@ -15,6 +15,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.kitsunescan.R
+import com.kitsunescan.core.data.BatchJobStatus
 import com.kitsunescan.core.data.ProcessingJobRow
 import com.kitsunescan.core.designsystem.*
 import com.kitsunescan.engine.ai.BatchLiveProgress
@@ -25,15 +26,29 @@ import kotlinx.coroutines.flow.StateFlow
 internal fun BatchStatusBanner(
     job: ProcessingJobRow,
     progress: StateFlow<BatchLiveProgress?>,
-    onOpen: () -> Unit
+    onOpen: () -> Unit,
+    onDismiss: () -> Unit
 ) {
-    val live by progress.collectAsStateWithLifecycle()
-    val fraction = rememberBatchProgress(job, live)
-    val status = "${(fraction * 100).toInt()}%"
+    val running = job.status == BatchJobStatus.RUNNING || job.status == BatchJobStatus.QUEUED
+    val status = if (running) {
+        val live by progress.collectAsStateWithLifecycle()
+        val fraction = rememberBatchProgress(job, live)
+        "${(fraction * 100).toInt()}%"
+    } else if (job.status == BatchJobStatus.PARTIAL_FAILED) {
+        stringResource(R.string.batch_banner_partial)
+    } else batchStatusLabel(job.status)
+    val colors = MaterialTheme.colorScheme
+    val container = when (job.status) {
+        BatchJobStatus.COMPLETED -> colors.primaryContainer
+        BatchJobStatus.PARTIAL_FAILED -> colors.tertiaryContainer
+        BatchJobStatus.FAILED -> colors.errorContainer
+        BatchJobStatus.CANCELLED -> colors.surfaceVariant
+        else -> colors.secondaryContainer
+    }
     Surface(
         modifier = Modifier.fillMaxWidth().padding(bottom = ScanSpacing.small),
         shape = MaterialTheme.shapes.extraLarge,
-        color = MaterialTheme.colorScheme.secondaryContainer
+        color = container
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Row(
@@ -52,6 +67,10 @@ internal fun BatchStatusBanner(
                 Text(status, Modifier.testTag("batch-banner-value"),
                     autoSize = TextAutoSize.StepBased(minFontSize = 10.sp, maxFontSize = style.fontSize),
                     style = style, maxLines = 1, softWrap = false)
+            }
+            if (!running) {
+                ScanIconButton(ScanIcon.CLOSE, stringResource(R.string.close), onDismiss,
+                    modifier = Modifier.testTag("batch-banner-dismiss"))
             }
         }
     }

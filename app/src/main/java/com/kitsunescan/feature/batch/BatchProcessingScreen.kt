@@ -183,7 +183,8 @@ internal fun BatchProgressScreen(
     activity: Activity,
     source: ScanData,
     jobId: String,
-    onClose: () -> Unit
+    onClose: () -> Unit,
+    onResultConfirmed: () -> Unit
 ) {
     val scope = rememberCoroutineScope()
     val snackbarHostState = remember { SnackbarHostState() }
@@ -421,6 +422,11 @@ internal fun BatchProgressScreen(
                 }
             }
 
+            fun confirmAndClose() {
+                onResultConfirmed()
+                onClose()
+            }
+
             HorizontalDivider()
             Row(
                 Modifier
@@ -479,7 +485,7 @@ internal fun BatchProgressScreen(
                     }
                     isRetryable -> {
                         OutlinedButton(
-                            onClick = onClose,
+                            onClick = ::confirmAndClose,
                             modifier = Modifier.weight(1f).heightIn(min = ScanSpacing.touch).testTag("batch-close")
                         ) {
                             Text(stringResource(R.string.close))
@@ -508,7 +514,7 @@ internal fun BatchProgressScreen(
                     }
                     else -> {
                         Button(
-                            onClick = onClose,
+                            onClick = ::confirmAndClose,
                             modifier = Modifier.fillMaxWidth().heightIn(min = ScanSpacing.touch).testTag("batch-close")
                         ) {
                             Text(stringResource(R.string.editor_done))

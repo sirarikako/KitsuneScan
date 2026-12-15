@@ -40,7 +40,7 @@ class BatchBannerTest {
         ui.setContent {
             CompositionLocalProvider(LocalDensity provides Density(LocalDensity.current.density, 2f)) {
                 Box(Modifier.width(280.dp)) {
-                    BatchStatusBanner(job, flow, onOpen = {})
+                    BatchStatusBanner(job, flow, onOpen = {}, onDismiss = {})
                 }
             }
         }

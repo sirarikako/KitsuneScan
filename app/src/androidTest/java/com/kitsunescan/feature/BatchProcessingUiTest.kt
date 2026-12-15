@@ -8,6 +8,7 @@ import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import com.kitsunescan.MainActivity
+import com.kitsunescan.R
 import com.kitsunescan.core.data.BatchJobStatus
 import com.kitsunescan.core.data.LocalAiPreferences
 import com.kitsunescan.core.data.ScanData
@@ -252,6 +253,61 @@ class BatchProcessingUiTest {
         checkFooter("batch-close", "batch-retry")
         assertEquals(BatchJobStatus.PARTIAL_FAILED, source.batch.getJob(job.id)?.status)
         assertEquals(2, source.batch.getJob(job.id)?.completedItems)
+        click("batch-back")
+        awaitResult(R.string.batch_banner_partial)
+        capture("s01-batch-partial")
+        click("batch-banner-dismiss")
+        ui.onNodeWithTag("batch-status-banner").assertDoesNotExist()
+        // Hiding a result must not delete it or remove the retry route.
+        assertEquals(BatchJobStatus.PARTIAL_FAILED, source.batch.getJob(job.id)?.status)
+        click("recover-drafts")
+        awaitTag("batch-recover-open-${job.id}")
+    }
+
+    private fun awaitResult(label: Int) {
+        awaitEnabled("batch-banner-dismiss")
+        ui.onNodeWithTag("batch-banner-value", useUnmergedTree = true)
+            .assertTextEquals(context.getString(label))
+    }
+
+    @Test fun terminalBannerIsRetainedUntilAcknowledgedAndNewerWorkWins() = runBlocking {
+        importSyntheticModel()
+        val (doc, pages) = seedDocument(1)
+        val source = data()
+        val first = source.batch.createJob(doc)
+        awaitTag("batch-status-banner")
+        source.batch.runJob(first.id)
+        awaitResult(R.string.batch_status_completed)
+        click("batch-status-banner")
+        awaitEnabled("batch-close")
+        click("batch-back")
+        awaitResult(R.string.batch_status_completed)
+        ui.activityRule.scenario.recreate()
+        awaitResult(R.string.batch_status_completed)
+
+        val second = source.batch.createJob(doc)
+        ui.waitUntil(15_000) {
+            ui.onAllNodesWithTag("batch-banner-dismiss").fetchSemanticsNodes().isEmpty()
+        }
+        awaitTag("batch-status-banner")
+        source.batch.cancelJob(second.id)
+        awaitResult(R.string.batch_status_cancelled)
+        click("batch-status-banner")
+        click("batch-close")
+        awaitTag("document-$doc")
+        ui.onNodeWithTag("batch-status-banner").assertDoesNotExist()
+        assertEquals(BatchJobStatus.COMPLETED, source.batch.getJob(first.id)?.status)
+        assertEquals(BatchJobStatus.CANCELLED, source.batch.getJob(second.id)?.status)
+
+        val draft = source.documents.beginDraft(pages.single())
+        val failed = source.batch.createJob(doc)
+        awaitTag("batch-status-banner")
+        source.batch.runJob(failed.id)
+        awaitResult(R.string.batch_status_failed)
+        click("batch-banner-dismiss")
+        ui.onNodeWithTag("batch-status-banner").assertDoesNotExist()
+        assertEquals(BatchJobStatus.FAILED, source.batch.getJob(failed.id)?.status)
+        source.documents.discardDraft(draft.pageId, draft.token, draft.generation)
     }
 
     @Test

@@ -299,14 +299,26 @@ fun DocumentScreen(
     var batchSheetSelection by rememberSaveable { mutableStateOf(arrayListOf<String>()) }
     var activeBatchJobId by rememberSaveable { mutableStateOf<String?>(null) }
     val recoverable by remember(source) { source.documents.observeRecoverableDrafts() }.collectAsStateWithLifecycle(emptyList())
-    val activeOrInterruptedJobs by remember(source) { source.batch.observeActiveOrInterruptedJobs() }.collectAsStateWithLifecycle(emptyList())
-    val runningBatchJob = remember(activeOrInterruptedJobs) {
-        activeOrInterruptedJobs.firstOrNull {
+    // One Room snapshot for the concurrency gate, the retained result and S34.
+    val batchJobs by remember(source) { source.batch.observeJobs() }.collectAsStateWithLifecycle(emptyList())
+    var bannerJobId by rememberSaveable { mutableStateOf<String?>(null) }
+    val runningBatchJob = remember(batchJobs) {
+        batchJobs.firstOrNull {
             it.status == BatchJobStatus.RUNNING || it.status == BatchJobStatus.QUEUED
         }
     }
-    val actionableBatchJobs = remember(activeOrInterruptedJobs) {
-        activeOrInterruptedJobs.filter {
+    // A new attempt takes precedence. Never fall back to arbitrary historical jobs.
+    val bannerJob = runningBatchJob ?: batchJobs.firstOrNull {
+        it.id == bannerJobId && it.status != BatchJobStatus.PAUSED_INTERRUPTED
+    }
+    LaunchedEffect(runningBatchJob?.id) {
+        if (runningBatchJob != null) bannerJobId = runningBatchJob.id
+    }
+    fun acknowledgeResult(id: String) {
+        if (bannerJobId == id) bannerJobId = null
+    }
+    val actionableBatchJobs = remember(batchJobs) {
+        batchJobs.filter {
             it.status == BatchJobStatus.PAUSED_INTERRUPTED ||
                 it.status == BatchJobStatus.PARTIAL_FAILED ||
                 it.status == BatchJobStatus.FAILED
@@ -367,7 +379,8 @@ fun DocumentScreen(
             activity = activity,
             source = source,
             jobId = viewingBatchJob,
-            onClose = { activeBatchJobId = null }
+            onClose = { activeBatchJobId = null },
+            onResultConfirmed = { acknowledgeResult(viewingBatchJob) }
         )
         return
     }
@@ -887,9 +900,10 @@ fun DocumentScreen(
             }
             if (failedCount > 0) Text(stringResource(R.string.failed_imports, failedCount),
                 color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(vertical = ScanSpacing.small))
-            if (runningBatchJob != null && !selecting) {
-                BatchStatusBanner(runningBatchJob, source.batch.liveProgress,
-                    onOpen = { activeBatchJobId = runningBatchJob.id })
+            if (bannerJob != null && !selecting) {
+                BatchStatusBanner(bannerJob, source.batch.liveProgress,
+                    onOpen = { activeBatchJobId = bannerJob.id },
+                    onDismiss = { acknowledgeResult(bannerJob.id) })
             }
             val totalRecoverableCount = recoverableScope.size + recoverableJobsScope.size
             if (document == null && totalRecoverableCount > 0 && !selecting) {
@@ -1013,6 +1027,7 @@ fun DocumentScreen(
                             selectedPageIds = selectedIds.takeIf { it.isNotEmpty() },
                             parameters = params
                         )
+                        bannerJobId = job.id
                         val launched = source.batch.launchJobInForeground(activity, job.id)
                         activeBatchJobId = job.id
                         if (launched.isFailure) {
