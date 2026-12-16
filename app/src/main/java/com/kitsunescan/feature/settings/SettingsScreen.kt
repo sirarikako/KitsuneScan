@@ -30,6 +30,8 @@ import com.kitsunescan.core.data.LocalAiPreferences
 import com.kitsunescan.core.data.AiSettingsGroup
 import com.kitsunescan.engine.ai.*
 import com.kitsunescan.feature.output.CalibrationOutput
+import com.kitsunescan.feature.output.outputInsets
+import com.kitsunescan.feature.output.rememberCalibrationWork
 import kotlinx.coroutines.launch
 
 enum class SettingsStart { HOME, LOCAL_AI, MODELS }
@@ -50,6 +52,7 @@ internal enum class SettingsPage(
     RECOGNITION(R.string.settings_recognition, "settings-recognition", AiSettingsGroup.RECOGNITION),
     CLEANUP(R.string.settings_cleanup, "settings-cleanup", AiSettingsGroup.CLEANUP),
     MODELS(R.string.settings_models), MODEL_DETAIL(R.string.model_detail_title),
+    CALIBRATION(R.string.output_calibration),
     ABOUT(R.string.settings_about), LICENSES(R.string.settings_licenses);
 
     companion object {
@@ -80,7 +83,7 @@ fun SettingsScreen(activity: Activity, start: SettingsStart = SettingsStart.HOME
     var scanData by remember { mutableStateOf<ScanData?>(null) }
     var loadFailed by remember { mutableStateOf(false) }
     val page = SettingsPage.restore(pageName, initialPage)
-    var calibration by rememberSaveable { mutableStateOf(false) }
+    val calibrationWork = if (page == SettingsPage.CALIBRATION && !loadFailed) rememberCalibrationWork() else null
 
     LaunchedEffect(activity) {
         scanData = runCatching { ScanData.get(activity.applicationContext) }.getOrNull()
@@ -90,6 +93,8 @@ fun SettingsScreen(activity: Activity, start: SettingsStart = SettingsStart.HOME
     fun message(text: String) { scope.launch { snackbarHostState.showSnackbar(text) } }
     fun navigate(target: SettingsPage) { pageName = target.name }
     fun back() {
+        // Both back paths read live work state, even before the next recomposition.
+        if (calibrationWork?.busy == true) return
         when (page) {
             SettingsPage.HOME -> close()
             SettingsPage.LICENSES -> navigate(SettingsPage.ABOUT)
@@ -111,9 +116,6 @@ fun SettingsScreen(activity: Activity, start: SettingsStart = SettingsStart.HOME
         }
     }
     BackHandler { back() }
-    if (calibration) scanData?.let { data ->
-        CalibrationOutput(activity, data) { calibration = false }
-    }
     val modelPage = page == SettingsPage.MODELS || page == SettingsPage.MODEL_DETAIL
     Scaffold(
         containerColor = if (modelPage) MaterialTheme.colorScheme.background else MaterialTheme.colorScheme.surface,
@@ -133,7 +135,10 @@ fun SettingsScreen(activity: Activity, start: SettingsStart = SettingsStart.HOME
         }
     ) { padding ->
         key(page, selectedModelId) {
-            Column(Modifier.fillMaxSize().padding(padding).verticalScroll(rememberScrollState())
+            val viewport = if (page == SettingsPage.CALIBRATION) {
+                Modifier.outputInsets(padding, WindowInsets.ime).padding(vertical = ScanSpacing.page)
+            } else Modifier.padding(padding)
+            Column(Modifier.fillMaxSize().then(viewport).verticalScroll(rememberScrollState())
                 .padding(horizontal = if (modelPage) 0.dp else ScanSpacing.page)) {
                 if (loadFailed && page !in setOf(SettingsPage.HOME, SettingsPage.APPEARANCE,
                         SettingsPage.SCANNER, SettingsPage.MLKIT_MODE, SettingsPage.ABOUT, SettingsPage.LICENSES)) {
@@ -176,13 +181,9 @@ fun SettingsScreen(activity: Activity, start: SettingsStart = SettingsStart.HOME
                         SettingsSection(stringResource(R.string.settings_output)) {
                             item {
                                 SettingsLink(stringResource(R.string.output_calibration),
-                                    { calibration = true }, Modifier.testTag("output-calibration-entry"),
+                                    { navigate(SettingsPage.CALIBRATION) }, Modifier.testTag("output-calibration-entry"),
                                     stringResource(R.string.settings_print_summary), icon = ScanIcon.PRINT)
                             }
-                        }
-                        if (calibration && scanData == null) {
-                            Text(stringResource(R.string.output_failed), Modifier.padding(horizontal = 16.dp),
-                                color = MaterialTheme.colorScheme.error)
                         }
                         SettingsSection(stringResource(R.string.settings_other)) {
                             item {
@@ -280,6 +281,14 @@ fun SettingsScreen(activity: Activity, start: SettingsStart = SettingsStart.HOME
                             )
                         }
                     }
+                    SettingsPage.CALIBRATION -> {
+                        val loaded = scanData
+                        if (loaded == null) {
+                            LinearProgressIndicator(Modifier.fillMaxWidth().padding(ScanSpacing.page))
+                        } else {
+                            CalibrationOutput(activity, loaded, checkNotNull(calibrationWork))
+                        }
+                    }
                     SettingsPage.ABOUT -> {
                         val version = activity.packageManager.getPackageInfo(activity.packageName, 0).versionName.orEmpty()
                         Text(stringResource(R.string.app_name), style = MaterialTheme.typography.headlineSmall,
@@ -306,7 +315,7 @@ fun SettingsScreen(activity: Activity, start: SettingsStart = SettingsStart.HOME
                         }
                     }
                 }
-                Spacer(Modifier.height(24.dp))
+                if (page != SettingsPage.CALIBRATION) Spacer(Modifier.height(24.dp))
             }
         }
     }

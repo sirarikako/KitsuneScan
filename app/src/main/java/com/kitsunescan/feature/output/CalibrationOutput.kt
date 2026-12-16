@@ -13,31 +13,45 @@ import com.kitsunescan.engine.output.NativePdfExporter
 import kotlinx.coroutines.*
 import java.io.File
 
+/** Shared by the settings back handler and the form. Only an outstanding SAF request
+ * survives Activity recreation; jobs belong to their composition. */
+internal class CalibrationWork(pendingPath: MutableState<String?>) {
+    var pending by pendingPath
+    var job by mutableStateOf<Job?>(null)
+    var saving by mutableStateOf(false)
+    val outputBusy get() = job != null || pending != null
+    val busy get() = saving || outputBusy
+}
+
+@Composable
+internal fun rememberCalibrationWork(): CalibrationWork {
+    val pendingPath = rememberSaveable { mutableStateOf<String?>(null) }
+    return remember { CalibrationWork(pendingPath) }
+}
+
 /** The calibration page needs no document, selected pages or editor session. */
 @Composable
-internal fun CalibrationOutput(activity: Activity, data: ScanData, close: () -> Unit) {
+internal fun CalibrationOutput(activity: Activity, data: ScanData, work: CalibrationWork) {
     val prefs = data.outputPreferences
     val initial = remember(prefs) {
         prefs.presets().firstOrNull { it.name == prefs.defaultPreset() }?.rules ?: LayoutRules()
     }
     val exporter = remember(data) { NativePdfExporter(data.renderer) }
     val scope = rememberCoroutineScope()
-    var pending by rememberSaveable { mutableStateOf<String?>(null) }
-    var job by remember { mutableStateOf<Job?>(null) }
     var error by remember { mutableStateOf<String?>(null) }
     var status by remember { mutableStateOf<String?>(null) }
     val failed = stringResource(R.string.output_failed)
     val saved = stringResource(R.string.output_saved)
     val cancelled = stringResource(R.string.output_cancelled)
     val create = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/pdf")) { uri ->
-        val path = pending ?: return@rememberLauncherForActivityResult
-        pending = null
+        val path = work.pending ?: return@rememberLauncherForActivityResult
+        work.pending = null
         val file = File(path)
         if (uri == null) {
             file.delete()
             status = cancelled
         } else {
-            job = scope.launch {
+            work.job = scope.launch {
                 try {
                     copyToUri(activity, file, uri)
                     status = saved
@@ -48,17 +62,17 @@ internal fun CalibrationOutput(activity: Activity, data: ScanData, close: () -> 
                     error = failed
                 } finally {
                     file.delete()
-                    job = null
+                    work.job = null
                 }
             }
         }
     }
-    CalibrationDialog(prefs, initial, close, outputBusy = job != null || pending != null,
-        error = error, status = status, cancelOutput = { job?.cancel() },
+    CalibrationForm(prefs, initial, work,
+        error = error, status = status, cancelOutput = { work.job?.cancel() },
         export = { rules ->
             error = null
             status = null
-            job = scope.launch {
+            work.job = scope.launch {
                 var temp: File? = null
                 try {
                     withContext(Dispatchers.IO) {
@@ -67,18 +81,18 @@ internal fun CalibrationOutput(activity: Activity, data: ScanData, close: () -> 
                     val file = checkNotNull(temp)
                     exporter.calibration(rules, file)
                     ensureActive()
-                    pending = file.absolutePath
+                    work.pending = file.absolutePath
                     create.launch("KitsuneScan-calibration.pdf")
                     temp = null
                 } catch (e: CancellationException) {
                     status = cancelled
                     throw e
                 } catch (_: Exception) {
-                    pending = null
+                    work.pending = null
                     error = failed
                 } finally {
                     temp?.delete()
-                    job = null
+                    work.job = null
                 }
             }
         },
