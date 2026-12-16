@@ -4,6 +4,7 @@ import android.content.res.Configuration
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.width
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalConfiguration
@@ -39,6 +40,19 @@ class BatchBannerTest {
         backend = "CPU", serializedParameters = "{}", status = BatchJobStatus.RUNNING,
         totalItems = 2, completedItems = 0, failedItems = 0, createdAt = 0, updatedAt = 0
     )
+
+    @Test fun returningFromDetailsUsesLivePageOnFirstComposition() {
+        val live = MutableStateFlow<BatchLiveProgress?>(BatchLiveProgress(
+            jobId = job.id, documentName = job.documentName, currentItemId = "second",
+            currentPageNumber = 40, currentIndex = 2, totalItems = 2, completedItems = 1, failedItems = 0
+        ))
+        val frames = mutableListOf<Int>()
+        ui.setContent {
+            val page = currentBatchPage(job, live)
+            SideEffect { frames.add(page) }
+        }
+        ui.runOnIdle { assertEquals(2, frames.first()) }
+    }
 
     @Test fun narrowBannerKeepsCurrentPageVisibleAtDoubleFontScale() = checkLayout(2f)
 

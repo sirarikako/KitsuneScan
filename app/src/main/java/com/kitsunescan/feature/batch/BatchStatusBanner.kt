@@ -31,19 +31,24 @@ import kotlinx.coroutines.flow.mapNotNull
 
 // currentIndex is the one-based position in this frozen selection, even on sparse retries.
 // currentPageNumber refers to the original document; processedItems is not an ordinal.
+private class BannerPages(private val job: ProcessingJobRow, progress: StateFlow<BatchLiveProgress?>) {
+    private fun page(tick: BatchLiveProgress?): Int? = tick?.takeIf {
+        it.jobId == job.id && it.totalItems == job.totalItems && !it.currentItemId.isNullOrBlank() &&
+            it.currentIndex in 1..job.totalItems
+    }?.currentIndex
+
+    // Reopening from S12 must have the current page even before the collector starts.
+    val initial = page(progress.value) ?: 0
+    // Keep the last real page when the worker clears the flow before Room delivers the result.
+    val updates = progress.mapNotNull(::page).distinctUntilChanged()
+}
+
 @Composable
-private fun currentBatchPage(job: ProcessingJobRow, progress: StateFlow<BatchLiveProgress?>): Int {
+internal fun currentBatchPage(job: ProcessingJobRow, progress: StateFlow<BatchLiveProgress?>): Int {
     if (job.status != BatchJobStatus.RUNNING) return 0
     return key(job.id, job.totalItems, progress) {
-        fun page(tick: BatchLiveProgress?): Int? = tick?.takeIf {
-            it.jobId == job.id && it.totalItems == job.totalItems && !it.currentItemId.isNullOrBlank() &&
-                it.currentIndex in 1..job.totalItems
-        }?.currentIndex
-
-        // The worker publishes PREPARING before inference and clears the flow at the end.
-        // Keep the last real page until Room delivers the terminal status, not a flash of 0.
-        val pages = remember { progress.mapNotNull(::page).distinctUntilChanged() }
-        val current by pages.collectAsStateWithLifecycle(initialValue = 0)
+        val pages = remember { BannerPages(job, progress) }
+        val current by pages.updates.collectAsStateWithLifecycle(initialValue = pages.initial)
         current
     }
 }
