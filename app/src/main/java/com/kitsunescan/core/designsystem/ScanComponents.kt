@@ -9,6 +9,8 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Alignment
@@ -165,59 +167,58 @@ fun ScanDialogAction(
     enabled: Boolean = true,
     content: @Composable RowScope.() -> Unit
 ) {
-    // M3 buttons already reserve minimumInteractiveComponentSize() around the
-    // default 40dp visual shape. Do not force the visible capsule to 48dp.
-    when (role) {
-        ScanDialogActionRole.Primary -> Button(onClick, modifier, enabled = enabled, content = content)
-        ScanDialogActionRole.Secondary -> OutlinedButton(onClick, modifier, enabled = enabled, content = content)
-        ScanDialogActionRole.Neutral -> TextButton(onClick, modifier, enabled = enabled, content = content)
-        ScanDialogActionRole.Destructive -> TextButton(
+    // The scanner fallback also uses these roles inside its body. Its full-width
+    // controls are not dialog actions; keep their original affordances.
+    when {
+        !LocalDialogFooter.current && role == ScanDialogActionRole.Primary ->
+            Button(onClick, modifier, enabled = enabled, content = content)
+        !LocalDialogFooter.current && role == ScanDialogActionRole.Secondary ->
+            OutlinedButton(onClick, modifier, enabled = enabled, content = content)
+        else -> TextButton(
             onClick = onClick, modifier = modifier, enabled = enabled,
-            colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error),
+            colors = ButtonDefaults.textButtonColors(
+                contentColor = if (role == ScanDialogActionRole.Destructive)
+                    MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary
+            ),
             content = content
         )
     }
 }
 
-/** Horizontal: destructive to primary. Stacked: primary to destructive, equal full width. */
+private val LocalDialogFooter = staticCompositionLocalOf { false }
+
+/** Callers supply the horizontal order: optional third action, dismiss, confirm. */
 @Composable
 fun ScanDialogActionRow(content: @Composable () -> Unit) {
-    // Allow all actions to remain reachable on very short screens as well.
-    Layout(content = content, modifier = Modifier.fillMaxWidth().verticalScroll(rememberScrollState())) {
-            measurables, constraints ->
+    Layout(content = content) { measurables, constraints ->
         val gap = ScanSpacing.small.roundToPx()
         val spacing = gap * (measurables.size - 1).coerceAtLeast(0)
-        // Intrinsic queries select the arrangement before the one permitted measurement
-        // of each child. Never measure the same Measurable twice in a layout pass.
-        val naturalWidths = measurables.map {
-            maxOf(it.maxIntrinsicWidth(Constraints.Infinity), ScanSpacing.touch.roundToPx())
-        }
-        val naturalWidth = naturalWidths.sumOf { it.toLong() } + spacing
-        val stacked = constraints.hasBoundedWidth && naturalWidth > constraints.maxWidth
-        val width = if (stacked) constraints.maxWidth else
-            naturalWidth.coerceAtMost(Int.MAX_VALUE.toLong()).toInt()
-                .coerceIn(constraints.minWidth, constraints.maxWidth)
-        val children = measurables.map {
-            it.measure(
-                if (stacked) Constraints.fixedWidth(width)
-                else Constraints(maxWidth = width)
-            )
-        }
+        // Probe the complete labels (including button padding), then measure each
+        // button only once, with the whole available width for natural wrapping.
+        val naturalWidth = measurables.sumOf {
+            maxOf(it.maxIntrinsicWidth(Constraints.Infinity), ScanSpacing.touch.roundToPx()).toLong()
+        } + spacing
+        val children = measurables.map { it.measure(Constraints(maxWidth = constraints.maxWidth)) }
         val rowWidth = children.sumOf { it.width } + spacing
-        val contentHeight = if (stacked) children.sumOf { it.height } + spacing
+        val stacked = children.size > 1 && (fontScale >= 1.3f ||
+            naturalWidth > constraints.maxWidth || rowWidth > constraints.maxWidth)
+        val width = if (children.size == 3 && constraints.hasBoundedWidth) constraints.maxWidth
+            else (if (stacked) children.maxOf { it.width } else rowWidth)
+                .coerceIn(constraints.minWidth, constraints.maxWidth)
+        val height = if (stacked) children.sumOf { it.height } + spacing
             else children.maxOfOrNull { it.height } ?: 0
-        val height = contentHeight.coerceIn(constraints.minHeight, constraints.maxHeight)
         layout(width, height) {
             if (stacked) {
                 var y = 0
                 children.asReversed().forEach { child ->
-                    child.placeRelative(0, y)
+                    child.placeRelative(width - child.width, y)
                     y += child.height + gap
                 }
             } else {
-                var x = (width - rowWidth).coerceAtLeast(0)
-                children.forEach { child ->
-                    child.placeRelative(x, (height - child.height) / 2)
+                var x = width - rowWidth
+                children.forEachIndexed { index, child ->
+                    val thirdAction = children.size == 3 && index == 0
+                    child.placeRelative(if (thirdAction) 0 else x, (height - child.height) / 2)
                     x += child.width + gap
                 }
             }
@@ -225,12 +226,48 @@ fun ScanDialogActionRow(content: @Composable () -> Unit) {
     }
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ScanDialog(onDismissRequest: () -> Unit, title: @Composable () -> Unit,
     text: (@Composable () -> Unit)? = null, confirmButton: @Composable () -> Unit,
     dismissButton: (@Composable () -> Unit)? = null) {
-    AlertDialog(onDismissRequest = onDismissRequest, title = title, text = text,
-        confirmButton = confirmButton, dismissButton = dismissButton)
+    BasicAlertDialog(onDismissRequest = onDismissRequest) {
+        Surface(
+            shape = AlertDialogDefaults.shape,
+            color = AlertDialogDefaults.containerColor,
+            tonalElevation = AlertDialogDefaults.TonalElevation
+        ) {
+            // A weighted message can collapse to zero between a tall title and
+            // stacked buttons in landscape. Keep all three slots reachable.
+            Column(Modifier.padding(ScanSpacing.section).verticalScroll(rememberScrollState())) {
+                CompositionLocalProvider(LocalContentColor provides AlertDialogDefaults.titleContentColor) {
+                    Box(Modifier.padding(bottom = ScanSpacing.page)) {
+                        ProvideTextStyle(MaterialTheme.typography.headlineSmall, title)
+                    }
+                }
+                if (text != null) {
+                    CompositionLocalProvider(LocalContentColor provides AlertDialogDefaults.textContentColor) {
+                        Box(Modifier.padding(bottom = ScanSpacing.section)) {
+                            ProvideTextStyle(MaterialTheme.typography.bodyMedium, text)
+                        }
+                    }
+                }
+                Box(Modifier.align(Alignment.End)) {
+                    CompositionLocalProvider(LocalDialogFooter provides true) {
+                        if (dismissButton == null) {
+                            // A single action or an explicit editor action row.
+                            confirmButton()
+                        } else {
+                            ScanDialogActionRow {
+                                dismissButton()
+                                confirmButton()
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
