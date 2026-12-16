@@ -647,4 +647,21 @@
     <string name="quality_morph_hint">Grow the mask by a set radius.</string>
     <string name="quality_connected_hint">Grow from high scores into connected candidates.</string>
     <string name="quality_expansion_hidden">Full restoration does not use mask expansion. Choose another output in Recognition &amp; composition to adjust it.</string>
+    <string name="settings_load_failed">Could not open settings. Return and try again.</string>
+    <string name="settings_write_failed">Could not save changes. Check storage and try again.</string>
+    <string name="settings_reset_choices">Reset default choices</string>
+    <string name="settings_reset_choices_scope">Reset only the paper mode, edge cleanup and colored ink switches? All detailed parameters stay unchanged.</string>
+    <string name="settings_reset_handwriting">Reset all handwriting settings</string>
+    <string name="settings_reset_handwriting_scope">Reset the three default choices and all six active parameter groups? Engine, models and saved results stay unchanged.</string>
+    <string name="settings_reset_scope">Reset only the parameters on “%1$s”? All other settings stay unchanged.</string>
+    <string name="settings_reset_engine">Reset engine settings</string>
+    <string name="settings_reset_engine_scope">Reset only the backend, CPU threads, session reuse and strict mode? Models and handwriting settings stay unchanged.</string>
+    <string name="settings_diagnostics_summary">Engine version, pipeline and cached session</string>
+    <string name="settings_checking">Checking…</string>
+    <string name="settings_unknown">Unknown</string>
+    <string name="settings_backend_failed">Could not check NPU availability.</string>
+    <string name="settings_session_failed">Could not verify or release the cached session.</string>
+    <string name="settings_processing">Wait for processing to finish before releasing the session.</string>
+    <string name="settings_model_busy">Wait until processing finishes before deleting this model.</string>
+    <string name="settings_model_failed">Could not complete the model operation. Check the model file and try again.</string>
 </resources>

@@ -27,22 +27,28 @@ import com.kitsunescan.core.designsystem.*
 import com.kitsunescan.feature.quality.*
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.kitsunescan.core.data.LocalAiPreferences
+import com.kitsunescan.core.data.AiSettingsGroup
 import com.kitsunescan.engine.ai.*
 import com.kitsunescan.feature.output.CalibrationOutput
 import kotlinx.coroutines.launch
 
 enum class SettingsStart { HOME, LOCAL_AI, MODELS }
 
-internal enum class SettingsPage(@StringRes val title: Int, val tag: String = "") {
+internal enum class SettingsPage(
+    @StringRes val title: Int,
+    val tag: String = "",
+    val resetGroup: AiSettingsGroup? = null
+) {
     HOME(R.string.settings), APPEARANCE(R.string.settings_appearance),
     SCANNER(R.string.settings_scanner), MLKIT_MODE(R.string.settings_mlkit_mode), ENGINE(R.string.settings_engine),
+    BACKEND(R.string.ai_backend_section), DIAGNOSTICS(R.string.ai_diagnostics_section),
     LOCAL_AI(R.string.settings_local_ai),
-    ENHANCE(R.string.paper_enhance, "settings-enhance"),
-    GAUSSIAN(R.string.paper_binary, "settings-gaussian"),
-    EDGES(R.string.settings_edges, "settings-edges"),
-    INK(R.string.settings_ink, "settings-ink"),
-    RECOGNITION(R.string.settings_recognition, "settings-recognition"),
-    CLEANUP(R.string.settings_cleanup, "settings-cleanup"),
+    ENHANCE(R.string.paper_enhance, "settings-enhance", AiSettingsGroup.ENHANCE),
+    GAUSSIAN(R.string.paper_binary, "settings-gaussian", AiSettingsGroup.GAUSSIAN),
+    EDGES(R.string.settings_edges, "settings-edges", AiSettingsGroup.EDGES),
+    INK(R.string.settings_ink, "settings-ink", AiSettingsGroup.INK),
+    RECOGNITION(R.string.settings_recognition, "settings-recognition", AiSettingsGroup.RECOGNITION),
+    CLEANUP(R.string.settings_cleanup, "settings-cleanup", AiSettingsGroup.CLEANUP),
     MODELS(R.string.settings_models), MODEL_DETAIL(R.string.model_detail_title),
     ABOUT(R.string.settings_about), LICENSES(R.string.settings_licenses);
 
@@ -72,19 +78,23 @@ fun SettingsScreen(activity: Activity, start: SettingsStart = SettingsStart.HOME
     var modelsReturnPage by rememberSaveable(start) { mutableStateOf(initialPage.name) }
     var selectedModelId by rememberSaveable(start) { mutableStateOf<String?>(null) }
     var scanData by remember { mutableStateOf<ScanData?>(null) }
+    var loadFailed by remember { mutableStateOf(false) }
     val page = SettingsPage.restore(pageName, initialPage)
     var calibration by rememberSaveable { mutableStateOf(false) }
 
     LaunchedEffect(activity) {
         scanData = runCatching { ScanData.get(activity.applicationContext) }.getOrNull()
+        loadFailed = scanData == null
     }
 
+    fun message(text: String) { scope.launch { snackbarHostState.showSnackbar(text) } }
     fun navigate(target: SettingsPage) { pageName = target.name }
     fun back() {
         when (page) {
             SettingsPage.HOME -> close()
             SettingsPage.LICENSES -> navigate(SettingsPage.ABOUT)
             SettingsPage.MLKIT_MODE -> navigate(SettingsPage.SCANNER)
+            SettingsPage.BACKEND, SettingsPage.DIAGNOSTICS -> navigate(SettingsPage.ENGINE)
             SettingsPage.MODEL_DETAIL -> navigate(SettingsPage.MODELS)
             SettingsPage.MODELS -> {
                 if (start == SettingsStart.MODELS) close()
@@ -121,6 +131,11 @@ fun SettingsScreen(activity: Activity, start: SettingsStart = SettingsStart.HOME
     ) { padding ->
         key(page, selectedModelId) {
             Column(Modifier.fillMaxSize().padding(padding).verticalScroll(rememberScrollState())) {
+                if (loadFailed && page !in setOf(SettingsPage.HOME, SettingsPage.APPEARANCE,
+                        SettingsPage.SCANNER, SettingsPage.MLKIT_MODE, SettingsPage.ABOUT, SettingsPage.LICENSES)) {
+                    Hint(R.string.settings_load_failed)
+                    return@Column
+                }
                 when (page) {
                     SettingsPage.HOME -> {
                         SettingsGroup(stringResource(R.string.settings_general))
@@ -191,22 +206,18 @@ fun SettingsScreen(activity: Activity, start: SettingsStart = SettingsStart.HOME
                         if (loaded == null) {
                             LinearProgressIndicator(Modifier.fillMaxWidth().padding(ScanSpacing.page))
                         } else {
-                            ProcessingPage(page, loaded.aiPreferences, ::navigate)
+                            ProcessingPage(page, loaded.aiPreferences, ::navigate, ::message)
                         }
                     }
-                    SettingsPage.ENGINE -> {
+                    SettingsPage.ENGINE, SettingsPage.BACKEND, SettingsPage.DIAGNOSTICS -> {
                         val loaded = scanData
                         if (loaded == null) {
                             LinearProgressIndicator(Modifier.fillMaxWidth().padding(ScanSpacing.page))
                         } else {
-                            LocalAiSettingsContent(
-                                data = loaded,
-                                openModels = {
-                                    modelsReturnPage = page.name
-                                    navigate(SettingsPage.MODELS)
-                                },
-                                onMessage = { msg -> scope.launch { snackbarHostState.showSnackbar(msg) } }
-                            )
+                            EnginePage(page, loaded, { target ->
+                                if (target == SettingsPage.MODELS) modelsReturnPage = page.name
+                                navigate(target)
+                            }, ::message)
                         }
                     }
                     SettingsPage.MODELS -> {
@@ -221,7 +232,7 @@ fun SettingsScreen(activity: Activity, start: SettingsStart = SettingsStart.HOME
                                     selectedModelId = id
                                     navigate(SettingsPage.MODEL_DETAIL)
                                 },
-                                onMessage = { msg -> scope.launch { snackbarHostState.showSnackbar(msg) } }
+                                onMessage = ::message
                             )
                         }
                     }
@@ -234,6 +245,7 @@ fun SettingsScreen(activity: Activity, start: SettingsStart = SettingsStart.HOME
                             ModelDetailsContent(
                                 data = loaded,
                                 modelId = targetId,
+                                onMessage = ::message,
                                 onDeleted = {
                                     selectedModelId = null
                                     navigate(SettingsPage.MODELS)
@@ -268,11 +280,14 @@ fun SettingsScreen(activity: Activity, start: SettingsStart = SettingsStart.HOME
 }
 
 @Composable
-private fun ProcessingPage(page: SettingsPage, prefs: LocalAiPreferences, navigate: (SettingsPage) -> Unit) {
+private fun ProcessingPage(
+    page: SettingsPage, prefs: LocalAiPreferences, navigate: (SettingsPage) -> Unit, onMessage: (String) -> Unit
+) {
+    val save = settingsWriter(prefs, onMessage)
     val params by prefs.state.collectAsStateWithLifecycle()
     val paper = params.paper
     val quality = params.effectiveQuality
-    fun changeQuality(next: QualityPresetConfig) = prefs.updatePreset(QualityPreset.BALANCED) { next }
+    fun changeQuality(next: QualityPresetConfig) = save { updatePreset(QualityPreset.BALANCED) { next } }
 
     @Composable
     fun link(target: SettingsPage, icon: ScanIcon, summary: Int) {
@@ -283,7 +298,11 @@ private fun ProcessingPage(page: SettingsPage, prefs: LocalAiPreferences, naviga
     when (page) {
         SettingsPage.LOCAL_AI -> {
             SettingsGroup(stringResource(R.string.paper_defaults))
-            ProcessingDefaults(params, prefs::setChoice)
+            ProcessingDefaults(params) { next -> save { setChoice(next) } }
+            SettingsReset(stringResource(R.string.settings_reset_choices),
+                stringResource(R.string.settings_reset_choices_scope), "settings-defaults-reset") {
+                save { reset(AiSettingsGroup.CHOICE) }
+            }
             SettingsGroup(stringResource(R.string.settings_preprocessing))
             link(SettingsPage.ENHANCE, ScanIcon.PALETTE, R.string.settings_enhance_summary)
             link(SettingsPage.GAUSSIAN, ScanIcon.ADJUST, R.string.settings_gaussian_summary)
@@ -293,16 +312,41 @@ private fun ProcessingPage(page: SettingsPage, prefs: LocalAiPreferences, naviga
             link(SettingsPage.RECOGNITION, ScanIcon.AI, R.string.settings_recognition_summary)
             link(SettingsPage.CLEANUP, ScanIcon.ADJUST, R.string.settings_cleanup_summary)
             Hint(R.string.quality_future_only)
+            SettingsReset(stringResource(R.string.settings_reset_handwriting),
+                stringResource(R.string.settings_reset_handwriting_scope), "settings-handwriting-reset") {
+                save { reset(AiSettingsGroup.HANDWRITING) }
+            }
         }
         SettingsPage.ENHANCE -> EnhancementSettings(paper.enhancement) { next ->
-            prefs.updatePaper { it.copy(enhancement = next) }
+            save { updatePaper { it.copy(enhancement = next) } }
         }
         SettingsPage.GAUSSIAN -> GaussianSettings(quality, ::changeQuality)
-        SettingsPage.EDGES -> EdgeSettings(paper.edges) { next -> prefs.updatePaper { it.copy(edges = next) } }
-        SettingsPage.INK -> InkSettings(paper.ink) { next -> prefs.updatePaper { it.copy(ink = next) } }
+        SettingsPage.EDGES -> EdgeSettings(paper.edges) { next -> save { updatePaper { it.copy(edges = next) } } }
+        SettingsPage.INK -> InkSettings(paper.ink) { next -> save { updatePaper { it.copy(ink = next) } } }
         SettingsPage.RECOGNITION -> RecognitionSettings(quality, ::changeQuality)
         SettingsPage.CLEANUP -> CleanupSettings(quality.composition) { changeQuality(quality.copy(composition = it)) }
         else -> error("Not a processing page: $page")
+    }
+    page.resetGroup?.let { group ->
+        SettingsReset(stringResource(R.string.paper_reset),
+            stringResource(R.string.settings_reset_scope, stringResource(page.title)), "${page.tag}-reset") {
+            save { reset(group) }
+        }
+    }
+}
+
+@Composable
+internal fun settingsWriter(
+    preferences: LocalAiPreferences, onMessage: (String) -> Unit
+): (LocalAiPreferences.() -> Unit) -> Unit {
+    val failure = stringResource(R.string.settings_write_failed)
+    return { change ->
+        try {
+            preferences.change()
+        } catch (_: IllegalStateException) {
+            // A failed commit must not publish a new in-memory configuration.
+            onMessage(failure)
+        }
     }
 }
 

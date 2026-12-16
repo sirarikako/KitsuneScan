@@ -256,7 +256,7 @@
     <string name="ai_reuse_session">复用已验证 Session</string>
     <string name="ai_reuse_session_desc">跨页复用模型会话，空闲 120 秒自动安全释放。</string>
     <string name="ai_reset_defaults">恢复默认</string>
-    <string name="ai_diagnostics_section">引擎诊断信息</string>
+    <string name="ai_diagnostics_section">引擎诊断</string>
     <string name="ai_engine_identity">引擎标识与版本</string>
     <string name="ai_pipeline_variant">算法规范 / 变体</string>
     <string name="ai_session_state">Session 缓存状态</string>
@@ -640,4 +640,21 @@
     <string name="quality_morph_hint">按指定半径向周围扩张。</string>
     <string name="quality_connected_hint">从高分种子向相连的候选笔迹扩张。</string>
     <string name="quality_expansion_hidden">完整修复不使用掩膜扩张。在「识别与合成」中选择其他输出模式后可调整。</string>
+    <string name="settings_load_failed">设置加载失败，请返回后重试。</string>
+    <string name="settings_write_failed">设置保存失败，请检查存储空间后重试。</string>
+    <string name="settings_reset_choices">恢复默认处理方式</string>
+    <string name="settings_reset_choices_scope">仅恢复纸面处理方式、清理边缘和去彩色笔迹开关？详细参数保持不变。</string>
+    <string name="settings_reset_handwriting">恢复全部去手写默认设置</string>
+    <string name="settings_reset_handwriting_scope">恢复默认处理方式和六组实际使用的参数？引擎、模型和已保存的结果不变。</string>
+    <string name="settings_reset_scope">仅恢复「%1$s」页面中的参数？其他设置保持不变。</string>
+    <string name="settings_reset_engine">恢复引擎默认设置</string>
+    <string name="settings_reset_engine_scope">仅恢复推理后端、CPU 线程数、Session 复用和严格模式？模型与去手写设置保持不变。</string>
+    <string name="settings_diagnostics_summary">引擎版本、流水线与 Session 缓存</string>
+    <string name="settings_checking">检查中…</string>
+    <string name="settings_unknown">未知</string>
+    <string name="settings_backend_failed">无法确认 NPU 可用性。</string>
+    <string name="settings_session_failed">无法确认缓存 Session 状态或释放失败。</string>
+    <string name="settings_processing">任务正在处理，请在结束后释放 Session。</string>
+    <string name="settings_model_busy">正在处理任务，请等待结束后再删除此模型。</string>
+    <string name="settings_model_failed">模型操作失败，请检查模型文件后重试。</string>
 </resources>
