@@ -8,6 +8,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.AnnotatedString
@@ -30,7 +31,8 @@ internal fun BatchStatusBanner(
     val running = job.status == BatchJobStatus.RUNNING || job.status == BatchJobStatus.QUEUED
     val status = if (running) {
         // failedItems already includes pages skipped due to a conflict.
-        "${job.completedItems + job.failedItems}/${job.totalItems}"
+        pluralStringResource(R.plurals.batch_banner_pages, job.totalItems,
+            job.completedItems + job.failedItems, job.totalItems)
     } else if (job.status == BatchJobStatus.PARTIAL_FAILED) {
         stringResource(R.string.batch_banner_partial)
     } else batchStatusLabel(job.status)

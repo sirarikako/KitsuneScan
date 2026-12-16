@@ -243,11 +243,12 @@ class BatchProcessingUiTest {
             click("batch-background")
             awaitTag("batch-status-banner")
             // One success plus 18 skipped conflicts. The last page is still in PREPARING.
+            val count = ui.activity.resources.getQuantityString(R.plurals.batch_banner_pages, 20, 19, 20)
             ui.waitUntil(10_000) {
-                ui.onAllNodes(hasTestTag("batch-banner-value") and hasText("19/20"), useUnmergedTree = true)
+                ui.onAllNodes(hasTestTag("batch-banner-value") and hasText(count), useUnmergedTree = true)
                     .fetchSemanticsNodes().isNotEmpty()
             }
-            ui.onNodeWithTag("batch-banner-value", useUnmergedTree = true).assertTextEquals("19/20")
+            ui.onNodeWithTag("batch-banner-value", useUnmergedTree = true).assertTextEquals(count)
             capture("s01-batch-running")
             click("batch-status-banner")
             awaitLast()
