@@ -95,6 +95,7 @@ fun SettingsScreen(activity: Activity, start: SettingsStart = SettingsStart.HOME
             SettingsPage.LICENSES -> navigate(SettingsPage.ABOUT)
             SettingsPage.MLKIT_MODE -> navigate(SettingsPage.SCANNER)
             SettingsPage.BACKEND, SettingsPage.DIAGNOSTICS -> navigate(SettingsPage.ENGINE)
+            SettingsPage.ENGINE -> navigate(initialPage) // HOME or the processing page that suspended S11
             SettingsPage.MODEL_DETAIL -> navigate(SettingsPage.MODELS)
             SettingsPage.MODELS -> {
                 if (start == SettingsStart.MODELS) close()
@@ -158,9 +159,7 @@ fun SettingsScreen(activity: Activity, start: SettingsStart = SettingsStart.HOME
                         SettingsEntry(ScanIcon.AI, stringResource(R.string.settings_local_ai),
                             { navigate(SettingsPage.LOCAL_AI) }, Modifier.testTag("settings-local-ai"),
                             stringResource(R.string.settings_local_ai_summary))
-                        SettingsEntry(ScanIcon.BOOKMARK, stringResource(R.string.settings_engine),
-                            { navigate(SettingsPage.ENGINE) }, Modifier.testTag("settings-engine"),
-                            stringResource(R.string.settings_engine_summary))
+                        EngineEntry(::navigate)
                         SettingsGroup(stringResource(R.string.settings_output))
                         SettingsEntry(ScanIcon.PRINT, stringResource(R.string.output_calibration),
                             { calibration = true }, Modifier.testTag("output-calibration-entry"),
@@ -206,7 +205,8 @@ fun SettingsScreen(activity: Activity, start: SettingsStart = SettingsStart.HOME
                         if (loaded == null) {
                             LinearProgressIndicator(Modifier.fillMaxWidth().padding(ScanSpacing.page))
                         } else {
-                            ProcessingPage(page, loaded.aiPreferences, ::navigate, ::message)
+                            ProcessingPage(page, loaded.aiPreferences, ::navigate, ::message,
+                                fromSheet = start == SettingsStart.LOCAL_AI)
                         }
                     }
                     SettingsPage.ENGINE, SettingsPage.BACKEND, SettingsPage.DIAGNOSTICS -> {
@@ -280,8 +280,16 @@ fun SettingsScreen(activity: Activity, start: SettingsStart = SettingsStart.HOME
 }
 
 @Composable
+private fun EngineEntry(navigate: (SettingsPage) -> Unit) {
+    SettingsEntry(ScanIcon.BOOKMARK, stringResource(R.string.settings_engine),
+        { navigate(SettingsPage.ENGINE) }, Modifier.testTag("settings-engine"),
+        stringResource(R.string.settings_engine_summary))
+}
+
+@Composable
 private fun ProcessingPage(
-    page: SettingsPage, prefs: LocalAiPreferences, navigate: (SettingsPage) -> Unit, onMessage: (String) -> Unit
+    page: SettingsPage, prefs: LocalAiPreferences, navigate: (SettingsPage) -> Unit, onMessage: (String) -> Unit,
+    fromSheet: Boolean
 ) {
     val save = settingsWriter(prefs, onMessage)
     val params by prefs.state.collectAsStateWithLifecycle()
@@ -311,6 +319,7 @@ private fun ProcessingPage(
             SettingsGroup(stringResource(R.string.settings_removal))
             link(SettingsPage.RECOGNITION, ScanIcon.AI, R.string.settings_recognition_summary)
             link(SettingsPage.CLEANUP, ScanIcon.ADJUST, R.string.settings_cleanup_summary)
+            if (fromSheet) EngineEntry(navigate)
             Hint(R.string.quality_future_only)
             SettingsReset(stringResource(R.string.settings_reset_handwriting),
                 stringResource(R.string.settings_reset_handwriting_scope), "settings-handwriting-reset") {

@@ -135,14 +135,20 @@ internal fun SettingsSlider(
     title: String, value: Float, range: ClosedFloatingPointRange<Float>, steps: Int, tag: String,
     format: (Float) -> String, enabled: Boolean = true, onCommit: (Float) -> Unit
 ) {
-    var pending by remember(value) { mutableFloatStateOf(value) }
+    // A rejected or normalized write may not emit anything. Own a value only during the drag.
+    var pending by remember(value) { mutableStateOf<Float?>(null) }
+    val displayed = pending ?: value
     Column(Modifier.fillMaxWidth().padding(horizontal = ScanSpacing.page, vertical = ScanSpacing.small)) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(ScanSpacing.small)) {
             Text(title, Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge)
-            Text(format(pending), style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
+            Text(format(displayed), style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
         }
-        Slider(value = pending, onValueChange = { pending = it }, valueRange = range, steps = steps,
-            enabled = enabled, onValueChangeFinished = { onCommit(pending) },
+        Slider(value = displayed, onValueChange = { pending = it }, valueRange = range, steps = steps,
+            enabled = enabled, onValueChangeFinished = {
+                val requested = pending
+                pending = null
+                if (requested != null && requested != value) onCommit(requested)
+            },
             modifier = Modifier.fillMaxWidth().heightIn(min = ScanSpacing.touch).testTag(tag))
     }
 }

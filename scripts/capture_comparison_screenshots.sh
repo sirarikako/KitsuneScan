@@ -92,6 +92,10 @@ capture_portrait() {
   capture "$label/scanner" 'com.kitsunescan.feature.MlKitScannerSettingsTest#scannerSettingsKeepModeAndDpiWithoutPageFilterChoices' \
     s17-scanner.png
   capture_settings "$label" all
+  for kind in single batch; do
+    capture "$label/settings-$kind" "com.kitsunescan.feature.PostScanHandoffTest#${kind}SettingsRoundTripWithInstalledModels" \
+      entry.png engine.png returned.png
+  done
   capture "$label/reuse" "$test_suite#editorPreviewRoundTrips" editor-reuse.csv editor-reuse-nanos.txt
   capture_share "$label"
   capture_print "$label"

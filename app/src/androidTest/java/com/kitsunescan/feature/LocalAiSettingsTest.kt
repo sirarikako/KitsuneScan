@@ -119,6 +119,7 @@ class LocalAiSettingsTest {
         prefs.resetDefaults()
         click("settings-open")
         scrollClick("settings-local-ai")
+        ui.onNodeWithTag("settings-engine").assertDoesNotExist()
         scrollClick("settings-recognition")
         ui.onNodeWithTag("quality-settings-preset-BALANCED").assertDoesNotExist()
         ui.onNodeWithTag("quality-settings-preset-REMOVE_HANDWRITING").assertDoesNotExist()

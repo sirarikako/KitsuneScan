@@ -8,7 +8,6 @@ import android.graphics.pdf.PdfDocument
 import android.net.Uri
 import android.os.Bundle
 import android.view.KeyEvent
-import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.lifecycle.ViewModelProvider
@@ -17,11 +16,16 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import com.kitsunescan.MainActivity
 import com.kitsunescan.R
+import com.kitsunescan.core.data.BatchJobStatus
+import com.kitsunescan.core.data.RestorationRow
 import com.kitsunescan.core.data.ScanData
+import com.kitsunescan.engine.ai.choice
 import com.kitsunescan.feature.documents.DocumentsViewModel
 import com.kitsunescan.feature.editor.EditorPreviewStage
 import com.kitsunescan.feature.editor.EditorViewModel
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
+import org.json.JSONObject
 import org.junit.After
 import org.junit.Assert.*
 import org.junit.Rule
@@ -300,6 +304,154 @@ class PostScanHandoffTest {
             assertEquals(2, pages(doc).size)
         } finally {
             runBlocking { data().models.deleteModel(model.id) }
+        }
+    }
+
+    @Test fun singleSettingsRoundTripWithInstalledModels() = installedModelRoundTrip(batch = false)
+
+    @Test fun batchSettingsRoundTripWithInstalledModels() = installedModelRoundTrip(batch = true)
+
+    private fun installedModelRoundTrip(batch: Boolean) {
+        noModels()
+        val source = data()
+        source.aiPreferences.resetDefaults()
+        source.aiPreferences.setBinarizationEnabled(true)
+        val defaults = source.aiPreferences.current.choice
+        val (original, replacement) = runBlocking {
+            suspend fun install(tile: Int) = source.models.importModel("strnet2-$tile.onnx") {
+                inst.context.assets.open("generated/strnet2-$tile.onnx")
+            }
+            install(512) to install(256)
+        }
+
+        fun click(tag: String) {
+            awaitEnabled(tag)
+            ui.onNodeWithTag(tag).performScrollTo().performClick()
+        }
+        fun up(parent: String) {
+            ui.onNodeWithTag("settings-back").performClick()
+            awaitTag(parent)
+        }
+        fun expectText(text: String) {
+            ui.waitUntil(15_000) { ui.onAllNodesWithText(text).fetchSemanticsNodes().isNotEmpty() }
+        }
+        val prefix = if (batch) "batch-ai" else "ai"
+        fun verifySheet(model: String, backend: Int) {
+            awaitTag("$prefix-local-card")
+            expectText(context.getString(R.string.ai_local_offline_summary, model))
+            expectText(context.getString(R.string.ai_processing_summary, context.getString(backend)))
+            if (batch) ui.onNodeWithTag("batch-scope-label")
+                .assertTextEquals(context.getString(R.string.batch_scope_selected, 2))
+        }
+        fun verifyResult(row: RestorationRow) {
+            assertEquals(replacement.id, row.modelId)
+            assertEquals(replacement.sha256, row.modelSha256)
+            assertEquals("CPU", row.actualBackend)
+            // AUTO can also fall back to CPU. Check the request, not only the device outcome.
+            val request = JSONObject(row.configJson).getJSONObject("requestedConfig")
+            assertEquals("CPU", request.getString("backend"))
+            val parameters = JSONObject(request.getString("serializedParameters"))
+            assertEquals("NONE", parameters.getString("paperMode"))
+            assertFalse(parameters.getBoolean("edgesEnabled"))
+            assertTrue(parameters.getBoolean("inkEnabled"))
+        }
+
+        try {
+            // A real append must process the two new pages only, not the entire document.
+            val existing = if (batch) import(null, listOf(image()), automatic = false) else null
+            val old = existing?.let { awaitEnabled("document-ai"); pages(it).single() }
+            val doc = import(existing, List(if (batch) 2 else 1) { image() })
+            val targets = pages(doc).filterNot { it == old }
+            assertEquals(if (batch) 2 else 1, targets.size)
+            verifySheet(original.displayName, R.string.ai_backend_auto)
+            assertMode(R.string.paper_binary)
+            selectMode("NONE")
+            ui.onNodeWithTag("paper-edges").assertIsOn()
+            ui.onNodeWithTag("paper-ink").assertIsOff()
+            click("paper-edges")
+            click("paper-ink")
+            click("$prefix-open-settings")
+            awaitTag("settings-engine")
+            ui.onNodeWithTag("settings-handwriting-reset").performScrollTo()
+            ui.onNodeWithTag("settings-engine").assertIsDisplayed()
+            captureSettings("entry")
+            click("settings-engine")
+            click("settings-backend")
+            click("choice-backend-CPU")
+            ui.onNodeWithTag("choice-backend-CPU").assertIsSelected()
+            up("settings-models")
+            click("settings-models")
+            click("model-detail-${replacement.id}")
+            click("model-detail-set-default")
+            ui.waitUntil(15_000) {
+                runBlocking { source.models.defaultModel()?.id == replacement.id } &&
+                    ui.onAllNodesWithTag("model-detail-set-default").fetchSemanticsNodes().isEmpty()
+            }
+            up("model-card-${replacement.id}")
+            up("settings-diagnostics")
+            click("settings-diagnostics")
+            awaitEnabled("ai-release-session")
+            back()
+            awaitTag("settings-models")
+            expectText(replacement.displayName)
+            ui.onNodeWithTag("settings-backend").assertTextContains(context.getString(R.string.ai_backend_cpu))
+            captureSettings("engine")
+            back()
+            awaitTag("settings-paper-mode")
+            ui.onNodeWithTag("settings-engine").assertExists()
+            up("paper-mode")
+            verifySheet(replacement.displayName, R.string.ai_backend_cpu)
+            assertMode(R.string.paper_none)
+            ui.onNodeWithTag("paper-edges").assertIsOff()
+            ui.onNodeWithTag("paper-ink").assertIsOn()
+            assertEquals(defaults, source.aiPreferences.current.choice)
+            captureSettings("returned")
+
+            if (batch) {
+                click("batch-ai-start")
+                ui.waitUntil(60_000) { ui.onAllNodesWithTag("batch-close").fetchSemanticsNodes().isNotEmpty() }
+                runBlocking {
+                    val job = source.batch.observeJobs().first().single { it.documentId == doc }
+                    assertEquals(BatchJobStatus.COMPLETED, job.status)
+                    assertEquals(targets, source.batch.getItems(job.id).map { it.pageId })
+                    assertNull(source.documents.renderSnapshot(checkNotNull(old)).restoration)
+                }
+                ui.onNodeWithTag("batch-close").performClick()
+                awaitEnabled("document-ai")
+            } else {
+                click("ai-run")
+                awaitEnabled("mock-apply")
+                ui.onNodeWithTag("mock-apply").performClick()
+                awaitEnabled("editor-done")
+                ui.onNodeWithTag("editor-done").performClick()
+                awaitEnabled("page-${targets.single()}")
+            }
+            for (id in targets) {
+                verifyResult(checkNotNull(runBlocking { source.documents.renderSnapshot(id).restoration }))
+            }
+        } finally {
+            runBlocking {
+                for (job in source.batch.observeJobs().first().filter { it.documentId in docs }) {
+                    source.batch.cancelJob(job.id)
+                    source.batch.dismissJob(job.id)
+                }
+                source.models.deleteModel(replacement.id)
+                source.models.deleteModel(original.id)
+                source.aiPreferences.resetDefaults()
+            }
+        }
+    }
+
+    private fun captureSettings(name: String) {
+        if (InstrumentationRegistry.getArguments().getString("comparisonScreenshots") != "true") return
+        ui.awaitScreenshotFrames(name)
+        val image = checkNotNull(inst.uiAutomation.takeScreenshot())
+        try {
+            val file = File(context.cacheDir, "comparison-screenshots/$name.png")
+            file.parentFile?.mkdirs()
+            file.outputStream().use { check(image.compress(Bitmap.CompressFormat.PNG, 100, it)) }
+        } finally {
+            image.recycle()
         }
     }
 

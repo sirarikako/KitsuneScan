@@ -41,6 +41,9 @@ esac
         self.assertEqual(full, {**layouts, **motion})
         for label in ("light-360dp-en", "dark-412dp-zh"):
             with self.subTest(label=label):
+                for route in ("settings-single", "settings-batch"):
+                    for shot in ("entry", "engine", "returned"):
+                        self.assertIn(f"{label}/{route}/{shot}.png", layouts)
                 for name in ("s11-handwriting.png", "s13-more.png", "reuse/editor-reuse.csv",
                              "reuse/editor-reuse-nanos.txt"):
                     self.assertIn(f"{label}/{name}", layouts)

@@ -6,6 +6,7 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
@@ -27,18 +28,19 @@ internal fun QualityInt(
 ) {
     // Large areas use text entry instead of thousands of slider ticks.
     if (range.last - range.first > 200) {
-        var text by remember(value) { mutableStateOf(value.toString()) }
-        val parsed = text.toIntOrNull()
-        val valid = parsed != null && parsed in range
+        // Keep incomplete input editable, but never cache a submitted value over the stored one.
+        var draft by remember(value) { mutableStateOf<String?>(null) }
         OutlinedTextField(
-            value = text, onValueChange = { next ->
-                text = next
-                next.toIntOrNull()?.takeIf { it in range }?.let(onChange)
+            value = draft ?: value.toString(), onValueChange = { next ->
+                val parsed = next.toIntOrNull()?.takeIf { it in range }
+                draft = if (parsed == null) next else null
+                if (parsed != null && parsed != value) onChange(parsed)
             },
-            label = { Text(label) }, singleLine = true, enabled = enabled, isError = !valid,
+            label = { Text(label) }, singleLine = true, enabled = enabled, isError = draft != null,
             supportingText = { Text(range.first.toString() + "–" + range.last) },
             keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(keyboardType = androidx.compose.ui.text.input.KeyboardType.Number),
-            modifier = Modifier.fillMaxWidth().padding(horizontal = ScanSpacing.page, vertical = ScanSpacing.small).testTag(tag)
+            modifier = Modifier.fillMaxWidth().padding(horizontal = ScanSpacing.page, vertical = ScanSpacing.small)
+                .onFocusChanged { if (!it.isFocused) draft = null }.testTag(tag)
         )
     } else {
         val count = (range.last - range.first) / increment
