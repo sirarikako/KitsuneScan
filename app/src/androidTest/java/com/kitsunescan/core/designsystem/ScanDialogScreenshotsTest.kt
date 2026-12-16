@@ -81,8 +81,12 @@ class ScanDialogScreenshotsTest {
         val confirm: @Composable () -> Unit = {
             val action: @Composable () -> Unit = {
                 if (sample == Sample.Triple) {
-                    ScanDialogAction(ScanDialogActionRole.Destructive, {}) { Text(stringResource(R.string.editor_discard)) }
-                    ScanDialogAction(ScanDialogActionRole.Secondary, {}) { Text(stringResource(R.string.editor_continue)) }
+                    ScanDialogAction(ScanDialogActionRole.Destructive, {}, Modifier.testTag("discard")) {
+                        Text(stringResource(R.string.editor_discard))
+                    }
+                    ScanDialogAction(ScanDialogActionRole.Secondary, {}, Modifier.testTag("edit")) {
+                        Text(stringResource(R.string.editor_continue))
+                    }
                 }
                 val (role, label) = when (sample) {
                     Sample.Single -> ScanDialogActionRole.Neutral to R.string.cancel
@@ -128,35 +132,18 @@ class ScanDialogScreenshotsTest {
         }
     }
 
-    // There is no Japanese translation in the app. Stress the real component
-    // with Japanese labels rather than claiming coverage from English fallback.
     @Test
-    fun japaneseActionsRemainReachable() {
+    fun editorActionsRemainReachable() {
         ui.setContent {
             MaterialTheme(colorScheme = brandColorScheme(isSystemInDarkTheme())) {
-                ScanDialog({}, title = { Text("編集内容を保存しますか？") },
-                    text = { Text("保存した下書きを適用するか、今回の変更を破棄します。") },
-                    confirmButton = {
-                        ScanDialogActionRow {
-                            ScanDialogAction(ScanDialogActionRole.Destructive, {}, Modifier.testTag("discard")) {
-                                Text("変更を破棄")
-                            }
-                            ScanDialogAction(ScanDialogActionRole.Secondary, {}, Modifier.testTag("edit")) {
-                                Text("編集を続ける")
-                            }
-                            ScanDialogAction(ScanDialogActionRole.Primary, {}, Modifier.testTag("save")) {
-                                Text("保存")
-                            }
-                        }
-                    })
+                SampleDialog(Sample.Triple, before = false)
             }
         }
-        ui.onNodeWithText("編集内容を保存しますか？").assertIsDisplayed()
-        for (tag in listOf("save", "edit", "discard")) {
+        for (tag in listOf("confirm", "edit", "discard")) {
             ui.onNodeWithTag(tag).performScrollTo().assertIsDisplayed().performClick()
         }
         if (InstrumentationRegistry.getArguments().getString("comparisonScreenshots") == "true") {
-            capture("japanese-actions")
+            capture("editor-actions")
         }
     }
 

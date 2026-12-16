@@ -179,9 +179,9 @@ class ScanDialogActionsTest {
             CompositionLocalProvider(LocalDensity provides Density(density.density, scale.value)) {
                 ScanDialogActionRow {
                     ScanDialogAction(ScanDialogActionRole.Secondary, { calls.add("cancel") },
-                        Modifier.testTag("cancel")) { Text("戻る") }
+                        Modifier.testTag("cancel")) { Text("取消") }
                     ScanDialogAction(ScanDialogActionRole.Destructive, { calls.add("delete") },
-                        Modifier.testTag("delete")) { Text("削除") }
+                        Modifier.testTag("delete")) { Text("删除") }
                 }
             }
         }
@@ -215,7 +215,7 @@ class ScanDialogActionsTest {
                 }
                 ScanDialog(
                     onDismissRequest = {},
-                    title = { Text("試験") },
+                    title = { Text("测试") },
                     text = { Action("retry", ScanDialogActionRole.Primary, colors.onPrimary) },
                     confirmButton = {
                         ScanDialogActionRow {

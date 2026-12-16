@@ -136,13 +136,14 @@ fi
 if [[ "$group" == all || "$group" == layouts ]]; then
   adb shell settings put system font_scale 2.0
   capture portrait-font-200 "$test_suite#comparisonActionsAndPanelsRemainReachable" s13-adaptive-layout.png s36-adaptive-layout.png
-  capture portrait-font-200/dialogs "$dialog_suite#japaneseActionsRemainReachable" japanese-actions.png
+  capture portrait-font-200/dialogs "$dialog_suite#editorActionsRemainReachable" editor-actions.png
   capture_workspace portrait-font-200
   capture_share portrait-font-200
   capture_print portrait-font-200
   adb shell wm size 824x1760
   adb shell wm user-rotation lock 1
   capture landscape-font-200 "$test_suite#comparisonActionsAndPanelsRemainReachable" s13-adaptive-layout.png s36-adaptive-layout.png
-  capture landscape-font-200/dialogs "$dialog_suite#japaneseActionsRemainReachable" japanese-actions.png
   capture_workspace landscape-font-200
+  adb shell cmd locale set-app-locales "$app" --user 0 --locales zh-CN
+  capture landscape-font-200/dialogs "$dialog_suite#editorActionsRemainReachable" editor-actions.png
 fi

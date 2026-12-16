@@ -13,7 +13,7 @@
 ## 居中弹窗操作区
 
 - 单按钮靠右，普通／破坏性双按钮整组靠右，三按钮第三项靠左；验证 8dp 间距、至少 48dp 触控、主题 primary／error、禁用、回调和返回语义。窄屏、横屏、200% 字体下确认优先纵排且靠右，文字自然换行、列表与操作可滚动到达；检查扫描降级正文、恢复中心及尺寸输入。
-- `comparison-screenshots-layouts` 中 `light-360dp-en/dialogs`、`dark-412dp-zh/dialogs` 存放同配置四组前后样例：单项进度、覆盖预设、删除、退出编辑。before 在测试端按 f11e0b40 的 AlertDialog、原按钮和退出排版复现，after 使用实际 ScanDialog；不替代业务入口回归。另以日文样本文案检查 200% 竖屏／横屏排版（非日语翻译）。
+- `comparison-screenshots-layouts` 中 `light-360dp-en/dialogs`、`dark-412dp-zh/dialogs` 存放同配置四组前后样例：单项进度、覆盖预设、删除、退出编辑。before 在测试端按 f11e0b40 的 AlertDialog、原按钮和退出排版复现，after 使用实际 ScanDialog；不替代业务入口回归。另检查 200% 字体下的英文竖屏和中文横屏退出编辑弹窗。
 
 ## 新页原图与旧偏好兼容
 
