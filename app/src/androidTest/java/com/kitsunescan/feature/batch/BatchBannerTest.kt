@@ -63,7 +63,10 @@ class BatchBannerTest {
             val count = layout(value)
             assertEquals(1, title.lineCount)
             assertTrue(title.isLineEllipsized(0))
-            assertFalse(count.hasVisualOverflow)
+            assertFalse("$text at scale=$scale, size=${count.size}, " +
+                "paragraph=${count.multiParagraph.width}x${count.multiParagraph.height}, " +
+                "constraints=${count.layoutInput.constraints}", count.hasVisualOverflow)
+            assertEquals(text.length, count.getLineEnd(0, visibleEnd = true))
             assertEquals(title.layoutInput.style.fontSize, count.layoutInput.style.fontSize)
             assertEquals(title.layoutInput.style.fontWeight, count.layoutInput.style.fontWeight)
             val row = banner.fetchSemanticsNode().boundsInRoot

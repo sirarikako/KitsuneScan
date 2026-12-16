@@ -10,7 +10,9 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.sp
 import com.kitsunescan.R
@@ -68,11 +70,16 @@ internal fun BatchStatusBanner(
                     ) {
                         style = style.copy(fontSize = (style.fontSize.value - 1f).coerceAtLeast(10f).sp)
                     }
+                    // Keep measurement and rendering on the same text layout path.
+                    val value = AnnotatedString(status)
+                    val valueWidth = with(LocalDensity.current) {
+                        measurer.measure(value, style, maxLines = 1).size.width.toDp()
+                    }
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(ScanSpacing.small)) {
-                        Text(job.documentName, Modifier.weight(1f).alignByBaseline().testTag("batch-banner-name"),
+                        Text(AnnotatedString(job.documentName), Modifier.weight(1f).alignByBaseline().testTag("batch-banner-name"),
                             style = style, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        Text(status, Modifier.alignByBaseline().testTag("batch-banner-value"),
-                            style = style, maxLines = 1, softWrap = false)
+                        Text(value, Modifier.widthIn(min = valueWidth).alignByBaseline().testTag("batch-banner-value"),
+                            style = style, maxLines = 1, textAlign = TextAlign.End)
                     }
                 }
             }
