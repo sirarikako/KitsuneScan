@@ -60,6 +60,18 @@ capture_print() {
     s30-margins.png s30-recovered.png s30-small-paper.png
 }
 
+capture_settings() {
+  local suite=com.kitsunescan.feature.SettingsScreenshotsTest
+  local common=(home.png scan.png radio-dialog.png list-menu.png radio-page.png handwriting.png groups.png engine.png diagnostics.png)
+  if [[ "$2" == all ]]; then
+    capture "$1/settings" "$suite#allSettingsPages" "${common[@]}" \
+      appearance.png dynamic.png language.png {enhance,gaussian,edges,ink,recognition,cleanup}{,-end}.png \
+      backend.png models.png model-detail.png about.png
+  else
+    capture "$1/settings" "$suite#largeTextAndRotation" "${common[@]}"
+  fi
+}
+
 capture_portrait() {
   local width="$1" height="$2" night="$3" locale="$4" label="$5"
   adb shell wm size "${width}x${height}"
@@ -79,6 +91,7 @@ capture_portrait() {
     s04-batch-conflict.png
   capture "$label/scanner" 'com.kitsunescan.feature.MlKitScannerSettingsTest#scannerSettingsKeepModeAndDpiWithoutPageFilterChoices' \
     s17-scanner.png
+  capture_settings "$label" all
   capture "$label/reuse" "$test_suite#editorPreviewRoundTrips" editor-reuse.csv editor-reuse-nanos.txt
   capture_share "$label"
   capture_print "$label"
@@ -136,6 +149,7 @@ fi
 if [[ "$group" == all || "$group" == layouts ]]; then
   adb shell settings put system font_scale 2.0
   capture portrait-font-200 "$test_suite#comparisonActionsAndPanelsRemainReachable" s13-adaptive-layout.png s36-adaptive-layout.png
+  capture_settings portrait-font-200 compact
   capture portrait-font-200/dialogs "$dialog_suite#editorActionsRemainReachable" editor-actions.png
   capture_workspace portrait-font-200
   capture_share portrait-font-200
@@ -145,5 +159,6 @@ if [[ "$group" == all || "$group" == layouts ]]; then
   capture landscape-font-200 "$test_suite#comparisonActionsAndPanelsRemainReachable" s13-adaptive-layout.png s36-adaptive-layout.png
   capture_workspace landscape-font-200
   adb shell cmd locale set-app-locales "$app" --user 0 --locales zh-CN
+  capture_settings landscape-font-200 compact
   capture landscape-font-200/dialogs "$dialog_suite#editorActionsRemainReachable" editor-actions.png
 fi

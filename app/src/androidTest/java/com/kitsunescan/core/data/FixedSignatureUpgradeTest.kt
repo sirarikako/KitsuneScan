@@ -5,6 +5,11 @@ import android.graphics.Color
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import com.kitsunescan.core.storage.AssetStore
+import com.kitsunescan.core.designsystem.CanvasTone
+import com.kitsunescan.core.designsystem.UiPreferences
+import com.kitsunescan.engine.ai.LocalBackendChoice
+import com.kitsunescan.engine.ai.QualityPreset
+import com.kitsunescan.engine.ai.paper
 import com.kitsunescan.engine.renderer.GeometryEdits
 import com.kitsunescan.engine.renderer.PageRenderer
 import com.kitsunescan.engine.renderer.RenderSpec
@@ -35,6 +40,14 @@ class FixedSignatureUpgradeTest {
                 when (phase) {
                     "seed" -> {
                         check(!marker.exists()) { "Use a fresh emulator for the seed step" }
+                        UiPreferences(context).update { it.copy(canvas = CanvasTone.LIGHT_GRAY, pdfDpi = 600) }
+                        LocalAiPreferences(context).apply {
+                            update { it.copy(threads = 6, backend = LocalBackendChoice.CPU, strict = true, reuseSession = false) }
+                            updatePaper { it.copy(enhancement = it.enhancement.copy(blackClip = .16)) }
+                            updatePreset(QualityPreset.BALANCED) { it.copy(window = 81) }
+                            updatePreset(QualityPreset.PRESERVE_CONTENT) { it.copy(window = 77) }
+                            updatePreset(QualityPreset.REMOVE_HANDWRITING) { it.copy(offset = 14) }
+                        }
                         val source = store.ingest("IMAGE") { png(40, 60, Color.BLUE).inputStream() }
                         val output = store.ingest("RESTORATION") { png(40, 60, Color.GREEN).inputStream() }
                         val document = repository.createDocument("Fixed signature test document")
@@ -63,6 +76,17 @@ class FixedSignatureUpgradeTest {
                             .toString())
                     }
                     "verify" -> {
+                        val ui = UiPreferences(context).settings
+                        assertEquals(600, ui.pdfDpi)
+                        assertEquals(CanvasTone.LIGHT_GRAY, ui.canvas)
+                        val ai = LocalAiPreferences(context)
+                        assertEquals(6, ai.current.threads)
+                        assertEquals(LocalBackendChoice.CPU, ai.current.backend)
+                        assertTrue(ai.current.strict && !ai.current.reuseSession)
+                        assertEquals(.16, ai.current.paper.enhancement.blackClip, 0.0)
+                        assertEquals(81, ai.current.effectiveQuality.window)
+                        assertEquals(77, ai.presets.value.getValue(QualityPreset.PRESERVE_CONTENT).window)
+                        assertEquals(14, ai.presets.value.getValue(QualityPreset.REMOVE_HANDWRITING).offset)
                         val expected = JSONObject(marker.readText())
                         val documentId = expected.getString("documentId")
                         val pageId = expected.getString("pageId")

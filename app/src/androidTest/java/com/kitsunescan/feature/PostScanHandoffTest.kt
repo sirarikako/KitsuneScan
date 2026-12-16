@@ -268,6 +268,41 @@ class PostScanHandoffTest {
         assertMode(R.string.paper_binary)
     }
 
+    @Test fun automaticBatchKeepsPageSelectionAndChoiceWhileModelListRefreshes() {
+        noModels()
+        data().aiPreferences.setBinarizationEnabled(true)
+        val doc = import(null, listOf(image(), image()))
+        assertBatchScope(2)
+        assertMode(R.string.paper_binary)
+        selectMode("NONE")
+        ui.onNodeWithTag("batch-ai-open-settings").performScrollTo().performClick()
+        awaitEnabled("settings-gaussian")
+        ui.onNodeWithTag("settings-gaussian").performScrollTo().performClick()
+        awaitEnabled("quality-window")
+        ui.onNodeWithTag("settings-back").performClick()
+        awaitEnabled("settings-paper-mode")
+        ui.onNodeWithTag("settings-back").performClick()
+        assertBatchScope(2)
+        assertMode(R.string.paper_none)
+        ui.onNodeWithTag("batch-ai-import-model").performScrollTo().performClick()
+        awaitTag("models-empty")
+        val model = runBlocking {
+            data().models.importModel("strnet2-256.onnx") { inst.context.assets.open("generated/strnet2-256.onnx") }
+        }
+        try {
+            awaitTag("model-card-${model.id}")
+            ui.onNodeWithTag("settings-back").performClick()
+            awaitTag("batch-ai-local-card")
+            awaitEnabled("batch-ai-start")
+            assertMode(R.string.paper_none)
+            ui.onNodeWithTag("batch-scope-label").assertTextEquals(context.getString(R.string.batch_scope_selected, 2))
+            assertTrue(data().aiPreferences.current.binarizationEnabled)
+            assertEquals(2, pages(doc).size)
+        } finally {
+            runBlocking { data().models.deleteModel(model.id) }
+        }
+    }
+
     @Test fun dismissedInitialPanelDoesNotReplayWithFreshViewModelAndRestoredActivityState() {
         noModels()
         val doc = import(null, listOf(image()))

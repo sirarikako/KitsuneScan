@@ -45,6 +45,41 @@ class QualityPresetPreferencesTest {
         assertEquals(defaults, LocalAiPreferences(context).presets.value)
     }
 
+    @Test fun preReorganizationKeysAndUnusedPresetBytesSurviveEveryScopedReset() = isolated { context, prefs ->
+        val paper = PaperConfig.defaults.copy(
+            enhancement = PaperConfig.defaults.enhancement.copy(blackClip = .16),
+            ink = PaperConfig.defaults.ink.copy(enabled = true, strength = 75))
+        val encoded = QualityConfigCodec.encode(PaperConfig.fields(paper))
+        val spareA = "{\"window\":71,\"offset\":12}"
+        val spareB = "{\"scaleMode\":\"X2_5\"}"
+        prefs.edit().putBoolean("migrated_balanced_defaults_v2", true)
+            .putString("selectedPreset", "BALANCED").putString("preprocessing_v1", encoded)
+            .putString("qualityPreset_BALANCED", "{\"window\":81,\"offset\":13,\"scaleMode\":\"X2\"}")
+            .putString("qualityPreset_PRESERVE_CONTENT", spareA)
+            .putString("qualityPreset_REMOVE_HANDWRITING", spareB)
+            .putInt("window", 81).putInt("offset", 13)
+            .putInt("threads", 13).putString("backend", "CPU")
+            .putBoolean("strict", true).putBoolean("reuse_session", false).commit()
+        val before = prefs.all
+        val original = LocalAiPreferences(context).current
+        assertEquals(before, prefs.all)
+        assertEquals(13, original.threads)
+        assertEquals(81, original.effectiveQuality.window)
+        assertEquals(QualityScaleMode.X2, original.effectiveQuality.scaleMode)
+        assertEquals(paper, original.paper)
+        for (group in AiSettingsGroup.entries) {
+            val settings = LocalAiPreferences(context)
+            settings.update { original }
+            settings.reset(group)
+            val restored = LocalAiPreferences(context)
+            assertEquals(group.name, original.restoreDefaults(group), restored.current)
+            assertEquals(settings.presets.value, restored.presets.value)
+            assertEquals(spareA, prefs.getString("qualityPreset_PRESERVE_CONTENT", null))
+            assertEquals(spareB, prefs.getString("qualityPreset_REMOVE_HANDWRITING", null))
+            if (group != AiSettingsGroup.ENGINE) assertEquals(13, restored.current.threads)
+        }
+    }
+
     @Test fun existingManualModeMigratesOnlyOnce() {
         for (binary in listOf(true, false)) isolated { context, prefs ->
             prefs.edit().putBoolean("binarizationEnabled", binary).commit()
