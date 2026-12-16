@@ -7,6 +7,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.text.TextLayoutResult
@@ -31,10 +32,14 @@ class BatchBannerTest {
         totalItems = 2, completedItems = 0, failedItems = 0, createdAt = 0, updatedAt = 0
     )
 
-    @Test fun narrowBannerKeepsSettledPageCountVisibleAtDoubleFontScale() {
+    @Test fun narrowBannerKeepsSettledPageCountVisibleAtDoubleFontScale() = checkLayout(2f)
+
+    @Test fun documentAndCountShareBaselineAtNormalFontScale() = checkLayout(1f)
+
+    private fun checkLayout(scale: Float) {
         val current = mutableStateOf(job.copy(status = BatchJobStatus.QUEUED, totalItems = 20))
         ui.setContent {
-            CompositionLocalProvider(LocalDensity provides Density(LocalDensity.current.density, 2f)) {
+            CompositionLocalProvider(LocalDensity provides Density(LocalDensity.current.density, scale)) {
                 Box(Modifier.width(280.dp)) {
                     BatchStatusBanner(current.value, onOpen = {}, onDismiss = {})
                 }
@@ -45,19 +50,36 @@ class BatchBannerTest {
         val value = ui.onNodeWithTag("batch-banner-value", useUnmergedTree = true)
         val right = value.fetchSemanticsNode().boundsInRoot.right
         banner.assertHeightIsEqualTo(48.dp)
+        val icon = ui.onNode(SemanticsMatcher.keyIsDefined(SemanticsProperties.ContentDescription),
+            useUnmergedTree = true)
+        fun layout(node: SemanticsNodeInteraction): TextLayoutResult {
+            val results = mutableListOf<TextLayoutResult>()
+            node.performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(results) }
+            return results.single()
+        }
         fun verify(text: String) {
             value.assertTextEquals(text)
-            val results = mutableListOf<TextLayoutResult>()
-            value.performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(results) }
-            assertFalse(results.single().hasVisualOverflow)
+            val title = layout(name)
+            val count = layout(value)
+            assertEquals(1, title.lineCount)
+            assertTrue(title.isLineEllipsized(0))
+            assertFalse(count.hasVisualOverflow)
+            assertEquals(title.layoutInput.style.fontSize, count.layoutInput.style.fontSize)
+            assertEquals(title.layoutInput.style.fontWeight, count.layoutInput.style.fontWeight)
+            val row = banner.fetchSemanticsNode().boundsInRoot
+            assertEquals(row.center.y, icon.fetchSemanticsNode().boundsInRoot.center.y, 1f)
+            assertEquals(name.fetchSemanticsNode().boundsInRoot.top + title.firstBaseline,
+                value.fetchSemanticsNode().boundsInRoot.top + count.firstBaseline, 1f)
             val bounds = value.fetchSemanticsNode().boundsInRoot
             assertTrue(bounds.left >= name.fetchSemanticsNode().boundsInRoot.right)
             assertEquals(right, bounds.right, 1f)
         }
         verify("0/20")
-        ui.runOnIdle { current.value = job.copy(totalItems = 20, completedItems = 9, failedItems = 3) }
+        ui.runOnIdle { current.value = job.copy(documentName = "扫描文档".repeat(20),
+            totalItems = 20, completedItems = 9, failedItems = 3) }
         verify("12/20")
-        ui.runOnIdle { current.value = job.copy(totalItems = 1000, completedItems = 999, failedItems = 1) }
+        ui.runOnIdle { current.value = job.copy(documentName = "Scanned document ".repeat(10),
+            totalItems = 1000, completedItems = 999, failedItems = 1) }
         verify("1000/1000")
         // Retry resets failed pages to pending. Do not retain a previous high-water mark.
         ui.runOnIdle { current.value = current.value.copy(status = BatchJobStatus.QUEUED, failedItems = 0) }
