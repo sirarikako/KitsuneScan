@@ -230,8 +230,17 @@ class BatchProcessingUiTest {
             val rowBottom = ui.onNodeWithTag(last).fetchSemanticsNode().boundsInRoot.bottom
             assertEquals(with(ui.density) { 8.dp.toPx() }, listBottom - rowBottom, 1f)
         }
+        fun awaitBanner(index: Int) {
+            val count = ui.activity.resources.getQuantityString(R.plurals.batch_banner_pages, selected.size, index, selected.size)
+            ui.waitUntil(10_000) {
+                ui.onAllNodes(hasTestTag("batch-banner-value") and hasText(count), useUnmergedTree = true)
+                    .fetchSemanticsNodes().isNotEmpty()
+            }
+            ui.onNodeWithTag("batch-banner-value", useUnmergedTree = true).assertTextEquals(count)
+        }
         try {
             ui.waitUntil(30_000) { waiting.get() == items.first().id }
+            awaitBanner(1) // Document page 2, before any page has completed.
             click("batch-status-banner")
             awaitTag("batch-item-${selected.first()}")
             ui.onNodeWithTag(last).assertIsNotDisplayed()
@@ -242,13 +251,8 @@ class BatchProcessingUiTest {
             capture("s12-follow")
             click("batch-background")
             awaitTag("batch-status-banner")
-            // One success plus 18 skipped conflicts. The last page is still in PREPARING.
-            val count = ui.activity.resources.getQuantityString(R.plurals.batch_banner_pages, 20, 19, 20)
-            ui.waitUntil(10_000) {
-                ui.onAllNodes(hasTestTag("batch-banner-value") and hasText(count), useUnmergedTree = true)
-                    .fetchSemanticsNodes().isNotEmpty()
-            }
-            ui.onNodeWithTag("batch-banner-value", useUnmergedTree = true).assertTextEquals(count)
+            // One success and 18 skips: item 20 (document page 40) is still in PREPARING.
+            awaitBanner(20)
             capture("s01-batch-running")
             click("batch-status-banner")
             awaitLast()

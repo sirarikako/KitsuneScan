@@ -923,7 +923,7 @@ fun DocumentScreen(
             if (failedCount > 0) Text(stringResource(R.string.failed_imports, failedCount),
                 color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(vertical = ScanSpacing.small))
             if (bannerJob != null && !selecting) {
-                BatchStatusBanner(bannerJob,
+                BatchStatusBanner(bannerJob, source.batch.liveProgress,
                     onOpen = { activeBatchJobId = bannerJob.id },
                     onDismiss = { acknowledgeResult(bannerJob.id) })
             }

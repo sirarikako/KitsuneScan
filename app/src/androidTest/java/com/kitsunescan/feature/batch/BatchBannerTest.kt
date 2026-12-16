@@ -20,7 +20,10 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import com.kitsunescan.core.data.BatchJobStatus
 import com.kitsunescan.core.data.ProcessingJobRow
+import com.kitsunescan.engine.ai.BatchLiveProgress
+import com.kitsunescan.engine.ai.BatchStage
 import java.util.Locale
+import kotlinx.coroutines.flow.MutableStateFlow
 import org.junit.Assert.*
 import org.junit.Rule
 import org.junit.Test
@@ -37,7 +40,7 @@ class BatchBannerTest {
         totalItems = 2, completedItems = 0, failedItems = 0, createdAt = 0, updatedAt = 0
     )
 
-    @Test fun narrowBannerKeepsSettledPageCountVisibleAtDoubleFontScale() = checkLayout(2f)
+    @Test fun narrowBannerKeepsCurrentPageVisibleAtDoubleFontScale() = checkLayout(2f)
 
     @Test fun documentAndCountShareBaselineAtNormalFontScale() = checkLayout(1f)
 
@@ -51,6 +54,12 @@ class BatchBannerTest {
         val localized = context.createConfigurationContext(config)
         val unit = if (locale == Locale.ENGLISH) " pages" else "页"
         val current = mutableStateOf(job.copy(status = BatchJobStatus.QUEUED, totalItems = 20))
+        val live = MutableStateFlow<BatchLiveProgress?>(null)
+        fun tick(index: Int, row: ProcessingJobRow = current.value) = BatchLiveProgress(
+            jobId = row.id, documentName = row.documentName, currentItemId = "item-$index",
+            currentPageNumber = index * 2, currentIndex = index, totalItems = row.totalItems,
+            completedItems = row.completedItems, failedItems = row.failedItems
+        )
         ui.setContent {
             CompositionLocalProvider(
                 LocalConfiguration provides config,
@@ -58,7 +67,7 @@ class BatchBannerTest {
                 LocalDensity provides Density(LocalDensity.current.density, scale)
             ) {
                 Box(Modifier.width(280.dp)) {
-                    BatchStatusBanner(current.value, onOpen = {}, onDismiss = {})
+                    BatchStatusBanner(current.value, live, onOpen = {}, onDismiss = {})
                 }
             }
         }
@@ -75,6 +84,10 @@ class BatchBannerTest {
             return results.single()
         }
         fun verify(text: String) {
+            ui.waitUntil(10_000) {
+                ui.onAllNodes(hasTestTag("batch-banner-value") and hasText(text), useUnmergedTree = true)
+                    .fetchSemanticsNodes().isNotEmpty()
+            }
             value.assertTextEquals(text)
             val title = layout(name)
             val count = layout(value)
@@ -95,18 +108,41 @@ class BatchBannerTest {
             assertEquals(right, bounds.right, 1f)
         }
         verify("0/20$unit")
-        ui.runOnIdle { current.value = job.copy(totalItems = 1) }
-        verify(if (locale == Locale.ENGLISH) "0/1 page" else "0/1页")
-        ui.runOnIdle { current.value = job.copy(totalItems = 7, completedItems = 1) }
-        verify(if (locale == Locale.ENGLISH) "1/7 pages" else "1/7页")
-        ui.runOnIdle { current.value = job.copy(documentName = "扫描文档".repeat(20),
-            totalItems = 20, completedItems = 9, failedItems = 3) }
-        verify("12/20$unit")
-        ui.runOnIdle { current.value = job.copy(documentName = "Scanned document ".repeat(10),
-            totalItems = 1000, completedItems = 999, failedItems = 1) }
+        ui.runOnIdle {
+            current.value = job.copy(totalItems = 1)
+            live.value = tick(1)
+        }
+        verify(if (locale == Locale.ENGLISH) "1/1 page" else "1/1页")
+        ui.runOnIdle {
+            current.value = job.copy(totalItems = 7)
+            live.value = tick(1)
+        }
+        verify("1/7$unit")
+        ui.runOnIdle {
+            current.value = job.copy(documentName = "扫描文档".repeat(20),
+                totalItems = 20, completedItems = 9, failedItems = 3)
+            live.value = tick(13)
+        }
+        verify("13/20$unit")
+        ui.runOnIdle { live.value = tick(13).copy(stage = BatchStage.INFERRING, tileCompleted = 8, tileTotal = 10) }
+        verify("13/20$unit")
+        ui.runOnIdle {
+            current.value = job.copy(documentName = "Scanned document ".repeat(10),
+                totalItems = 1000, completedItems = 999)
+            live.value = tick(1000)
+        }
         verify("1000/1000$unit")
-        // Retry resets failed pages to pending. Do not retain a previous high-water mark.
-        ui.runOnIdle { current.value = current.value.copy(status = BatchJobStatus.QUEUED, failedItems = 0) }
-        verify("999/1000$unit")
+        // Retry of item 2, not item 1000. Ignore the old tick while queued and unrelated jobs.
+        ui.runOnIdle { current.value = current.value.copy(status = BatchJobStatus.QUEUED) }
+        verify("0/1000$unit")
+        ui.runOnIdle {
+            live.value = tick(5).copy(jobId = "other")
+            current.value = current.value.copy(status = BatchJobStatus.RUNNING)
+        }
+        verify("0/1000$unit")
+        ui.runOnIdle { live.value = tick(2) }
+        verify("2/1000$unit")
+        ui.runOnIdle { live.value = null }
+        verify("2/1000$unit")
     }
 }

@@ -4,6 +4,9 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalDensity
@@ -16,23 +19,46 @@ import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.kitsunescan.R
 import com.kitsunescan.core.data.BatchJobStatus
 import com.kitsunescan.core.data.ProcessingJobRow
 import com.kitsunescan.core.designsystem.*
+import com.kitsunescan.engine.ai.BatchLiveProgress
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.mapNotNull
 
-/** Only settled pages count here. Detailed tile progress belongs to S12. */
+// currentIndex is the one-based position in this frozen selection, even on sparse retries.
+// currentPageNumber refers to the original document; processedItems is not an ordinal.
+@Composable
+private fun currentBatchPage(job: ProcessingJobRow, progress: StateFlow<BatchLiveProgress?>): Int {
+    if (job.status != BatchJobStatus.RUNNING) return 0
+    return key(job.id, job.totalItems, progress) {
+        fun page(tick: BatchLiveProgress?): Int? = tick?.takeIf {
+            it.jobId == job.id && it.totalItems == job.totalItems && !it.currentItemId.isNullOrBlank() &&
+                it.currentIndex in 1..job.totalItems
+        }?.currentIndex
+
+        // The worker publishes PREPARING before inference and clears the flow at the end.
+        // Keep the last real page until Room delivers the terminal status, not a flash of 0.
+        val pages = remember { progress.mapNotNull(::page).distinctUntilChanged() }
+        val current by pages.collectAsStateWithLifecycle(initialValue = 0)
+        current
+    }
+}
+
 @Composable
 internal fun BatchStatusBanner(
     job: ProcessingJobRow,
+    progress: StateFlow<BatchLiveProgress?>,
     onOpen: () -> Unit,
     onDismiss: () -> Unit
 ) {
     val running = job.status == BatchJobStatus.RUNNING || job.status == BatchJobStatus.QUEUED
     val status = if (running) {
-        // failedItems already includes pages skipped due to a conflict.
         pluralStringResource(R.plurals.batch_banner_pages, job.totalItems,
-            job.completedItems + job.failedItems, job.totalItems)
+            currentBatchPage(job, progress), job.totalItems)
     } else if (job.status == BatchJobStatus.PARTIAL_FAILED) {
         stringResource(R.string.batch_banner_partial)
     } else batchStatusLabel(job.status)
