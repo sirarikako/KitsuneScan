@@ -173,6 +173,18 @@ internal fun BatchAiSheet(
     }
 }
 
+// A fast attempt can go straight to a terminal Room snapshot before the next frame.
+// Record its identity synchronously after queue acceptance, before starting the service.
+internal suspend fun prepareTrackedBatch(
+    jobId: String,
+    prepare: suspend (String) -> Boolean,
+    onQueued: (String) -> Unit
+): Boolean {
+    if (!prepare(jobId)) return false
+    onQueued(jobId)
+    return true
+}
+
 /**
  * S12 Batch Processing Progress & Task Status screen.
  * Allows leaving to run in background (mediaProcessing FGS continues), cancelling remaining pages,
@@ -183,7 +195,9 @@ internal fun BatchProgressScreen(
     activity: Activity,
     source: ScanData,
     jobId: String,
-    onClose: () -> Unit
+    onClose: () -> Unit,
+    onQueued: (String) -> Unit,
+    onResultConfirmed: () -> Unit
 ) {
     val scope = rememberCoroutineScope()
     val snackbarHostState = remember { SnackbarHostState() }
@@ -421,26 +435,33 @@ internal fun BatchProgressScreen(
                 }
             }
 
+            fun confirmAndClose() {
+                onResultConfirmed()
+                onClose()
+            }
+
             HorizontalDivider()
             Row(
                 Modifier
                     .fillMaxWidth()
-                    .navigationBarsPadding()
-                    .padding(ScanSpacing.page),
-                horizontalArrangement = Arrangement.spacedBy(ScanSpacing.small)
+                    // Scaffold already reserves the bottom system inset for this column.
+                    .testTag("batch-footer")
+                    .padding(horizontal = ScanSpacing.page, vertical = 4.dp),
+                horizontalArrangement = Arrangement.spacedBy(ScanSpacing.small),
+                verticalAlignment = Alignment.CenterVertically
             ) {
                 when {
                     isRunning -> {
                         OutlinedButton(
                             onClick = onClose,
-                            modifier = Modifier.weight(1f).testTag("batch-background")
+                            modifier = Modifier.weight(1f).heightIn(min = ScanSpacing.touch).testTag("batch-background")
                         ) {
                             Text(stringResource(R.string.batch_run_background))
                         }
                         Button(
                             enabled = !actionBusy,
                             onClick = { askCancel = true },
-                            modifier = Modifier.weight(1f).testTag("batch-cancel")
+                            modifier = Modifier.weight(1f).heightIn(min = ScanSpacing.touch).testTag("batch-cancel")
                         ) {
                             Text(stringResource(R.string.cancel))
                         }
@@ -449,7 +470,7 @@ internal fun BatchProgressScreen(
                         OutlinedButton(
                             enabled = !actionBusy,
                             onClick = { askCancel = true },
-                            modifier = Modifier.weight(1f).testTag("batch-cancel")
+                            modifier = Modifier.weight(1f).heightIn(min = ScanSpacing.touch).testTag("batch-cancel")
                         ) {
                             Text(stringResource(R.string.batch_cancel_remaining))
                         }
@@ -459,7 +480,7 @@ internal fun BatchProgressScreen(
                                 actionBusy = true
                                 scope.launch {
                                     try {
-                                        if (source.batch.prepareResume(jobId)) {
+                                        if (prepareTrackedBatch(jobId, source.batch::prepareResume, onQueued)) {
                                             val launched = source.batch.launchJobInForeground(activity, jobId)
                                             if (launched.isFailure) {
                                                 snackbarHostState.showSnackbar(fgsStartFailedText)
@@ -470,15 +491,15 @@ internal fun BatchProgressScreen(
                                     }
                                 }
                             },
-                            modifier = Modifier.weight(1f).testTag("batch-resume")
+                            modifier = Modifier.weight(1f).heightIn(min = ScanSpacing.touch).testTag("batch-resume")
                         ) {
                             Text(stringResource(R.string.batch_resume_unfinished))
                         }
                     }
                     isRetryable -> {
                         OutlinedButton(
-                            onClick = onClose,
-                            modifier = Modifier.weight(1f).testTag("batch-close")
+                            onClick = ::confirmAndClose,
+                            modifier = Modifier.weight(1f).heightIn(min = ScanSpacing.touch).testTag("batch-close")
                         ) {
                             Text(stringResource(R.string.close))
                         }
@@ -488,7 +509,7 @@ internal fun BatchProgressScreen(
                                 actionBusy = true
                                 scope.launch {
                                     try {
-                                        if (source.batch.prepareRetryFailed(jobId)) {
+                                        if (prepareTrackedBatch(jobId, source.batch::prepareRetryFailed, onQueued)) {
                                             val launched = source.batch.launchJobInForeground(activity, jobId)
                                             if (launched.isFailure) {
                                                 snackbarHostState.showSnackbar(fgsStartFailedText)
@@ -499,15 +520,15 @@ internal fun BatchProgressScreen(
                                     }
                                 }
                             },
-                            modifier = Modifier.weight(1f).testTag("batch-retry")
+                            modifier = Modifier.weight(1f).heightIn(min = ScanSpacing.touch).testTag("batch-retry")
                         ) {
                             Text(stringResource(R.string.batch_retry_failed))
                         }
                     }
                     else -> {
                         Button(
-                            onClick = onClose,
-                            modifier = Modifier.fillMaxWidth().testTag("batch-close")
+                            onClick = ::confirmAndClose,
+                            modifier = Modifier.fillMaxWidth().heightIn(min = ScanSpacing.touch).testTag("batch-close")
                         ) {
                             Text(stringResource(R.string.editor_done))
                         }
@@ -519,12 +540,18 @@ internal fun BatchProgressScreen(
 }
 
 @Composable
-private fun BatchOverallProgressBar(job: ProcessingJobRow, live: BatchLiveProgress?) {
+internal fun rememberBatchProgress(job: ProcessingJobRow, live: BatchLiveProgress?): Float {
     // Keep the last displayed fraction if the live stream clears before Room reports completion.
     // A new job, pause or retry starts from its own persisted counts.
     var previous by remember(job.id, job.status) { mutableFloatStateOf(0f) }
     val progress = job.overallProgress(live, previous)
     SideEffect { previous = progress }
+    return progress
+}
+
+@Composable
+private fun BatchOverallProgressBar(job: ProcessingJobRow, live: BatchLiveProgress?) {
+    val progress = rememberBatchProgress(job, live)
     if (job.status == BatchJobStatus.QUEUED && progress == 0f) {
         LinearProgressIndicator(Modifier.fillMaxWidth())
     } else {
