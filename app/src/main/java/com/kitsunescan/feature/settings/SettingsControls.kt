@@ -1,6 +1,5 @@
 package com.kitsunescan.feature.settings
 
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
@@ -13,6 +12,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.selected
@@ -20,9 +20,63 @@ import androidx.compose.ui.unit.dp
 import com.kitsunescan.R
 import com.kitsunescan.core.designsystem.*
 
+/** The official sample pairs a surface page with surfaceContainer for an idle row.
+ * With 1.5.0's no-argument factory the page and idle rows otherwise render identically. */
+@Composable
+internal fun settingsSegmentColors(): ListItemColors {
+    val container = MaterialTheme.colorScheme.surfaceContainer
+    return ListItemDefaults.segmentedColors(containerColor = container, disabledContainerColor = container)
+}
+
+/** Build from the visible rows, not enum ordinals: conditions can change either end of a group. */
+internal class SettingsRows {
+    internal val items = mutableListOf<@Composable ListItemShapes.() -> Unit>()
+
+    fun item(content: @Composable ListItemShapes.() -> Unit) {
+        items.add(content)
+    }
+
+    // Preserve separate focus, editing and drag targets within one non-clickable segment.
+    fun fields(content: @Composable ColumnScope.() -> Unit) = item {
+        Surface(shape = shape, color = settingsSegmentColors().containerColor) {
+            Column(Modifier.fillMaxWidth(), content = content)
+        }
+    }
+}
+
+@Composable
+internal fun SettingsSection(
+    title: String? = null, radioGroup: Boolean = false, rows: SettingsRows.() -> Unit
+) {
+    val visible = SettingsRows().apply(rows).items
+    if (visible.isEmpty()) return
+    if (title == null) Spacer(Modifier.height(ScanSpacing.page)) else SettingsGroup(title)
+    val modifier = if (radioGroup) Modifier.selectableGroup() else Modifier
+    Column(modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(ListItemDefaults.SegmentedGap)) {
+        visible.forEachIndexed { index, render ->
+            render(ListItemDefaults.segmentedShapes(index = index, count = visible.size))
+        }
+    }
+}
+
+@Composable
+internal fun ListItemShapes.SettingsLink(
+    title: String, onClick: () -> Unit, modifier: Modifier = Modifier,
+    summary: String? = null, icon: ScanIcon? = null
+) {
+    val support: (@Composable () -> Unit)? = if (summary == null) null else { { Text(summary) } }
+    val leading: (@Composable () -> Unit)? = if (icon == null) null else { { ScanGlyph(icon) } }
+    SegmentedListItem(
+        onClick = onClick, shapes = this, colors = settingsSegmentColors(),
+        modifier = modifier.fillMaxWidth().semantics { role = Role.Button },
+        leadingContent = leading, trailingContent = { ScanGlyph(ScanIcon.NEXT) },
+        supportingContent = support
+    ) { Text(title) }
+}
+
 /** A (radio dialog) and B2 (anchored list menu). The task sheets own their separate B1 control. */
 @Composable
-internal fun <T> SettingsChoice(
+internal fun <T> ListItemShapes.SettingsChoice(
     title: String,
     values: List<T>,
     current: T,
@@ -32,7 +86,8 @@ internal fun <T> SettingsChoice(
     dialog: Boolean = false,
     description: (@Composable (T) -> String)? = null,
     icon: ScanIcon? = null,
-    choiceTag: String = tag
+    choiceTag: String = tag,
+    hint: String? = null
 ) {
     var open by rememberSaveable { mutableStateOf(false) }
     val select: (T) -> Unit = { value ->
@@ -40,15 +95,20 @@ internal fun <T> SettingsChoice(
         if (value != current) onSelect(value)
     }
     val leading: (@Composable () -> Unit)? = if (icon == null) null else { { ScanGlyph(icon) } }
-    Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.CenterEnd) {
-        ListItem(
-            headlineContent = { Text(title) },
-            supportingContent = { Text(label(current)) },
+    BoxWithConstraints(Modifier.fillMaxWidth()) {
+        val anchorWidth = maxWidth
+        SegmentedListItem(
+            onClick = { open = true }, shapes = this@SettingsChoice, colors = settingsSegmentColors(),
+            supportingContent = {
+                Column {
+                    Text(label(current))
+                    if (hint != null) Text(hint)
+                }
+            },
             leadingContent = leading,
             trailingContent = { ScanGlyph(ScanIcon.EXPAND_MORE) },
-            colors = ListItemDefaults.colors(containerColor = Color.Transparent),
-            modifier = Modifier.fillMaxWidth().testTag(tag).clickable(role = Role.Button) { open = true }
-        )
+            modifier = Modifier.fillMaxWidth().testTag(tag).semantics { role = Role.Button }
+        ) { Text(title) }
         if (dialog) {
             if (open) ScanDialog(
                 onDismissRequest = { open = false },
@@ -64,7 +124,9 @@ internal fun <T> SettingsChoice(
                 }
             )
         } else {
-            DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
+            // The inset row itself is the anchor. Let M3 choose above/below and wrap long labels.
+            DropdownMenu(expanded = open, onDismissRequest = { open = false },
+                modifier = Modifier.widthIn(max = anchorWidth).testTag("$tag-menu")) {
                 values.forEach { value ->
                     DropdownMenuItem(
                         text = { Text(label(value)) },
@@ -91,6 +153,25 @@ internal fun <T> SettingsRadioGroup(
     enabled: (T) -> Boolean = { true },
     inset: Boolean = true
 ) {
+    if (inset) {
+        SettingsSection(radioGroup = true) {
+            values.forEach { value ->
+                item {
+                    val active = enabled(value)
+                    val support: (@Composable () -> Unit)? =
+                        if (description == null) null else { { Text(description(value)) } }
+                    SegmentedListItem(
+                        selected = current == value, onClick = { onSelect(value) }, shapes = this, colors = settingsSegmentColors(),
+                        enabled = active, modifier = Modifier.fillMaxWidth().testTag("$tag-$value")
+                            .semantics { role = Role.RadioButton },
+                        trailingContent = { RadioButton(current == value, onClick = null, enabled = active) },
+                        supportingContent = support
+                    ) { Text(label(value)) }
+                }
+            }
+        }
+        return
+    }
     Column(Modifier.selectableGroup()) {
         values.forEach { value ->
             val active = enabled(value)
@@ -98,7 +179,7 @@ internal fun <T> SettingsRadioGroup(
                 Modifier.fillMaxWidth().heightIn(min = 56.dp).testTag("$tag-$value")
                     .selectable(current == value, enabled = active, role = Role.RadioButton,
                         onClick = { onSelect(value) })
-                    .padding(horizontal = if (inset) ScanSpacing.page else 0.dp, vertical = ScanSpacing.small),
+                    .padding(vertical = ScanSpacing.small),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(ScanSpacing.page)
             ) {
@@ -114,6 +195,7 @@ internal fun <T> SettingsRadioGroup(
     }
 }
 
+// Model details remain outside the segmented settings pages.
 @Composable
 internal fun SettingsToggle(
     title: String, checked: Boolean, onChange: (Boolean) -> Unit, tag: String,
@@ -128,6 +210,20 @@ internal fun SettingsToggle(
         modifier = Modifier.fillMaxWidth().testTag(tag)
             .toggleable(checked, enabled = enabled, role = Role.Switch, onValueChange = onChange)
     )
+}
+
+@Composable
+internal fun ListItemShapes.SegmentedToggle(
+    title: String, checked: Boolean, onChange: (Boolean) -> Unit, tag: String,
+    summary: String? = null, enabled: Boolean = true
+) {
+    val support: (@Composable () -> Unit)? = if (summary == null) null else { { Text(summary) } }
+    SegmentedListItem(
+        checked = checked, onCheckedChange = onChange, enabled = enabled, shapes = this, colors = settingsSegmentColors(),
+        supportingContent = support,
+        trailingContent = { Switch(checked = checked, onCheckedChange = null, enabled = enabled) },
+        modifier = Modifier.fillMaxWidth().testTag(tag).semantics { role = Role.Switch }
+    ) { Text(title) }
 }
 
 @Composable

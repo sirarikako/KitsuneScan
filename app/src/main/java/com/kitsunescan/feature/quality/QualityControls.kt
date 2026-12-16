@@ -10,6 +10,9 @@ import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import com.kitsunescan.R
 import com.kitsunescan.core.designsystem.ScanGlyph
@@ -17,6 +20,7 @@ import com.kitsunescan.core.designsystem.ScanIcon
 import com.kitsunescan.core.designsystem.ScanSpacing
 import com.kitsunescan.engine.ai.*
 import com.kitsunescan.restoration.*
+import com.kitsunescan.feature.settings.SettingsSection
 import com.kitsunescan.feature.settings.SettingsChoice
 import com.kitsunescan.feature.settings.SettingsSlider
 import kotlin.math.roundToInt
@@ -30,17 +34,22 @@ internal fun QualityInt(
     if (range.last - range.first > 200) {
         // Keep incomplete input editable, but never cache a submitted value over the stored one.
         var draft by remember(value) { mutableStateOf<String?>(null) }
+        // A floating label can escape the clipped segment when 200% text wraps.
+        Text(label, style = MaterialTheme.typography.bodyLarge,
+            modifier = Modifier.padding(horizontal = ScanSpacing.page).padding(top = ScanSpacing.small)
+                .clearAndSetSemantics { })
         OutlinedTextField(
             value = draft ?: value.toString(), onValueChange = { next ->
                 val parsed = next.toIntOrNull()?.takeIf { it in range }
                 draft = if (parsed == null) next else null
                 if (parsed != null && parsed != value) onChange(parsed)
             },
-            label = { Text(label) }, singleLine = true, enabled = enabled, isError = draft != null,
+            singleLine = true, enabled = enabled, isError = draft != null,
             supportingText = { Text(range.first.toString() + "–" + range.last) },
             keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(keyboardType = androidx.compose.ui.text.input.KeyboardType.Number),
             modifier = Modifier.fillMaxWidth().padding(horizontal = ScanSpacing.page, vertical = ScanSpacing.small)
                 .onFocusChanged { if (!it.isFocused) draft = null }.testTag(tag)
+                .semantics { contentDescription = label }
         )
     } else {
         val count = (range.last - range.first) / increment
@@ -145,14 +154,20 @@ internal fun InkColors.labelId() = when (this) {
 
 @Composable
 internal fun GaussianSettings(config: QualityPresetConfig, onChange: (QualityPresetConfig) -> Unit) {
-    QualityInt(stringResource(R.string.quality_window), config.window, 11..151,
-        { onChange(config.copy(window = it)) }, "quality-window", increment = 2)
-    QualityInt(stringResource(R.string.quality_offset), config.offset, 0..30,
-        { onChange(config.copy(offset = it)) }, "quality-offset")
-    SettingsChoice(stringResource(R.string.quality_scale_window), ScaleWindowOverride.entries, config.scaleWindowOverride,
-            { stringResource(when (it) {
-                ScaleWindowOverride.AUTO -> R.string.quality_auto
-                ScaleWindowOverride.ON -> R.string.quality_on
-                ScaleWindowOverride.OFF -> R.string.quality_off
-            }) }, { onChange(config.copy(scaleWindowOverride = it)) }, tag = "quality-scale-window")
+    SettingsSection {
+        fields {
+            QualityInt(stringResource(R.string.quality_window), config.window, 11..151,
+                { onChange(config.copy(window = it)) }, "quality-window", increment = 2)
+            QualityInt(stringResource(R.string.quality_offset), config.offset, 0..30,
+                { onChange(config.copy(offset = it)) }, "quality-offset")
+        }
+        item {
+            SettingsChoice(stringResource(R.string.quality_scale_window), ScaleWindowOverride.entries, config.scaleWindowOverride,
+                    { stringResource(when (it) {
+                        ScaleWindowOverride.AUTO -> R.string.quality_auto
+                        ScaleWindowOverride.ON -> R.string.quality_on
+                        ScaleWindowOverride.OFF -> R.string.quality_off
+                    }) }, { onChange(config.copy(scaleWindowOverride = it)) }, tag = "quality-scale-window")
+        }
+    }
 }

@@ -1,6 +1,9 @@
 package com.kitsunescan.feature
 
+import androidx.compose.material3.ListItemDefaults
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.toPixelMap
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -37,6 +40,32 @@ class DesignSystemTest {
     private fun openAppearance() {
         click("settings-open")
         click("settings-appearance")
+    }
+
+    @Test fun settingsSegmentsKeepInsetsAndConstrainTheLongMenuToItsAnchor() {
+        click("settings-open")
+        // An inset alone cannot distinguish a rounded group from a flat surface.
+        val first = ui.onNodeWithTag("settings-appearance").captureToImage().toPixelMap()
+        assertNotEquals(first[1, 1], first[1, first.height / 2])
+        val root = ui.onRoot().getUnclippedBoundsInRoot()
+        val rows = listOf("settings-scanner", "settings-local-ai", "settings-engine").map {
+            ui.onNodeWithTag(it).assertHeightIsAtLeast(48.dp).getUnclippedBoundsInRoot()
+        }
+        rows.forEach {
+            assertEquals(16f, (it.left - root.left).value, .5f)
+            assertEquals(16f, (root.right - it.right).value, .5f)
+        }
+        rows.zipWithNext().forEach { (above, below) ->
+            assertEquals(ListItemDefaults.SegmentedGap.value, (below.top - above.bottom).value, .5f)
+        }
+        scrollClick("settings-local-ai")
+        ui.waitUntil(20_000) { ui.onAllNodesWithTag("settings-paper-mode").fetchSemanticsNodes().isNotEmpty() }
+        val anchor = ui.onNodeWithTag("settings-paper-mode").getUnclippedBoundsInRoot()
+        scrollClick("settings-paper-mode")
+        ui.onNodeWithTag("settings-paper-COLOR_ENHANCEMENT").performScrollTo().assertIsDisplayed()
+        val menu = ui.onNodeWithTag("settings-paper-mode-menu").getUnclippedBoundsInRoot()
+        assertTrue(menu.right > menu.left && menu.right - menu.left <= anchor.right - anchor.left)
+        back()
     }
 
     @Test fun brandTokensAndSeedValidation() {

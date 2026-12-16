@@ -32,7 +32,6 @@ import com.kitsunescan.core.designsystem.ScanGlyph
 import com.kitsunescan.core.designsystem.ScanIcon
 import com.kitsunescan.core.designsystem.ScanIconButton
 import com.kitsunescan.core.designsystem.ScanSpacing
-import com.kitsunescan.core.designsystem.SettingsEntry
 import com.kitsunescan.core.designsystem.SettingsGroup
 import com.kitsunescan.engine.ai.LocalBackendChoice
 import com.kitsunescan.restoration.Backend
@@ -89,28 +88,47 @@ internal fun EnginePage(
 
     val models by remember(data) { data.models.observeModels() }.collectAsStateWithLifecycle(initialValue = null)
     val defaultModel = models?.firstOrNull { it.isDefault } ?: models?.firstOrNull()
-    SettingsEntry(ScanIcon.BOOKMARK, stringResource(R.string.settings_models), { navigate(SettingsPage.MODELS) },
-        Modifier.testTag("settings-models"), defaultModel?.displayName ?: stringResource(
-            if (models == null) R.string.settings_checking else R.string.ai_no_model_installed))
-    SettingsEntry(ScanIcon.AI, stringResource(R.string.ai_backend_section), { navigate(SettingsPage.BACKEND) },
-        Modifier.testTag("settings-backend"), backendName(params.backend))
-    // Keep any valid legacy thread count visible without broadening the choices on fresh installs.
-    SettingsChoice(stringResource(R.string.ai_threads), (listOf(1, 2, 4, 6, 8) + params.threads).distinct().sorted(),
-        params.threads, { it.toString() }, { value -> save { update { it.copy(threads = value) } } }, "ai-threads")
-    SettingsToggle(stringResource(R.string.ai_reuse_session), params.reuseSession,
-        { value -> save { update { it.copy(reuseSession = value) } } },
-        "ai-reuse-switch", stringResource(R.string.ai_reuse_session_desc))
-    SettingsToggle(stringResource(R.string.ai_strict_mode), params.strict,
-        { value -> save { update { it.copy(strict = value) } } },
-        "ai-strict-switch", stringResource(R.string.ai_strict_mode_desc))
-    SettingsEntry(ScanIcon.INFO, stringResource(R.string.ai_diagnostics_section),
-        { navigate(SettingsPage.DIAGNOSTICS) }, Modifier.testTag("settings-diagnostics"),
-        stringResource(R.string.settings_diagnostics_summary))
+    SettingsSection {
+        item {
+            SettingsLink(stringResource(R.string.settings_models), { navigate(SettingsPage.MODELS) },
+                Modifier.testTag("settings-models"), defaultModel?.displayName ?: stringResource(
+                    if (models == null) R.string.settings_checking else R.string.ai_no_model_installed))
+        }
+        item {
+            SettingsLink(stringResource(R.string.ai_backend_section), { navigate(SettingsPage.BACKEND) },
+                Modifier.testTag("settings-backend"), backendName(params.backend))
+        }
+        item {
+            // Keep any valid legacy thread count visible without broadening the choices on fresh installs.
+            SettingsChoice(stringResource(R.string.ai_threads), (listOf(1, 2, 4, 6, 8) + params.threads).distinct().sorted(),
+                params.threads, { it.toString() }, { value -> save { update { it.copy(threads = value) } } }, "ai-threads")
+        }
+        item {
+            SegmentedToggle(stringResource(R.string.ai_reuse_session), params.reuseSession,
+                { value -> save { update { it.copy(reuseSession = value) } } },
+                "ai-reuse-switch", stringResource(R.string.ai_reuse_session_desc))
+        }
+        item {
+            SegmentedToggle(stringResource(R.string.ai_strict_mode), params.strict,
+                { value -> save { update { it.copy(strict = value) } } },
+                "ai-strict-switch", stringResource(R.string.ai_strict_mode_desc))
+        }
+        item {
+            SettingsLink(stringResource(R.string.ai_diagnostics_section),
+                { navigate(SettingsPage.DIAGNOSTICS) }, Modifier.testTag("settings-diagnostics"),
+                stringResource(R.string.settings_diagnostics_summary))
+        }
+    }
     SettingsReset(stringResource(R.string.settings_reset_engine),
         stringResource(R.string.settings_reset_engine_scope), "ai-reset-defaults") {
         save { reset(AiSettingsGroup.ENGINE) }
     }
     Hint(R.string.quality_future_only)
+}
+
+@Composable
+private fun ListItemShapes.StatusRow(label: String, value: String) {
+    SegmentedListItem(shapes = this, colors = settingsSegmentColors(), supportingContent = { Text(value) }) { Text(label) }
 }
 
 @Composable
@@ -150,15 +168,23 @@ private fun EngineDiagnostics(data: ScanData, onMessage: (String) -> Unit) {
     }
 
     LaunchedEffect(engine) { refresh(false) }
-    DetailRow(stringResource(R.string.ai_engine_identity), "${EngineIdentity.ID} · ${EngineIdentity.version}")
     val suffix = if (EngineIdentity.EXPERIMENTAL) " (candidate)" else ""
-    DetailRow(stringResource(R.string.ai_pipeline_variant), "${EngineIdentity.PIPELINE_VARIANT}$suffix")
-    DetailRow(stringResource(R.string.ai_session_state), stringResource(when {
-        busy -> R.string.settings_checking
-        cached == true -> R.string.ai_session_cached
-        cached == false -> R.string.ai_session_empty
-        else -> R.string.settings_unknown
-    }))
+    SettingsSection {
+        item {
+            StatusRow(stringResource(R.string.ai_engine_identity), "${EngineIdentity.ID} · ${EngineIdentity.version}")
+        }
+        item {
+            StatusRow(stringResource(R.string.ai_pipeline_variant), "${EngineIdentity.PIPELINE_VARIANT}$suffix")
+        }
+        item {
+            StatusRow(stringResource(R.string.ai_session_state), stringResource(when {
+                busy -> R.string.settings_checking
+                cached == true -> R.string.ai_session_cached
+                cached == false -> R.string.ai_session_empty
+                else -> R.string.settings_unknown
+            }))
+        }
+    }
     TextButton(enabled = !busy, onClick = {
         if (engine.isProcessing) {
             onMessage(processing)

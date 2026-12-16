@@ -85,6 +85,12 @@ class SettingsScreenshotsTest {
         open("settings-local-ai")
         node("settings-paper-mode").assertIsDisplayed()
         capture("handwriting")
+        open("settings-paper-mode")
+        node("settings-paper-COLOR_ENHANCEMENT").performScrollTo().assertIsDisplayed()
+        capture("long-menu")
+        node("settings-paper-NONE").performScrollTo().assertIsDisplayed()
+        inst.sendKeyDownUpSync(android.view.KeyEvent.KEYCODE_BACK)
+        ui.waitUntil(10_000) { ui.onAllNodesWithTag("settings-paper-NONE").fetchSemanticsNodes().isEmpty() }
         node("settings-cleanup").performScrollTo().assertIsDisplayed()
         capture("groups")
         back()
@@ -101,7 +107,7 @@ class SettingsScreenshotsTest {
         back()
     }
 
-    @Test fun allSettingsPages() {
+    private fun capturePages() {
         if (!captureEnabled) return
         val data = runBlocking { ScanData.get(inst.targetContext) }
         val original = data.aiPreferences.current
@@ -116,11 +122,15 @@ class SettingsScreenshotsTest {
             open("settings-appearance")
             capture("appearance")
             open("settings-color")
-            node("choice-DYNAMIC").performClick()
+            node("choice-DYNAMIC").performScrollTo().performClick()
             node("settings-canvas").performScrollTo().assertIsDisplayed()
             capture("dynamic")
             open("settings-color")
-            node("choice-BRAND").performClick()
+            node("choice-CUSTOM").performScrollTo().performClick()
+            node("theme-seed").performScrollTo().assertIsDisplayed()
+            capture("custom")
+            open("settings-color")
+            node("choice-BRAND").performScrollTo().performClick()
             back()
             open("settings-language")
             node("settings-language-en").assertExists()
@@ -139,6 +149,15 @@ class SettingsScreenshotsTest {
                 capture(page)
                 node("settings-$page-reset").performScrollTo().assertIsDisplayed()
                 capture("$page-end")
+                if (page == "cleanup") {
+                    // Exercise both the single switch and a conditional group with numeric fields.
+                    val before = data.aiPreferences.current.effectiveQuality.composition.noiseCleanup.enabled
+                    open("quality-noise-enabled")
+                    if (before) node("quality-noise-enabled").assertIsOff()
+                    else node("quality-noise-area").performScrollTo().assertIsDisplayed()
+                    capture("cleanup-toggled")
+                    open("quality-noise-enabled")
+                }
                 back()
             }
             back()
@@ -164,7 +183,7 @@ class SettingsScreenshotsTest {
         }
     }
 
-    @Test fun largeTextAndRotation() {
-        if (captureEnabled) common()
-    }
+    @Test fun allSettingsPages() = capturePages()
+
+    @Test fun largeTextAndRotation() = capturePages()
 }

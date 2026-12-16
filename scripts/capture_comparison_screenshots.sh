@@ -62,14 +62,13 @@ capture_print() {
 
 capture_settings() {
   local suite=com.kitsunescan.feature.SettingsScreenshotsTest
-  local common=(home.png scan.png radio-dialog.png list-menu.png radio-page.png handwriting.png groups.png engine.png diagnostics.png)
-  if [[ "$2" == all ]]; then
-    capture "$1/settings" "$suite#allSettingsPages" "${common[@]}" \
-      appearance.png dynamic.png language.png {enhance,gaussian,edges,ink,recognition,cleanup}{,-end}.png \
-      backend.png models.png model-detail.png about.png
-  else
-    capture "$1/settings" "$suite#largeTextAndRotation" "${common[@]}"
-  fi
+  local method=allSettingsPages
+  if [[ "$2" == compact ]]; then method=largeTextAndRotation; fi
+  capture "$1/settings" "$suite#$method" \
+    home.png scan.png radio-dialog.png list-menu.png long-menu.png radio-page.png handwriting.png \
+    groups.png engine.png diagnostics.png appearance.png dynamic.png custom.png language.png \
+    {enhance,gaussian,edges,ink,recognition,cleanup}{,-end}.png cleanup-toggled.png \
+    backend.png models.png model-detail.png about.png
 }
 
 capture_portrait() {
