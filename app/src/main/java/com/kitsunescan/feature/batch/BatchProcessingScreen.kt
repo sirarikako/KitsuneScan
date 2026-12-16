@@ -173,6 +173,18 @@ internal fun BatchAiSheet(
     }
 }
 
+// A fast attempt can go straight to a terminal Room snapshot before the next frame.
+// Record its identity synchronously after queue acceptance, before starting the service.
+internal suspend fun prepareTrackedBatch(
+    jobId: String,
+    prepare: suspend (String) -> Boolean,
+    onQueued: (String) -> Unit
+): Boolean {
+    if (!prepare(jobId)) return false
+    onQueued(jobId)
+    return true
+}
+
 /**
  * S12 Batch Processing Progress & Task Status screen.
  * Allows leaving to run in background (mediaProcessing FGS continues), cancelling remaining pages,
@@ -184,6 +196,7 @@ internal fun BatchProgressScreen(
     source: ScanData,
     jobId: String,
     onClose: () -> Unit,
+    onQueued: (String) -> Unit,
     onResultConfirmed: () -> Unit
 ) {
     val scope = rememberCoroutineScope()
@@ -467,7 +480,7 @@ internal fun BatchProgressScreen(
                                 actionBusy = true
                                 scope.launch {
                                     try {
-                                        if (source.batch.prepareResume(jobId)) {
+                                        if (prepareTrackedBatch(jobId, source.batch::prepareResume, onQueued)) {
                                             val launched = source.batch.launchJobInForeground(activity, jobId)
                                             if (launched.isFailure) {
                                                 snackbarHostState.showSnackbar(fgsStartFailedText)
@@ -496,7 +509,7 @@ internal fun BatchProgressScreen(
                                 actionBusy = true
                                 scope.launch {
                                     try {
-                                        if (source.batch.prepareRetryFailed(jobId)) {
+                                        if (prepareTrackedBatch(jobId, source.batch::prepareRetryFailed, onQueued)) {
                                             val launched = source.batch.launchJobInForeground(activity, jobId)
                                             if (launched.isFailure) {
                                                 snackbarHostState.showSnackbar(fgsStartFailedText)

@@ -13,6 +13,7 @@ import com.kitsunescan.core.data.BatchJobStatus
 import com.kitsunescan.core.data.LocalAiPreferences
 import com.kitsunescan.core.data.ScanData
 import com.kitsunescan.engine.ai.BatchStage
+import com.kitsunescan.feature.batch.prepareTrackedBatch
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.first
@@ -348,6 +349,52 @@ class BatchProcessingUiTest {
         source.documents.discardDraft(draft.pageId, draft.token, draft.generation)
     }
 
+    @Test fun resumeAndRetryTrackResultsWithoutObservingAnActiveSnapshot() = runBlocking {
+        importSyntheticModel()
+        val (doc, pages) = seedDocument(1)
+        val source = data()
+        val jobs = source.batch
+        val attempt = jobs.createJob(doc)
+        jobs.recoverInterruptedJobs()
+        val pending = source.documents.beginDraft(pages.single())
+        var tracked: String? = null
+        // No jobs collector feeds this marker. Even a conflict on the first page must be retained.
+        assertTrue(prepareTrackedBatch(attempt.id, jobs::prepareResume) { tracked = it })
+        assertEquals(attempt.id, tracked)
+        jobs.runJob(attempt.id)
+        assertEquals(BatchJobStatus.FAILED, jobs.getJob(checkNotNull(tracked))?.status)
+        source.documents.discardDraft(pending.pageId, pending.token, pending.generation)
+        tracked = null // previous result was dismissed
+        assertTrue(prepareTrackedBatch(attempt.id, jobs::prepareRetryFailed) { tracked = it })
+        assertEquals(attempt.id, tracked)
+        jobs.runJob(attempt.id)
+        assertEquals(BatchJobStatus.COMPLETED, jobs.getJob(checkNotNull(tracked))?.status)
+        tracked = "other-result"
+        assertTrue(!prepareTrackedBatch(attempt.id, jobs::prepareRetryFailed) { tracked = it })
+        assertEquals("other-result", tracked)
+    }
+
+    @Test fun resumeFromProgressRetainsImmediateConflictFailure() = runBlocking {
+        importSyntheticModel()
+        val (doc, pages) = seedDocument(1)
+        val source = data()
+        val job = source.batch.createJob(doc)
+        source.batch.recoverInterruptedJobs()
+        val draft = source.documents.beginDraft(pages.single())
+        click("recover-drafts")
+        awaitTag("recover-job-${job.id}")
+        ui.onNodeWithTag("recover-job-${job.id}").performSemanticsAction(
+            androidx.compose.ui.semantics.SemanticsActions.OnClick
+        )
+        click("batch-resume")
+        awaitEnabled("batch-retry")
+        click("batch-back")
+        awaitResult(R.string.batch_status_failed)
+        click("batch-banner-dismiss")
+        ui.onNodeWithTag("batch-status-banner").assertDoesNotExist()
+        source.documents.discardDraft(draft.pageId, draft.token, draft.generation)
+    }
+
     @Test
     fun homeRecoveryCenterResumesInterruptedBatchJob() {
         importSyntheticModel()
@@ -367,7 +414,11 @@ class BatchProcessingUiTest {
 
         // Opens S12 and runs via real BatchRestorationService until Completed.
         awaitEnabled("batch-close", timeoutMs = 60_000)
+        click("batch-back")
+        awaitResult(R.string.batch_status_completed)
+        click("batch-status-banner")
         click("batch-close")
+        ui.onNodeWithTag("batch-status-banner").assertDoesNotExist()
 
         runBlocking {
             val d = data()
@@ -398,7 +449,13 @@ class BatchProcessingUiTest {
         click("recover-drafts")
         click("batch-recover-open-$jobId")
         click("batch-retry")
-        awaitEnabled("batch-close", timeoutMs = 60_000)
+        ui.waitUntil(60_000) {
+            ui.onAllNodesWithTag("batch-retry").fetchSemanticsNodes().isEmpty() &&
+                ui.onAllNodesWithTag("batch-close").fetchSemanticsNodes().isNotEmpty()
+        }
+        click("batch-back")
+        awaitResult(R.string.batch_status_completed)
+        click("batch-status-banner")
         click("batch-close")
 
         runBlocking {

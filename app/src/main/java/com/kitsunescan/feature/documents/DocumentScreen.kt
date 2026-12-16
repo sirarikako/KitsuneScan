@@ -69,6 +69,7 @@ import com.kitsunescan.core.designsystem.*
 import com.kitsunescan.feature.batch.BatchAiSheet
 import com.kitsunescan.feature.batch.BatchStatusBanner
 import com.kitsunescan.feature.batch.BatchProgressScreen
+import com.kitsunescan.feature.batch.prepareTrackedBatch
 import com.kitsunescan.feature.batch.RecoveryCenterDialog
 import com.kitsunescan.feature.settings.SettingsScreen
 import com.kitsunescan.feature.settings.SettingsStart
@@ -380,6 +381,7 @@ fun DocumentScreen(
             source = source,
             jobId = viewingBatchJob,
             onClose = { activeBatchJobId = null },
+            onQueued = { bannerJobId = it },
             onResultConfirmed = { acknowledgeResult(viewingBatchJob) }
         )
         return
@@ -501,7 +503,7 @@ fun DocumentScreen(
             onResumeJob = { job ->
                 showRecovery = false
                 scope.launch {
-                    if (source.batch.prepareResume(job.id)) {
+                    if (prepareTrackedBatch(job.id, source.batch::prepareResume) { bannerJobId = it }) {
                         val launched = source.batch.launchJobInForeground(activity, job.id)
                         if (launched.isFailure) {
                             snack.showSnackbar(fgsStartFailedText)
