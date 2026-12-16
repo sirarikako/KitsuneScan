@@ -1,6 +1,9 @@
 package com.kitsunescan.feature
 
+import androidx.compose.material3.ListItemDefaults
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.toPixelMap
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -39,6 +42,32 @@ class DesignSystemTest {
         click("settings-appearance")
     }
 
+    @Test fun settingsSegmentsKeepInsetsAndConstrainTheLongMenuToItsAnchor() {
+        click("settings-open")
+        // An inset alone cannot distinguish a rounded group from a flat surface.
+        val first = ui.onNodeWithTag("settings-appearance").captureToImage().toPixelMap()
+        assertNotEquals(first[1, 1], first[1, first.height / 2])
+        val root = ui.onRoot().getUnclippedBoundsInRoot()
+        val rows = listOf("settings-scanner", "settings-local-ai", "settings-engine").map {
+            ui.onNodeWithTag(it).assertHeightIsAtLeast(48.dp).getUnclippedBoundsInRoot()
+        }
+        rows.forEach {
+            assertEquals(16f, (it.left - root.left).value, .5f)
+            assertEquals(16f, (root.right - it.right).value, .5f)
+        }
+        rows.zipWithNext().forEach { (above, below) ->
+            assertEquals(ListItemDefaults.SegmentedGap.value, (below.top - above.bottom).value, .5f)
+        }
+        scrollClick("settings-local-ai")
+        ui.waitUntil(20_000) { ui.onAllNodesWithTag("settings-paper-mode").fetchSemanticsNodes().isNotEmpty() }
+        val anchor = ui.onNodeWithTag("settings-paper-mode").getUnclippedBoundsInRoot()
+        scrollClick("settings-paper-mode")
+        ui.onNodeWithTag("settings-paper-COLOR_ENHANCEMENT").performScrollTo().assertIsDisplayed()
+        val menu = ui.onNodeWithTag("settings-paper-mode-menu").getUnclippedBoundsInRoot()
+        assertTrue(menu.right > menu.left && menu.right - menu.left <= anchor.right - anchor.left)
+        back()
+    }
+
     @Test fun brandTokensAndSeedValidation() {
         val light = brandColorScheme(false)
         val dark = brandColorScheme(true)
@@ -56,27 +85,32 @@ class DesignSystemTest {
     @Test fun settingsModePersistsAndCanvasIsIndependent() {
         click("settings-open")
         click("settings-appearance")
-        ui.onNodeWithTag("choice-DARK").performScrollTo().performClick()
+        scrollClick("settings-theme")
+        click("choice-DARK")
         assertEquals(ThemeMode.DARK, UiPreferences(context).settings.mode)
         assertEquals(CanvasTone.DARK_GRAY, UiPreferences(context).settings.canvas)
         ui.activityRule.scenario.recreate()
-        ui.waitUntil(10_000) { ui.onAllNodesWithTag("choice-DARK").fetchSemanticsNodes().isNotEmpty() }
+        scrollClick("settings-theme")
         ui.onNodeWithTag("choice-DARK").assertIsSelected()
         assertEquals(ThemeMode.DARK, UiPreferences(context).settings.mode)
     }
     @Test fun dynamicColorSelectionPersists() {
         openAppearance()
-        scrollClick("choice-DYNAMIC")
-        ui.onNodeWithTag("choice-DYNAMIC").assertIsSelected()
+        scrollClick("settings-color")
+        click("choice-DYNAMIC")
+        scrollClick("settings-color")
+        ui.onNodeWithTag("choice-DYNAMIC").assertIsSelected().performClick()
         assertEquals(ColorSource.DYNAMIC, UiPreferences(context).settings.source)
         ui.activityRule.scenario.recreate()
-        ui.onNodeWithTag("choice-DYNAMIC").assertIsSelected()
+        scrollClick("settings-color")
+        ui.onNodeWithTag("choice-DYNAMIC").assertIsSelected().performClick()
         assertEquals(ColorSource.DYNAMIC, UiPreferences(context).settings.source)
     }
 
     @Test fun customSeedApplyAndCancel() {
         openAppearance()
-        scrollClick("choice-CUSTOM")
+        scrollClick("settings-color")
+        click("choice-CUSTOM")
         val field = ui.onNodeWithTag("theme-seed")
         field.performScrollTo().performTextReplacement("#123456")
         scrollClick("theme-apply-seed")
@@ -88,35 +122,43 @@ class DesignSystemTest {
         ui.onNodeWithTag("theme-apply-seed").assertDoesNotExist()
         assertEquals(0xFF123456.toInt(), UiPreferences(context).settings.seed)
         ui.activityRule.scenario.recreate()
-        ui.onNodeWithTag("choice-CUSTOM").assertIsSelected()
+        scrollClick("settings-color")
+        ui.onNodeWithTag("choice-CUSTOM").assertIsSelected().performClick()
         ui.onNodeWithTag("theme-seed").assertTextContains("#123456")
         assertEquals(0xFF123456.toInt(), UiPreferences(context).settings.seed)
     }
 
     @Test fun canvasPreferencePersistsWithoutChangingTheme() {
         click("settings-open")
-        scrollClick("settings-editor")
+        scrollClick("settings-appearance")
         val before = UiPreferences(context).settings
-        scrollClick("choice-LIGHT_GRAY")
-        ui.onNodeWithTag("choice-LIGHT_GRAY").assertIsSelected()
+        scrollClick("settings-canvas")
+        click("choice-LIGHT_GRAY")
+        scrollClick("settings-canvas")
+        ui.onNodeWithTag("choice-LIGHT_GRAY").assertIsSelected().performClick()
         val changed = UiPreferences(context).settings
         assertEquals(CanvasTone.LIGHT_GRAY, changed.canvas)
         assertEquals(before, changed.copy(canvas = before.canvas))
         ui.activityRule.scenario.recreate()
-        ui.onNodeWithTag("choice-LIGHT_GRAY").assertIsSelected()
+        scrollClick("settings-canvas")
+        ui.onNodeWithTag("choice-LIGHT_GRAY").assertIsSelected().performClick()
         assertEquals(CanvasTone.LIGHT_GRAY, UiPreferences(context).settings.canvas)
     }
 
     @Test fun scanAndPdfPreferencesPersistAndImportUsesDefaultDpi() {
         click("settings-open")
         scrollClick("settings-scanner")
-        scrollClick("choice-CAMERA")
-        scrollClick("choice-dpi-600")
+        scrollClick("settings-method")
+        click("choice-CAMERA")
+        scrollClick("settings-dpi")
+        click("choice-dpi-600")
         assertEquals(ScannerChoice.CAMERA, UiPreferences(context).settings.scanner)
         assertEquals(600, UiPreferences(context).settings.pdfDpi)
         ui.activityRule.scenario.recreate()
-        ui.onNodeWithTag("choice-CAMERA").assertIsSelected()
-        ui.onNodeWithTag("choice-dpi-600").assertIsSelected()
+        scrollClick("settings-method")
+        ui.onNodeWithTag("choice-CAMERA").assertIsSelected().performClick()
+        scrollClick("settings-dpi")
+        ui.onNodeWithTag("choice-dpi-600").assertIsSelected().performClick()
         back()
         back()
         click("import-sources")

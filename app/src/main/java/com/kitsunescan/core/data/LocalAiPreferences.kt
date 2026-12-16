@@ -32,7 +32,7 @@ class LocalAiPreferences(context: Context) {
         // Persist migration once so changing a different preset never inherits later legacy values.
         if (needsBalancedMigration || prefs.all[KEY_SELECTED] != QualityPreset.BALANCED.name ||
             !prefs.contains(KEY_PAPER) || QualityPreset.entries.any { !prefs.contains(key(it)) }) {
-            persist(current, _presets.value)
+            persist(current, _presets.value, initialize = true)
         }
     }
 
@@ -63,6 +63,8 @@ class LocalAiPreferences(context: Context) {
         _presets.value = updated
         _state.value = next
     }
+
+    internal fun reset(group: AiSettingsGroup) = update { it.restoreDefaults(group) }
 
     fun resetDefaults() {
         val defaults = QualityPreset.entries.associateWith(QualityPresetConfig::factory)
@@ -107,20 +109,33 @@ class LocalAiPreferences(context: Context) {
         ).withPaper(paper).withPreset(selected, _presets.value.getValue(selected))
     }
 
-    private fun persist(params: LocalRestorationParameters, presets: Map<QualityPreset, QualityPresetConfig>) {
+    private fun persist(
+        params: LocalRestorationParameters,
+        presets: Map<QualityPreset, QualityPresetConfig>,
+        initialize: Boolean = false
+    ) {
+        // One commit for the complete change. Do not re-encode unrelated (especially spare) presets.
         val editor = prefs.edit()
-            .putString(KEY_BACKEND, params.backend.name)
-            .putInt(KEY_THREADS, params.threads)
-            .putBoolean(KEY_STRICT, params.strict)
-            .putInt(KEY_WINDOW, params.window)
-            .putInt(KEY_OFFSET, params.offset)
-            .putBoolean(KEY_REUSE_SESSION, params.reuseSession)
-            .putString(KEY_SELECTED, QualityPreset.BALANCED.name)
-            .putBoolean(KEY_BINARIZATION, params.binarizationEnabled)
-            .putString(KEY_PAPER, QualityConfigCodec.encode(PaperConfig.fields(params.paper)))
-            .putBoolean(KEY_BALANCED_MIGRATION, true)
+        if (initialize || params.backend != current.backend) editor.putString(KEY_BACKEND, params.backend.name)
+        if (initialize || params.threads != current.threads) editor.putInt(KEY_THREADS, params.threads)
+        if (initialize || params.strict != current.strict) editor.putBoolean(KEY_STRICT, params.strict)
+        if (initialize || params.reuseSession != current.reuseSession) editor.putBoolean(KEY_REUSE_SESSION, params.reuseSession)
+        if (initialize || params.window != current.window) editor.putInt(KEY_WINDOW, params.window)
+        if (initialize || params.offset != current.offset) editor.putInt(KEY_OFFSET, params.offset)
+        if (initialize || params.binarizationEnabled != current.binarizationEnabled) {
+            editor.putBoolean(KEY_BINARIZATION, params.binarizationEnabled)
+        }
+        if (initialize || params.paper != current.paper) {
+            editor.putString(KEY_PAPER, QualityConfigCodec.encode(PaperConfig.fields(params.paper)))
+        }
+        if (initialize) {
+            editor.putString(KEY_SELECTED, QualityPreset.BALANCED.name)
+            editor.putBoolean(KEY_BALANCED_MIGRATION, true)
+        }
         presets.forEach { (preset, config) ->
-            editor.putString(key(preset), QualityConfigCodec.encode(QualityConfigCodec.fields(config)))
+            if (initialize || config != _presets.value[preset]) {
+                editor.putString(key(preset), QualityConfigCodec.encode(QualityConfigCodec.fields(config)))
+            }
         }
         check(editor.commit())
     }

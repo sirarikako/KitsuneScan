@@ -761,6 +761,17 @@ class LocalRestorationAdapter(
         }
     }
 
+    /** User-initiated cache release must not break a running batch between two pages. */
+    internal suspend fun releaseSettingsSession(): Boolean {
+        if (isProcessing) return false
+        return withContext(workerDispatcher) {
+            // Recheck after dispatch, on the same serial worker as inference and lifecycle releases.
+            if (isProcessing) return@withContext false
+            engine.releaseSession()
+            !engine.hasCachedSession()
+        }
+    }
+
     override suspend fun release() {
         withContext(workerDispatcher) {
             engine.releaseSession()

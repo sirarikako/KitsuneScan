@@ -10,8 +10,6 @@ import androidx.annotation.StringRes
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.selection.selectable
-import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -21,22 +19,48 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.kitsunescan.R
 import com.kitsunescan.core.data.ScanData
 import com.kitsunescan.core.designsystem.*
-import com.kitsunescan.feature.quality.QualityPresetSettingsContent
+import com.kitsunescan.feature.quality.*
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.kitsunescan.core.data.LocalAiPreferences
+import com.kitsunescan.core.data.AiSettingsGroup
+import com.kitsunescan.engine.ai.*
 import com.kitsunescan.feature.output.CalibrationOutput
 import kotlinx.coroutines.launch
 
 enum class SettingsStart { HOME, LOCAL_AI, MODELS }
 
-private enum class SettingsPage(@StringRes val title: Int) {
-    HOME(R.string.settings), APPEARANCE(R.string.settings_appearance), LANGUAGE(R.string.settings_language),
-    SCANNER(R.string.settings_scanner), MLKIT_MODE(R.string.settings_mlkit_mode), EDITOR(R.string.settings_editor),
-    LOCAL_AI(R.string.settings_local_ai), QUALITY_PRESETS(R.string.quality_settings_title), MODELS(R.string.settings_models), MODEL_DETAIL(R.string.model_detail_title),
-    ABOUT(R.string.settings_about), LICENSES(R.string.settings_licenses)
+internal enum class SettingsPage(
+    @StringRes val title: Int,
+    val tag: String = "",
+    val resetGroup: AiSettingsGroup? = null
+) {
+    HOME(R.string.settings), APPEARANCE(R.string.settings_appearance),
+    SCANNER(R.string.settings_scanner), MLKIT_MODE(R.string.settings_mlkit_mode), ENGINE(R.string.settings_engine),
+    BACKEND(R.string.ai_backend_section), DIAGNOSTICS(R.string.ai_diagnostics_section),
+    LOCAL_AI(R.string.settings_local_ai),
+    ENHANCE(R.string.paper_enhance, "settings-enhance", AiSettingsGroup.ENHANCE),
+    GAUSSIAN(R.string.paper_binary, "settings-gaussian", AiSettingsGroup.GAUSSIAN),
+    EDGES(R.string.settings_edges, "settings-edges", AiSettingsGroup.EDGES),
+    INK(R.string.settings_ink, "settings-ink", AiSettingsGroup.INK),
+    RECOGNITION(R.string.settings_recognition, "settings-recognition", AiSettingsGroup.RECOGNITION),
+    CLEANUP(R.string.settings_cleanup, "settings-cleanup", AiSettingsGroup.CLEANUP),
+    MODELS(R.string.settings_models), MODEL_DETAIL(R.string.model_detail_title),
+    ABOUT(R.string.settings_about), LICENSES(R.string.settings_licenses);
+
+    companion object {
+        // Activity state may have been written before the navigation changes.
+        fun restore(name: String, fallback: SettingsPage): SettingsPage = when (name) {
+            "EDITOR" -> APPEARANCE
+            "LANGUAGE" -> HOME
+            "QUALITY_PRESETS" -> LOCAL_AI
+            else -> entries.firstOrNull { it.name == name } ?: fallback
+        }
+    }
 }
 
 @Composable
@@ -54,25 +78,31 @@ fun SettingsScreen(activity: Activity, start: SettingsStart = SettingsStart.HOME
     var modelsReturnPage by rememberSaveable(start) { mutableStateOf(initialPage.name) }
     var selectedModelId by rememberSaveable(start) { mutableStateOf<String?>(null) }
     var scanData by remember { mutableStateOf<ScanData?>(null) }
-    val page = SettingsPage.valueOf(pageName)
+    var loadFailed by remember { mutableStateOf(false) }
+    val page = SettingsPage.restore(pageName, initialPage)
     var calibration by rememberSaveable { mutableStateOf(false) }
 
     LaunchedEffect(activity) {
         scanData = runCatching { ScanData.get(activity.applicationContext) }.getOrNull()
+        loadFailed = scanData == null
     }
 
+    fun message(text: String) { scope.launch { snackbarHostState.showSnackbar(text) } }
     fun navigate(target: SettingsPage) { pageName = target.name }
     fun back() {
         when (page) {
             SettingsPage.HOME -> close()
             SettingsPage.LICENSES -> navigate(SettingsPage.ABOUT)
             SettingsPage.MLKIT_MODE -> navigate(SettingsPage.SCANNER)
+            SettingsPage.BACKEND, SettingsPage.DIAGNOSTICS -> navigate(SettingsPage.ENGINE)
+            SettingsPage.ENGINE -> navigate(initialPage) // HOME or the processing page that suspended S11
             SettingsPage.MODEL_DETAIL -> navigate(SettingsPage.MODELS)
             SettingsPage.MODELS -> {
                 if (start == SettingsStart.MODELS) close()
-                else navigate(SettingsPage.valueOf(modelsReturnPage))
+                else navigate(SettingsPage.restore(modelsReturnPage, initialPage))
             }
-            SettingsPage.QUALITY_PRESETS -> navigate(SettingsPage.LOCAL_AI)
+            SettingsPage.ENHANCE, SettingsPage.GAUSSIAN, SettingsPage.EDGES,
+            SettingsPage.INK, SettingsPage.RECOGNITION, SettingsPage.CLEANUP -> navigate(SettingsPage.LOCAL_AI)
             SettingsPage.LOCAL_AI -> {
                 if (start == SettingsStart.LOCAL_AI) close()
                 else navigate(SettingsPage.HOME)
@@ -84,11 +114,13 @@ fun SettingsScreen(activity: Activity, start: SettingsStart = SettingsStart.HOME
     if (calibration) scanData?.let { data ->
         CalibrationOutput(activity, data) { calibration = false }
     }
+    val modelPage = page == SettingsPage.MODELS || page == SettingsPage.MODEL_DETAIL
     Scaffold(
+        containerColor = if (modelPage) MaterialTheme.colorScheme.background else MaterialTheme.colorScheme.surface,
         snackbarHost = { SnackbarHost(snackbarHostState) },
         topBar = {
             ScanTopBar(
-                title = { Text(stringResource(page.title)) },
+                title = { Text(stringResource(page.title), maxLines = 1, overflow = TextOverflow.Ellipsis) },
                 navigationIcon = {
                     ScanIconButton(
                         ScanIcon.BACK,
@@ -101,108 +133,118 @@ fun SettingsScreen(activity: Activity, start: SettingsStart = SettingsStart.HOME
         }
     ) { padding ->
         key(page, selectedModelId) {
-            Column(Modifier.fillMaxSize().padding(padding).verticalScroll(rememberScrollState())) {
+            Column(Modifier.fillMaxSize().padding(padding).verticalScroll(rememberScrollState())
+                .padding(horizontal = if (modelPage) 0.dp else ScanSpacing.page)) {
+                if (loadFailed && page !in setOf(SettingsPage.HOME, SettingsPage.APPEARANCE,
+                        SettingsPage.SCANNER, SettingsPage.MLKIT_MODE, SettingsPage.ABOUT, SettingsPage.LICENSES)) {
+                    Hint(R.string.settings_load_failed)
+                    return@Column
+                }
                 when (page) {
                     SettingsPage.HOME -> {
-                        SettingsGroup(stringResource(R.string.settings_general))
-                        SettingsEntry(ScanIcon.PALETTE, stringResource(R.string.settings_appearance),
-                            { navigate(SettingsPage.APPEARANCE) }, Modifier.testTag("settings-appearance"),
-                            stringResource(R.string.settings_appearance_summary))
-                        SettingsEntry(ScanIcon.LANGUAGE, stringResource(R.string.settings_language),
-                            { navigate(SettingsPage.LANGUAGE) })
-                        SettingsGroup(stringResource(R.string.settings_scan_edit))
-                        SettingsEntry(ScanIcon.SCAN, stringResource(R.string.settings_scanner),
-                            { navigate(SettingsPage.SCANNER) }, Modifier.testTag("settings-scanner"))
-                        SettingsEntry(ScanIcon.ADJUST, stringResource(R.string.settings_editor),
-                            { navigate(SettingsPage.EDITOR) }, Modifier.testTag("settings-editor"))
-                        SettingsEntry(ScanIcon.AI, stringResource(R.string.settings_local_ai),
-                            { navigate(SettingsPage.LOCAL_AI) }, Modifier.testTag("settings-local-ai"),
-                            stringResource(R.string.settings_local_ai_summary))
-                        SettingsEntry(ScanIcon.BOOKMARK, stringResource(R.string.settings_models),
-                            { modelsReturnPage = SettingsPage.HOME.name; navigate(SettingsPage.MODELS) },
-                            Modifier.testTag("settings-models"),
-                            stringResource(R.string.settings_models_summary))
-                        SettingsGroup(stringResource(R.string.output_title))
-                        SettingsEntry(ScanIcon.PRINT, stringResource(R.string.output_calibration),
-                            { calibration = true }, Modifier.testTag("output-calibration-entry"))
+                        val manager = activity.getSystemService(LocaleManager::class.java)
+                        val language = manager.applicationLocales.get(0)?.language.orEmpty()
+                        SettingsSection(stringResource(R.string.settings_general)) {
+                            item {
+                                SettingsLink(stringResource(R.string.settings_appearance),
+                                    { navigate(SettingsPage.APPEARANCE) }, Modifier.testTag("settings-appearance"),
+                                    stringResource(R.string.settings_appearance_summary), icon = ScanIcon.PALETTE)
+                            }
+                            item {
+                                SettingsChoice(stringResource(R.string.settings_language), listOf("", "en", "zh"), language,
+                                    { stringResource(when (it) {
+                                        "en" -> R.string.language_english
+                                        "zh" -> R.string.language_chinese
+                                        else -> R.string.theme_system
+                                    }) }, { manager.applicationLocales = LocaleList.forLanguageTags(it) },
+                                    tag = "settings-language", dialog = true, icon = ScanIcon.LANGUAGE)
+                            }
+                        }
+                        SettingsSection(stringResource(R.string.settings_scan_edit)) {
+                            item {
+                                SettingsLink(stringResource(R.string.settings_scanner),
+                                    { navigate(SettingsPage.SCANNER) }, Modifier.testTag("settings-scanner"),
+                                    stringResource(R.string.settings_scanner_summary), icon = ScanIcon.SCAN)
+                            }
+                            item {
+                                SettingsLink(stringResource(R.string.settings_local_ai),
+                                    { navigate(SettingsPage.LOCAL_AI) }, Modifier.testTag("settings-local-ai"),
+                                    stringResource(R.string.settings_local_ai_summary), icon = ScanIcon.AI)
+                            }
+                            item { EngineEntry(::navigate, home = true) }
+                        }
+                        SettingsSection(stringResource(R.string.settings_output)) {
+                            item {
+                                SettingsLink(stringResource(R.string.output_calibration),
+                                    { calibration = true }, Modifier.testTag("output-calibration-entry"),
+                                    stringResource(R.string.settings_print_summary), icon = ScanIcon.PRINT)
+                            }
+                        }
                         if (calibration && scanData == null) {
                             Text(stringResource(R.string.output_failed), Modifier.padding(horizontal = 16.dp),
                                 color = MaterialTheme.colorScheme.error)
                         }
-                        SettingsGroup(stringResource(R.string.settings_other))
-                        SettingsEntry(ScanIcon.INFO, stringResource(R.string.settings_about),
-                            { navigate(SettingsPage.ABOUT) })
+                        SettingsSection(stringResource(R.string.settings_other)) {
+                            item {
+                                SettingsLink(stringResource(R.string.settings_about),
+                                    { navigate(SettingsPage.ABOUT) }, Modifier.testTag("settings-about"),
+                                    stringResource(R.string.settings_about_summary), icon = ScanIcon.INFO)
+                            }
+                        }
                     }
                     SettingsPage.APPEARANCE -> Appearance(prefs)
-                    SettingsPage.LANGUAGE -> {
-                        val manager = activity.getSystemService(LocaleManager::class.java)
-                        val selected = manager.applicationLocales.toLanguageTags()
-                        ChoiceGroup(listOf("" to R.string.theme_system, "en" to R.string.language_english, "zh" to R.string.language_chinese),
-                            selected) { manager.applicationLocales = LocaleList.forLanguageTags(it) }
-                    }
                     SettingsPage.SCANNER -> {
-                        SettingsGroup(stringResource(R.string.settings_default_scanner))
-                        ChoiceGroup(listOf(ScannerChoice.GOOGLE to R.string.settings_google_scan,
-                            ScannerChoice.CAMERA to R.string.system_camera), settings.scanner) { value ->
-                            prefs.update { it.copy(scanner = value) }
-                        }
-                        SettingsEntry(ScanIcon.SCAN, stringResource(R.string.settings_mlkit_mode),
-                            { navigate(SettingsPage.MLKIT_MODE) }, Modifier.testTag("settings-mlkit-mode"),
-                            stringResource(settings.mlKitScannerMode.labelRes()))
-                        SettingsGroup(stringResource(R.string.pdf_quality))
-                        Column(Modifier.selectableGroup()) {
-                            listOf(150, 200, 300, 600).forEach { dpi ->
-                                ChoiceRow("$dpi DPI", settings.pdfDpi == dpi, { prefs.update { it.copy(pdfDpi = dpi) } },
-                                    Modifier.testTag("choice-dpi-$dpi"))
+                        SettingsSection {
+                            item {
+                                SettingsChoice(stringResource(R.string.settings_default_scanner),
+                                    listOf(ScannerChoice.GOOGLE, ScannerChoice.CAMERA), settings.scanner,
+                                    { stringResource(if (it == ScannerChoice.GOOGLE) R.string.settings_google_scan else R.string.system_camera) },
+                                    { value -> prefs.update { it.copy(scanner = value) } },
+                                    tag = "settings-method", dialog = true, choiceTag = "choice",
+                                    description = { stringResource(if (it == ScannerChoice.GOOGLE)
+                                        R.string.settings_google_summary else R.string.settings_camera_summary) })
+                            }
+                            item {
+                                SettingsLink(stringResource(R.string.settings_mlkit_mode),
+                                    { navigate(SettingsPage.MLKIT_MODE) }, Modifier.testTag("settings-mlkit-mode"),
+                                    stringResource(settings.mlKitScannerMode.labelRes()))
+                            }
+                            item {
+                                SettingsChoice(stringResource(R.string.settings_pdf_dpi), listOf(150, 200, 300, 600),
+                                    settings.pdfDpi, { "$it DPI" }, { value -> prefs.update { it.copy(pdfDpi = value) } },
+                                    tag = "settings-dpi", choiceTag = "choice-dpi")
                             }
                         }
                     }
                     SettingsPage.MLKIT_MODE -> {
-                        Column(Modifier.selectableGroup()) {
-                            MlKitScannerMode.entries.forEach { mode ->
-                                ChoiceRow(stringResource(mode.labelRes()), settings.mlKitScannerMode == mode,
-                                    { prefs.update { it.copy(mlKitScannerMode = mode) } },
-                                    Modifier.testTag("mlkit-mode-${mode.name}"),
-                                    stringResource(mode.descriptionRes()))
-                            }
-                        }
+                        SettingsRadioGroup(MlKitScannerMode.entries, settings.mlKitScannerMode,
+                            { stringResource(it.labelRes()) },
+                            { value -> prefs.update { it.copy(mlKitScannerMode = value) } },
+                            "mlkit-mode", description = { stringResource(it.descriptionRes()) })
                         Text(stringResource(R.string.settings_mlkit_mode_hint),
                             modifier = Modifier.padding(ScanSpacing.page),
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
-                    SettingsPage.EDITOR -> {
-                        SettingsGroup(stringResource(R.string.settings_canvas))
-                        ChoiceGroup(listOf(CanvasTone.DARK_GRAY to R.string.canvas_dark,
-                            CanvasTone.LIGHT_GRAY to R.string.canvas_light, CanvasTone.NEAR_BLACK to R.string.canvas_black),
-                            settings.canvas) { value -> prefs.update { it.copy(canvas = value) } }
-                        Box(Modifier.padding(16.dp).fillMaxWidth().height(128.dp)
-                            .background(settings.canvas.color, MaterialTheme.shapes.medium), contentAlignment = Alignment.Center) {
-                            Box(Modifier.size(width = 65.dp, height = 92.dp).background(Color.White))
-                        }
-                    }
-                    SettingsPage.LOCAL_AI -> {
+                    SettingsPage.LOCAL_AI, SettingsPage.ENHANCE, SettingsPage.GAUSSIAN,
+                    SettingsPage.EDGES, SettingsPage.INK, SettingsPage.RECOGNITION, SettingsPage.CLEANUP -> {
                         val loaded = scanData
                         if (loaded == null) {
                             LinearProgressIndicator(Modifier.fillMaxWidth().padding(ScanSpacing.page))
                         } else {
-                            LocalAiSettingsContent(
-                                data = loaded,
-                                openModels = {
-                                    modelsReturnPage = SettingsPage.LOCAL_AI.name
-                                    navigate(SettingsPage.MODELS)
-                                },
-                                onMessage = { msg -> scope.launch { snackbarHostState.showSnackbar(msg) } },
-                                openPresets = { navigate(SettingsPage.QUALITY_PRESETS) }
-                            )
+                            ProcessingPage(page, loaded.aiPreferences, ::navigate, ::message,
+                                fromSheet = start == SettingsStart.LOCAL_AI)
                         }
                     }
-                    SettingsPage.QUALITY_PRESETS -> {
+                    SettingsPage.ENGINE, SettingsPage.BACKEND, SettingsPage.DIAGNOSTICS -> {
                         val loaded = scanData
                         if (loaded == null) {
                             LinearProgressIndicator(Modifier.fillMaxWidth().padding(ScanSpacing.page))
                         } else {
-                            QualityPresetSettingsContent(loaded.aiPreferences)
+                            EnginePage(page, loaded, { target ->
+                                if (target == SettingsPage.MODELS) modelsReturnPage = page.name
+                                navigate(target)
+                            }, ::message)
                         }
                     }
                     SettingsPage.MODELS -> {
@@ -217,7 +259,7 @@ fun SettingsScreen(activity: Activity, start: SettingsStart = SettingsStart.HOME
                                     selectedModelId = id
                                     navigate(SettingsPage.MODEL_DETAIL)
                                 },
-                                onMessage = { msg -> scope.launch { snackbarHostState.showSnackbar(msg) } }
+                                onMessage = ::message
                             )
                         }
                     }
@@ -230,6 +272,7 @@ fun SettingsScreen(activity: Activity, start: SettingsStart = SettingsStart.HOME
                             ModelDetailsContent(
                                 data = loaded,
                                 modelId = targetId,
+                                onMessage = ::message,
                                 onDeleted = {
                                     selectedModelId = null
                                     navigate(SettingsPage.MODELS)
@@ -242,10 +285,16 @@ fun SettingsScreen(activity: Activity, start: SettingsStart = SettingsStart.HOME
                         Text(stringResource(R.string.app_name), style = MaterialTheme.typography.headlineSmall,
                             modifier = Modifier.padding(16.dp))
                         Text(stringResource(R.string.settings_version, version), modifier = Modifier.padding(horizontal = 16.dp))
-                        SettingsEntry(ScanIcon.INFO, stringResource(R.string.settings_project), {
-                            runCatching { activity.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://github.com/sirarikako/KitsuneScan"))) }
-                        })
-                        SettingsEntry(ScanIcon.PDF, stringResource(R.string.settings_licenses), { navigate(SettingsPage.LICENSES) })
+                        SettingsSection {
+                            item {
+                                SettingsLink(stringResource(R.string.settings_project), {
+                                    runCatching { activity.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://github.com/sirarikako/KitsuneScan"))) }
+                                })
+                            }
+                            item {
+                                SettingsLink(stringResource(R.string.settings_licenses), { navigate(SettingsPage.LICENSES) })
+                            }
+                        }
                     }
                     SettingsPage.LICENSES -> {
                         val files = listOf("Material Icons (Google)" to "material-icons.txt",
@@ -264,27 +313,122 @@ fun SettingsScreen(activity: Activity, start: SettingsStart = SettingsStart.HOME
 }
 
 @Composable
+private fun ListItemShapes.EngineEntry(navigate: (SettingsPage) -> Unit, home: Boolean = false) {
+    SettingsLink(stringResource(R.string.settings_engine),
+        { navigate(SettingsPage.ENGINE) }, Modifier.testTag("settings-engine"),
+        stringResource(R.string.settings_engine_summary), icon = if (home) ScanIcon.BOOKMARK else null)
+}
+
+@Composable
+private fun ProcessingPage(
+    page: SettingsPage, prefs: LocalAiPreferences, navigate: (SettingsPage) -> Unit, onMessage: (String) -> Unit,
+    fromSheet: Boolean
+) {
+    val save = settingsWriter(prefs, onMessage)
+    val params by prefs.state.collectAsStateWithLifecycle()
+    val paper = params.paper
+    val quality = params.effectiveQuality
+    fun changeQuality(next: QualityPresetConfig) = save { updatePreset(QualityPreset.BALANCED) { next } }
+
+    @Composable
+    fun ListItemShapes.link(target: SettingsPage, summary: Int) {
+        SettingsLink(stringResource(target.title), { navigate(target) },
+            Modifier.testTag(target.tag), stringResource(summary))
+    }
+
+    when (page) {
+        SettingsPage.LOCAL_AI -> {
+            ProcessingDefaults(params) { next -> save { setChoice(next) } }
+            SettingsReset(stringResource(R.string.settings_reset_choices),
+                stringResource(R.string.settings_reset_choices_scope), "settings-defaults-reset") {
+                save { reset(AiSettingsGroup.CHOICE) }
+            }
+            SettingsSection(stringResource(R.string.settings_preprocessing)) {
+                item { link(SettingsPage.ENHANCE, R.string.settings_enhance_summary) }
+                item { link(SettingsPage.GAUSSIAN, R.string.settings_gaussian_summary) }
+                item { link(SettingsPage.EDGES, R.string.settings_edges_summary) }
+                item { link(SettingsPage.INK, R.string.settings_ink_summary) }
+            }
+            SettingsSection(stringResource(R.string.settings_removal)) {
+                item { link(SettingsPage.RECOGNITION, R.string.settings_recognition_summary) }
+                item { link(SettingsPage.CLEANUP, R.string.settings_cleanup_summary) }
+                if (fromSheet) item { EngineEntry(navigate) }
+            }
+            Hint(R.string.quality_future_only)
+            SettingsReset(stringResource(R.string.settings_reset_handwriting),
+                stringResource(R.string.settings_reset_handwriting_scope), "settings-handwriting-reset") {
+                save { reset(AiSettingsGroup.HANDWRITING) }
+            }
+        }
+        SettingsPage.ENHANCE -> EnhancementSettings(paper.enhancement) { next ->
+            save { updatePaper { it.copy(enhancement = next) } }
+        }
+        SettingsPage.GAUSSIAN -> GaussianSettings(quality, ::changeQuality)
+        SettingsPage.EDGES -> EdgeSettings(paper.edges) { next -> save { updatePaper { it.copy(edges = next) } } }
+        SettingsPage.INK -> InkSettings(paper.ink) { next -> save { updatePaper { it.copy(ink = next) } } }
+        SettingsPage.RECOGNITION -> RecognitionSettings(quality, ::changeQuality)
+        SettingsPage.CLEANUP -> CleanupSettings(quality.composition) { changeQuality(quality.copy(composition = it)) }
+        else -> error("Not a processing page: $page")
+    }
+    page.resetGroup?.let { group ->
+        SettingsReset(stringResource(R.string.paper_reset),
+            stringResource(R.string.settings_reset_scope, stringResource(page.title)), "${page.tag}-reset") {
+            save { reset(group) }
+        }
+    }
+}
+
+@Composable
+internal fun settingsWriter(
+    preferences: LocalAiPreferences, onMessage: (String) -> Unit
+): (LocalAiPreferences.() -> Unit) -> Unit {
+    val failure = stringResource(R.string.settings_write_failed)
+    return { change ->
+        try {
+            preferences.change()
+        } catch (_: IllegalStateException) {
+            // A failed commit must not publish a new in-memory configuration.
+            onMessage(failure)
+        }
+    }
+}
+
+@Composable
 private fun Appearance(prefs: UiPreferences) {
     val settings = prefs.settings
     var seed by rememberSaveable(settings.seed) { mutableStateOf(seedHex(settings.seed)) }
     val parsed = parseSeed(seed)
-    SettingsGroup(stringResource(R.string.settings_theme_mode))
-    ChoiceGroup(listOf(ThemeMode.SYSTEM to R.string.theme_system, ThemeMode.LIGHT to R.string.theme_light,
-        ThemeMode.DARK to R.string.theme_dark), settings.mode) { value -> prefs.update { it.copy(mode = value) } }
-    SettingsGroup(stringResource(R.string.settings_color_source))
-    ChoiceGroup(listOf(ColorSource.BRAND to R.string.color_brand, ColorSource.DYNAMIC to R.string.color_dynamic,
-        ColorSource.CUSTOM to R.string.color_custom), settings.source) { value -> prefs.update { it.copy(source = value) } }
-    if (settings.source == ColorSource.CUSTOM) {
-        Column(Modifier.padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            OutlinedTextField(value = seed, onValueChange = { seed = it }, singleLine = true,
-                modifier = Modifier.fillMaxWidth().testTag("theme-seed"), label = { Text(stringResource(R.string.color_seed)) },
-                isError = parsed == null, supportingText = { Text(stringResource(R.string.color_seed_hint)) })
-            if (parsed != null && parsed != settings.seed) {
-                Button(onClick = { prefs.update { it.copy(seed = parsed) } }, modifier = Modifier.testTag("theme-apply-seed")) {
-                    Text(stringResource(R.string.editor_apply))
-                }
-                TextButton(onClick = { seed = seedHex(settings.seed) }, modifier = Modifier.testTag("theme-cancel-seed")) {
-                    Text(stringResource(R.string.cancel))
+    SettingsSection {
+        item {
+            SettingsChoice(stringResource(R.string.settings_theme_mode), ThemeMode.entries, settings.mode,
+                { stringResource(when (it) {
+                    ThemeMode.SYSTEM -> R.string.theme_system
+                    ThemeMode.LIGHT -> R.string.theme_light
+                    ThemeMode.DARK -> R.string.theme_dark
+                }) }, { value -> prefs.update { it.copy(mode = value) } }, "settings-theme", choiceTag = "choice")
+        }
+        item {
+            SettingsChoice(stringResource(R.string.settings_color_source), ColorSource.entries, settings.source,
+                { stringResource(when (it) {
+                    ColorSource.BRAND -> R.string.color_brand
+                    ColorSource.DYNAMIC -> R.string.color_dynamic
+                    ColorSource.CUSTOM -> R.string.color_custom
+                }) }, { value -> prefs.update { it.copy(source = value) } }, "settings-color", choiceTag = "choice")
+        }
+        if (settings.source == ColorSource.CUSTOM) {
+            fields {
+                Column(Modifier.padding(ScanSpacing.page), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(value = seed, onValueChange = { seed = it }, singleLine = true,
+                        modifier = Modifier.fillMaxWidth().testTag("theme-seed"), label = { Text(stringResource(R.string.color_seed)) },
+                        isError = parsed == null, supportingText = { Text(stringResource(R.string.color_seed_hint)) })
+                    if (parsed != null && parsed != settings.seed) {
+                        Button(onClick = { prefs.update { it.copy(seed = parsed) } }, modifier = Modifier.testTag("theme-apply-seed")) {
+                            Text(stringResource(R.string.editor_apply))
+                        }
+                        TextButton(onClick = { seed = seedHex(settings.seed) }, modifier = Modifier.testTag("theme-cancel-seed")) {
+                            Text(stringResource(R.string.cancel))
+                        }
+                    }
                 }
             }
         }
@@ -293,7 +437,8 @@ private fun Appearance(prefs: UiPreferences) {
     val preview = if (settings.source == ColorSource.CUSTOM && parsed != null) scanColors(ColorSource.CUSTOM, parsed, LocalScanDark.current)
         else MaterialTheme.colorScheme
     MaterialTheme(colorScheme = preview) {
-        Card(Modifier.padding(horizontal = 16.dp).fillMaxWidth()) {
+        Card(Modifier.fillMaxWidth(), shape = ListItemDefaults.segmentedShapes(0, 1).shape,
+            colors = CardDefaults.cardColors(containerColor = settingsSegmentColors().containerColor)) {
             Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(stringResource(R.string.app_name), style = MaterialTheme.typography.titleMedium)
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -311,34 +456,19 @@ private fun Appearance(prefs: UiPreferences) {
             }
         }
     }
-}
-
-@Composable
-private fun <T> ChoiceGroup(options: List<Pair<T, Int>>, selected: T, onSelect: (T) -> Unit) {
-    Column(Modifier.selectableGroup()) {
-        options.forEach { (value, label) ->
-            ChoiceRow(stringResource(label), selected == value, { onSelect(value) },
-                Modifier.testTag("choice-" + value.toString()))
+    SettingsSection {
+        item {
+            SettingsChoice(stringResource(R.string.settings_canvas), CanvasTone.entries, settings.canvas,
+                { stringResource(when (it) {
+                    CanvasTone.DARK_GRAY -> R.string.canvas_dark
+                    CanvasTone.LIGHT_GRAY -> R.string.canvas_light
+                    CanvasTone.NEAR_BLACK -> R.string.canvas_black
+                }) }, { value -> prefs.update { it.copy(canvas = value) } }, "settings-canvas", choiceTag = "choice")
         }
     }
-}
-
-@Composable
-private fun ChoiceRow(label: String, selected: Boolean, onSelect: () -> Unit, modifier: Modifier = Modifier,
-    summary: String? = null) {
-    Row(modifier.fillMaxWidth().heightIn(min = 56.dp)
-        .selectable(selected = selected, onClick = onSelect, role = Role.RadioButton).padding(horizontal = 16.dp),
-        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-        RadioButton(selected = selected, onClick = null)
-        if (summary == null) {
-            Text(label, style = MaterialTheme.typography.bodyLarge)
-        } else {
-            Column(Modifier.weight(1f).padding(vertical = ScanSpacing.small)) {
-                Text(label, style = MaterialTheme.typography.bodyLarge)
-                Text(summary, style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant)
-            }
-        }
+    Box(Modifier.padding(top = ScanSpacing.small).fillMaxWidth().height(128.dp)
+        .background(settings.canvas.color, MaterialTheme.shapes.medium), contentAlignment = Alignment.Center) {
+        Box(Modifier.size(width = 65.dp, height = 92.dp).background(Color.White))
     }
 }
 

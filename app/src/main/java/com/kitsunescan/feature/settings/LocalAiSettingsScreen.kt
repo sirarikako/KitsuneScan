@@ -5,23 +5,22 @@ import android.net.Uri
 import android.provider.OpenableColumns
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.selection.selectable
-import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.kitsunescan.R
+import com.kitsunescan.core.data.AiSettingsGroup
+import com.kitsunescan.feature.quality.Hint
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.flow.first
+import com.kitsunescan.core.data.BatchJobStatus
 import com.kitsunescan.core.data.ModelImportException
 import com.kitsunescan.core.data.ModelImportFailure
 import com.kitsunescan.core.data.ModelPackageRow
@@ -33,234 +32,196 @@ import com.kitsunescan.core.designsystem.ScanGlyph
 import com.kitsunescan.core.designsystem.ScanIcon
 import com.kitsunescan.core.designsystem.ScanIconButton
 import com.kitsunescan.core.designsystem.ScanSpacing
-import com.kitsunescan.core.designsystem.SettingsEntry
 import com.kitsunescan.core.designsystem.SettingsGroup
 import com.kitsunescan.engine.ai.LocalBackendChoice
 import com.kitsunescan.restoration.Backend
-import com.kitsunescan.restoration.BackendCapability
 import com.kitsunescan.restoration.EngineIdentity
 import com.kitsunescan.restoration.ModelCapabilities
 import kotlinx.coroutines.launch
 import java.util.Locale
 
 @Composable
-internal fun LocalAiSettingsContent(
-    data: ScanData,
-    openModels: () -> Unit,
-    onMessage: (String) -> Unit,
-    openPresets: () -> Unit = {}
+private fun backendName(value: LocalBackendChoice) = stringResource(when (value) {
+    LocalBackendChoice.AUTO -> R.string.ai_backend_auto
+    LocalBackendChoice.NPU -> R.string.ai_backend_npu
+    LocalBackendChoice.CPU -> R.string.ai_backend_cpu
+})
+
+@Composable
+internal fun EnginePage(
+    page: SettingsPage, data: ScanData, navigate: (SettingsPage) -> Unit, onMessage: (String) -> Unit
 ) {
-    val scope = rememberCoroutineScope()
     val params by data.aiPreferences.state.collectAsStateWithLifecycle()
-    val models by data.models.observeModels().collectAsStateWithLifecycle(initialValue = emptyList())
-    var capabilities by remember { mutableStateOf<List<BackendCapability>>(emptyList()) }
-    var sessionCached by remember { mutableStateOf(false) }
-    var showAdvanced by rememberSaveable { mutableStateOf(false) }
-
-    LaunchedEffect(data) {
-        capabilities = runCatching { data.localEngine.availableBackends() }.getOrDefault(emptyList())
-        sessionCached = runCatching { data.localEngine.hasCachedSession() }.getOrDefault(false)
+    val save = settingsWriter(data.aiPreferences, onMessage)
+    if (page == SettingsPage.DIAGNOSTICS) {
+        EngineDiagnostics(data, onMessage)
+        return
     }
-
-    val defaultModel = models.firstOrNull { it.isDefault } ?: models.firstOrNull()
-    val npuAvailable = capabilities.firstOrNull { it.backend == Backend.NPU }?.available == true
-    val releasedMessage = stringResource(R.string.ai_session_released)
-
-    SettingsGroup(stringResource(R.string.ai_default_model))
-    SettingsEntry(
-        icon = ScanIcon.AI,
-        title = stringResource(R.string.ai_default_model),
-        onClick = openModels,
-        modifier = Modifier.testTag("local-ai-default-model"),
-        summary = defaultModel?.displayName ?: stringResource(R.string.ai_no_model_installed)
-    )
-
-    SettingsGroup(stringResource(R.string.paper_detail))
-    com.kitsunescan.feature.quality.PaperSettings(data.aiPreferences)
-
-    SettingsGroup(stringResource(R.string.ai_backend_section))
-    Column(Modifier.selectableGroup()) {
-        BackendOptionRow(
-            title = stringResource(R.string.ai_backend_auto),
-            description = stringResource(R.string.ai_backend_auto_desc),
-            selected = params.backend == LocalBackendChoice.AUTO,
-            onSelect = { data.aiPreferences.update { it.copy(backend = LocalBackendChoice.AUTO) } },
-            modifier = Modifier.testTag("choice-backend-AUTO")
-        )
-        BackendOptionRow(
-            title = stringResource(R.string.ai_backend_npu),
-            description = stringResource(
-                if (npuAvailable) R.string.ai_backend_npu_available else R.string.ai_backend_npu_unavailable
-            ),
-            selected = params.backend == LocalBackendChoice.NPU,
-            enabled = npuAvailable,
-            onSelect = { data.aiPreferences.update { it.copy(backend = LocalBackendChoice.NPU) } },
-            modifier = Modifier.testTag("choice-backend-NPU")
-        )
-        BackendOptionRow(
-            title = stringResource(R.string.ai_backend_cpu),
-            description = stringResource(R.string.ai_backend_cpu_desc),
-            selected = params.backend == LocalBackendChoice.CPU,
-            onSelect = { data.aiPreferences.update { it.copy(backend = LocalBackendChoice.CPU) } },
-            modifier = Modifier.testTag("choice-backend-CPU")
-        )
-    }
-
-    SettingsGroup(stringResource(R.string.ai_profile_section))
-    SettingsEntry(
-        icon = ScanIcon.ADJUST,
-        title = stringResource(R.string.quality_settings_title),
-        onClick = openPresets,
-        modifier = Modifier.testTag("local-ai-quality-presets"),
-        summary = stringResource(R.string.quality_future_only)
-    )
-
-    SettingsGroup(stringResource(R.string.ai_advanced_section))
-    ListItem(
-        headlineContent = { Text(stringResource(R.string.ai_advanced_toggle)) },
-        trailingContent = {
-            Switch(
-                checked = showAdvanced,
-                onCheckedChange = { showAdvanced = it },
-                modifier = Modifier.testTag("local-ai-advanced-switch")
-            )
-        },
-        modifier = Modifier
-            .fillMaxWidth()
-            .clickable { showAdvanced = !showAdvanced }
-            .testTag("local-ai-advanced-toggle"),
-        colors = ListItemDefaults.colors(containerColor = Color.Transparent)
-    )
-    if (showAdvanced) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = ScanSpacing.page),
-            verticalArrangement = Arrangement.spacedBy(ScanSpacing.small)
-        ) {
-            Text(
-                stringResource(R.string.ai_threads) + " · " + stringResource(R.string.ai_threads_value, params.threads),
-                style = MaterialTheme.typography.labelLarge
-            )
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(ScanSpacing.small)
-            ) {
-                listOf(1, 2, 4, 6, 8).forEach { count ->
-                    FilterChip(
-                        selected = params.threads == count,
-                        onClick = { data.aiPreferences.update { it.copy(threads = count) } },
-                        label = { Text(count.toString()) },
-                        modifier = Modifier.testTag("ai-threads-$count")
-                    )
-                }
+    if (page == SettingsPage.BACKEND) {
+        var available by remember(data) { mutableStateOf<Boolean?>(null) }
+        var failed by remember(data) { mutableStateOf(false) }
+        LaunchedEffect(data) {
+            try {
+                available = data.localEngine.availableBackends().any { it.backend == Backend.NPU && it.available }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                failed = true
             }
         }
-        ListItem(
-            headlineContent = { Text(stringResource(R.string.ai_strict_mode)) },
-            supportingContent = { Text(stringResource(R.string.ai_strict_mode_desc)) },
-            trailingContent = {
-                Switch(
-                    checked = params.strict,
-                    onCheckedChange = { checked -> data.aiPreferences.update { it.copy(strict = checked) } },
-                    modifier = Modifier.testTag("ai-strict-switch")
-                )
-            },
-            colors = ListItemDefaults.colors(containerColor = Color.Transparent)
-        )
-        ListItem(
-            headlineContent = { Text(stringResource(R.string.ai_reuse_session)) },
-            supportingContent = { Text(stringResource(R.string.ai_reuse_session_desc)) },
-            trailingContent = {
-                Switch(
-                    checked = params.reuseSession,
-                    onCheckedChange = { checked -> data.aiPreferences.update { it.copy(reuseSession = checked) } },
-                    modifier = Modifier.testTag("ai-reuse-switch")
-                )
-            },
-            colors = ListItemDefaults.colors(containerColor = Color.Transparent)
-        )
-        OutlinedButton(
-            onClick = { data.aiPreferences.resetDefaults() },
-            modifier = Modifier
-                .padding(horizontal = ScanSpacing.page, vertical = ScanSpacing.small)
-                .testTag("ai-reset-defaults")
-        ) {
-            Text(stringResource(R.string.ai_reset_defaults))
+        if (failed) Hint(R.string.settings_backend_failed)
+        SettingsRadioGroup(LocalBackendChoice.entries, params.backend,
+            { backendName(it) }, { value -> save { update { it.copy(backend = value) } } },
+            "choice-backend", description = { backend ->
+                stringResource(when (backend) {
+                    LocalBackendChoice.AUTO -> R.string.ai_backend_auto_desc
+                    LocalBackendChoice.CPU -> R.string.ai_backend_cpu_desc
+                    LocalBackendChoice.NPU -> when (available) {
+                        true -> R.string.ai_backend_npu_available
+                        false -> R.string.ai_backend_npu_unavailable
+                        null -> if (failed) R.string.settings_unknown else R.string.settings_checking
+                    }
+                })
+            }, enabled = { it != LocalBackendChoice.NPU || available == true })
+        return
+    }
+
+    val models by remember(data) { data.models.observeModels() }.collectAsStateWithLifecycle(initialValue = null)
+    val defaultModel = models?.firstOrNull { it.isDefault } ?: models?.firstOrNull()
+    SettingsSection {
+        item {
+            SettingsLink(stringResource(R.string.settings_models), { navigate(SettingsPage.MODELS) },
+                Modifier.testTag("settings-models"), defaultModel?.displayName ?: stringResource(
+                    if (models == null) R.string.settings_checking else R.string.ai_no_model_installed))
+        }
+        item {
+            SettingsLink(stringResource(R.string.ai_backend_section), { navigate(SettingsPage.BACKEND) },
+                Modifier.testTag("settings-backend"), backendName(params.backend))
+        }
+        item {
+            // Keep any valid legacy thread count visible without broadening the choices on fresh installs.
+            SettingsChoice(stringResource(R.string.ai_threads), (listOf(1, 2, 4, 6, 8) + params.threads).distinct().sorted(),
+                params.threads, { it.toString() }, { value -> save { update { it.copy(threads = value) } } }, "ai-threads")
+        }
+        item {
+            SegmentedToggle(stringResource(R.string.ai_reuse_session), params.reuseSession,
+                { value -> save { update { it.copy(reuseSession = value) } } },
+                "ai-reuse-switch", stringResource(R.string.ai_reuse_session_desc))
+        }
+        item {
+            SegmentedToggle(stringResource(R.string.ai_strict_mode), params.strict,
+                { value -> save { update { it.copy(strict = value) } } },
+                "ai-strict-switch", stringResource(R.string.ai_strict_mode_desc))
+        }
+        item {
+            SettingsLink(stringResource(R.string.ai_diagnostics_section),
+                { navigate(SettingsPage.DIAGNOSTICS) }, Modifier.testTag("settings-diagnostics"),
+                stringResource(R.string.settings_diagnostics_summary))
+        }
+    }
+    SettingsReset(stringResource(R.string.settings_reset_engine),
+        stringResource(R.string.settings_reset_engine_scope), "ai-reset-defaults") {
+        save { reset(AiSettingsGroup.ENGINE) }
+    }
+    Hint(R.string.quality_future_only)
+}
+
+@Composable
+private fun ListItemShapes.StatusRow(label: String, value: String) {
+    SegmentedListItem(
+        verticalAlignment = Alignment.CenterVertically,
+        shapes = this, colors = settingsSegmentColors(), supportingContent = { Text(value) }
+    ) { Text(label) }
+}
+
+@Composable
+private fun EngineDiagnostics(data: ScanData, onMessage: (String) -> Unit) {
+    val engine = data.localEngine
+    val scope = rememberCoroutineScope()
+    var cached by remember(engine) { mutableStateOf<Boolean?>(null) }
+    var busy by remember(engine) { mutableStateOf(true) }
+    val failed = stringResource(R.string.settings_session_failed)
+    val processing = stringResource(R.string.settings_processing)
+    val success = stringResource(R.string.ai_session_released)
+    val empty = stringResource(R.string.ai_session_empty)
+
+    suspend fun refresh(release: Boolean) {
+        try {
+            if (release && !engine.hasCachedSession()) {
+                cached = false
+                onMessage(empty)
+                return
+            }
+            val released = release && engine.releaseSettingsSession()
+            val current = engine.hasCachedSession()
+            cached = current
+            if (release) onMessage(when {
+                released && !current -> success
+                engine.isProcessing -> processing
+                else -> failed
+            })
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            cached = null
+            onMessage(failed)
+        } finally {
+            busy = false
         }
     }
 
-    SettingsGroup(stringResource(R.string.ai_diagnostics_section))
-    ListItem(
-        headlineContent = { Text(stringResource(R.string.ai_engine_identity)) },
-        supportingContent = { Text("${EngineIdentity.ID} · ${EngineIdentity.version}") },
-        colors = ListItemDefaults.colors(containerColor = Color.Transparent)
-    )
-    ListItem(
-        headlineContent = { Text(stringResource(R.string.ai_pipeline_variant)) },
-        supportingContent = {
-            val suffix = if (EngineIdentity.EXPERIMENTAL) " (candidate)" else ""
-            Text("${EngineIdentity.PIPELINE_VARIANT}$suffix")
-        },
-        colors = ListItemDefaults.colors(containerColor = Color.Transparent)
-    )
-    ListItem(
-        headlineContent = { Text(stringResource(R.string.ai_session_state)) },
-        supportingContent = {
-            Text(stringResource(if (sessionCached) R.string.ai_session_cached else R.string.ai_session_empty))
-        },
-        colors = ListItemDefaults.colors(containerColor = Color.Transparent)
-    )
-    OutlinedButton(
-        onClick = {
-            scope.launch {
-                runCatching { data.localEngine.release() }
-                sessionCached = runCatching { data.localEngine.hasCachedSession() }.getOrDefault(false)
-                onMessage(releasedMessage)
-            }
-        },
-        modifier = Modifier
-            .padding(horizontal = ScanSpacing.page, vertical = ScanSpacing.small)
-            .testTag("ai-release-session")
-    ) {
+    LaunchedEffect(engine) { refresh(false) }
+    val suffix = if (EngineIdentity.EXPERIMENTAL) " (candidate)" else ""
+    SettingsSection {
+        item {
+            StatusRow(stringResource(R.string.ai_engine_identity), "${EngineIdentity.ID} · ${EngineIdentity.version}")
+        }
+        item {
+            StatusRow(stringResource(R.string.ai_pipeline_variant), "${EngineIdentity.PIPELINE_VARIANT}$suffix")
+        }
+        item {
+            StatusRow(stringResource(R.string.ai_session_state), stringResource(when {
+                busy -> R.string.settings_checking
+                cached == true -> R.string.ai_session_cached
+                cached == false -> R.string.ai_session_empty
+                else -> R.string.settings_unknown
+            }))
+        }
+    }
+    TextButton(enabled = !busy, onClick = {
+        if (engine.isProcessing) {
+            onMessage(processing)
+        } else {
+            busy = true
+            scope.launch { refresh(true) }
+        }
+    }, modifier = Modifier.padding(horizontal = ScanSpacing.small).heightIn(min = ScanSpacing.touch)
+        .testTag("ai-release-session")) {
         Text(stringResource(R.string.ai_release_session))
     }
 }
 
 @Composable
-private fun BackendOptionRow(
-    title: String,
-    description: String,
-    selected: Boolean,
-    onSelect: () -> Unit,
-    modifier: Modifier = Modifier,
-    enabled: Boolean = true
-) {
-    Row(
-        modifier = modifier
-            .fillMaxWidth()
-            .selectable(
-                selected = selected,
-                enabled = enabled,
-                onClick = onSelect,
-                role = Role.RadioButton
-            )
-            .padding(horizontal = ScanSpacing.page, vertical = 12.dp),
-        verticalAlignment = Alignment.Top,
-        horizontalArrangement = Arrangement.spacedBy(ScanSpacing.page)
-    ) {
-        RadioButton(selected = selected, onClick = null, enabled = enabled)
-        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            Text(
-                title,
-                style = MaterialTheme.typography.bodyLarge,
-                color = if (enabled) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.38f)
-            )
-            Text(
-                description,
-                style = MaterialTheme.typography.bodySmall,
-                color = if (enabled) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f)
-            )
+private fun modelWriter(data: ScanData, onMessage: (String) -> Unit): (String?, suspend () -> Unit) -> Unit {
+    val scope = rememberCoroutineScope()
+    val failure = stringResource(R.string.settings_model_failed)
+    val busy = stringResource(R.string.settings_model_busy)
+    return { deletingId, action ->
+        scope.launch {
+            try {
+                if (deletingId != null && (data.localEngine.isProcessing ||
+                        data.batch.observeActiveOrInterruptedJobs().first().any {
+                            it.modelId == deletingId && (it.status == BatchJobStatus.QUEUED || it.status == BatchJobStatus.RUNNING)
+                        })) {
+                    onMessage(busy)
+                } else {
+                    action()
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                onMessage(failure)
+            }
         }
     }
 }
@@ -274,6 +235,7 @@ internal fun ModelManagementContent(
 ) {
     val scope = rememberCoroutineScope()
     val loadedModels by data.models.observeModels().collectAsStateWithLifecycle(initialValue = null)
+    val changeModel = modelWriter(data, onMessage)
     var importing by remember { mutableStateOf(false) }
     var deleteTarget by remember { mutableStateOf<ModelPackageRow?>(null) }
 
@@ -320,7 +282,7 @@ internal fun ModelManagementContent(
                     onClick = {
                         val id = target.id
                         deleteTarget = null
-                        scope.launch { data.models.deleteModel(id) }
+                        changeModel(id) { data.models.deleteModel(id) }
                     },
                     modifier = Modifier.testTag("model-delete-confirm")
                 ) {
@@ -382,7 +344,7 @@ internal fun ModelManagementContent(
                 ModelCard(
                     model = model,
                     onOpenDetails = { openDetail(model.id) },
-                    onSetDefault = { scope.launch { data.models.setDefault(model.id) } },
+                    onSetDefault = { changeModel(null) { data.models.setDefault(model.id) } },
                     onDelete = { deleteTarget = model }
                 )
             }
@@ -483,11 +445,11 @@ private fun ModelCard(
 internal fun ModelDetailsContent(
     data: ScanData,
     modelId: String,
+    onMessage: (String) -> Unit,
     onDeleted: () -> Unit
 ) {
-    val scope = rememberCoroutineScope()
+    val changeModel = modelWriter(data, onMessage)
     val loadedModels by data.models.observeModels().collectAsStateWithLifecycle(initialValue = null)
-    var showTechnical by rememberSaveable(modelId) { mutableStateOf(false) }
     var confirmDelete by remember { mutableStateOf(false) }
 
     val models = loadedModels
@@ -510,7 +472,7 @@ internal fun ModelDetailsContent(
                 ScanDialogAction(ScanDialogActionRole.Destructive,
                     onClick = {
                         confirmDelete = false
-                        scope.launch {
+                        changeModel(model.id) {
                             data.models.deleteModel(model.id)
                             onDeleted()
                         }
@@ -542,45 +504,13 @@ internal fun ModelDetailsContent(
     DetailRow(stringResource(R.string.model_detail_license), stringResource(R.string.model_detail_license_unverified))
 
     SettingsGroup(stringResource(R.string.model_detail_advanced))
-    ListItem(
-        headlineContent = { Text(stringResource(R.string.ai_advanced_toggle)) },
-        trailingContent = { Switch(checked = showTechnical, onCheckedChange = { showTechnical = it }) },
-        modifier = Modifier
-            .fillMaxWidth()
-            .clickable { showTechnical = !showTechnical }
-            .testTag("model-detail-advanced-toggle"),
-        colors = ListItemDefaults.colors(containerColor = Color.Transparent)
-    )
-    if (showTechnical) {
-        DetailRow(stringResource(R.string.model_detail_color_space), ModelCapabilities.SUPPORTED_INPUT_COLOR_SPACE)
-        ListItem(
-            headlineContent = { Text(stringResource(R.string.model_detail_htp)) },
-            supportingContent = {
-                Text(
-                    stringResource(
-                        if (model.supportsHtp) R.string.model_detail_htp_supported
-                        else R.string.model_detail_htp_unverified
-                    )
-                )
-            },
-            trailingContent = {
-                Switch(
-                    checked = model.supportsHtp,
-                    onCheckedChange = { enabled ->
-                        scope.launch { data.models.setSupportsHtp(model.id, enabled) }
-                    },
-                    modifier = Modifier.testTag("model-detail-htp-switch")
-                )
-            },
-            modifier = Modifier
-                .fillMaxWidth()
-                .clickable {
-                    scope.launch { data.models.setSupportsHtp(model.id, !model.supportsHtp) }
-                },
-            colors = ListItemDefaults.colors(containerColor = Color.Transparent)
-        )
-        DetailRow(stringResource(R.string.model_detail_storage), model.fileName)
-    }
+    DetailRow(stringResource(R.string.model_detail_color_space), ModelCapabilities.SUPPORTED_INPUT_COLOR_SPACE)
+    SettingsToggle(stringResource(R.string.model_detail_htp), model.supportsHtp,
+        { enabled -> changeModel(null) { data.models.setSupportsHtp(model.id, enabled) } },
+        "model-detail-htp-switch", stringResource(
+            if (model.supportsHtp) R.string.model_detail_htp_supported else R.string.model_detail_htp_unverified
+        ))
+    DetailRow(stringResource(R.string.model_detail_storage), model.fileName)
 
     Spacer(Modifier.height(ScanSpacing.page))
     Row(
@@ -591,7 +521,7 @@ internal fun ModelDetailsContent(
     ) {
         if (!model.isDefault) {
             Button(
-                onClick = { scope.launch { data.models.setDefault(model.id) } },
+                onClick = { changeModel(null) { data.models.setDefault(model.id) } },
                 modifier = Modifier
                     .weight(1f)
                     .testTag("model-detail-set-default")

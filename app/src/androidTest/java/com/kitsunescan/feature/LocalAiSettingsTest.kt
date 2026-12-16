@@ -7,7 +7,9 @@ import androidx.test.platform.app.InstrumentationRegistry
 import com.kitsunescan.MainActivity
 import com.kitsunescan.core.data.LocalAiPreferences
 import com.kitsunescan.core.data.ScanData
-import com.kitsunescan.engine.ai.LocalBackendChoice
+import com.kitsunescan.engine.ai.*
+import com.kitsunescan.restoration.AiOutputMode
+import com.kitsunescan.restoration.MirrorEnhancement
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -50,23 +52,31 @@ class LocalAiSettingsTest {
         scrollClick("settings-edges")
         scrollClick("paper-remove")
         scrollClick("paper-shadow")
+        click("settings-back")
         ui.onNodeWithTag("paper-edges").assertIsOff().assertIsNotEnabled()
+        scrollClick("settings-edges")
         scrollClick("paper-shadow")
+        click("settings-back")
         ui.onNodeWithTag("paper-edges").assertIsOn()
         scrollClick("paper-edges")
         val settings = checkNotNull(LocalAiPreferences(context).current.preprocessing)
         assertFalse(settings.edgesEnabled)
         assertFalse(settings.edges.removeBorder)
         assertTrue(settings.edges.compensateShadow)
+        scrollClick("settings-edges")
         scrollClick("settings-edges-reset")
+        click("settings-edges-reset-confirm")
+        click("settings-back")
         assertTrue(checkNotNull(LocalAiPreferences(context).current.preprocessing).edges.removeBorder)
         ui.onNodeWithTag("paper-edges").assertIsOff()
     }
 
     @Test
     fun localAiSettingsPersistsBackendAndAdvancedOptions() {
+        runBlocking { ScanData.get(context) }.aiPreferences.resetDefaults()
         click("settings-open")
-        scrollClick("settings-local-ai")
+        scrollClick("settings-engine")
+        scrollClick("settings-backend")
         ui.waitUntil(20_000) { ui.onAllNodesWithTag("choice-backend-NPU").fetchSemanticsNodes().isNotEmpty() }
         ui.onNodeWithTag("choice-backend-NPU").performScrollTo().assertIsNotEnabled()
         assertEquals(LocalBackendChoice.AUTO, LocalAiPreferences(context).current.backend)
@@ -75,8 +85,14 @@ class LocalAiSettingsTest {
         ui.onNodeWithTag("choice-backend-CPU").assertIsSelected()
         assertEquals(LocalBackendChoice.CPU, LocalAiPreferences(context).current.backend)
 
-        scrollClick("local-ai-advanced-toggle")
-        scrollClick("ai-threads-2")
+        click("settings-back")
+        scrollClick("ai-threads")
+        click("ai-threads-2")
+        scrollClick("ai-reuse-switch")
+        scrollClick("ai-strict-switch")
+        assertFalse(LocalAiPreferences(context).current.reuseSession)
+        assertTrue(LocalAiPreferences(context).current.strict)
+        scrollClick("settings-backend")
         assertEquals(2, LocalAiPreferences(context).current.threads)
 
         ui.activityRule.scenario.recreate()
@@ -85,42 +101,74 @@ class LocalAiSettingsTest {
         assertEquals(LocalBackendChoice.CPU, LocalAiPreferences(context).current.backend)
         assertEquals(2, LocalAiPreferences(context).current.threads)
 
+        click("settings-back")
         scrollClick("ai-reset-defaults")
+        click("ai-reset-defaults-cancel")
+        assertEquals(2, LocalAiPreferences(context).current.threads)
+        scrollClick("ai-reset-defaults")
+        click("ai-reset-defaults-confirm")
+        assertTrue(LocalAiPreferences(context).current.reuseSession)
+        assertFalse(LocalAiPreferences(context).current.strict)
         assertEquals(LocalBackendChoice.AUTO, LocalAiPreferences(context).current.backend)
         assertEquals(4, LocalAiPreferences(context).current.threads)
     }
 
     @Test
-    fun presetSettingsEditIndependentlySurviveRecreationAndReset() {
+    fun activeParametersAndConditionsSurviveNavigationAndScopedReset() {
+        val prefs = runBlocking { ScanData.get(context) }.aiPreferences
+        prefs.resetDefaults()
         click("settings-open")
         scrollClick("settings-local-ai")
-        scrollClick("local-ai-quality-presets")
-        ui.onNodeWithTag("quality-balanced-only").assertExists()
-        ui.onNodeWithTag("quality-settings-preset-BALANCED").assertIsSelected()
-        ui.onNodeWithTag("quality-settings-preset-PRESERVE_CONTENT").assertExists()
-        scrollClick("quality-settings-preset-REMOVE_HANDWRITING")
+        ui.onNodeWithTag("settings-engine").assertDoesNotExist()
+        scrollClick("settings-recognition")
+        ui.onNodeWithTag("quality-settings-preset-BALANCED").assertDoesNotExist()
+        ui.onNodeWithTag("quality-settings-preset-REMOVE_HANDWRITING").assertDoesNotExist()
         scrollClick("quality-mirror")
-        scrollClick("quality-scale-X2_5")
-        assertEquals(com.kitsunescan.engine.ai.QualityPreset.BALANCED, LocalAiPreferences(context).current.preset)
-        val changed = LocalAiPreferences(context).presets.value
-        assertEquals(com.kitsunescan.engine.ai.QualityScaleMode.X2_5,
-            changed.getValue(com.kitsunescan.engine.ai.QualityPreset.REMOVE_HANDWRITING).scaleMode)
-        assertEquals(com.kitsunescan.restoration.MirrorEnhancement.HORIZONTAL_FLIP,
-            changed.getValue(com.kitsunescan.engine.ai.QualityPreset.REMOVE_HANDWRITING).mirror)
-        assertEquals(com.kitsunescan.engine.ai.QualityPresetConfig.factory(com.kitsunescan.engine.ai.QualityPreset.BALANCED),
-            changed.getValue(com.kitsunescan.engine.ai.QualityPreset.BALANCED))
+        scrollClick("quality-scale")
+        click("quality-scale-X2_5")
+        scrollClick("quality-output-mode")
+        click("quality-output-mode-HYBRID")
+        ui.onNodeWithTag("quality-hard-threshold").assertExists()
+        click("settings-back")
+        scrollClick("settings-cleanup")
+        scrollClick("quality-expansion-mode")
+        click("quality-expansion-mode-HYSTERESIS_CONNECTED")
+        ui.onNodeWithTag("quality-seed").assertExists()
+        scrollClick("quality-noise-enabled")
+        ui.onNodeWithTag("quality-noise-area").assertExists()
         ui.activityRule.scenario.recreate()
-        ui.waitUntil(15_000) { ui.onAllNodesWithTag("quality-settings-preset-REMOVE_HANDWRITING").fetchSemanticsNodes().isNotEmpty() }
-        ui.onNodeWithTag("quality-settings-preset-REMOVE_HANDWRITING").assertIsSelected()
-        scrollClick("quality-reset-preset")
-        click("quality-reset-confirm")
-        assertEquals(com.kitsunescan.engine.ai.QualityPresetConfig.factory(com.kitsunescan.engine.ai.QualityPreset.REMOVE_HANDWRITING),
-            LocalAiPreferences(context).presets.value.getValue(com.kitsunescan.engine.ai.QualityPreset.REMOVE_HANDWRITING))
+        scrollClick("settings-cleanup-reset")
+        click("settings-cleanup-reset-confirm")
+        val changed = LocalAiPreferences(context).current.effectiveQuality
+        assertEquals(QualityScaleMode.X2_5, changed.scaleMode)
+        assertEquals(MirrorEnhancement.NONE, changed.mirror)
+        assertEquals(AiOutputMode.HYBRID, changed.composition.mode)
+        assertFalse(changed.composition.noiseCleanup.enabled)
+        assertEquals(QualityPresetConfig.factory(QualityPreset.BALANCED).composition.expansionMode,
+            changed.composition.expansionMode)
+        click("settings-back")
+        scrollClick("settings-recognition")
+        scrollClick("settings-recognition-reset")
+        click("settings-recognition-reset-confirm")
+        assertEquals(QualityPresetConfig.factory(QualityPreset.BALANCED),
+            LocalAiPreferences(context).current.effectiveQuality)
+    }
+
+    @Test
+    fun sessionReleaseIsRejectedWhileBatchOwnsTheEngine() = runBlocking {
+        val engine = ScanData.get(context).localEngine
+        engine.beginBatch()
+        try {
+            assertFalse(engine.releaseSettingsSession())
+        } finally {
+            engine.endBatch()
+        }
     }
 
     @Test
     fun modelManagementShowsEmptyStateInstalledModelsDetailsSwitchDefaultAndDelete() {
         click("settings-open")
+        scrollClick("settings-engine")
         scrollClick("settings-models")
         ui.waitUntil(20_000) { ui.onAllNodesWithTag("models-empty").fetchSemanticsNodes().isNotEmpty() }
         ui.onNodeWithTag("models-import-button").assertExists()

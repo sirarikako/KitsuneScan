@@ -39,8 +39,17 @@ esac
         motion, commands = self.capture("motion")
         self.assertFalse(layouts.keys() & motion.keys())
         self.assertEqual(full, {**layouts, **motion})
+        for label in ("light-360dp-en", "dark-412dp-zh", "portrait-font-200", "landscape-font-200"):
+            for name in ("home", "radio-dialog", "radio-page", "list-menu", "long-menu", "custom",
+                         "dynamic", "enhance", "gaussian", "edges", "ink", "recognition", "cleanup",
+                         "radio-page-end", "engine-switch", "cleanup-switch",
+                         "cleanup-toggled", "backend", "diagnostics"):
+                self.assertIn(f"{label}/settings/{name}.png", layouts)
         for label in ("light-360dp-en", "dark-412dp-zh"):
             with self.subTest(label=label):
+                for route in ("settings-single", "settings-batch"):
+                    for shot in ("entry", "engine", "returned"):
+                        self.assertIn(f"{label}/{route}/{shot}.png", layouts)
                 for name in ("s11-handwriting.png", "s13-more.png", "reuse/editor-reuse.csv",
                              "reuse/editor-reuse-nanos.txt"):
                     self.assertIn(f"{label}/{name}", layouts)

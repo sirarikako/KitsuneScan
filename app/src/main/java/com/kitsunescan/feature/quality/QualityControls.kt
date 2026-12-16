@@ -1,16 +1,18 @@
 package com.kitsunescan.feature.quality
 
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import com.kitsunescan.R
 import com.kitsunescan.core.designsystem.ScanGlyph
@@ -18,37 +20,10 @@ import com.kitsunescan.core.designsystem.ScanIcon
 import com.kitsunescan.core.designsystem.ScanSpacing
 import com.kitsunescan.engine.ai.*
 import com.kitsunescan.restoration.*
+import com.kitsunescan.feature.settings.SettingsSection
+import com.kitsunescan.feature.settings.SettingsChoice
+import com.kitsunescan.feature.settings.SettingsSlider
 import kotlin.math.roundToInt
-
-internal fun QualityPreset.titleId(): Int = when (this) {
-    QualityPreset.PRESERVE_CONTENT -> R.string.quality_preserve
-    QualityPreset.BALANCED -> R.string.quality_balanced
-    QualityPreset.REMOVE_HANDWRITING -> R.string.quality_remove
-}
-
-@Composable
-internal fun QualitySection(title: String) {
-    Text(title, style = MaterialTheme.typography.titleSmall,
-        color = MaterialTheme.colorScheme.primary, modifier = Modifier.padding(top = ScanSpacing.small))
-}
-
-@Composable
-internal fun <T> QualityChoices(
-    title: String, values: List<T>, selected: T, label: @Composable (T) -> String,
-    onSelect: (T) -> Unit, enabled: (T) -> Boolean = { true }, tag: String
-) {
-    Column {
-        Text(title, style = MaterialTheme.typography.labelLarge)
-        Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-            horizontalArrangement = Arrangement.spacedBy(ScanSpacing.small)) {
-            values.forEach { value ->
-                FilterChip(selected = value == selected, onClick = { onSelect(value) },
-                    enabled = enabled(value), label = { Text(label(value)) },
-                    modifier = Modifier.testTag(tag + "-" + value.toString()))
-            }
-        }
-    }
-}
 
 @Composable
 internal fun QualityInt(
@@ -57,38 +32,38 @@ internal fun QualityInt(
 ) {
     // Large areas use text entry instead of thousands of slider ticks.
     if (range.last - range.first > 200) {
-        var text by remember(value) { mutableStateOf(value.toString()) }
-        val parsed = text.toIntOrNull()
-        val valid = parsed != null && parsed in range
+        // Keep incomplete input editable, but never cache a submitted value over the stored one.
+        var draft by remember(value) { mutableStateOf<String?>(null) }
+        // A floating label can escape the clipped segment when 200% text wraps.
+        Text(label, style = MaterialTheme.typography.bodyLarge,
+            modifier = Modifier.padding(horizontal = ScanSpacing.page).padding(top = ScanSpacing.small)
+                .clearAndSetSemantics { })
         OutlinedTextField(
-            value = text, onValueChange = { next ->
-                text = next
-                next.toIntOrNull()?.takeIf { it in range }?.let(onChange)
+            value = draft ?: value.toString(), onValueChange = { next ->
+                val parsed = next.toIntOrNull()?.takeIf { it in range }
+                draft = if (parsed == null) next else null
+                if (parsed != null && parsed != value) onChange(parsed)
             },
-            label = { Text(label) }, singleLine = true, enabled = enabled, isError = !valid,
+            singleLine = true, enabled = enabled, isError = draft != null,
             supportingText = { Text(range.first.toString() + "–" + range.last) },
             keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(keyboardType = androidx.compose.ui.text.input.KeyboardType.Number),
-            modifier = Modifier.fillMaxWidth().testTag(tag)
+            modifier = Modifier.fillMaxWidth().padding(horizontal = ScanSpacing.page, vertical = ScanSpacing.small)
+                .onFocusChanged { if (!it.isFocused) draft = null }.testTag(tag)
+                .semantics { contentDescription = label }
         )
     } else {
         val count = (range.last - range.first) / increment
-        var pending by remember(value) { mutableFloatStateOf(((value - range.first) / increment).toFloat()) }
-        val shown = (range.first + pending.roundToInt() * increment).coerceIn(range.first, range.last)
-        Text(label + " · " + shown, style = MaterialTheme.typography.labelLarge)
-        Slider(value = pending, onValueChange = { pending = it },
-            onValueChangeFinished = { onChange((range.first + pending.roundToInt() * increment).coerceIn(range.first, range.last)) },
-            valueRange = 0f..count.toFloat(), steps = (count - 1).coerceAtLeast(0),
-            enabled = enabled, modifier = Modifier.testTag(tag))
+        fun actual(step: Float) = (range.first + step.roundToInt() * increment).coerceIn(range.first, range.last)
+        SettingsSlider(label, ((value - range.first) / increment).toFloat(), 0f..count.toFloat(),
+            (count - 1).coerceAtLeast(0), tag, { actual(it).toString() }, enabled) { onChange(actual(it)) }
     }
 }
 
 @Composable
 internal fun QualityScore(label: String, value: Float, onChange: (Float) -> Unit, tag: String) {
-    var pending by remember(value) { mutableFloatStateOf(value) }
-    Text(label + " · " + String.format(java.util.Locale.ROOT, "%.2f", pending), style = MaterialTheme.typography.labelLarge)
-    Slider(value = pending, onValueChange = { pending = it },
-        onValueChangeFinished = { onChange((pending * 100).roundToInt() / 100f) },
-        valueRange = 0f..1f, steps = 99, modifier = Modifier.testTag(tag))
+    SettingsSlider(label, value, 0f..1f, 99, tag, { String.format(java.util.Locale.ROOT, "%.2f", it) }) {
+        onChange((it * 100).roundToInt() / 100f)
+    }
 }
 
 @Composable
@@ -103,40 +78,6 @@ internal fun QualitySwitch(label: String, value: Boolean, onChange: (Boolean) ->
         }
         Switch(checked = value, onCheckedChange = onChange, enabled = enabled, modifier = Modifier.testTag(tag))
     }
-}
-
-@Composable
-internal fun QualityScaleChoices(mode: QualityScaleMode, onChange: (QualityScaleMode) -> Unit,
-    width: Int? = null, height: Int? = null, enabled: Boolean = true) {
-    QualityChoices(stringResource(R.string.quality_scale), QualityScaleMode.entries, mode,
-        label = { item -> item.factor?.let { it.toString().removeSuffix(".0") + "×" }
-            ?: stringResource(R.string.quality_auto) },
-        onSelect = onChange,
-        enabled = { item -> enabled && (width == null || height == null ||
-            runCatching { RestorationScalePlanner.plan(width, height, item) }.isSuccess) },
-        tag = "quality-scale")
-}
-
-@Composable
-internal fun QualityPreprocessing(config: QualityPresetConfig, onChange: (QualityPresetConfig) -> Unit,
-    full: Boolean, width: Int? = null, height: Int? = null, enabled: Boolean = true) {
-    QualityScaleChoices(config.scaleMode, { onChange(config.copy(scaleMode = it)) }, width, height, enabled)
-    if (width != null && height != null) {
-        val plan = runCatching { RestorationScalePlanner.plan(width, height, config.scaleMode) }.getOrNull()
-        Text(
-            if (plan != null) stringResource(R.string.quality_scale_estimate, plan.scale.toString(), plan.width, plan.height, plan.pixels)
-            else stringResource(R.string.quality_pixel_limit),
-            color = if (plan != null) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.error,
-            style = MaterialTheme.typography.bodySmall, modifier = Modifier.testTag("quality-scale-estimate")
-        )
-    }
-    if (full) {
-        QualityChoices(stringResource(R.string.quality_interpolation), ScaleInterpolation.entries, config.interpolation,
-            { it.name }, { onChange(config.copy(interpolation = it)) }, tag = "quality-interpolation")
-    }
-    QualitySwitch(stringResource(R.string.quality_mirror), config.mirror == MirrorEnhancement.HORIZONTAL_FLIP,
-        { onChange(config.copy(mirror = if (it) MirrorEnhancement.HORIZONTAL_FLIP else MirrorEnhancement.NONE)) },
-        "quality-mirror", stringResource(R.string.quality_mirror_desc), enabled)
 }
 
 @Composable
@@ -198,7 +139,7 @@ internal fun QualitySheetControls(
     return parameters.withChoice(choice)
 }
 
-private fun PaperMode.labelId() = when (this) {
+internal fun PaperMode.labelId() = when (this) {
     PaperMode.AUTO -> R.string.paper_auto
     PaperMode.NONE -> R.string.paper_none
     PaperMode.COLOR_ENHANCEMENT -> R.string.paper_enhance
@@ -213,14 +154,20 @@ internal fun InkColors.labelId() = when (this) {
 
 @Composable
 internal fun GaussianSettings(config: QualityPresetConfig, onChange: (QualityPresetConfig) -> Unit) {
-    QualityInt(stringResource(R.string.quality_window), config.window, 11..151,
-        { onChange(config.copy(window = it)) }, "quality-window", increment = 2)
-    QualityInt(stringResource(R.string.quality_offset), config.offset, 0..30,
-        { onChange(config.copy(offset = it)) }, "quality-offset")
-    QualityChoices(stringResource(R.string.quality_scale_window), ScaleWindowOverride.entries, config.scaleWindowOverride,
-            { stringResource(when (it) {
-                ScaleWindowOverride.AUTO -> R.string.quality_auto
-                ScaleWindowOverride.ON -> R.string.quality_on
-                ScaleWindowOverride.OFF -> R.string.quality_off
-            }) }, { onChange(config.copy(scaleWindowOverride = it)) }, tag = "quality-scale-window")
+    SettingsSection {
+        fields {
+            QualityInt(stringResource(R.string.quality_window), config.window, 11..151,
+                { onChange(config.copy(window = it)) }, "quality-window", increment = 2)
+            QualityInt(stringResource(R.string.quality_offset), config.offset, 0..30,
+                { onChange(config.copy(offset = it)) }, "quality-offset")
+        }
+        item {
+            SettingsChoice(stringResource(R.string.quality_scale_window), ScaleWindowOverride.entries, config.scaleWindowOverride,
+                    { stringResource(when (it) {
+                        ScaleWindowOverride.AUTO -> R.string.quality_auto
+                        ScaleWindowOverride.ON -> R.string.quality_on
+                        ScaleWindowOverride.OFF -> R.string.quality_off
+                    }) }, { onChange(config.copy(scaleWindowOverride = it)) }, tag = "quality-scale-window")
+        }
+    }
 }
