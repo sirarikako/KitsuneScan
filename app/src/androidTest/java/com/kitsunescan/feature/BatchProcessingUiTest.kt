@@ -242,7 +242,12 @@ class BatchProcessingUiTest {
             capture("s12-follow")
             click("batch-background")
             awaitTag("batch-status-banner")
-            ui.onNodeWithTag("batch-banner-value", useUnmergedTree = true).assertTextEquals("95%")
+            // One success plus 18 skipped conflicts. The last page is still in PREPARING.
+            ui.waitUntil(10_000) {
+                ui.onAllNodes(hasTestTag("batch-banner-value") and hasText("19/20"), useUnmergedTree = true)
+                    .fetchSemanticsNodes().isNotEmpty()
+            }
+            ui.onNodeWithTag("batch-banner-value", useUnmergedTree = true).assertTextEquals("19/20")
             capture("s01-batch-running")
             click("batch-status-banner")
             awaitLast()

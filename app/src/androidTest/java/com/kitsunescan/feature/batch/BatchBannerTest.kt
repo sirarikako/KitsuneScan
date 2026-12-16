@@ -3,6 +3,7 @@ package com.kitsunescan.feature.batch
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.width
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.SemanticsActions
@@ -14,9 +15,6 @@ import androidx.compose.ui.unit.dp
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.kitsunescan.core.data.BatchJobStatus
 import com.kitsunescan.core.data.ProcessingJobRow
-import com.kitsunescan.engine.ai.BatchLiveProgress
-import com.kitsunescan.engine.ai.BatchStage
-import kotlinx.coroutines.flow.MutableStateFlow
 import org.junit.Assert.*
 import org.junit.Rule
 import org.junit.Test
@@ -32,15 +30,13 @@ class BatchBannerTest {
         backend = "CPU", serializedParameters = "{}", status = BatchJobStatus.RUNNING,
         totalItems = 2, completedItems = 0, failedItems = 0, createdAt = 0, updatedAt = 0
     )
-    private val tick = BatchLiveProgress(job.id, job.documentName, "item", 8, 1, 2, 0, 0,
-        tileCompleted = 1, tileTotal = 2, stage = BatchStage.INFERRING)
 
-    @Test fun narrowBannerKeepsLivePercentVisibleAtDoubleFontScale() {
-        val flow = MutableStateFlow<BatchLiveProgress?>(tick)
+    @Test fun narrowBannerKeepsSettledPageCountVisibleAtDoubleFontScale() {
+        val current = mutableStateOf(job.copy(status = BatchJobStatus.QUEUED, totalItems = 20))
         ui.setContent {
             CompositionLocalProvider(LocalDensity provides Density(LocalDensity.current.density, 2f)) {
                 Box(Modifier.width(280.dp)) {
-                    BatchStatusBanner(job, flow, onOpen = {}, onDismiss = {})
+                    BatchStatusBanner(current.value, onOpen = {}, onDismiss = {})
                 }
             }
         }
@@ -58,12 +54,13 @@ class BatchBannerTest {
             assertTrue(bounds.left >= name.fetchSemanticsNode().boundsInRoot.right)
             assertEquals(right, bounds.right, 1f)
         }
-        verify("25%")
-        ui.runOnIdle { flow.value = tick.copy(jobId = "other", completedItems = 1) }
-        verify("25%")
-        ui.runOnIdle { flow.value = tick.copy(completedItems = 1, stage = BatchStage.SAVING) }
-        verify("100%")
-        ui.runOnIdle { flow.value = null }
-        verify("100%")
+        verify("0/20")
+        ui.runOnIdle { current.value = job.copy(totalItems = 20, completedItems = 9, failedItems = 3) }
+        verify("12/20")
+        ui.runOnIdle { current.value = job.copy(totalItems = 1000, completedItems = 999, failedItems = 1) }
+        verify("1000/1000")
+        // Retry resets failed pages to pending. Do not retain a previous high-water mark.
+        ui.runOnIdle { current.value = current.value.copy(status = BatchJobStatus.QUEUED, failedItems = 0) }
+        verify("999/1000")
     }
 }

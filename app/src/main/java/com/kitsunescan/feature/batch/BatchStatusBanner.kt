@@ -4,7 +4,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.text.TextAutoSize
 import androidx.compose.material3.*
-import androidx.compose.runtime.*
+import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
@@ -13,27 +13,22 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.kitsunescan.R
 import com.kitsunescan.core.data.BatchJobStatus
 import com.kitsunescan.core.data.ProcessingJobRow
 import com.kitsunescan.core.designsystem.*
-import com.kitsunescan.engine.ai.BatchLiveProgress
-import kotlinx.coroutines.flow.StateFlow
 
-/** Read tile ticks here, not in the screen that also hosts the document grid. */
+/** Only settled pages count here. Detailed tile progress belongs to S12. */
 @Composable
 internal fun BatchStatusBanner(
     job: ProcessingJobRow,
-    progress: StateFlow<BatchLiveProgress?>,
     onOpen: () -> Unit,
     onDismiss: () -> Unit
 ) {
     val running = job.status == BatchJobStatus.RUNNING || job.status == BatchJobStatus.QUEUED
     val status = if (running) {
-        val live by progress.collectAsStateWithLifecycle()
-        val fraction = rememberBatchProgress(job, live)
-        "${(fraction * 100).toInt()}%"
+        // failedItems already includes pages skipped due to a conflict.
+        "${job.completedItems + job.failedItems}/${job.totalItems}"
     } else if (job.status == BatchJobStatus.PARTIAL_FAILED) {
         stringResource(R.string.batch_banner_partial)
     } else batchStatusLabel(job.status)
