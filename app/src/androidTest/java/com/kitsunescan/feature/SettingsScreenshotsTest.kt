@@ -80,6 +80,7 @@ class SettingsScreenshotsTest {
         node("mlkit-mode-BASE").assertIsDisplayed()
         capture("radio-page")
         node("mlkit-mode-FULL").performScrollTo().assertIsDisplayed()
+        capture("radio-page-end")
         back()
         back()
         open("settings-local-ai")
@@ -97,6 +98,8 @@ class SettingsScreenshotsTest {
         open("settings-engine")
         node("settings-models").assertIsDisplayed()
         capture("engine")
+        node("ai-reuse-switch").performScrollTo().assertIsDisplayed()
+        capture("engine-switch")
         open("settings-diagnostics")
         ui.waitUntil(20_000) {
             ui.onAllNodes(hasTestTag("ai-release-session") and isEnabled()).fetchSemanticsNodes().isNotEmpty()
@@ -156,6 +159,8 @@ class SettingsScreenshotsTest {
                     if (before) node("quality-noise-enabled").assertIsOff()
                     else node("quality-noise-area").performScrollTo().assertIsDisplayed()
                     capture("cleanup-toggled")
+                    node("quality-noise-enabled").performScrollTo().assertIsDisplayed()
+                    capture("cleanup-switch")
                     open("quality-noise-enabled")
                 }
                 back()

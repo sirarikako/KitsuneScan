@@ -66,6 +66,7 @@ capture_settings() {
   if [[ "$2" == compact ]]; then method=largeTextAndRotation; fi
   capture "$1/settings" "$suite#$method" \
     home.png scan.png radio-dialog.png list-menu.png long-menu.png radio-page.png handwriting.png \
+    radio-page-end.png engine-switch.png cleanup-switch.png \
     groups.png engine.png diagnostics.png appearance.png dynamic.png custom.png language.png \
     {enhance,gaussian,edges,ink,recognition,cleanup}{,-end}.png cleanup-toggled.png \
     backend.png models.png model-detail.png about.png

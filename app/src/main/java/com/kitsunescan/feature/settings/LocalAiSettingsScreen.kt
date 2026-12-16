@@ -128,7 +128,10 @@ internal fun EnginePage(
 
 @Composable
 private fun ListItemShapes.StatusRow(label: String, value: String) {
-    SegmentedListItem(shapes = this, colors = settingsSegmentColors(), supportingContent = { Text(value) }) { Text(label) }
+    SegmentedListItem(
+        verticalAlignment = Alignment.CenterVertically,
+        shapes = this, colors = settingsSegmentColors(), supportingContent = { Text(value) }
+    ) { Text(label) }
 }
 
 @Composable

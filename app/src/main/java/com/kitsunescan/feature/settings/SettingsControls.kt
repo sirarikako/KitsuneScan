@@ -25,7 +25,16 @@ import com.kitsunescan.core.designsystem.*
 @Composable
 internal fun settingsSegmentColors(): ListItemColors {
     val container = MaterialTheme.colorScheme.surfaceContainer
-    return ListItemDefaults.segmentedColors(containerColor = container, disabledContainerColor = container)
+    val idle = ListItemDefaults.segmentedColors()
+    // Selection belongs to the radio/switch, not to a second highlighted surface.
+    return ListItemDefaults.segmentedColors(
+        containerColor = container, disabledContainerColor = container, selectedContainerColor = container,
+        selectedContentColor = idle.contentColor,
+        selectedSupportingContentColor = idle.supportingContentColor,
+        selectedOverlineContentColor = idle.overlineContentColor,
+        selectedLeadingContentColor = idle.leadingContentColor,
+        selectedTrailingContentColor = idle.trailingContentColor
+    )
 }
 
 /** Build from the visible rows, not enum ordinals: conditions can change either end of a group. */
@@ -54,7 +63,9 @@ internal fun SettingsSection(
     val modifier = if (radioGroup) Modifier.selectableGroup() else Modifier
     Column(modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(ListItemDefaults.SegmentedGap)) {
         visible.forEachIndexed { index, render ->
-            render(ListItemDefaults.segmentedShapes(index = index, count = visible.size))
+            val position = ListItemDefaults.segmentedShapes(index = index, count = visible.size)
+            // Keep the positional outline at rest, and M3's transient press/focus shapes.
+            render(position.copy(selectedShape = position.shape))
         }
     }
 }
@@ -67,6 +78,7 @@ internal fun ListItemShapes.SettingsLink(
     val support: (@Composable () -> Unit)? = if (summary == null) null else { { Text(summary) } }
     val leading: (@Composable () -> Unit)? = if (icon == null) null else { { ScanGlyph(icon) } }
     SegmentedListItem(
+        verticalAlignment = Alignment.CenterVertically,
         onClick = onClick, shapes = this, colors = settingsSegmentColors(),
         modifier = modifier.fillMaxWidth().semantics { role = Role.Button },
         leadingContent = leading, trailingContent = { ScanGlyph(ScanIcon.NEXT) },
@@ -98,6 +110,7 @@ internal fun <T> ListItemShapes.SettingsChoice(
     BoxWithConstraints(Modifier.fillMaxWidth()) {
         val anchorWidth = maxWidth
         SegmentedListItem(
+            verticalAlignment = Alignment.CenterVertically,
             onClick = { open = true }, shapes = this@SettingsChoice, colors = settingsSegmentColors(),
             supportingContent = {
                 Column {
@@ -161,6 +174,7 @@ internal fun <T> SettingsRadioGroup(
                     val support: (@Composable () -> Unit)? =
                         if (description == null) null else { { Text(description(value)) } }
                     SegmentedListItem(
+                        verticalAlignment = Alignment.CenterVertically,
                         selected = current == value, onClick = { onSelect(value) }, shapes = this, colors = settingsSegmentColors(),
                         enabled = active, modifier = Modifier.fillMaxWidth().testTag("$tag-$value")
                             .semantics { role = Role.RadioButton },
@@ -219,6 +233,7 @@ internal fun ListItemShapes.SegmentedToggle(
 ) {
     val support: (@Composable () -> Unit)? = if (summary == null) null else { { Text(summary) } }
     SegmentedListItem(
+        verticalAlignment = Alignment.CenterVertically,
         checked = checked, onCheckedChange = onChange, enabled = enabled, shapes = this, colors = settingsSegmentColors(),
         supportingContent = support,
         trailingContent = { Switch(checked = checked, onCheckedChange = null, enabled = enabled) },
