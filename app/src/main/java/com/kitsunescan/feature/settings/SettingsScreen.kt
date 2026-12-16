@@ -24,17 +24,37 @@ import androidx.compose.ui.unit.dp
 import com.kitsunescan.R
 import com.kitsunescan.core.data.ScanData
 import com.kitsunescan.core.designsystem.*
-import com.kitsunescan.feature.quality.QualityPresetSettingsContent
+import com.kitsunescan.feature.quality.*
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.kitsunescan.core.data.LocalAiPreferences
+import com.kitsunescan.engine.ai.*
 import com.kitsunescan.feature.output.CalibrationOutput
 import kotlinx.coroutines.launch
 
 enum class SettingsStart { HOME, LOCAL_AI, MODELS }
 
-private enum class SettingsPage(@StringRes val title: Int) {
+internal enum class SettingsPage(@StringRes val title: Int, val tag: String = "") {
     HOME(R.string.settings), APPEARANCE(R.string.settings_appearance),
     SCANNER(R.string.settings_scanner), MLKIT_MODE(R.string.settings_mlkit_mode), ENGINE(R.string.settings_engine),
-    LOCAL_AI(R.string.settings_local_ai), QUALITY_PRESETS(R.string.quality_settings_title), MODELS(R.string.settings_models), MODEL_DETAIL(R.string.model_detail_title),
-    ABOUT(R.string.settings_about), LICENSES(R.string.settings_licenses)
+    LOCAL_AI(R.string.settings_local_ai),
+    ENHANCE(R.string.paper_enhance, "settings-enhance"),
+    GAUSSIAN(R.string.paper_binary, "settings-gaussian"),
+    EDGES(R.string.settings_edges, "settings-edges"),
+    INK(R.string.settings_ink, "settings-ink"),
+    RECOGNITION(R.string.settings_recognition, "settings-recognition"),
+    CLEANUP(R.string.settings_cleanup, "settings-cleanup"),
+    MODELS(R.string.settings_models), MODEL_DETAIL(R.string.model_detail_title),
+    ABOUT(R.string.settings_about), LICENSES(R.string.settings_licenses);
+
+    companion object {
+        // Activity state may have been written before the navigation changes.
+        fun restore(name: String, fallback: SettingsPage): SettingsPage = when (name) {
+            "EDITOR" -> APPEARANCE
+            "LANGUAGE" -> HOME
+            "QUALITY_PRESETS" -> LOCAL_AI
+            else -> entries.firstOrNull { it.name == name } ?: fallback
+        }
+    }
 }
 
 @Composable
@@ -52,7 +72,7 @@ fun SettingsScreen(activity: Activity, start: SettingsStart = SettingsStart.HOME
     var modelsReturnPage by rememberSaveable(start) { mutableStateOf(initialPage.name) }
     var selectedModelId by rememberSaveable(start) { mutableStateOf<String?>(null) }
     var scanData by remember { mutableStateOf<ScanData?>(null) }
-    val page = SettingsPage.valueOf(pageName)
+    val page = SettingsPage.restore(pageName, initialPage)
     var calibration by rememberSaveable { mutableStateOf(false) }
 
     LaunchedEffect(activity) {
@@ -68,9 +88,10 @@ fun SettingsScreen(activity: Activity, start: SettingsStart = SettingsStart.HOME
             SettingsPage.MODEL_DETAIL -> navigate(SettingsPage.MODELS)
             SettingsPage.MODELS -> {
                 if (start == SettingsStart.MODELS) close()
-                else navigate(SettingsPage.valueOf(modelsReturnPage))
+                else navigate(SettingsPage.restore(modelsReturnPage, initialPage))
             }
-            SettingsPage.QUALITY_PRESETS -> navigate(SettingsPage.LOCAL_AI)
+            SettingsPage.ENHANCE, SettingsPage.GAUSSIAN, SettingsPage.EDGES,
+            SettingsPage.INK, SettingsPage.RECOGNITION, SettingsPage.CLEANUP -> navigate(SettingsPage.LOCAL_AI)
             SettingsPage.LOCAL_AI -> {
                 if (start == SettingsStart.LOCAL_AI) close()
                 else navigate(SettingsPage.HOME)
@@ -164,7 +185,16 @@ fun SettingsScreen(activity: Activity, start: SettingsStart = SettingsStart.HOME
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
-                    SettingsPage.LOCAL_AI, SettingsPage.ENGINE -> {
+                    SettingsPage.LOCAL_AI, SettingsPage.ENHANCE, SettingsPage.GAUSSIAN,
+                    SettingsPage.EDGES, SettingsPage.INK, SettingsPage.RECOGNITION, SettingsPage.CLEANUP -> {
+                        val loaded = scanData
+                        if (loaded == null) {
+                            LinearProgressIndicator(Modifier.fillMaxWidth().padding(ScanSpacing.page))
+                        } else {
+                            ProcessingPage(page, loaded.aiPreferences, ::navigate)
+                        }
+                    }
+                    SettingsPage.ENGINE -> {
                         val loaded = scanData
                         if (loaded == null) {
                             LinearProgressIndicator(Modifier.fillMaxWidth().padding(ScanSpacing.page))
@@ -175,17 +205,8 @@ fun SettingsScreen(activity: Activity, start: SettingsStart = SettingsStart.HOME
                                     modelsReturnPage = page.name
                                     navigate(SettingsPage.MODELS)
                                 },
-                                onMessage = { msg -> scope.launch { snackbarHostState.showSnackbar(msg) } },
-                                openPresets = { navigate(SettingsPage.QUALITY_PRESETS) }
+                                onMessage = { msg -> scope.launch { snackbarHostState.showSnackbar(msg) } }
                             )
-                        }
-                    }
-                    SettingsPage.QUALITY_PRESETS -> {
-                        val loaded = scanData
-                        if (loaded == null) {
-                            LinearProgressIndicator(Modifier.fillMaxWidth().padding(ScanSpacing.page))
-                        } else {
-                            QualityPresetSettingsContent(loaded.aiPreferences)
                         }
                     }
                     SettingsPage.MODELS -> {
@@ -243,6 +264,45 @@ fun SettingsScreen(activity: Activity, start: SettingsStart = SettingsStart.HOME
                 Spacer(Modifier.height(24.dp))
             }
         }
+    }
+}
+
+@Composable
+private fun ProcessingPage(page: SettingsPage, prefs: LocalAiPreferences, navigate: (SettingsPage) -> Unit) {
+    val params by prefs.state.collectAsStateWithLifecycle()
+    val paper = params.paper
+    val quality = params.effectiveQuality
+    fun changeQuality(next: QualityPresetConfig) = prefs.updatePreset(QualityPreset.BALANCED) { next }
+
+    @Composable
+    fun link(target: SettingsPage, icon: ScanIcon, summary: Int) {
+        SettingsEntry(icon, stringResource(target.title), { navigate(target) },
+            Modifier.testTag(target.tag), stringResource(summary))
+    }
+
+    when (page) {
+        SettingsPage.LOCAL_AI -> {
+            SettingsGroup(stringResource(R.string.paper_defaults))
+            ProcessingDefaults(params, prefs::setChoice)
+            SettingsGroup(stringResource(R.string.settings_preprocessing))
+            link(SettingsPage.ENHANCE, ScanIcon.PALETTE, R.string.settings_enhance_summary)
+            link(SettingsPage.GAUSSIAN, ScanIcon.ADJUST, R.string.settings_gaussian_summary)
+            link(SettingsPage.EDGES, ScanIcon.CROP, R.string.settings_edges_summary)
+            link(SettingsPage.INK, ScanIcon.ERASER, R.string.settings_ink_summary)
+            SettingsGroup(stringResource(R.string.settings_removal))
+            link(SettingsPage.RECOGNITION, ScanIcon.AI, R.string.settings_recognition_summary)
+            link(SettingsPage.CLEANUP, ScanIcon.ADJUST, R.string.settings_cleanup_summary)
+            Hint(R.string.quality_future_only)
+        }
+        SettingsPage.ENHANCE -> EnhancementSettings(paper.enhancement) { next ->
+            prefs.updatePaper { it.copy(enhancement = next) }
+        }
+        SettingsPage.GAUSSIAN -> GaussianSettings(quality, ::changeQuality)
+        SettingsPage.EDGES -> EdgeSettings(paper.edges) { next -> prefs.updatePaper { it.copy(edges = next) } }
+        SettingsPage.INK -> InkSettings(paper.ink) { next -> prefs.updatePaper { it.copy(ink = next) } }
+        SettingsPage.RECOGNITION -> RecognitionSettings(quality, ::changeQuality)
+        SettingsPage.CLEANUP -> CleanupSettings(quality.composition) { changeQuality(quality.copy(composition = it)) }
+        else -> error("Not a processing page: $page")
     }
 }
 

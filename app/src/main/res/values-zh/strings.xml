@@ -308,7 +308,7 @@
     <string name="ai_no_model_sheet_desc">尚未安装本地模型。请先导入兼容的 STRnet2 ONNX 模型，再离线去除手写。</string>
     <string name="ai_import_model_cta">导入模型</string>
     <string name="ai_processing_settings">处理设置</string>
-    <string name="ai_processing_summary">平衡 · %1$s</string>
+    <string name="ai_processing_summary">后端：%1$s</string>
     <string name="ai_start_processing">开始处理</string>
     <string name="ai_debug_simulation_section">开发模拟（仅 Debug）</string>
     <string name="ai_progress_title">正在去手写</string>
@@ -582,7 +582,7 @@
     <string name="paper_shadow">边缘阴影补偿</string>
     <string name="paper_strength">清理强度</string>
     <string name="paper_soft">保守</string>
-    <string name="paper_balanced">平衡</string>
+    <string name="paper_balanced">适中</string>
     <string name="paper_strong">强力</string>
     <string name="paper_depth">动态边界最大搜索范围（%）</string>
     <string name="paper_residual">浅色残留净化</string>
@@ -615,4 +615,29 @@
     <string name="settings_google_summary">按下方选择的模式启动 ML Kit 扫描器。</string>
     <string name="settings_camera_summary">使用系统相机直接拍照。</string>
     <string name="settings_pdf_dpi">PDF 导入分辨率</string>
+    <string name="settings_preprocessing">预处理参数</string>
+    <string name="settings_removal">去手写参数</string>
+    <string name="settings_edges">边缘清理</string>
+    <string name="settings_ink">彩色笔迹</string>
+    <string name="settings_recognition">识别与合成</string>
+    <string name="settings_cleanup">高级清理</string>
+    <string name="settings_enhance_summary">背景、锐化与色阶</string>
+    <string name="settings_gaussian_summary">高斯窗口与偏移</string>
+    <string name="settings_edges_summary">黑边、阴影与内容保护</string>
+    <string name="settings_ink_summary">目标颜色、识别与扩张</string>
+    <string name="settings_recognition_summary">倍率、镜像、输出与阈值</string>
+    <string name="settings_cleanup_summary">掩膜扩张、残留笔画与噪点</string>
+    <string name="ink_combined_hint">综合多种特征识别目标笔迹。</string>
+    <string name="ink_local_hint">依据笔迹与附近纸面的差异识别。</string>
+    <string name="ink_lab_hint">依据 Lab 色彩空间中的色差识别。</string>
+    <string name="ink_hsv_hint">按色相、饱和度与明度识别。</string>
+    <string name="ink_color_hint">根据目标笔迹颜色识别。</string>
+    <string name="quality_full_hint">整页使用模型修复结果。</string>
+    <string name="quality_masked_hint">仅在识别出的笔迹区域使用修复结果。</string>
+    <string name="quality_hard_hint">将识别出的笔迹区域填成白色。</string>
+    <string name="quality_hybrid_hint">修复识别区域，对高分部分强制擦白。</string>
+    <string name="quality_none_hint">不扩大识别区域。</string>
+    <string name="quality_morph_hint">按指定半径向周围扩张。</string>
+    <string name="quality_connected_hint">从高分种子向相连的候选笔迹扩张。</string>
+    <string name="quality_expansion_hidden">完整修复不使用掩膜扩张。在「识别与合成」中选择其他输出模式后可调整。</string>
 </resources>

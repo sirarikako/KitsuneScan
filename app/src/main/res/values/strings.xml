@@ -309,7 +309,7 @@
     <string name="ai_no_model_sheet_desc">No local model is installed yet. Import a compatible STRnet2 ONNX model to erase handwriting offline.</string>
     <string name="ai_import_model_cta">Import model</string>
     <string name="ai_processing_settings">Processing settings</string>
-    <string name="ai_processing_summary">Balanced · %1$s</string>
+    <string name="ai_processing_summary">Backend: %1$s</string>
     <string name="ai_start_processing">Start processing</string>
     <string name="ai_debug_simulation_section">Development simulation (Debug only)</string>
     <string name="ai_progress_title">Removing handwriting</string>
@@ -589,7 +589,7 @@
     <string name="paper_shadow">Correct edge shadows</string>
     <string name="paper_strength">Cleaning strength</string>
     <string name="paper_soft">Conservative</string>
-    <string name="paper_balanced">Balanced</string>
+    <string name="paper_balanced">Moderate</string>
     <string name="paper_strong">Strong</string>
     <string name="paper_depth">Maximum dynamic boundary search (%)</string>
     <string name="paper_residual">Clean light residue</string>
@@ -622,4 +622,29 @@
     <string name="settings_google_summary">Open the ML Kit scanner with the mode selected below.</string>
     <string name="settings_camera_summary">Take a photo with the system camera.</string>
     <string name="settings_pdf_dpi">PDF import resolution</string>
+    <string name="settings_preprocessing">Preprocessing</string>
+    <string name="settings_removal">Handwriting removal</string>
+    <string name="settings_edges">Edge cleanup</string>
+    <string name="settings_ink">Colored ink</string>
+    <string name="settings_recognition">Recognition &amp; composition</string>
+    <string name="settings_cleanup">Advanced cleanup</string>
+    <string name="settings_enhance_summary">Background, sharpening and tone</string>
+    <string name="settings_gaussian_summary">Gaussian window and offset</string>
+    <string name="settings_edges_summary">Borders, shadows and content protection</string>
+    <string name="settings_ink_summary">Colors, detection and dilation</string>
+    <string name="settings_recognition_summary">Scale, mirror, output and thresholds</string>
+    <string name="settings_cleanup_summary">Mask expansion, residual strokes and noise</string>
+    <string name="ink_combined_hint">Combine multiple detection cues.</string>
+    <string name="ink_local_hint">Compare colors against the nearby paper.</string>
+    <string name="ink_lab_hint">Use Lab color differences.</string>
+    <string name="ink_hsv_hint">Use hue, saturation and value.</string>
+    <string name="ink_color_hint">Detect the selected ink colors.</string>
+    <string name="quality_full_hint">Use the full restored image.</string>
+    <string name="quality_masked_hint">Replace only the recognized handwriting.</string>
+    <string name="quality_hard_hint">Fill recognized handwriting with white.</string>
+    <string name="quality_hybrid_hint">Restore selected areas and erase higher scores to white.</string>
+    <string name="quality_none_hint">Keep the detected area unchanged.</string>
+    <string name="quality_morph_hint">Grow the mask by a set radius.</string>
+    <string name="quality_connected_hint">Grow from high scores into connected candidates.</string>
+    <string name="quality_expansion_hidden">Full restoration does not use mask expansion. Choose another output in Recognition &amp; composition to adjust it.</string>
 </resources>

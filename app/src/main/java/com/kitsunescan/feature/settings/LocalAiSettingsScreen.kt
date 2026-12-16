@@ -47,8 +47,7 @@ import java.util.Locale
 internal fun LocalAiSettingsContent(
     data: ScanData,
     openModels: () -> Unit,
-    onMessage: (String) -> Unit,
-    openPresets: () -> Unit = {}
+    onMessage: (String) -> Unit
 ) {
     val scope = rememberCoroutineScope()
     val params by data.aiPreferences.state.collectAsStateWithLifecycle()
@@ -74,9 +73,6 @@ internal fun LocalAiSettingsContent(
         modifier = Modifier.testTag("local-ai-default-model"),
         summary = defaultModel?.displayName ?: stringResource(R.string.ai_no_model_installed)
     )
-
-    SettingsGroup(stringResource(R.string.paper_detail))
-    com.kitsunescan.feature.quality.PaperSettings(data.aiPreferences)
 
     SettingsGroup(stringResource(R.string.ai_backend_section))
     Column(Modifier.selectableGroup()) {
@@ -105,15 +101,6 @@ internal fun LocalAiSettingsContent(
             modifier = Modifier.testTag("choice-backend-CPU")
         )
     }
-
-    SettingsGroup(stringResource(R.string.ai_profile_section))
-    SettingsEntry(
-        icon = ScanIcon.ADJUST,
-        title = stringResource(R.string.quality_settings_title),
-        onClick = openPresets,
-        modifier = Modifier.testTag("local-ai-quality-presets"),
-        summary = stringResource(R.string.quality_future_only)
-    )
 
     SettingsGroup(stringResource(R.string.ai_advanced_section))
     ListItem(
