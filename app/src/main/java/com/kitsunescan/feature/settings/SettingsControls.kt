@@ -39,11 +39,12 @@ internal fun <T> SettingsChoice(
         open = false
         if (value != current) onSelect(value)
     }
+    val leading: (@Composable () -> Unit)? = if (icon == null) null else { { ScanGlyph(icon) } }
     Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.CenterEnd) {
         ListItem(
             headlineContent = { Text(title) },
             supportingContent = { Text(label(current)) },
-            leadingContent = icon?.let { glyph -> { ScanGlyph(glyph) } },
+            leadingContent = leading,
             trailingContent = { ScanGlyph(ScanIcon.EXPAND_MORE) },
             colors = ListItemDefaults.colors(containerColor = Color.Transparent),
             modifier = Modifier.fillMaxWidth().testTag(tag).clickable(role = Role.Button) { open = true }
@@ -118,9 +119,10 @@ internal fun SettingsToggle(
     title: String, checked: Boolean, onChange: (Boolean) -> Unit, tag: String,
     summary: String? = null, enabled: Boolean = true
 ) {
+    val support: (@Composable () -> Unit)? = if (summary == null) null else { { Text(summary) } }
     ListItem(
         headlineContent = { Text(title) },
-        supportingContent = summary?.let { value -> { Text(value) } },
+        supportingContent = support,
         trailingContent = { Switch(checked = checked, onCheckedChange = null, enabled = enabled) },
         colors = ListItemDefaults.colors(containerColor = Color.Transparent),
         modifier = Modifier.fillMaxWidth().testTag(tag)

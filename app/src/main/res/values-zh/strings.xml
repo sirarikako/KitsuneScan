@@ -160,15 +160,15 @@
     <string name="output_unknown_only">仅设置尺寸未知的页面</string>
     <string name="output_batch_notice">仅应用于当前输出范围。有未完成编辑草稿或版本已改变时，整批更新将被拒绝。</string>
     <string name="settings">设置</string>
-    <string name="settings_appearance">外观与主题</string>
-    <string name="settings_appearance_summary">主题模式、颜色</string>
+    <string name="settings_appearance">外观与显示</string>
+    <string name="settings_appearance_summary">主题、配色与编辑画布</string>
     <string name="settings_language">语言</string>
-    <string name="settings_scanner">扫描设置</string>
+    <string name="settings_scanner">扫描与导入</string>
     <string name="settings_editor">编辑器设置</string>
     <string name="settings_about">关于 KitsuneScan</string>
     <string name="settings_licenses">设计系统许可</string>
     <string name="settings_general">常规</string>
-    <string name="settings_scan_edit">扫描与编辑</string>
+    <string name="settings_scan_edit">文档处理</string>
     <string name="settings_other">其他</string>
     <string name="settings_theme_mode">主题模式</string>
     <string name="theme_system">跟随系统</string>
@@ -230,8 +230,8 @@
     <string name="output_default_marker">默认</string>
     <string name="output_measured_margins">实测不可打印边距（可留空）</string>
     <string name="output_preset_position">位置：横向 %1$d%% / 纵向 %2$d%%</string>
-    <string name="settings_local_ai">本地 AI</string>
-    <string name="settings_local_ai_summary">默认模型、推理后端与处理配置</string>
+    <string name="settings_local_ai">去手写</string>
+    <string name="settings_local_ai_summary">纸面、边缘、彩笔与识别参数</string>
     <string name="settings_models">模型管理</string>
     <string name="settings_models_summary">导入与管理本地 ONNX 模型</string>
     <string name="ai_default_model">默认模型</string>
@@ -606,4 +606,13 @@
     <string name="crop_invalid">裁剪框无效</string>
     <string name="crop_apply_return">应用并返回</string>
     <string name="tool_write_failed">无法保留本次修改</string>
+    <string name="settings_scanner_summary">扫描方式、ML Kit 与 PDF 分辨率</string>
+    <string name="settings_engine">AI 引擎与模型</string>
+    <string name="settings_engine_summary">模型、推理后端与诊断</string>
+    <string name="settings_output">输出</string>
+    <string name="settings_print_summary">打印测试页并测量尺寸误差</string>
+    <string name="settings_about_summary">版本、项目与许可</string>
+    <string name="settings_google_summary">按下方选择的模式启动 ML Kit 扫描器。</string>
+    <string name="settings_camera_summary">使用系统相机直接拍照。</string>
+    <string name="settings_pdf_dpi">PDF 导入分辨率</string>
 </resources>

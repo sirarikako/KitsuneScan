@@ -71,7 +71,7 @@ class MlKitScannerSettingsTest {
         click("settings-open")
         click("settings-scanner")
         ui.waitUntil(20_000) { ui.onAllNodesWithTag("settings-mlkit-mode").fetchSemanticsNodes().isNotEmpty() }
-        ui.onNodeWithTag("choice-dpi-300").assertExists()
+        ui.onNodeWithTag("settings-dpi").assert(hasText("${UiPreferences(context).settings.pdfDpi} DPI"))
         listOf(R.string.editor_original, R.string.editor_enhance, R.string.editor_gray, R.string.editor_bw)
             .forEach { ui.onNodeWithText(ui.activity.getString(it)).assertDoesNotExist() }
         if (InstrumentationRegistry.getArguments().getString("comparisonScreenshots") == "true") {
