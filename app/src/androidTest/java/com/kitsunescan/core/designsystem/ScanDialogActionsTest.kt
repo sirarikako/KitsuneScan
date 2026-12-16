@@ -3,6 +3,7 @@ package com.kitsunescan.core.designsystem
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.width
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -10,6 +11,7 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.test.*
@@ -60,23 +62,21 @@ class ScanDialogActionsTest {
         }
     }
 
-    private fun assertStackedFullWidth(container: Rect? = null) {
+    private fun assertStackedAtEnd(container: Rect? = null) {
         val save = bounds("save")
         val keep = bounds("continue")
         val discard = bounds("discard")
         assertTrue(save.bottom < keep.top && keep.bottom < discard.top)
-        assertEquals(save.left, keep.left, 1f)
         assertEquals(save.right, keep.right, 1f)
-        assertEquals(save.left, discard.left, 1f)
         assertEquals(save.right, discard.right, 1f)
         if (container != null) {
-            assertEquals(container.left, save.left, 1f)
+            assertTrue(save.left > container.left)
             assertEquals(container.right, save.right, 1f)
         }
     }
 
     @Test
-    fun threeActionsKeepHorizontalOrderAndStackInReverseAtFullWidth() {
+    fun thirdActionIsAtStartAndNarrowStackIsReversedAtEnd() {
         val width = mutableStateOf(320.dp)
         val selected = mutableListOf<String>()
         ui.setContent {
@@ -89,12 +89,17 @@ class ScanDialogActionsTest {
         val discard = bounds("discard")
         val keep = bounds("continue")
         val save = bounds("save")
-        assertTrue(discard.right < keep.left && keep.right < save.left)
+        assertEquals(bounds("container").left, discard.left, 1f)
+        val gap = with(ui.density) { 8.dp.roundToPx() }.toFloat()
+        assertTrue(discard.right + gap < keep.left)
+        assertEquals(gap, save.left - keep.right, 1f)
         assertTrue(discard.bottom > keep.top && keep.bottom > save.top)
         assertEquals(bounds("container").right, save.right, 1f)
 
         ui.runOnIdle { width.value = 150.dp }
-        assertStackedFullWidth(bounds("container"))
+        assertStackedAtEnd(bounds("container"))
+        fun touch(tag: String) = ui.onNodeWithTag(tag).fetchSemanticsNode().touchBoundsInRoot
+        assertEquals(gap, touch("continue").top - touch("save").bottom, 1f)
         ui.onNodeWithTag("save").performClick()
         ui.onNodeWithTag("continue").performClick()
         ui.onNodeWithTag("discard").performClick()
@@ -134,7 +139,7 @@ class ScanDialogActionsTest {
             }
         }
         ui.onNodeWithText("Exit editing?").assertIsDisplayed()
-        assertStackedFullWidth()
+        assertStackedAtEnd()
         listOf("save" to "Apply touch-up", "continue" to "Keep editing", "discard" to "Discard")
             .forEach { (tag, label) ->
                 val button = bounds(tag)
@@ -166,18 +171,88 @@ class ScanDialogActionsTest {
     }
 
     @Test
+    fun doubleActionsUseSlotOrderAndStackAtLargeScaleEvenForShortLabels() {
+        val scale = mutableStateOf(1f)
+        val calls = mutableListOf<String>()
+        ui.setContent {
+            val density = LocalDensity.current
+            CompositionLocalProvider(LocalDensity provides Density(density.density, scale.value)) {
+                ScanDialogActionRow {
+                    ScanDialogAction(ScanDialogActionRole.Secondary, { calls.add("cancel") },
+                        Modifier.testTag("cancel")) { Text("取消") }
+                    ScanDialogAction(ScanDialogActionRole.Destructive, { calls.add("delete") },
+                        Modifier.testTag("delete")) { Text("删除") }
+                }
+            }
+        }
+        assertTrue(bounds("cancel").right < bounds("delete").left)
+        ui.runOnIdle { scale.value = 2f }
+        val cancel = bounds("cancel")
+        val delete = bounds("delete")
+        assertTrue(delete.bottom < cancel.top)
+        assertEquals(delete.right, cancel.right, 1f)
+        ui.onNodeWithTag("cancel").performClick()
+        ui.onNodeWithTag("delete").performClick()
+        ui.runOnIdle { assertEquals(listOf("cancel", "delete"), calls) }
+    }
+
+    @Test
+    fun footerInheritsThemeColorsWithoutChangingFunctionalButtonsInBody() {
+        val source = mutableStateOf(ColorSource.BRAND)
+        val dark = mutableStateOf(false)
+        val actual = mutableMapOf<String, Color>()
+        val expected = mutableMapOf<String, Color>()
+        ui.setContent {
+            val colors = scanColors(source.value, UiSettings().seed, dark.value)
+            MaterialTheme(colorScheme = colors) {
+                @Composable
+                fun Action(id: String, role: ScanDialogActionRole, color: Color) {
+                    ScanDialogAction(role, {}) {
+                        actual[id] = LocalContentColor.current
+                        expected[id] = color
+                        Text(id)
+                    }
+                }
+                ScanDialog(
+                    onDismissRequest = {},
+                    title = { Text("测试") },
+                    text = { Action("retry", ScanDialogActionRole.Primary, colors.onPrimary) },
+                    confirmButton = {
+                        ScanDialogActionRow {
+                            Action("discard", ScanDialogActionRole.Destructive, colors.error)
+                            Action("edit", ScanDialogActionRole.Secondary, colors.primary)
+                            Action("save", ScanDialogActionRole.Primary, colors.primary)
+                        }
+                    }
+                )
+            }
+        }
+        for (palette in listOf(ColorSource.BRAND, ColorSource.DYNAMIC)) {
+            for (night in listOf(false, true)) {
+                ui.runOnIdle { source.value = palette; dark.value = night }
+                ui.runOnIdle {
+                    assertEquals(4, actual.size)
+                    assertEquals(expected, actual)
+                }
+            }
+        }
+    }
+
+    @Test
     fun allRolesRenderWithMinimumTouchTargets() {
         val selected = mutableListOf<ScanDialogActionRole>()
         var minimumTouchPx = 0f
         ui.setContent {
             MaterialTheme {
                 minimumTouchPx = with(LocalDensity.current) { 48.dp.toPx() }
-                Column {
-                    ScanDialogActionRole.entries.forEach { role ->
-                        ScanDialogAction(role, { selected.add(role) },
-                            Modifier.testTag(role.name)) { Text(role.name) }
+                ScanDialog(onDismissRequest = {}, title = { Text("Roles") }, confirmButton = {
+                    Column {
+                        ScanDialogActionRole.entries.forEach { role ->
+                            ScanDialogAction(role, { selected.add(role) },
+                                Modifier.testTag(role.name)) { Text(role.name) }
+                        }
                     }
-                }
+                })
             }
         }
         ScanDialogActionRole.entries.forEach { role ->
@@ -196,8 +271,10 @@ class ScanDialogActionsTest {
         var calls = 0
         ui.setContent {
             MaterialTheme {
-                ScanDialogAction(ScanDialogActionRole.Primary, { calls++ },
-                    Modifier.testTag("apply"), enabled.value) { Text("Apply") }
+                ScanDialog(onDismissRequest = {}, title = { Text("Confirm") }, confirmButton = {
+                    ScanDialogAction(ScanDialogActionRole.Primary, { calls++ },
+                        Modifier.testTag("apply"), enabled.value) { Text("Apply") }
+                })
             }
         }
         val action = ui.onNodeWithTag("apply")

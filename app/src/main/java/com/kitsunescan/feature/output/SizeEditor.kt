@@ -3,7 +3,6 @@ package com.kitsunescan.feature.output
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -68,7 +67,7 @@ fun PhysicalSizeDialog(initial:MmSize?,aspect:Double?,title:String,dismiss:()->U
     val unknown=mode==0
     val size=runCatching{MmSize(w.toDouble(),h.toDouble())}.getOrNull()
     ScanDialog(onDismissRequest=dismiss,title={Text(title)},text={
-        Column(Modifier.verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(8.dp)){
+        Column(verticalArrangement=Arrangement.spacedBy(8.dp)){
             Text(stringResource(R.string.output_size_notice))
             OutputRadio(stringResource(R.string.output_unknown),mode==0){mode=0}
             OutputRadio(stringResource(R.string.output_standard_paper),mode==1){mode=1;if(matchingPaper(w,h)==null){w="210.0";h="297.0"}}

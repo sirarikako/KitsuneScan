@@ -58,14 +58,14 @@
 ### 2.2.1 居中弹窗动作规约
 
 - 所有居中确认弹窗使用 `ScanDialog` 和 `ScanDialogAction`；业务调用只指定语义、文案、enabled、回调及测试标识，不自行定义按钮颜色。主题色、error 色、禁用态、形状及 labelLarge 采用 M3。
-- 角色：Primary = 实心 Button；Secondary = OutlinedButton；Neutral = TextButton；Destructive = error 色 TextButton（非实心红色）。按钮采用 M3 默认视觉高度（40dp，长文案可自然增高），由 M3 minimumInteractiveComponentSize() 保证至少 48×48dp 触控目标；按钮间距 8dp；普通确认动作不附加图标。
+- 仅居中弹窗底部操作区：Primary、Secondary、Neutral 均为主题 primary 色 TextButton，Destructive 为 error 色 TextButton；角色仍各自独立，不按外观合并或重新排序。沿用 M3 禁用态及 minimumInteractiveComponentSize()，触控区至少 48×48dp，间距 8dp。浅色、深色和动态配色均从当前主题取色。
 - S01 与 S04 的文档重命名弹窗打开时自动聚焦、请求软键盘并全选原名。每次主动打开仅初始化一次，编辑、光标移动和配置重建不重新全选。
 - 普通确认（重命名、尺寸、PDF 导入、预设保存、版本切换）：左侧取消 Neutral，右侧确认 Primary。
 - 删除文档、页面、历史版本、模型、预设，以及取消剩余批处理（S12／S34）、恢复原始范围（S06）：左侧 dismissButton 为取消 Secondary，右侧 confirmButton 为执行动作 Destructive。
-- 主编辑器退出及工具异常处理：横排靠右，左到右为放弃 Destructive、继续编辑 Secondary、保存／重试 Primary，间距 8dp；通过 ScanDialogActionRow 按文案固有宽度判断是否能横排。不足时全宽等宽纵排，上到下反序为 Primary、Secondary、Destructive；长文案自然换行，极短可用高度可滚动，不能裁切或隐藏按钮。
+- 单按钮靠右；双按钮整组靠右，取消在左、确认在右。主编辑器退出及工具异常等三按钮：放弃 Destructive 单独靠左，继续编辑 Secondary 和保存／重试 Primary 成组靠右。共用 ScanDialogActionRow 按含内边距的固有宽度判断；宽度不足或字体缩放 ≥130% 时改为靠右纵排，确认／主要在上、取消／次要在中、第三操作在下。长文案自然换行，不裁切、不等宽拉伸。
 - 仅结果比较（S13）放弃未应用 AI 结果／重新处理确认使用左侧 Destructive、右侧明确文案「继续编辑」Primary，突出安全操作。所有弹窗保持原有回调、外部点击及返回语义。
 - 进度／只读通知：单一取消、关闭等使用 Neutral。扫描组件不可用：正文内纵向全宽重试 Primary、系统相机 Secondary、相册 Neutral，底部取消 Neutral。
-- 保留 AlertDialog 默认容器；双动作使用 M3 自带自适应布局。恢复中心列表项内的操作按列表语义处理，不套用底部确认规约；BottomSheet、下拉菜单、系统弹窗和全屏子页不受此规约影响。
+- 基于 M3 BasicAlertDialog 和 AlertDialogDefaults，默认 28dp 圆角、24dp 内容边距；标题 headlineSmall / onSurface，正文 bodyMedium / onSurfaceVariant。短横屏或大字体时内容整体可滚动，标题、正文和操作都可达。扫描降级正文保留全宽实心、描边和文字按钮，恢复中心列表项照旧；正文功能按钮、底部弹窗、下拉菜单、页底栏、工具栏、Snackbar、系统弹窗和全屏子页均不适用此操作区规则。
 
 ### 2.3 通用组件和导航契约
 
@@ -77,7 +77,7 @@
 | 选择 | FilterChip、SingleChoiceSegmentedButtonRow、RadioButton；多选 Checkbox；布尔偏好 Switch |
 | 列表 | ListItem、LazyColumn / LazyVerticalGrid；可选项选中有勾选语义 |
 | 菜单 | DropdownMenu：重命名、删除、排序等短动作；ModalBottomSheet：一组来源/处理方式 |
-| 反馈 | Snackbar（轻量完成/错误）、Linear/CircularProgressIndicator（真实进度）、AlertDialog（破坏性动作或费用） |
+| 反馈 | Snackbar（轻量完成/错误）、Linear/CircularProgressIndicator（真实进度）、ScanDialog（破坏性动作或费用） |
 | 画布 | 自定义 Compose Canvas/大图预览；其他非专业控件仍使用 M3 |
 | 手势与返回 | 预测式返回；先关闭当前弹层或退出选择，再返回上级；编辑未提交时保存/放弃/继续编辑 |
 | 无障碍 | 所有操作图标 contentDescription，选择与禁用语义；屏幕阅读器可访问结果与错误；200% 字体缩放可滚动，不重叠 |

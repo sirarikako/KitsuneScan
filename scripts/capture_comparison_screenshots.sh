@@ -11,6 +11,7 @@ esac
 app=com.kitsunescan
 runner="$app.test/androidx.test.runner.AndroidJUnitRunner"
 test_suite=com.kitsunescan.feature.EditorLocalAiAndTouchUpTest
+dialog_suite=com.kitsunescan.core.designsystem.ScanDialogScreenshotsTest
 
 restore_display() {
   adb shell wm size reset || true
@@ -64,6 +65,7 @@ capture_portrait() {
   adb shell wm size "${width}x${height}"
   adb shell cmd uimode night "$night"
   adb shell cmd locale set-app-locales "$app" --user 0 --locales "$locale"
+  capture "$label/dialogs" "$dialog_suite#compareFourDialogs" {single,double,delete,triple}-{before,after}.png
   capture "$label" "$test_suite#brushesInheritComparisonAndOnlyConfirmWithNewStrokes" \
     s11-handwriting.png s13-result.png s13-more.png s13-slide.png s13-discard.png s36-result.png s36-erase.png s36-magnifier.png s36-magnifier-bottom.png
   capture_workspace "$label"
@@ -134,6 +136,7 @@ fi
 if [[ "$group" == all || "$group" == layouts ]]; then
   adb shell settings put system font_scale 2.0
   capture portrait-font-200 "$test_suite#comparisonActionsAndPanelsRemainReachable" s13-adaptive-layout.png s36-adaptive-layout.png
+  capture portrait-font-200/dialogs "$dialog_suite#editorActionsRemainReachable" editor-actions.png
   capture_workspace portrait-font-200
   capture_share portrait-font-200
   capture_print portrait-font-200
@@ -141,4 +144,6 @@ if [[ "$group" == all || "$group" == layouts ]]; then
   adb shell wm user-rotation lock 1
   capture landscape-font-200 "$test_suite#comparisonActionsAndPanelsRemainReachable" s13-adaptive-layout.png s36-adaptive-layout.png
   capture_workspace landscape-font-200
+  adb shell cmd locale set-app-locales "$app" --user 0 --locales zh-CN
+  capture landscape-font-200/dialogs "$dialog_suite#editorActionsRemainReachable" editor-actions.png
 fi
