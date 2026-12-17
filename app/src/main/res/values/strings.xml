@@ -664,4 +664,6 @@
     <string name="settings_processing">Wait for processing to finish before releasing the session.</string>
     <string name="settings_model_busy">Wait until processing finishes before deleting this model.</string>
     <string name="settings_model_failed">Could not complete the model operation. Check the model file and try again.</string>
+    <string name="editor_restore_original">Restore original</string>
+    <string name="editor_restore_original_message">Restore the imported image, geometry and physical size. Crop, rotation, flip, straightening, handwriting removal, touch-ups, adjustments and filters will be cleared. You can undo this before saving.</string>
 </resources>

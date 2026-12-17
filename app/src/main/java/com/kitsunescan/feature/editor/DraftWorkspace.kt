@@ -77,6 +77,24 @@ internal fun DraftWorkspace(
     val enabled = pageTurn == null && state.toolsEnabled && !state.parameterExitPending
     val canNavigateDraft = pageTurn == null && state.canNavigateDraft
     val mainEditor = state.workspace == EditorWorkspace.main
+    var confirmRestore by remember(state.sessionId, state.draft?.workingRevisionId) { mutableStateOf(false) }
+    if (confirmRestore && mainEditor && enabled && state.canRestoreOriginal) {
+        ScanDialog(
+            onDismissRequest = { confirmRestore = false },
+            title = { Text(stringResource(R.string.editor_restore_original)) },
+            text = { Text(stringResource(R.string.editor_restore_original_message)) },
+            dismissButton = {
+                ScanDialogAction(ScanDialogActionRole.Secondary, { confirmRestore = false },
+                    Modifier.testTag("restore-original-cancel")) { Text(stringResource(R.string.cancel)) }
+            },
+            confirmButton = {
+                ScanDialogAction(ScanDialogActionRole.Destructive, {
+                    confirmRestore = false
+                    vm.restoreOriginal()
+                }, Modifier.testTag("restore-original-confirm")) { Text(stringResource(R.string.editor_restore_original)) }
+            }
+        )
+    }
     val entryDraw = vm.onEntryDraw
     val retry = stringResource(R.string.retry)
     var pageMenu by remember(state.sessionId) { mutableStateOf(false) }
@@ -99,7 +117,11 @@ internal fun DraftWorkspace(
                     enabled && (history?.future?.isNotEmpty() ?: (mainEditor && state.canRedo)),
                     vm::undo, vm::redo,
                     beforeUndo = {
-                        if (!mainEditor && state.draftPanel == EditorPanel.ADJUST && parameters != null) {
+                        if (mainEditor) {
+                            ScanIconButton(ScanIcon.RESET, stringResource(R.string.editor_restore_original),
+                                { confirmRestore = true }, Modifier.testTag("editor-restore-original"),
+                                visualReady && enabled && state.canRestoreOriginal)
+                        } else if (state.draftPanel == EditorPanel.ADJUST && parameters != null) {
                             val reset = Adjustment(filter = parameters.value.filter)
                             ScanIconButton(ScanIcon.RESET, stringResource(R.string.editor_reset), { vm.adjustment(reset) },
                                 Modifier.testTag("adjust-reset"), visualReady && enabled && parameters.value != reset)

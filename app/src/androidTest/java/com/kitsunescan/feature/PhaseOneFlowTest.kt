@@ -14,6 +14,8 @@ import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import com.kitsunescan.MainActivity
+import com.kitsunescan.core.data.AdjustmentRow
+import com.kitsunescan.core.data.MaskRow
 import com.kitsunescan.core.data.RestorationRow
 import com.kitsunescan.core.data.ScanData
 import com.kitsunescan.core.designsystem.UiPreferences
@@ -424,6 +426,108 @@ class PhaseOneFlowTest {
         assertEquals(PageFilter.BLACK_WHITE, Adjustment.parse(saved.adjustment?.parametersJson).filter)
     }
 
+    @Test fun restoreOriginalAfterPruningHistoryIsOneDraftStep() {
+        val seed = seedPage(finePrint = true)
+        val source = data()
+        val repo = source.documents
+        val baseline = runBlocking {
+            val asset = repo.renderSnapshot(seed).page.sourceAssetId
+            // Import-time dimensions differ from a later user calibration, even though both
+            // identity geometries have the same pixels. Neither comes from version history.
+            val page = repo.appendPage(checkNotNull(documentId), asset, 80, 120,
+                physicalWidthMm = 80.0, physicalHeightMm = 120.0)
+            repo.renderSnapshot(page.id)
+        }
+        val page = baseline.page.id
+        runBlocking {
+            val sized = repo.savePhysicalSize(repo.beginDraft(page), MmSize(40.0, 60.0))
+            val g = repo.renderSnapshot(page, sized.workingRevisionId).geometry
+            val cropped = repo.saveEditorChange(sized, GeometryEdits.rotateRight(
+                GeometryEdits.flip(GeometryEdits.crop(g, .1f, .1f, .9f, .9f), horizontal = true)), null)
+            repo.commitDraft(page, cropped.token, cropped.generation)
+        }
+        seedAlignedRestoration(source, page, validRgbReference = true)
+        val edited = runBlocking {
+            val s = repo.renderSnapshot(page)
+            val masked = repo.saveMaskChange(repo.beginDraft(page),
+                MaskRow(UUID.randomUUID().toString(), s.geometry.id, "[[0,0,0.5,0.5]]"))
+            val adjusted = repo.saveEditorChange(masked, null, AdjustmentRow(UUID.randomUUID().toString(), page,
+                Adjustment(brightness = 20, filter = PageFilter.GRAYSCALE).json()))
+            repo.commitDraft(page, adjusted.token, adjusted.generation)
+            repo.deleteHistoricalRevision(page, baseline.revision.id)
+            repo.renderSnapshot(page)
+        }
+        fun restore() {
+            click("editor-restore-original")
+            click("restore-original-confirm")
+            awaitEnabled("editor-undo")
+            val s = checkNotNull(editor().state.value.snapshot)
+            assertEquals(baseline.geometry, s.geometry)
+            assertNull(s.restoration); assertNull(s.mask); assertNull(s.adjustment)
+            assertEquals(baseline.page.sourceAssetId, s.page.sourceAssetId)
+            ui.onNodeWithTag("editor-restore-original").assertIsNotEnabled()
+            assertEquals(edited.revision, runBlocking { repo.current(page) })
+        }
+        open(page)
+        click("editor-restore-original")
+        click("restore-original-cancel")
+        assertEquals(edited.revision, editor().state.value.snapshot?.revision)
+        ui.onNodeWithTag("editor-undo").assertIsNotEnabled()
+        restore()
+        click("editor-undo")
+        awaitEnabled("editor-redo")
+        assertEquals(edited, editor().state.value.snapshot)
+        ui.onNodeWithTag("editor-undo").assertIsNotEnabled()
+        click("editor-redo")
+        awaitEnabled("editor-undo")
+        click("editor-back")
+        click("editor-discard")
+        awaitEnabled("page-" + page)
+        assertEquals(edited, runBlocking { repo.renderSnapshot(page) })
+        click("page-" + page)
+        restore()
+        click("editor-done")
+        awaitEnabled("page-" + page)
+        click("page-" + page)
+        awaitEnabled("editor-tab-0")
+        ui.onNodeWithTag("editor-restore-original").assertIsNotEnabled()
+        val saved = runBlocking { repo.renderSnapshot(page) }
+        assertEquals(baseline.geometry, saved.geometry)
+        assertNull(saved.restoration); assertNull(saved.mask); assertNull(saved.adjustment)
+        runBlocking {
+            assertEquals(edited, repo.renderSnapshot(page, edited.revision.id))
+            listOf(saved.page.sourceAssetId, checkNotNull(edited.restoration).outputAssetId).forEach {
+                source.assets.openVerified(it).use { input -> assertTrue(input.read() >= 0) }
+            }
+        }
+    }
+
+    @Test fun restoreOriginalHandlesCropOnlyAndL4OnlyWithoutAi() {
+        val page = seedPage()
+        open(page)
+        awaitEnabled("editor-tab-0")
+        ui.onNodeWithTag("editor-restore-original").assertIsNotEnabled()
+        val original = editor().state.value.snapshot!!.geometry
+        enterGeometry()
+        click("geometry-rotate")
+        click("editor-rotate")
+        click("geometry-back")
+        click("editor-restore-original")
+        click("restore-original-confirm")
+        awaitEnabled("editor-undo")
+        assertEquals(original, editor().state.value.snapshot?.geometry)
+        click("editor-tab-2")
+        click("filter-GRAYSCALE")
+        click("editor-back")
+        click("editor-restore-original")
+        click("restore-original-confirm")
+        awaitEnabled("editor-undo")
+        assertNull(editor().state.value.snapshot?.adjustment)
+        click("editor-undo")
+        awaitEnabled("editor-redo")
+        assertEquals(PageFilter.GRAYSCALE, Adjustment.parse(editor().state.value.snapshot?.adjustment?.parametersJson).filter)
+    }
+
     @Test fun originalPageAdjustmentResetAndFilterUndoRedo() {
         val page = seedPage()
         open(page)
@@ -553,6 +657,7 @@ class PhaseOneFlowTest {
                 assertTrue("Expected 96dp canvas in $bounds", bounds.height >= minimumCanvas && bounds.width >= minimumCanvas)
             }
             assertCanvas()
+            assertTopActions("editor-restore-original", "editor-undo", "editor-redo")
             assertTopActions("editor-undo", "editor-redo", "editor-done")
             observe("s05-workspace", started)
 

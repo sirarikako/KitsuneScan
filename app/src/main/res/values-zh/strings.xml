@@ -657,4 +657,6 @@
     <string name="settings_processing">任务正在处理，请在结束后释放 Session。</string>
     <string name="settings_model_busy">正在处理任务，请等待结束后再删除此模型。</string>
     <string name="settings_model_failed">模型操作失败，请检查模型文件后重试。</string>
+    <string name="editor_restore_original">恢复原图</string>
+    <string name="editor_restore_original_message">恢复最初导入的图像、几何及物理尺寸，清除裁剪、旋转、翻转、拉正、去手写、局部修整、调整及滤镜。保存前可撤销。</string>
 </resources>

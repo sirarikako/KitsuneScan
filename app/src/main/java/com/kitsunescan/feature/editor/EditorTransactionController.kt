@@ -206,6 +206,17 @@ internal class EditorTransactionController(
         }
     }
 
+    fun restoreOriginal() {
+        val state = editor.current
+        if (!state.canRestoreOriginal) return
+        val original = checkNotNull(state.snapshot?.sourceGeometry)
+        operation { source, active ->
+            // Same optimistic draft write and preview/undo publication as the other S05 edits;
+            // omitting L2–L4 references clears them only in the newly created revision.
+            publish(active, source.documents.saveDraft(active.pageId, active.token, active.generation, original.id))
+        }
+    }
+
     fun physicalSize(size: MmSize?) = operation { source, active ->
         publish(active, source.documents.savePhysicalSize(active, size))
     }

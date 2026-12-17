@@ -594,6 +594,8 @@ class EditorViewModel(app: Application, private val savedState: SavedStateHandle
     internal fun deleteHistoricalRevision(revisionId: String, generation: Long) =
         transactions.deleteHistoricalRevision(revisionId, generation)
 
+    fun restoreOriginal() = transactions.restoreOriginal()
+
     fun physicalSize(size: MmSize?) {
         if (editor.current.workspace == EditorWorkspace.main) transactions.physicalSize(size)
     }
