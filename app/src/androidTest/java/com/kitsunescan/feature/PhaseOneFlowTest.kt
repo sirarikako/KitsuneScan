@@ -446,7 +446,7 @@ class PhaseOneFlowTest {
                 GeometryEdits.flip(GeometryEdits.crop(g, .1f, .1f, .9f, .9f), horizontal = true)), null)
             repo.commitDraft(page, cropped.token, cropped.generation)
         }
-        seedAlignedRestoration(source, page, validRgbReference = true)
+        seedAlignedRestoration(source, page, white = null, validRgbReference = true)
         val edited = runBlocking {
             val s = repo.renderSnapshot(page)
             val masked = repo.saveMaskChange(repo.beginDraft(page),
@@ -583,7 +583,7 @@ class PhaseOneFlowTest {
             if (!capture) return
             val memory = Debug.MemoryInfo().also(Debug::getMemoryInfo)
             samples.add("$screen,${SystemClock.elapsedRealtime() - readyFrom},${memory.totalPss}")
-            val image = if (screen == "s11-workspace") {
+            val image = if (screen == "s11-workspace" || screen == "s05-restore-original") {
                 ui.awaitScreenshotFrames(screen)
                 checkNotNull(InstrumentationRegistry.getInstrumentation().uiAutomation.takeScreenshot())
             } else {
@@ -680,6 +680,10 @@ class PhaseOneFlowTest {
             click("geometry-back")
             click("editor-next")
             awaitEnabled("editor-tab-4")
+            click("editor-restore-original")
+            awaitEnabled("restore-original-confirm")
+            observe("s05-restore-original", SystemClock.elapsedRealtime())
+            click("restore-original-cancel")
 
             started = SystemClock.elapsedRealtime()
             click("editor-tab-1")
