@@ -13,26 +13,62 @@ import com.kitsunescan.core.data.ScanData
 import java.io.File
 import kotlinx.coroutines.*
 
+/** Private cache only. Protect generated, staged, restored picker and copying files.
+ * The ViewModel restores its picker reservation before starting share recovery. */
+internal object CardPdfTemps {
+    private const val PREFIX = "s38-save-"
+    private const val TTL = 24 * 60 * 60 * 1000L
+    private val owned = Regex("""s38-save--?[0-9]+\.pdf""")
+    private val active = mutableMapOf<File, Int>()
+
+    @Synchronized fun restore(dir: File, name: String): File? {
+        if (!owned.matches(name)) return null
+        val file = File(dir, name)
+        active[file] = (active[file] ?: 0) + 1
+        return file
+    }
+
+    @Synchronized fun create(dir: File): File {
+        recover(dir)
+        return File.createTempFile(PREFIX, ".pdf", dir).also { active[it] = 1 }
+    }
+
+    @Synchronized fun release(file: File) {
+        val count = active[file] ?: return
+        if (count > 1) active[file] = count - 1 else {
+            active.remove(file)
+            file.delete()
+        }
+    }
+
+    @Synchronized fun recover(dir: File) {
+        val expiry = System.currentTimeMillis() - TTL
+        dir.listFiles()?.forEach { file ->
+            if (owned.matches(file.name) && file !in active && file.isFile &&
+                file.lastModified() in 1L until expiry) file.delete()
+        }
+    }
+}
+
 /** Owned by DocumentsViewModel. No Activity, launcher, layout draft or purpose in saved state. */
 internal class CardPdfSave(
     private val app: Context, private val scope: CoroutineScope, private val state: SavedStateHandle
 ) {
     private companion object {
         const val KEY = "cardPdfPicker"
-        const val PREFIX = "s38-save-"
     }
 
     private var work by mutableStateOf<Job?>(null)
     private var staged by mutableStateOf<File?>(null)
-    private var pending by mutableStateOf(state.get<String>(KEY)?.let { File(app.cacheDir, it) })
+    private var pending by mutableStateOf(state.get<String>(KEY)?.let { CardPdfTemps.restore(app.cacheDir, it) })
     var notice by mutableStateOf<Int?>(null)
     val ready get() = staged != null
     val busy get() = work != null || ready || pending != null
 
     init {
         scope.coroutineContext[Job]?.invokeOnCompletion {
-            staged?.delete()
-            pending?.delete()
+            staged?.let(CardPdfTemps::release)
+            pending?.let(CardPdfTemps::release)
         }
     }
 
@@ -48,11 +84,7 @@ internal class CardPdfSave(
                 }
                 // Fully render before CreateDocument can create an empty file in the chosen folder.
                 val file = withContext(Dispatchers.IO) {
-                    val dir = app.cacheDir
-                    val expiry = System.currentTimeMillis() - 24 * 60 * 60 * 1000L
-                    dir.listFiles { f -> f.name.startsWith(PREFIX) && f.name.endsWith(".pdf") }
-                        ?.filter { it.lastModified() < expiry }?.forEach { it.delete() }
-                    val pdf = File.createTempFile(PREFIX, ".pdf", dir)
+                    val pdf = CardPdfTemps.create(app.cacheDir)
                     temp = pdf
                     pdf.outputStream().use { CardArtwork(data.renderer, plan, pages).pdf(it) }
                     pdf
@@ -65,7 +97,7 @@ internal class CardPdfSave(
             } catch (_: OutOfMemoryError) { notice = R.string.card_memory }
             catch (_: Exception) { notice = R.string.output_failed }
             finally {
-                temp?.delete()
+                temp?.let(CardPdfTemps::release)
                 work = null
             }
         }
@@ -77,7 +109,7 @@ internal class CardPdfSave(
         work?.cancel()
         staged?.let {
             staged = null
-            it.delete()
+            CardPdfTemps.release(it)
             notice = R.string.output_cancelled
         }
     }
@@ -100,7 +132,7 @@ internal class CardPdfSave(
         pending = null
         state.remove<String>(KEY)
         if (uri == null) {
-            file.delete()
+            CardPdfTemps.release(file)
             notice = R.string.output_cancelled
             return
         }
@@ -114,12 +146,21 @@ internal class CardPdfSave(
                     var created = false
                     var complete = false
                     try {
-                        require(uri.scheme == ContentResolver.SCHEME_CONTENT)
-                        val size = resolver.query(uri, arrayOf(OpenableColumns.SIZE), null, null, null)?.use {
-                            if (it.moveToFirst() && !it.isNull(0)) it.getLong(0) else null
+                        // A failed/unknown size probe is NOT evidence that this is an empty,
+                        // newly created target. Do not open a truncating stream or delete it.
+                        val empty = try {
+                            uri.scheme == ContentResolver.SCHEME_CONTENT &&
+                                resolver.query(uri, arrayOf(OpenableColumns.SIZE), null, null, null)?.use {
+                                    val column = it.getColumnIndex(OpenableColumns.SIZE)
+                                    column >= 0 && it.moveToFirst() &&
+                                        it.getType(column) == android.database.Cursor.FIELD_TYPE_INTEGER &&
+                                        it.getLong(column) == 0L
+                                } == true
+                        } catch (_: Exception) { false }
+                        if (!empty) {
+                            notice = R.string.card_check_file
+                            return@withContext
                         }
-                        // CreateDocument returns a fresh destination. Never overwrite or remove existing data.
-                        check(size == null || size <= 0L)
                         created = true
                         owner.ensureActive()
                         file.inputStream().use { input ->
@@ -150,7 +191,7 @@ internal class CardPdfSave(
                     }
                 }
             } finally {
-                file.delete()
+                CardPdfTemps.release(file)
                 work = null
             }
         }

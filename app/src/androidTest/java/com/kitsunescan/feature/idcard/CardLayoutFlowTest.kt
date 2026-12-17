@@ -199,6 +199,78 @@ class CardLayoutFlowTest {
         } finally { bmp.recycle() }
     }
 
+    private data class CardFrame(
+        val top: Float, val actionBottom: Float, val barTop: Float, val height: Int,
+        val nav: Int, val status: Int
+    )
+
+    private fun frame(): CardFrame {
+        ui.waitForIdle()
+        val top = ui.onNodeWithTag("card-back").fetchSemanticsNode().boundsInRoot.top
+        val button = ui.onNodeWithTag("card-save").fetchSemanticsNode().boundsInRoot.bottom
+        val bar = ui.onNodeWithTag("card-bottom-bar").fetchSemanticsNode().boundsInRoot
+        return ui.runOnIdle {
+            val decor = ui.activity.window.decorView
+            val content = ui.activity.findViewById<android.view.ViewGroup>(android.R.id.content)
+            val position = IntArray(2)
+            content.getChildAt(0).getLocationOnScreen(position)
+            val bounds = ui.activity.windowManager.currentWindowMetrics.bounds
+            // Window pan can move every Compose node together, leaving root-relative checks green.
+            val y = position[1] - bounds.top
+            assertEquals("window panned", 0, y)
+            val insets = decor.rootWindowInsets
+            CardFrame(top + y, button + y, bar.top + y, bounds.height(),
+                insets.getInsets(WindowInsets.Type.navigationBars()).bottom,
+                insets.getInsets(WindowInsets.Type.statusBars()).top)
+        }
+    }
+
+    private fun assertFrame(before: CardFrame, keyboard: Int) {
+        val now = frame()
+        assertTrue("top bar under status bar: $now", now.top >= now.status)
+        assertEquals("top bar moved", before.top, now.top, 1f)
+        assertEquals(before.height, now.height)
+        // The normal button-to-navigation gap must be identical above the IME, not doubled.
+        val edge = now.height - maxOf(keyboard, now.nav)
+        val rest = before.height - before.nav
+        assertEquals("action gap, ime=$keyboard", rest - before.actionBottom, edge - now.actionBottom, 2f)
+        assertEquals("toolbar gap, ime=$keyboard", rest - before.barTop, edge - now.barTop, 2f)
+        val scroll = ui.onNodeWithTag("card-scroll").fetchSemanticsNode().boundsInRoot
+        assertTrue("scroll overlaps toolbar", scroll.bottom <= now.barTop + 1f)
+    }
+
+    @Suppress("DEPRECATION")
+    @Test fun cardOnlyScrollsTheFormDuringImeOpenAndClose() {
+        seed(2)
+        click("document-$doc")
+        await("page-" + ids[0])
+        click("document-more")
+        click("card-layout-open")
+        await("card-save")
+        val decor = ui.runOnIdle {
+            val flags = android.view.WindowManager.LayoutParams.SOFT_INPUT_MASK_ADJUST
+            assertEquals(android.view.WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE,
+                ui.activity.window.attributes.softInputMode and flags)
+            ui.activity.window.decorView
+        }
+        val original = ui.runOnIdle { checkNotNull(decor.rootWindowInsets) }
+        val before = frame()
+        assertFrame(before, 0)
+        // Deterministic intermediate frames even on runners with hardware keyboard/animations off.
+        val full = before.height / 3
+        try {
+            for (h in listOf(full / 4, full / 2, full, full / 2, full / 4)) {
+                ui.runOnIdle {
+                    decor.dispatchApplyWindowInsets(WindowInsets.Builder(original)
+                        .setInsets(WindowInsets.Type.ime(), Insets.of(0, 0, 0, h))
+                        .setVisible(WindowInsets.Type.ime(), true).build())
+                }
+                assertFrame(before, h)
+            }
+        } finally { ui.runOnIdle { decor.dispatchApplyWindowInsets(original) } }
+        assertFrame(before, 0)
+    }
+
     @Test fun portraitWatermarkAndSharedFiles() {
         seed(2)
         val before = runBlocking { data.documents.outputSnapshots(doc) }
@@ -251,6 +323,8 @@ class CardLayoutFlowTest {
         click("card-date")
         date.assertIsOn()
         shot("s38-on", "card-limit")
+        val resting = frame()
+        assertFrame(resting, 0)
         click("card-limit")
         limit.assertIsOn()
         val field = ui.onNodeWithTag("card-purpose")
@@ -258,15 +332,26 @@ class CardLayoutFlowTest {
             .fetchSemanticsNodes().isNotEmpty() }
         fun ime(visible: Boolean) {
             if (!capture) return // Screenshot job explicitly enables the software keyboard.
+            val type = WindowInsets.Type.ime()
             ui.waitUntil(10_000) {
                 ui.runOnUiThread {
-                    ui.activity.window.decorView.rootWindowInsets.isVisible(WindowInsets.Type.ime()) == visible
+                    val insets = ui.activity.window.decorView.rootWindowInsets
+                    insets.isVisible(type) == visible &&
+                        if (visible) insets.getInsets(type).bottom > resting.nav
+                        else insets.getInsets(type).bottom == 0
                 }
             }
-            ui.waitForIdle()
+            ui.awaitScreenshotFrames("s38-ime-$visible")
+            val keyboard = ui.runOnIdle { ui.activity.window.decorView.rootWindowInsets.getInsets(type).bottom }
+            assertFrame(resting, keyboard)
         }
         ime(true)
         field.assertIsFocused().assertIsDisplayed()
+        if (capture) {
+            val input = field.fetchSemanticsNode().boundsInRoot
+            assertTrue("field under toolbar", input.bottom <= frame().barTop)
+            assertTrue("field clipped", input.height >= 55 * app.resources.displayMetrics.density)
+        }
         shot("s38-keyboard")
         field.performTextInput("测试")
         field.assertTextContains("测试")
@@ -282,6 +367,8 @@ class CardLayoutFlowTest {
             assertTrue("manual scroll: $initial -> $moved", moved < initial)
             ui.awaitScreenshotFrames("s38-manual-scroll")
             assertEquals(moved, position(), 1f)
+            ime(true)
+            shot("s38-manual")
             field.assertIsFocused().performScrollTo()
         }
         click("card-limit")
@@ -297,6 +384,7 @@ class CardLayoutFlowTest {
         ime(false)
         ui.waitForIdle()
         field.assertIsNotFocused().assertTextContains("测试")
+        shot("s38-closed")
         shot("s38-purpose", "card-purpose")
         shot("s38-marked", "card-FRONT-label")
         val captured = CopyOnWriteArrayList<Intent>()

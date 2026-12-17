@@ -14,7 +14,7 @@
     <string name="card_save_pdf">保存为 PDF 文件</string>
     <string name="card_share_image">作为图片分享</string>
     <string name="card_share_pdf">作为 PDF 文件分享</string>
-    <string name="card_check_file">保存未完成，请在所选位置检查并删除残留文件。</string>
+    <string name="card_check_file">保存未完成，请检查所选位置的文件。</string>
     <string name="card_saved">已保存到相册 Pictures/KitsuneScan</string>
     <string name="card_dimensions">证件尺寸</string>
     <string name="card_paper">输出纸张</string>

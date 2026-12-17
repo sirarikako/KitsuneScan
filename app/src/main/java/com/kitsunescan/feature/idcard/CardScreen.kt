@@ -189,7 +189,7 @@ internal fun CardLayoutScreen(activity: Activity, data: ScanData, session: CardS
     }
     BackHandler(onBack = back)
     Scaffold(
-        modifier = Modifier.imePadding(),
+        modifier = Modifier.fillMaxSize(),
         containerColor = MaterialTheme.colorScheme.surface,
         topBar = {
             ScanTopBar(title = { Text(stringResource(R.string.card_layout_title)) },
@@ -198,7 +198,10 @@ internal fun CardLayoutScreen(activity: Activity, data: ScanData, session: CardS
         },
         snackbarHost = { SnackbarHost(snackbar) },
         bottomBar = {
-            BottomAppBar {
+            // Leave the window and the top bar at full size. imePadding consumes the IME
+            // here; Material handles only any remaining navigation bar inset. Scaffold
+            // then passes the measured bottom area to the scrolling content exactly once.
+            BottomAppBar(modifier = Modifier.imePadding().testTag("card-bottom-bar")) {
                 ScanTool(ScanIcon.EXPORT, stringResource(R.string.card_save), { menu = CardMenu.SAVE },
                     Modifier.weight(1f).testTag("card-save"), canOutput)
                 ScanTool(ScanIcon.SHARE, stringResource(R.string.output_share), { menu = CardMenu.SHARE },
