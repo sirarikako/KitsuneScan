@@ -68,11 +68,10 @@ internal fun WorkspaceMainTools(
     enabled: Boolean,
     previewReady: Boolean,
     busy: Boolean,
-    onUnavailableResultToolClick: (String) -> Unit,
-    onResultToolHintAvailabilityChanged: (String?) -> Unit = {},
+    onUnavailableBrushClick: (String) -> Unit,
+    onBrushHintAvailabilityChanged: (String?) -> Unit = {},
     openCrop: () -> Unit
 ) {
-    // Resolve the aligned result and any reference check once for all three S05 tools.
     val access = snapshot?.let { brushAccess(it, vm) }
     val accessReason = access?.reason?.let { stringResource(it) }
     val unavailableReason = accessReason ?: when {
@@ -81,13 +80,13 @@ internal fun WorkspaceMainTools(
         else -> null
     }
     val canUseTools = enabled && snapshot != null && previewReady
-    val resultToolsEnabled = canUseTools && access == BrushAccess.AVAILABLE
-    val activeResultToolHint = accessReason.takeIf { canUseTools && !resultToolsEnabled }
-    LaunchedEffect(activeResultToolHint) {
-        onResultToolHintAvailabilityChanged(activeResultToolHint)
+    val brushEnabled = canUseTools && access == BrushAccess.AVAILABLE
+    val activeBrushHint = accessReason.takeIf { canUseTools && !brushEnabled }
+    LaunchedEffect(activeBrushHint) {
+        onBrushHintAvailabilityChanged(activeBrushHint)
     }
-    val disabledTap: (() -> Unit)? = activeResultToolHint?.let { hint ->
-        { if (vm.state.value.snapshot == snapshot) onUnavailableResultToolClick(hint) }
+    val disabledTap: (() -> Unit)? = activeBrushHint?.let { hint ->
+        { if (vm.state.value.snapshot == snapshot) onUnavailableBrushClick(hint) }
     }
     Row(
         Modifier.fillMaxWidth().padding(horizontal = 8.dp).testTag("editor-main-tools"),
@@ -108,32 +107,24 @@ internal fun WorkspaceMainTools(
             Modifier.weight(1f).testTag("editor-tab-0"),
             canUseTools
         )
-        @Composable
-        fun ResultTool(icon: ScanIcon, label: String, tag: String, fullLabel: String = label, open: () -> Unit) {
-            ScanTool(
-                icon,
-                label,
-                {
-                    // Reject a stale or programmatically invoked disabled action as well as a tap.
-                    if (resultToolsEnabled && vm.state.value.snapshot == snapshot) open()
-                },
-                Modifier.weight(1f).testTag(tag).semantics {
-                    contentDescription = fullLabel
-                    if (unavailableReason != null) stateDescription = unavailableReason
-                },
-                enabled = resultToolsEnabled,
-                onDisabledClick = disabledTap
-            )
-        }
-        ResultTool(
+        val brushTitle = stringResource(R.string.brush_title)
+        ScanTool(
             ScanIcon.ERASER, stringResource(R.string.brush_toolbar_label),
-            "editor-tab-4", stringResource(R.string.brush_title)
-        ) { vm.openWorkspaceBrush() }
-        ResultTool(ScanIcon.ADJUST, stringResource(R.string.editor_adjust), "editor-tab-1") {
-            vm.setPanel(EditorPanel.ADJUST)
-        }
-        ResultTool(ScanIcon.PALETTE, stringResource(R.string.editor_filters), "editor-tab-2") {
-            vm.setPanel(EditorPanel.FILTER)
-        }
+            { if (brushEnabled && vm.state.value.snapshot == snapshot) vm.openWorkspaceBrush() },
+            Modifier.weight(1f).testTag("editor-tab-4").semantics {
+                contentDescription = brushTitle
+                if (unavailableReason != null) stateDescription = unavailableReason
+            },
+            enabled = brushEnabled,
+            onDisabledClick = disabledTap
+        )
+        ScanTool(
+            ScanIcon.ADJUST, stringResource(R.string.editor_adjust), { vm.setPanel(EditorPanel.ADJUST) },
+            Modifier.weight(1f).testTag("editor-tab-1"), canUseTools
+        )
+        ScanTool(
+            ScanIcon.PALETTE, stringResource(R.string.editor_filters), { vm.setPanel(EditorPanel.FILTER) },
+            Modifier.weight(1f).testTag("editor-tab-2"), canUseTools
+        )
     }
 }
