@@ -13,7 +13,20 @@ runner="$app.test/androidx.test.runner.AndroidJUnitRunner"
 test_suite=com.kitsunescan.feature.EditorLocalAiAndTouchUpTest
 dialog_suite=com.kitsunescan.core.designsystem.ScanDialogScreenshotsTest
 
+# CI uses a hardware keyboard. Enable the real IME only for the S38 capture,
+# restoring the original emulator preference even on a failed assertion.
+card_ime_before=""
+restore_card_ime() {
+  case "$card_ime_before" in
+    "") return ;;
+    null) adb shell settings delete secure show_ime_with_hard_keyboard ;;
+    *) adb shell settings put secure show_ime_with_hard_keyboard "$card_ime_before" ;;
+  esac
+  card_ime_before=""
+}
+
 restore_display() {
+  restore_card_ime || true
   adb shell wm size reset || true
   adb shell wm density reset || true
   adb shell cmd uimode night auto || true
@@ -97,8 +110,11 @@ capture_portrait() {
       entry.png engine.png returned.png
   done
   capture "$label/reuse" "$test_suite#editorPreviewRoundTrips" editor-reuse.csv editor-reuse-nanos.txt
+  card_ime_before=$(adb shell settings get secure show_ime_with_hard_keyboard | tr -d '\r')
+  adb shell settings put secure show_ime_with_hard_keyboard 1
   capture "$label/id-card" 'com.kitsunescan.feature.idcard.CardLayoutFlowTest#portraitWatermarkAndSharedFiles' \
-    s38-off.png s38-off-options.png s38-on.png s38-purpose.png s38-marked.png s38-test.png s38-test.pdf
+    s38-off.png s38-off-options.png s38-on.png s38-keyboard.png s38-input.png s38-purpose.png s38-marked.png s38-test.png s38-test.pdf
+  restore_card_ime
   capture_share "$label"
   capture_print "$label"
 }

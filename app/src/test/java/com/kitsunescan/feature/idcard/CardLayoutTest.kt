@@ -28,8 +28,8 @@ class CardLayoutTest {
         assertEquals(changed.back, changed.swap().front)
         assertEquals(changed, changed.swap().swap())
         assertEquals(a, a.rotate().rotate().rotate().rotate())
-        assertFalse(b.rotate().compatible)
-        assertTrue(b.rotate().rotate().compatible)
+        assertTrue(b.rotate().showSizeHint)
+        assertFalse(b.rotate().rotate().showSizeHint)
         assertTrue(runCatching { both.put(Side.FRONT, b) }.isFailure)
         val replacement = Face("c", 1079, 1712)
         assertEquals(1, both.put(Side.FRONT, replacement).front!!.turns)
@@ -60,24 +60,39 @@ class CardLayoutTest {
         assertFalse(onlyBack.fits(Margins(0.0, 0.0, 0.0, 6.0)))
     }
 
-    @Test fun strictRatioToleranceAndNoEmptyOutput() {
+    @Test fun fivePercentIsInclusiveAndMismatchNeverBlocksOutput() {
         a4.validate()
-        assertTrue(Face("crop", 1011, 638).compatible)
-        assertTrue(Face("exact", 8560, 5398).compatible)
-        assertTrue(Face("limit", 856000, 542499).compatible)
-        assertFalse(Face("outside", 856000, 542500).compatible)
+        for (width in listOf(8132, 8560, 8988)) {
+            assertFalse(Face("crop", width, 5398).showSizeHint)
+            assertFalse(Face("vertical", 5398, width).showSizeHint)
+        }
+        for (width in listOf(8131, 8989)) {
+            val face = Face("outside", width, 5398)
+            assertTrue(face.showSizeHint)
+            a4.copy(faces = Faces(face)).validate()
+        }
+        a4.copy(faces = Faces(a.rotate())).validate()
         assertTrue(runCatching { a4.copy(faces = Faces()).validate() }.isFailure)
-        assertTrue(runCatching { a4.copy(faces = Faces(a.rotate())).validate() }.isFailure)
+        assertTrue(runCatching { a4.copy(paper = MmSize(80.0, 100.0)).validate() }.isFailure)
     }
 
     @Test fun independentWatermarkFieldsAndCalendarYear() {
-        val date = LocalDate.of(2025, 12, 31)
-        val off = Mark(restricted = true, purpose = "  测试  ")
-        assertTrue(off.lines(date).isEmpty())
-        val on = off.copy(enabled = true)
-        assertEquals(listOf("2025-12-31", "仅限测试使用"), on.lines(date))
-        assertEquals(listOf("仅限测试使用"), on.copy(date = false).lines(date))
-        assertEquals(listOf("2025-12-31"), on.copy(restricted = false).lines(date))
-        assertTrue(on.copy(date = false, purpose = " ").lines(date).isEmpty())
+        val day = LocalDate.of(2025, 12, 31)
+        val off = Mark().edited("  测试  ")
+        assertTrue(off.lines(day).isEmpty())
+        val on = off.copy(date = true, restricted = true)
+        assertEquals(listOf("2025-12-31", "仅限测试使用"), on.lines(day))
+        assertEquals(listOf("仅限测试使用"), on.copy(date = false).lines(day))
+        assertEquals(listOf("2025-12-31"), on.copy(restricted = false).lines(day))
+        assertTrue(on.copy(date = false, purpose = " ").lines(day).isEmpty())
+    }
+
+    @Test fun purposeLimitPreservesWholeUnicodeCharactersAndSessionDraft() {
+        val expected = "测".repeat(29) + "𠮷"
+        val mark = Mark().edited(expected + "超出")
+        assertEquals(expected, mark.purpose)
+        assertTrue(mark.lines(LocalDate.now()).isEmpty())
+        assertEquals(listOf("仅限${expected}使用"), mark.copy(restricted = true).lines(LocalDate.now()))
+        assertEquals("合同  核验", mark.edited("合同\r\n核验").purpose)
     }
 }

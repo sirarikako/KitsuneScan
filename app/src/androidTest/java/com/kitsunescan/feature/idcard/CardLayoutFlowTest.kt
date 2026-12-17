@@ -7,7 +7,12 @@ import android.content.IntentFilter
 import android.graphics.*
 import android.graphics.pdf.PdfRenderer
 import android.net.Uri
+import android.os.CancellationSignal
 import android.os.ParcelFileDescriptor
+import android.print.PageRange
+import android.provider.MediaStore
+import android.provider.MediaStore.Images.Media
+import android.view.WindowInsets
 import android.print.PrintAttributes
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.*
@@ -25,7 +30,10 @@ import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.util.concurrent.CopyOnWriteArrayList
-import kotlinx.coroutines.runBlocking
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicReference
+import kotlinx.coroutines.*
 import org.junit.*
 import org.junit.Assert.*
 import org.junit.runner.RunWith
@@ -91,9 +99,9 @@ class CardLayoutFlowTest {
         ui.onNodeWithTag(tag).performSemanticsAction(SemanticsActions.OnClick) { it() }
     }
 
-    private fun shot(name: String, tag: String) {
+    private fun shot(name: String, tag: String? = null) {
         if (!capture) return
-        ui.onNodeWithTag(tag).performScrollTo()
+        if (tag != null) ui.onNodeWithTag(tag).performScrollTo()
         ui.waitForIdle()
         ui.awaitScreenshotFrames(name)
         artifacts.mkdirs()
@@ -120,12 +128,25 @@ class CardLayoutFlowTest {
         await("card-save")
         checkPage(Side.FRONT, 2)
         checkPage(Side.BACK, 3)
+        val swap = ui.onNodeWithTag("card-swap").fetchSemanticsNode().boundsInRoot
+        val rotate = ui.onNodeWithTag("card-BACK-rotate").fetchSemanticsNode().boundsInRoot
+        val remove = ui.onNodeWithTag("card-BACK-remove").fetchSemanticsNode().boundsInRoot
+        assertEquals(rotate.center.y, swap.center.y, 1f)
+        assertTrue(swap.right <= rotate.left && rotate.right <= remove.left)
+        val height = ui.onNodeWithTag("card-FRONT").fetchSemanticsNode().boundsInRoot.height
         click("card-FRONT-rotate")
-        ui.onNodeWithTag("card-save").assertIsNotEnabled()
+        ui.onNodeWithTag("card-FRONT-hint").assertTextEquals(app.getString(R.string.card_wrong_ratio))
+        ui.onNodeWithTag("card-BACK-hint").assertDoesNotExist()
+        ui.onNodeWithTag("card-warning").assertDoesNotExist()
+        for (tag in listOf("card-save", "card-share", "card-print")) ui.onNodeWithTag(tag).assertIsEnabled()
+        assertEquals(height, ui.onNodeWithTag("card-FRONT").fetchSemanticsNode().boundsInRoot.height, 1f)
         click("card-swap")
         checkPage(Side.FRONT, 3)
         checkPage(Side.BACK, 2)
+        ui.onNodeWithTag("card-FRONT-hint").assertDoesNotExist()
+        ui.onNodeWithTag("card-BACK-hint").assertExists()
         click("card-BACK-rotate")
+        ui.onNodeWithTag("card-BACK-hint").assertDoesNotExist()
         await("card-save")
         click("card-FRONT")
         await("card-pick-" + ids[0])
@@ -187,15 +208,59 @@ class CardLayoutFlowTest {
         await("card-save")
         checkPage(Side.FRONT, 1)
         checkPage(Side.BACK, 2)
-        shot("s38-off", "card-FRONT-label")
-        shot("s38-off-options", "card-mark")
-        click("card-mark")
+        if (capture) {
+            val front = ui.onNodeWithTag("card-FRONT").fetchSemanticsNode().boundsInRoot
+            val back = ui.onNodeWithTag("card-BACK").fetchSemanticsNode().boundsInRoot
+            val save = ui.onNodeWithTag("card-save").fetchSemanticsNode().boundsInRoot
+            val density = app.resources.displayMetrics.density
+            assertEquals(180f * density, front.height, 1f)
+            assertEquals(front.height, back.height, 1f)
+            assertTrue(front.bottom < back.top && back.bottom <= save.top)
+        }
+        shot("s38-off")
+        ui.onNodeWithTag("card-mark").assertDoesNotExist()
+        val date = ui.onNodeWithTag("card-date")
+        val limit = ui.onNodeWithTag("card-limit")
+        date.performScrollTo().assertIsOff()
+        limit.assertIsOff()
+        assertEquals(date.fetchSemanticsNode().boundsInRoot.center.y,
+            limit.fetchSemanticsNode().boundsInRoot.center.y, 1f)
+        shot("s38-off-options", "card-limit")
+        click("card-date")
+        date.assertIsOn()
         shot("s38-on", "card-limit")
         click("card-limit")
-        ui.onNodeWithTag("card-purpose").performScrollTo().performTextInput("测试")
-        ui.onNodeWithTag("card-purpose").assertTextContains("测试").performImeAction()
+        limit.assertIsOn()
+        val field = ui.onNodeWithTag("card-purpose")
+        ui.waitUntil(10_000) { ui.onAllNodes(hasTestTag("card-purpose") and isFocused())
+            .fetchSemanticsNodes().isNotEmpty() }
+        fun ime(visible: Boolean) {
+            if (!capture) return // Screenshot job explicitly enables the software keyboard.
+            ui.waitUntil(10_000) {
+                ui.runOnUiThread {
+                    ui.activity.window.decorView.rootWindowInsets.isVisible(WindowInsets.Type.ime()) == visible
+                }
+            }
+            ui.waitForIdle()
+        }
+        ime(true)
+        field.assertIsFocused().assertIsDisplayed()
+        shot("s38-keyboard")
+        field.performTextInput("测试")
+        field.assertTextContains("测试")
+        shot("s38-input")
+        click("card-limit")
+        field.assertDoesNotExist()
+        ime(false)
+        click("card-limit")
+        ime(true)
+        field.assertIsFocused().assertTextContains("测试")
+        field.performTextReplacement("测".repeat(31))
+        field.assertTextContains("测".repeat(30))
+        field.performTextReplacement("测试").performImeAction()
+        ime(false)
         ui.waitForIdle()
-        ui.onNodeWithTag("card-purpose").assertIsNotFocused().assertTextContains("测试")
+        field.assertIsNotFocused().assertTextContains("测试")
         shot("s38-purpose", "card-purpose")
         shot("s38-marked", "card-FRONT-label")
         val captured = CopyOnWriteArrayList<Intent>()
@@ -227,6 +292,182 @@ class CardLayoutFlowTest {
         click("card-back")
         await("document-more")
         assertEquals(before, runBlocking { data.documents.outputSnapshots(doc) })
+    }
+
+    @Test fun galleryPublicationAndCancellationOnlyCleanUpThePendingRow() {
+        seed(2)
+        click("document-$doc")
+        await("page-" + ids[0])
+        click("document-more")
+        click("card-layout-open")
+        await("card-save")
+        val service = data
+        val journal = app.getSharedPreferences("gallery_output", android.content.Context.MODE_PRIVATE)
+        val resolver = app.contentResolver
+        fun row(uri: Uri): Int? {
+            val args = android.os.Bundle().apply {
+                putInt(MediaStore.QUERY_ARG_MATCH_PENDING, MediaStore.MATCH_INCLUDE)
+            }
+            return checkNotNull(resolver.query(uri, arrayOf(Media.IS_PENDING, Media.MIME_TYPE,
+                Media.RELATIVE_PATH), args, null)).use { c ->
+                if (!c.moveToFirst()) null else {
+                    assertEquals("image/png", c.getString(1))
+                    assertEquals("Pictures/KitsuneScan/", c.getString(2))
+                    c.getInt(0)
+                }
+            }
+        }
+        fun save(cancel: Boolean): Uri {
+            val gate = CountDownLatch(1)
+            val captured = AtomicReference<Uri>()
+            service.renderer.onLayerRender = { spec ->
+                if (spec.maxEdge == rasterPixels(identityCard.width)) {
+                    journal.getString("uri", null)?.let { captured.set(Uri.parse(it)) }
+                    check(gate.await(20, TimeUnit.SECONDS))
+                }
+            }
+            try {
+                click("card-save")
+                ui.waitUntil(15_000) { captured.get() != null }
+                val uri = checkNotNull(captured.get())
+                assertEquals(1, row(uri))
+                if (cancel) click("card-back")
+                gate.countDown()
+                await("card-save")
+                assertFalse(journal.contains("uri"))
+                assertEquals(if (cancel) null else 0, row(uri))
+                return uri
+            } finally {
+                gate.countDown()
+                service.renderer.onLayerRender = null
+            }
+        }
+        val published = save(false)
+        try {
+            val file = File.createTempFile("s38-gallery", ".png", app.cacheDir)
+            try {
+                checkNotNull(resolver.openInputStream(published)).use { input ->
+                    file.outputStream().use { input.copyTo(it) }
+                }
+                verifyPng(file)
+            } finally { file.delete() }
+            save(true)
+            assertEquals(0, row(published))
+        } finally { resolver.delete(published, null, null) }
+    }
+
+    @Test fun printAdapterChecksEveryLayoutAndWritesRealOnePagePdf() {
+        seed(2)
+        val service = data
+        val pages = runBlocking { service.documents.outputSnapshots(doc) }
+        val plan = CardPlan(Faces(Face(ids[0], 856, 540), Face(ids[1], 540, 856)), Paper.A4.mm, emptyList())
+        val adapter = CardPrintAdapter(app, "test-sheet",
+            CardArtwork(service.renderer, plan, pages.associateBy { it.page.id }))
+        val file = File.createTempFile("s38-print", ".pdf", app.cacheDir)
+        fun layout(attrs: PrintAttributes, signal: CancellationSignal = CancellationSignal()): String {
+            var result = ""
+            ui.runOnUiThread {
+                adapter.onLayout(null, attrs, signal,
+                    { info, _ -> result = "pages=" + info.pageCount },
+                    { result = "failed" }, { result = "cancelled" })
+            }
+            return result
+        }
+        fun write(signal: CancellationSignal = CancellationSignal(), range: PageRange = PageRange.ALL_PAGES): String {
+            val done = CompletableDeferred<String>()
+            val fd = ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_WRITE_ONLY or
+                ParcelFileDescriptor.MODE_TRUNCATE)
+            ui.runOnUiThread {
+                adapter.onWrite(arrayOf(range), fd, signal,
+                    { ranges -> done.complete(if (ranges.singleOrNull() == PageRange(0, 0)) "written" else "wrong") },
+                    { done.complete("failed") }, { done.complete("cancelled") })
+            }
+            return runBlocking { withTimeout(30_000) { done.await() } }
+        }
+        try {
+            val valid = ScanPrintAdapter.attributes(Paper.A4.mm)
+            assertEquals("cancelled", layout(valid, CancellationSignal().apply { cancel() }))
+            assertEquals("failed", write())
+            assertEquals("pages=1", layout(valid))
+            assertEquals("cancelled", write(CancellationSignal().apply { cancel() }))
+            assertEquals("failed", write(range = PageRange(1, 2)))
+            assertEquals("written", write())
+            verifyPdf(file)
+            assertEquals("failed", layout(ScanPrintAdapter.attributes(Paper.A6.mm)))
+            assertEquals("failed", write())
+            assertEquals(0L, file.length())
+            assertEquals("pages=1", layout(valid))
+            val signal = CancellationSignal()
+            service.renderer.onLayerRender = { spec ->
+                if (spec.maxEdge == rasterPixels(identityCard.width)) signal.cancel()
+            }
+            assertEquals("cancelled", write(signal))
+            assertEquals(0L, file.length())
+        } finally {
+            service.renderer.onLayerRender = null
+            ui.runOnUiThread { adapter.onFinish() }
+            file.delete()
+        }
+    }
+
+    @Test fun stretchedSquareKeepsEdgesAndPurposeLengthDoesNotShrinkDate() {
+        val source = Bitmap.createBitmap(100, 100, Bitmap.Config.ARGB_8888)
+        val sample = Bitmap.createBitmap(856, 540, Bitmap.Config.ARGB_8888)
+        try {
+            source.eraseColor(Color.BLUE)
+            val paint = Paint().apply { color = Color.RED }
+            Canvas(source).drawRect(0f, 0f, 5f, 100f, paint)
+            val face = Face("square", 100, 100)
+            val box = RectF(0f, 0f, 856f, 540f)
+            val canvas = Canvas(sample)
+            fun render(purpose: String): IntArray {
+                sample.eraseColor(Color.WHITE)
+                drawFace(canvas, source, face, box, listOf("2026-12-17", purpose))
+                assertEquals(Color.RED, sample.getPixel(4, 500))
+                assertEquals(Color.BLUE, sample.getPixel(849, 2))
+                // Undo the watermark angle and compare the separate upper (date) line.
+                val pixels = mutableListOf<Int>()
+                for (x in -150..150) for (y in -65..-8) {
+                    val px = (428 + .90631 * x + .42262 * y).toInt()
+                    val py = (270 - .42262 * x + .90631 * y).toInt()
+                    pixels.add(sample.getPixel(px, py))
+                }
+                return pixels.toIntArray()
+            }
+            val short = render("仅限测试使用")
+            assertTrue(short.any { it != Color.BLUE })
+            assertArrayEquals(short, render("仅限" + "测".repeat(30) + "使用"))
+        } finally {
+            source.recycle()
+            sample.recycle()
+        }
+    }
+
+    @Test fun discardedPreviewRecyclesOnlyUnsubmittedImages() {
+        seed(2)
+        val pages = runBlocking { data.documents.outputSnapshots(doc) }
+        val session = CardSession(doc, ids)
+        val raw = Bitmap.createBitmap(8, 8, Bitmap.Config.ARGB_8888)
+        val replacement = Bitmap.createBitmap(8, 8, Bitmap.Config.ARGB_8888)
+        val target = Bitmap.createBitmap(16, 16, Bitmap.Config.ARGB_8888)
+        try {
+            val first = CardPreview(pages[0], raw)
+            val second = CardPreview(pages[1], replacement)
+            session.replace(Faces(first.face), listOf(first))
+            session.replace(Faces(second.face), listOf(second))
+            assertTrue(raw.isRecycled)
+            second.draw(Canvas(target), second.face, RectF(0f, 0f, 16f, 16f), emptyList())
+            session.replace(Faces())
+            assertTrue(session.images.isEmpty())
+            assertFalse(replacement.isRecycled)
+            target.eraseColor(Color.GREEN)
+            second.draw(Canvas(target), second.face, RectF(0f, 0f, 16f, 16f), emptyList())
+            assertEquals(Color.GREEN, target.getPixel(8, 8))
+        } finally {
+            if (!raw.isRecycled) raw.recycle()
+            replacement.recycle()
+            target.recycle()
+        }
     }
 
     private fun verifyPng(file: File) {
