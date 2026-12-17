@@ -281,7 +281,8 @@ class PhaseOneFlowTest {
         assertTrue(editor().state.value.dirty)
         assertEquals(saved.revision, runBlocking { data().documents.current(page) })
         awaitEnabled("editor-tab-0")
-        listOf(4, 1, 2).forEach { ui.onNodeWithTag("editor-tab-$it").assertIsNotEnabled() }
+        ui.onNodeWithTag("editor-tab-4").assertIsNotEnabled()
+        listOf(1, 2).forEach { ui.onNodeWithTag("editor-tab-$it").assertIsEnabled() }
         click("editor-redo")
         awaitEnabled("editor-undo")
         awaitEnabled("editor-tab-4")
@@ -342,7 +343,14 @@ class PhaseOneFlowTest {
         awaitEnabled("editor-previous")
         assertEquals(120, currentWidth(page))
         click("editor-previous")
-        awaitEnabled("editor-next")
+        awaitEnabled("editor-tab-0")
+        ui.onNodeWithTag("editor-tab-4").assertIsNotEnabled()
+        click("editor-tab-1")
+        awaitEnabled("adjust-slider-" + R.string.editor_brightness)
+        click("editor-back")
+        click("editor-tab-2")
+        awaitEnabled("filter-GRAYSCALE")
+        click("editor-back")
         rotate()
         click("editor-next")
         click("editor-discard")
@@ -416,9 +424,8 @@ class PhaseOneFlowTest {
         assertEquals(PageFilter.BLACK_WHITE, Adjustment.parse(saved.adjustment?.parametersJson).filter)
     }
 
-    @Test fun adjustmentResetAndFilterUndoRedo() {
+    @Test fun originalPageAdjustmentResetAndFilterUndoRedo() {
         val page = seedPage()
-        seedAlignedRestoration(data(), page)
         open(page)
         click("editor-tab-2")
         click("filter-GRAYSCALE")
@@ -510,8 +517,8 @@ class PhaseOneFlowTest {
             val brushTitle = ui.activity.getString(R.string.brush_title)
             val brushReason = ui.activity.getString(R.string.brush_requires_result)
             listOf(1, 2).forEach { action ->
-                ui.onNodeWithTag("editor-tab-$action").assertIsNotEnabled().assert(
-                    SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, brushReason)
+                ui.onNodeWithTag("editor-tab-$action").assertIsEnabled().assert(
+                    SemanticsMatcher.keyNotDefined(SemanticsProperties.StateDescription)
                 )
             }
             val brushTab = ui.onNodeWithTag("editor-tab-4").assertIsNotEnabled()

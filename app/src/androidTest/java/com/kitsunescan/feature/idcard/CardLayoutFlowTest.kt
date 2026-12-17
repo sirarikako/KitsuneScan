@@ -14,6 +14,7 @@ import android.provider.MediaStore
 import android.provider.MediaStore.Images.Media
 import android.view.WindowInsets
 import android.print.PrintAttributes
+import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.*
@@ -26,6 +27,8 @@ import com.kitsunescan.MainActivity
 import com.kitsunescan.R
 import com.kitsunescan.core.data.ScanData
 import com.kitsunescan.engine.output.*
+import com.kitsunescan.engine.renderer.Adjustment
+import com.kitsunescan.engine.renderer.PageFilter
 import com.kitsunescan.feature.awaitScreenshotFrames
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
@@ -387,35 +390,14 @@ class CardLayoutFlowTest {
         shot("s38-closed")
         shot("s38-purpose", "card-purpose")
         shot("s38-marked", "card-FRONT-label")
-        val captured = CopyOnWriteArrayList<Intent>()
-        val callback = IntentCallback { if (it.action == Intent.ACTION_CHOOSER) captured += it }
-        val monitor = instrumentation.addMonitor(IntentFilter(Intent.ACTION_CHOOSER),
-            Instrumentation.ActivityResult(Activity.RESULT_CANCELED, null), true)
-        IntentMonitorRegistry.getInstance().addIntentCallback(callback)
-        try {
-            for ((index, format) in listOf("PNG", "PDF").withIndex()) {
-                click("card-share")
-                await("card-share-PDF")
-                ui.onNodeWithTag("card-share-PNG").assertTextEquals(app.getString(R.string.card_share_image))
-                ui.onNodeWithTag("card-share-PDF").assertTextEquals(app.getString(R.string.card_share_pdf))
-                if (index == 0) shot("s38-share-menu")
-                click("card-share-$format")
-                ui.waitUntil(40_000) { captured.size > index }
-                val send = checkNotNull(captured[index].getParcelableExtra(Intent.EXTRA_INTENT, Intent::class.java))
-                assertEquals(if (index == 0) "image/png" else "application/pdf", send.type)
-                assertTrue(send.flags and Intent.FLAG_GRANT_READ_URI_PERMISSION != 0)
-                val uri = checkNotNull(send.getParcelableExtra(Intent.EXTRA_STREAM, Uri::class.java))
-                artifacts.mkdirs()
-                val file = File(artifacts, "s38-test." + format.lowercase())
-                checkNotNull(app.contentResolver.openInputStream(uri)).use { input ->
-                    file.outputStream().use { input.copyTo(it) }
-                }
-                if (index == 0) verifyPng(file) else verifyPdf(file)
-                if (!capture) file.delete()
+        readSharedFiles(captureMenu = true) { format, uri ->
+            artifacts.mkdirs()
+            val file = File(artifacts, "s38-test." + format.lowercase())
+            checkNotNull(app.contentResolver.openInputStream(uri)).use { input ->
+                file.outputStream().use { input.copyTo(it) }
             }
-        } finally {
-            IntentMonitorRegistry.getInstance().removeIntentCallback(callback)
-            instrumentation.removeMonitor(monitor)
+            if (format == "PNG") verifyPng(file) else verifyPdf(file)
+            if (!capture) file.delete()
         }
         click("card-save")
         await("card-save-PDF")
@@ -432,6 +414,94 @@ class CardLayoutFlowTest {
         click("card-back")
         await("document-more")
         assertEquals(before, runBlocking { data.documents.outputSnapshots(doc) })
+    }
+
+    private fun readSharedFiles(captureMenu: Boolean = false, verify: (String, Uri) -> Unit) {
+        val captured = CopyOnWriteArrayList<Intent>()
+        val callback = IntentCallback { if (it.action == Intent.ACTION_CHOOSER) captured += it }
+        val monitor = instrumentation.addMonitor(IntentFilter(Intent.ACTION_CHOOSER),
+            Instrumentation.ActivityResult(Activity.RESULT_CANCELED, null), true)
+        IntentMonitorRegistry.getInstance().addIntentCallback(callback)
+        try {
+            for ((index, format) in listOf("PNG", "PDF").withIndex()) {
+                click("card-share")
+                await("card-share-PDF")
+                ui.onNodeWithTag("card-share-PNG").assertTextEquals(app.getString(R.string.card_share_image))
+                ui.onNodeWithTag("card-share-PDF").assertTextEquals(app.getString(R.string.card_share_pdf))
+                if (captureMenu && index == 0) shot("s38-share-menu")
+                click("card-share-$format")
+                ui.waitUntil(40_000) { captured.size > index }
+                val send = checkNotNull(captured[index].getParcelableExtra(Intent.EXTRA_INTENT, Intent::class.java))
+                assertEquals(if (index == 0) "image/png" else "application/pdf", send.type)
+                assertTrue(send.flags and Intent.FLAG_GRANT_READ_URI_PERMISSION != 0)
+                val uri = checkNotNull(send.getParcelableExtra(Intent.EXTRA_STREAM, Uri::class.java))
+                verify(format, uri)
+            }
+        } finally {
+            IntentMonitorRegistry.getInstance().removeIntentCallback(callback)
+            instrumentation.removeMonitor(monitor)
+        }
+    }
+
+    @Test fun neverRestoredPageUsesSavedL4PixelsInCardPreviewPngAndPdf() {
+        seed(1)
+        val pageId = ids.single()
+        click("document-$doc")
+        click("page-$pageId")
+        await("editor-tab-0")
+        ui.onNodeWithTag("editor-tab-4").assertIsNotEnabled()
+        click("editor-tab-1")
+        val slider = "adjust-slider-" + R.string.editor_brightness
+        await(slider)
+        ui.onNodeWithTag(slider).performSemanticsAction(SemanticsActions.SetProgress) { it(-20f) }
+        await("adjust-reset")
+        click("editor-back")
+        click("editor-tab-2")
+        click("filter-GRAYSCALE")
+        ui.onNodeWithTag("filter-GRAYSCALE").assertIsSelected()
+        click("editor-back")
+        click("editor-done")
+        await("page-$pageId")
+        val saved = runBlocking { data.documents.renderSnapshot(pageId) }
+        assertNull(saved.restoration)
+        assertEquals(Adjustment(brightness = -20, filter = PageFilter.GRAYSCALE),
+            Adjustment.parse(saved.adjustment?.parametersJson))
+        click("document-more")
+        click("card-layout-open")
+        await("card-save")
+
+        // Source chart centre is (199,222,245). Brightness -20 gives (148,171,194);
+        // grayscale then gives 166. Source-only, either edit alone, or white cannot pass.
+        fun assertTone(pixel: Int, origin: String) {
+            for (v in listOf(Color.red(pixel), Color.green(pixel), Color.blue(pixel)))
+                assertTrue("$origin: expected grey 166, got " + Integer.toHexString(pixel), v in 164..168)
+        }
+        val preview = ui.onNodeWithTag("card-FRONT").captureToImage().asAndroidBitmap()
+        for (dx in -1..1) assertTone(preview.getPixel(preview.width / 2 + dx, preview.height / 2), "preview")
+        shot("s38-no-ai-saved-l4")
+        fun assertPaper(bmp: Bitmap, format: String) {
+            // Inside the front slot on an A4 sheet; the absent rear must be white.
+            for (xMm in listOf(100, 105, 110))
+                assertTone(bmp.getPixel(bmp.width * xMm / 210, bmp.height * 106 / 297), format)
+            assertEquals(Color.WHITE, bmp.getPixel(bmp.width / 2, bmp.height * 190 / 297))
+        }
+        readSharedFiles { format, uri ->
+            if (format == "PNG") {
+                val bitmap = app.contentResolver.openInputStream(uri)!!.use { BitmapFactory.decodeStream(it) }!!
+                try { assertPaper(bitmap, format) } finally { bitmap.recycle() }
+            } else {
+                PdfRenderer(checkNotNull(app.contentResolver.openFileDescriptor(uri, "r"))).use { pdf ->
+                    pdf.openPage(0).use { page ->
+                        val bitmap = Bitmap.createBitmap(page.width, page.height, Bitmap.Config.ARGB_8888)
+                        try {
+                            bitmap.eraseColor(Color.WHITE)
+                            page.render(bitmap, null, null, PdfRenderer.Page.RENDER_MODE_FOR_PRINT)
+                            assertPaper(bitmap, format)
+                        } finally { bitmap.recycle() }
+                    }
+                }
+            }
+        }
     }
 
     private fun pdfFilter() = IntentFilter(Intent.ACTION_CREATE_DOCUMENT).apply {

@@ -50,6 +50,7 @@ esac
                 for name in ("home-selection.png", "detail-selection.png", "save-menu.png", "share-menu.png",
                              "off.png", "off-options.png", "on.png", "keyboard.png", "input.png", "manual.png", "closed.png", "purpose.png", "marked.png", "test.png", "test.pdf"):
                     self.assertIn(f"{label}/id-card/s38-{name}", layouts)
+                self.assertIn(f"{label}/id-card-l4/s38-no-ai-saved-l4.png", layouts)
                 for route in ("settings-single", "settings-batch"):
                     for shot in ("entry", "engine", "returned"):
                         self.assertIn(f"{label}/{route}/{shot}.png", layouts)

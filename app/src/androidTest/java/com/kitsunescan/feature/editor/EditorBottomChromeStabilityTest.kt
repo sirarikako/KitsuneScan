@@ -96,36 +96,26 @@ class EditorBottomChromeStabilityTest {
         )
     }
 
-    private val resultTools = listOf(
-        4 to R.string.brush_title,
-        1 to R.string.editor_adjust,
-        2 to R.string.editor_filters
-    )
-
-    private fun tapResultTools() {
-        resultTools.forEach { (action, _) ->
-            ui.onNodeWithTag("editor-tab-$action").performTouchInput { click(center) }
-        }
+    private fun tapBrush() {
+        ui.onNodeWithTag("editor-tab-4").performTouchInput { click(center) }
     }
 
-    private fun assertResultTools(expectedReason: String? = null) {
-        resultTools.forEach { (action, titleId) ->
-            val title = context.getString(titleId)
-            val tab = ui.onNodeWithTag("editor-tab-$action")
-            tab.assert(SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Button))
-            tab.assert(SemanticsMatcher("contentDescription contains $title") { node ->
-                node.config.getOrNull(SemanticsProperties.ContentDescription)?.any { title in it } == true
+    private fun assertBrush(expectedReason: String? = null) {
+        val title = context.getString(R.string.brush_title)
+        val tab = ui.onNodeWithTag("editor-tab-4")
+        tab.assert(SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Button))
+        tab.assert(SemanticsMatcher("contentDescription contains $title") { node ->
+            node.config.getOrNull(SemanticsProperties.ContentDescription)?.any { title in it } == true
+        })
+        if (expectedReason == null) {
+            tab.assertIsEnabled().assert(SemanticsMatcher.keyNotDefined(SemanticsProperties.StateDescription))
+        } else {
+            tab.assertIsNotEnabled().assert(
+                SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, expectedReason)
+            )
+            tab.assert(SemanticsMatcher("disabled $title advertises no custom click label") { node ->
+                node.config.getOrNull(SemanticsActions.OnClick)?.label == null
             })
-            if (expectedReason == null) {
-                tab.assertIsEnabled().assert(SemanticsMatcher.keyNotDefined(SemanticsProperties.StateDescription))
-            } else {
-                tab.assertIsNotEnabled().assert(
-                    SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, expectedReason)
-                )
-                tab.assert(SemanticsMatcher("disabled $title advertises no custom click label") { node ->
-                    node.config.getOrNull(SemanticsActions.OnClick)?.label == null
-                })
-            }
         }
     }
 
@@ -186,8 +176,8 @@ class EditorBottomChromeStabilityTest {
             ui.onNodeWithTag("editor-main-tools", useUnmergedTree = true).assertIsDisplayed()
             (0..4).forEach { ui.onNodeWithTag("editor-tab-$it").assertIsDisplayed().assertIsNotEnabled() }
             ui.onNodeWithTag("editor-brush-reason").assertDoesNotExist()
-            assertResultTools(brushWait)
-            tapResultTools()
+            assertBrush(brushWait)
+            tapBrush()
             ui.onNodeWithText(brushRequiresResult).assertDoesNotExist()
             ui.onNodeWithText(brushWait).assertDoesNotExist()
             ui.onNodeWithTag("brush-canvas").assertDoesNotExist()
@@ -199,7 +189,7 @@ class EditorBottomChromeStabilityTest {
             ui.waitUntil(20_000) { snapshotGate.first.isCompleted }
             (0..4).forEach { ui.onNodeWithTag("editor-tab-$it").assertIsDisplayed().assertIsNotEnabled() }
             ui.onNodeWithTag("editor-brush-reason").assertDoesNotExist()
-            tapResultTools()
+            tapBrush()
             ui.onNodeWithText(brushRequiresResult).assertDoesNotExist()
             assertEquals(draftBottom, heightOf("workspace-bottom"), 1f)
             assertEquals(draftCanvas, heightOf("workspace-visual-canvas"), 1f)
@@ -209,8 +199,8 @@ class EditorBottomChromeStabilityTest {
             ui.waitUntil(20_000) { bitmapGate.first.isCompleted }
             (0..4).forEach { ui.onNodeWithTag("editor-tab-$it").assertIsDisplayed().assertIsNotEnabled() }
             ui.onNodeWithTag("editor-brush-reason").assertDoesNotExist()
-            assertResultTools(brushRequiresResult)
-            tapResultTools()
+            assertBrush(brushRequiresResult)
+            tapBrush()
             ui.onNodeWithText(brushRequiresResult).assertDoesNotExist()
             assertEquals(draftBottom, heightOf("workspace-bottom"), 1f)
             assertEquals(draftCanvas, heightOf("workspace-visual-canvas"), 1f)
@@ -218,11 +208,11 @@ class EditorBottomChromeStabilityTest {
             // Settled unrestored page: tools ready, disabled touch shows Snackbar without height jump.
             bitmapGate.second.complete(Unit)
             awaitEnabled("editor-tab-0")
-            listOf(3, 0).forEach { ui.onNodeWithTag("editor-tab-$it").assertIsEnabled() }
+            listOf(3, 0, 1, 2).forEach { ui.onNodeWithTag("editor-tab-$it").assertIsEnabled() }
             ui.onNodeWithTag("editor-previous").assertIsNotEnabled()
             ui.onNodeWithTag("editor-next").assertIsEnabled()
             ui.onNodeWithTag("editor-brush-reason").assertDoesNotExist()
-            assertResultTools(brushRequiresResult)
+            assertBrush(brushRequiresResult)
             assertEquals(draftBottom, heightOf("workspace-bottom"), 1f)
             assertEquals(draftCanvas, heightOf("workspace-visual-canvas"), 1f)
 
@@ -246,7 +236,7 @@ class EditorBottomChromeStabilityTest {
             ui.onNodeWithTag("editor-page-count").assertIsDisplayed().assertIsNotEnabled()
                 .assertTextEquals(context.getString(R.string.editor_page_count, 2, 2))
             ui.onNodeWithTag("editor-brush-reason").assertDoesNotExist()
-            tapResultTools()
+            tapBrush()
             ui.onNodeWithTag("brush-canvas").assertDoesNotExist()
             assertEquals(draftBottom, heightOf("workspace-bottom"), 1f)
             assertEquals(draftCanvas, heightOf("workspace-visual-canvas"), 1f)
@@ -268,7 +258,7 @@ class EditorBottomChromeStabilityTest {
             ui.onNodeWithTag("editor-previous").assertIsEnabled()
             ui.onNodeWithTag("editor-next").assertIsNotEnabled()
             ui.onNodeWithTag("editor-brush-reason").assertDoesNotExist()
-            assertResultTools()
+            assertBrush()
             assertEquals(draftBottom, heightOf("workspace-bottom"), 1f)
             assertEquals(draftCanvas, heightOf("workspace-visual-canvas"), 1f)
 
@@ -450,12 +440,13 @@ class EditorBottomChromeStabilityTest {
             ui.waitUntil(20_000) { page1Gate.first.isCompleted }
             awaitEnabled("editor-tab-0")
             assertEquals(1, brushCheckCount)
-            assertResultTools(checkingText)
+            assertBrush(checkingText)
+            listOf(1, 2).forEach { ui.onNodeWithTag("editor-tab-$it").assertIsEnabled() }
             ui.onNodeWithTag("editor-brush-reason").assertDoesNotExist()
             val checkingBottom = heightOf("workspace-bottom")
             val checkingCanvas = heightOf("workspace-visual-canvas")
 
-            ui.onNodeWithTag("editor-tab-1").performTouchInput { click(center) }
+            tapBrush()
             val page1HintShownAt = ui.mainClock.currentTime
             assertSnackbarAboveBottom(checkingText)
             ui.onNodeWithTag("brush-canvas").assertDoesNotExist()
@@ -473,7 +464,7 @@ class EditorBottomChromeStabilityTest {
                 ui.mainClock.currentTime - page1HintShownAt < 2_000L
             )
             assertEquals(1, brushCheckCount)
-            assertResultTools()
+            assertBrush()
             ui.onNodeWithTag("editor-brush-reason").assertDoesNotExist()
             assertEquals(checkingBottom, heightOf("workspace-bottom"), 1f)
             assertEquals(checkingCanvas, heightOf("workspace-visual-canvas"), 1f)
@@ -496,11 +487,12 @@ class EditorBottomChromeStabilityTest {
             ui.waitUntil(20_000) { page2Gate.first.isCompleted }
             awaitEnabled("editor-tab-0")
             assertEquals(beforePage2CheckCount + 1, brushCheckCount)
-            assertResultTools(checkingText)
+            assertBrush(checkingText)
+            listOf(1, 2).forEach { ui.onNodeWithTag("editor-tab-$it").assertIsEnabled() }
             assertEquals(checkingBottom, heightOf("workspace-bottom"), 1f)
             assertEquals(checkingCanvas, heightOf("workspace-visual-canvas"), 1f)
 
-            ui.onNodeWithTag("editor-tab-2").performTouchInput { click(center) }
+            tapBrush()
             val page2HintShownAt = ui.mainClock.currentTime
             assertSnackbarAboveBottom(checkingText)
             ui.onNodeWithTag("brush-canvas").assertDoesNotExist()
@@ -522,12 +514,12 @@ class EditorBottomChromeStabilityTest {
             )
             ui.onNodeWithText(noSourcesText).assertDoesNotExist()
             assertEquals(beforePage2CheckCount + 1, brushCheckCount)
-            assertResultTools(noSourcesText)
+            assertBrush(noSourcesText)
             ui.onNodeWithTag("editor-brush-reason").assertDoesNotExist()
             assertEquals(checkingBottom, heightOf("workspace-bottom"), 1f)
             assertEquals(checkingCanvas, heightOf("workspace-visual-canvas"), 1f)
 
-            tapResultTools()
+            tapBrush()
             ui.waitUntil(10_000) {
                 ui.onAllNodesWithText(noSourcesText).fetchSemanticsNodes().isNotEmpty()
             }
@@ -590,17 +582,17 @@ class EditorBottomChromeStabilityTest {
             val settledBottom = heightOf("workspace-bottom")
             val settledCanvas = heightOf("workspace-visual-canvas")
 
-            // 1. Rapid taps across all three actions show a single Short Snackbar without queuing duplicates.
+            // 1. Repeated brush taps show a single Short Snackbar without queuing duplicates.
             ui.mainClock.autoAdvance = false
-            ui.onNodeWithTag("editor-tab-1").performTouchInput { click(center) }
+            tapBrush()
             ui.mainClock.advanceTimeBy(300)
             assertEquals(1, ui.onAllNodesWithText(brushRequiresResult).fetchSemanticsNodes().size)
             assertSnackbarAboveBottom(brushRequiresResult)
             assertEquals(settledBottom, heightOf("workspace-bottom"), 1f)
             assertEquals(settledCanvas, heightOf("workspace-visual-canvas"), 1f)
 
-            resultTools.forEach { (action, _) ->
-                ui.onNodeWithTag("editor-tab-$action").performTouchInput { click(center) }
+            repeat(3) {
+                tapBrush()
                 ui.mainClock.advanceTimeBy(100)
                 assertEquals(1, ui.onAllNodesWithText(brushRequiresResult).fetchSemanticsNodes().size)
                 assertEquals(settledBottom, heightOf("workspace-bottom"), 1f)
@@ -616,8 +608,8 @@ class EditorBottomChromeStabilityTest {
             assertEquals(settledCanvas, heightOf("workspace-visual-canvas"), 1f)
             ui.mainClock.autoAdvance = true
 
-            // 2. Business error dismisses active result-tool hint and blocks result-tool hints while error is visible.
-            ui.onNodeWithTag("editor-tab-2").performTouchInput { click(center) }
+            // 2. Business error dismisses active brush hint and blocks brush hints while error is visible.
+            tapBrush()
             assertSnackbarAboveBottom(brushRequiresResult)
 
             editor.beforeWrite = { throw IOException("Injected physicalSize write failure") }
@@ -630,7 +622,7 @@ class EditorBottomChromeStabilityTest {
             assertEquals(settledBottom, heightOf("workspace-bottom"), 1f)
             assertEquals(settledCanvas, heightOf("workspace-visual-canvas"), 1f)
 
-            tapResultTools()
+            tapBrush()
             assertSnackbarAboveBottom(editorError)
             ui.onNodeWithText(brushRequiresResult).assertDoesNotExist()
 
@@ -640,9 +632,9 @@ class EditorBottomChromeStabilityTest {
             ui.mainClock.autoAdvance = true
             ui.onNodeWithText(editorError).assertDoesNotExist()
 
-            // 3. Switching page immediately clears active result-tool hint before next page settles.
+            // 3. Switching page immediately clears active brush hint before next page settles.
             editor.beforeWrite = {}
-            ui.onNodeWithTag("editor-tab-1").performTouchInput { click(center) }
+            tapBrush()
             assertSnackbarAboveBottom(brushRequiresResult)
 
             val switchGate = CompletableDeferred<Unit>() to CompletableDeferred<Unit>()
@@ -659,7 +651,7 @@ class EditorBottomChromeStabilityTest {
             awaitEnabled("editor-tab-0")
             ui.onNodeWithTag("editor-page-count")
                 .assertTextEquals(context.getString(R.string.editor_page_count, 2, 2))
-            assertResultTools(brushRequiresResult)
+            assertBrush(brushRequiresResult)
             ui.onNodeWithText(brushRequiresResult).assertDoesNotExist()
             assertEquals(settledBottom, heightOf("workspace-bottom"), 1f)
             assertEquals(settledCanvas, heightOf("workspace-visual-canvas"), 1f)
@@ -720,7 +712,7 @@ class EditorBottomChromeStabilityTest {
             ui.onNodeWithTag("editor-main-tools", useUnmergedTree = true).assertIsDisplayed()
             (0..4).forEach { ui.onNodeWithTag("editor-tab-$it").assertIsDisplayed().assertIsNotEnabled() }
             ui.onNodeWithTag("editor-brush-reason").assertDoesNotExist()
-            tapResultTools()
+            tapBrush()
             ui.onNodeWithText(brushRequiresResult).assertDoesNotExist()
             val baselineBottom = heightOf("workspace-bottom")
             val baselineCanvas = heightOf("workspace-visual-canvas")
@@ -729,8 +721,8 @@ class EditorBottomChromeStabilityTest {
             failSnapshot = false
             ui.onNodeWithTag("editor-preview-retry").performClick()
             awaitEnabled("editor-tab-0")
-            listOf(3, 0).forEach { ui.onNodeWithTag("editor-tab-$it").assertIsEnabled() }
-            assertResultTools(brushRequiresResult)
+            listOf(3, 0, 1, 2).forEach { ui.onNodeWithTag("editor-tab-$it").assertIsEnabled() }
+            assertBrush(brushRequiresResult)
             ui.onNodeWithTag("editor-brush-reason").assertDoesNotExist()
             assertEquals(baselineBottom, heightOf("workspace-bottom"), 1f)
             assertEquals(baselineCanvas, heightOf("workspace-visual-canvas"), 1f)
@@ -738,7 +730,7 @@ class EditorBottomChromeStabilityTest {
             expireActiveErrorSnackbar()
             assertEquals(baselineBottom, heightOf("workspace-bottom"), 1f)
             assertEquals(baselineCanvas, heightOf("workspace-visual-canvas"), 1f)
-            ui.onNodeWithTag("editor-tab-1").performTouchInput { click(center) }
+            tapBrush()
             assertSnackbarAboveBottom(brushRequiresResult)
             assertEquals(baselineBottom, heightOf("workspace-bottom"), 1f)
             assertEquals(baselineCanvas, heightOf("workspace-visual-canvas"), 1f)
@@ -751,22 +743,22 @@ class EditorBottomChromeStabilityTest {
             ui.onNodeWithText(brushRequiresResult).assertDoesNotExist()
             assertEquals(baselineBottom, heightOf("workspace-bottom"), 1f)
             assertEquals(baselineCanvas, heightOf("workspace-visual-canvas"), 1f)
-            tapResultTools()
+            tapBrush()
             ui.onNodeWithText(brushRequiresResult).assertDoesNotExist()
 
             // Second recovery preserves exact heights and re-enables unavailable brush Snackbar hint.
             failSnapshot = false
             ui.onNodeWithTag("editor-preview-retry").performClick()
             awaitEnabled("editor-tab-0")
-            listOf(3, 0).forEach { ui.onNodeWithTag("editor-tab-$it").assertIsEnabled() }
-            assertResultTools(brushRequiresResult)
+            listOf(3, 0, 1, 2).forEach { ui.onNodeWithTag("editor-tab-$it").assertIsEnabled() }
+            assertBrush(brushRequiresResult)
             assertEquals(baselineBottom, heightOf("workspace-bottom"), 1f)
             assertEquals(baselineCanvas, heightOf("workspace-visual-canvas"), 1f)
 
             expireActiveErrorSnackbar()
             assertEquals(baselineBottom, heightOf("workspace-bottom"), 1f)
             assertEquals(baselineCanvas, heightOf("workspace-visual-canvas"), 1f)
-            ui.onNodeWithTag("editor-tab-2").performTouchInput { click(center) }
+            tapBrush()
             assertSnackbarAboveBottom(brushRequiresResult)
             assertEquals(baselineBottom, heightOf("workspace-bottom"), 1f)
             assertEquals(baselineCanvas, heightOf("workspace-visual-canvas"), 1f)
@@ -822,7 +814,7 @@ class EditorBottomChromeStabilityTest {
             ui.onNodeWithTag("editor-back").assertIsNotEnabled()
             ui.onNodeWithText(context.getString(R.string.preview_failed)).assertDoesNotExist()
 
-            tapResultTools()
+            tapBrush()
             ui.onNodeWithText(brushRequiresResult).assertDoesNotExist()
             ui.onNodeWithTag("brush-canvas").assertDoesNotExist()
 
@@ -1034,7 +1026,7 @@ class EditorBottomChromeStabilityTest {
             assertEquals(draftBottom, heightOf("workspace-bottom"), 1f)
             assertEquals(draftCanvas, heightOf("workspace-visual-canvas"), 1f)
 
-            ui.onNodeWithTag("editor-tab-1").performTouchInput { click(center) }
+            tapBrush()
             assertSnackbarAboveBottom(brushRequiresResult)
             assertEquals(draftBottom, heightOf("workspace-bottom"), 1f)
             assertEquals(draftCanvas, heightOf("workspace-visual-canvas"), 1f)

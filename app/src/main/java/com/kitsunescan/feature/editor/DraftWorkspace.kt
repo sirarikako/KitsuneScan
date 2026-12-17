@@ -48,8 +48,8 @@ internal fun DraftWorkspace(
     onTargetDraw: () -> Unit = {},
     initialPagePosition: Int = 0,
     initialPageTotal: Int = 0,
-    onUnavailableResultToolClick: (String) -> Unit = {},
-    onResultToolHintAvailabilityChanged: (String?) -> Unit = {},
+    onUnavailableBrushClick: (String) -> Unit = {},
+    onBrushHintAvailabilityChanged: (String?) -> Unit = {},
     leave: (String?) -> Unit,
     back: () -> Unit,
     backWhileOpening: Boolean,
@@ -267,8 +267,8 @@ internal fun DraftWorkspace(
                             enabled = toolEnabled,
                             previewReady = editorBitmap != null,
                             busy = state.busy,
-                            onUnavailableResultToolClick = onUnavailableResultToolClick,
-                            onResultToolHintAvailabilityChanged = onResultToolHintAvailabilityChanged
+                            onUnavailableBrushClick = onUnavailableBrushClick,
+                            onBrushHintAvailabilityChanged = onBrushHintAvailabilityChanged
                         ) {
                             workspaceHost.pinCropSource()?.let { ordinaryAnchor.value = it }
                             vm.openGeometry(ordinaryAnchor.value)
