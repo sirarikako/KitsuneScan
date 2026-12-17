@@ -77,6 +77,9 @@ import com.kitsunescan.feature.editor.EditorEntryPreview
 import com.kitsunescan.feature.editor.PageThumbnailRaster
 import com.kitsunescan.feature.editor.EditorScreen
 import com.kitsunescan.feature.editor.EditorViewModel
+import com.kitsunescan.feature.idcard.CardLayoutScreen
+import com.kitsunescan.feature.idcard.CardSession
+import com.kitsunescan.feature.idcard.initialIds
 import com.kitsunescan.feature.output.OutputScreen
 import com.kitsunescan.feature.output.ShareContent
 import com.kitsunescan.feature.output.ShareController
@@ -326,6 +329,7 @@ fun DocumentScreen(
         }
     }
     val fgsStartFailedText = stringResource(R.string.batch_fgs_start_failed)
+    val cardSession = vm.cardSession.value
     var outputMode by rememberSaveable { mutableIntStateOf(-1) }
     var outputSelection by rememberSaveable { mutableStateOf(arrayListOf<String>()) }
     var outputDocuments by rememberSaveable { mutableStateOf(arrayListOf<String>()) }
@@ -345,7 +349,7 @@ fun DocumentScreen(
     var menuId by remember { mutableStateOf<String?>(null) }
     val sizeRequest by vm.pendingSize.collectAsStateWithLifecycle()
     fun canNavigate() = lifecycleState == Lifecycle.State.RESUMED && !busy && !externalBusy &&
-        settingsStart == null && editorPage == null && activeBatchJobId == null && outputMode < 0 && shareDocuments.isEmpty() &&
+        vm.cardSession.value == null && settingsStart == null && editorPage == null && activeBatchJobId == null && outputMode < 0 && shareDocuments.isEmpty() &&
         !showAdd && !showDpi && !scannerFailed && !showRecovery && !batchSheetOpen &&
         renameId == null && deleteIds.isEmpty() && !sizeOpen && sizeRequest == null && !sortOpen &&
         menuId == null && postScanHandoff == null && message == null
@@ -384,6 +388,10 @@ fun DocumentScreen(
             onQueued = { bannerJobId = it },
             onResultConfirmed = { acknowledgeResult(viewingBatchJob) }
         )
+        return
+    }
+    if (cardSession != null) {
+        CardLayoutScreen(activity, source, cardSession) { vm.cardSession.value = null }
         return
     }
     val outputDocument = if (outputDocuments.isEmpty()) document
@@ -689,6 +697,13 @@ fun DocumentScreen(
             snapshot
         }
     }
+    fun openCards() {
+        val doc = document ?: return
+        val ids = initialIds(pages.map { it.id }, active.takeIf { selecting })
+        if (ids.isEmpty() || blocked) return
+        pages.getOrNull(detailGrid?.firstVisibleItemIndex ?: 0)?.let { captureDetailViewport(doc.id, it.id) }
+        vm.cardSession.value = CardSession(doc.id, ids)
+    }
     fun openPrint(ids: Set<String>) {
         outputDocuments = arrayListOf()
         outputSelection = ArrayList(ids)
@@ -705,7 +720,9 @@ fun DocumentScreen(
     BackHandler(enabled = selecting || (document == null && searchOpen) || selected != null) {
         // The page click updates navigation before Compose replaces this callback.
         // Forward that back to the editor session instead of clearing the detail.
-        if (editorPage != null) {
+        if (vm.cardSession.value != null) {
+            vm.cardSession.value = null
+        } else if (editorPage != null) {
             if (!editorOpenedByPageTurn && editorImportChoice == null) detailBackSession = editorSession
         } else if (!blocked) when {
             selecting -> exitSelection()
@@ -765,6 +782,13 @@ fun DocumentScreen(
                         ) {
                             Text(stringResource(if (allSelected) R.string.selection_clear_all else R.string.selection_select_all))
                         }
+                        if (document != null) Box {
+                            ScanIconButton(ScanIcon.MORE, stringResource(R.string.more_actions),
+                                { menuId = document.id }, Modifier.testTag("selection-more"), !blocked)
+                            DropdownMenu(expanded = menuId == document.id, onDismissRequest = { menuId = null }) {
+                                CardMenuItem(active.isNotEmpty() && !blocked) { menuId = null; openCards() }
+                            }
+                        }
                     })
                 document == null && searchOpen -> SearchBar(
                     inputField = {
@@ -801,6 +825,8 @@ fun DocumentScreen(
                     actions = {
                         if (document != null) DocumentMenu(blocked, menuId == document.id, { open -> menuId = document.id.takeIf { open } },
                             { beginRename(document) }, { askDelete(setOf(document.id), true) },
+                            cards = ::openCards, cardsEnabled = pages.isNotEmpty(),
+                            modifier = Modifier.testTag("document-more"),
                             size = if (pages.isNotEmpty() && pageInfo.all { it != null }) ({ onlyUnknown = true; sizeOpen = true }) else null)
                         else {
                             ScanIconButton(ScanIcon.SEARCH, stringResource(R.string.search), { searchOpen = true }, Modifier.testTag("search-open"), !blocked)
@@ -1077,13 +1103,21 @@ private fun paperLabel(width: Double, height: Double): String {
 }
 
 @Composable
-private fun DocumentMenu(blocked: Boolean, open: Boolean, setOpen: (Boolean) -> Unit, rename: () -> Unit, delete: () -> Unit, size: (() -> Unit)? = null, share: (() -> Unit)? = null, shareEnabled: Boolean = true, modifier: Modifier = Modifier) {
+private fun CardMenuItem(enabled: Boolean, open: () -> Unit) {
+    DropdownMenuItem(text = { Text(stringResource(R.string.card_layout_title)) }, onClick = open,
+        enabled = enabled, modifier = Modifier.testTag("card-layout-open"))
+}
+
+@Composable
+private fun DocumentMenu(blocked: Boolean, open: Boolean, setOpen: (Boolean) -> Unit, rename: () -> Unit, delete: () -> Unit, size: (() -> Unit)? = null, share: (() -> Unit)? = null, shareEnabled: Boolean = true, modifier: Modifier = Modifier,
+    cards: (() -> Unit)? = null, cardsEnabled: Boolean = false) {
     Box {
         ScanIconButton(ScanIcon.MORE, stringResource(R.string.more_actions), { setOpen(true) }, modifier, !blocked)
         DropdownMenu(expanded = open, onDismissRequest = { setOpen(false) }) {
             DropdownMenuItem(text = { Text(stringResource(R.string.rename)) }, onClick = { setOpen(false); rename() })
             if (share != null) DropdownMenuItem(text = { Text(stringResource(R.string.output_share)) },
                 onClick = { setOpen(false); share() }, enabled = shareEnabled, modifier = Modifier.testTag("card-share"))
+            if (cards != null) CardMenuItem(cardsEnabled && !blocked) { setOpen(false); cards() }
             if (size != null) DropdownMenuItem(text = { Text(stringResource(R.string.output_original_size)) }, onClick = { setOpen(false); size() })
             DropdownMenuItem(text = { Text(stringResource(R.string.delete)) }, onClick = { setOpen(false); delete() })
         }

@@ -1,0 +1,25 @@
+<resources>
+    <string name="card_layout_title">证件排版</string>
+    <string name="card_front">正面</string>
+    <string name="card_back">反面</string>
+    <string name="card_page">%1$s · 第 %2$d 页</string>
+    <string name="card_swap">交换正反面</string>
+    <string name="card_rotate">%1$s顺时针旋转 90°</string>
+    <string name="card_remove">移除%1$s图片</string>
+    <string name="card_pick">选择页面</string>
+    <string name="card_used">第 %1$d 页 · 已使用</string>
+    <string name="card_number">第 %1$d 页</string>
+    <string name="card_save">保存</string>
+    <string name="card_saved">已保存到相册 Pictures/KitsuneScan</string>
+    <string name="card_dimensions">身份证尺寸</string>
+    <string name="card_paper">输出纸张</string>
+    <string name="card_watermark">水印</string>
+    <string name="card_date">添加日期</string>
+    <string name="card_limit">添加用途限制</string>
+    <string name="card_purpose">用途（仅限…使用）</string>
+    <string name="card_print_size">请选择与排版相同的纵向纸张。</string>
+    <string name="card_no_space">纸张或可打印区域无法容纳固定位置的证件，请检查纸张和边距。</string>
+    <string name="card_wrong_ratio">图片比例与身份证不符，请旋转、更换图片，或先在编辑页裁剪再输出。</string>
+    <string name="card_memory">内存不足，无法生成证件排版。</string>
+    <string name="card_changed">已有页面更新，请重新打开证件排版。</string>
+</resources>

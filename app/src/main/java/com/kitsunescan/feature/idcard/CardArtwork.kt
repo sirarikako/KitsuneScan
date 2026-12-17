@@ -1,0 +1,152 @@
+package com.kitsunescan.feature.idcard
+
+import android.graphics.*
+import android.graphics.pdf.PdfDocument
+import com.kitsunescan.core.data.RenderSnapshot
+import com.kitsunescan.engine.output.PrintLayout
+import com.kitsunescan.engine.renderer.PageRenderer
+import com.kitsunescan.engine.renderer.RenderSpec
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import java.io.OutputStream
+import java.nio.ByteBuffer
+import java.util.zip.CRC32
+import kotlin.math.roundToInt
+
+/** Draw in the same local coordinate space for phone, PNG, PDF and print. */
+internal fun drawFace(canvas: Canvas, bitmap: Bitmap, face: Face, box: RectF, lines: List<String>) {
+    val checkpoint = canvas.save()
+    try {
+        canvas.translate(box.centerX(), box.centerY())
+        val w = (identityCard.width * 10).toFloat()
+        val h = (identityCard.height * 10).toFloat()
+        val unit = minOf(box.width() / w, box.height() / h)
+        canvas.scale(unit, unit)
+        val horizontal = face.turns % 2 == 0
+        // Uniform fit even in the sub-percent rounding band. No crop or stretch.
+        val scale = minOf((if (horizontal) w else h) / face.width,
+            (if (horizontal) h else w) / face.height)
+        val dx = face.width * scale / 2
+        val dy = face.height * scale / 2
+        canvas.save()
+        canvas.rotate(90f * face.turns)
+        canvas.drawBitmap(bitmap, null, RectF(-dx, -dy, dx, dy),
+            Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG))
+        canvas.restore()
+        if (lines.isEmpty()) return
+        val ink = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.argb(128, 105, 105, 105)
+            textAlign = Paint.Align.CENTER
+            textSize = 52f
+        }
+        val longest = lines.maxOf { ink.measureText(it) }.coerceAtLeast(1f)
+        ink.textSize *= minOf(1f, w * .8f / longest)
+        canvas.rotate(-25f)
+        val center = -(ink.ascent() + ink.descent()) / 2
+        lines.forEachIndexed { i, line ->
+            canvas.drawText(line, 0f, center + (i - (lines.size - 1) / 2f) * ink.fontSpacing, ink)
+        }
+    } finally {
+        canvas.restoreToCount(checkpoint)
+    }
+}
+
+internal class CardArtwork(private val renderer: PageRenderer, val plan: CardPlan,
+                          private val sources: Map<String, RenderSnapshot>) {
+    init {
+        plan.validate()
+        plan.faces.occupied.forEach { face ->
+            val page = sources.getValue(face.id)
+            require(page.page.id == face.id && page.restoration?.actualBackend != "MOCK")
+            require(face.width == page.geometry.width && face.height == page.geometry.height)
+        }
+    }
+
+    // Render only the needed card detail, sequentially, never export a preview bitmap.
+    private suspend fun draw(canvas: Canvas, convert: (Double) -> Float) {
+        canvas.drawColor(Color.WHITE)
+        for ((side, mm) in plan.slots) {
+            val face = plan.faces[side] ?: continue
+            currentCoroutineContext().ensureActive()
+            val image = renderer.render(sources.getValue(face.id),
+                RenderSpec(maxEdge = rasterPixels(identityCard.width)))
+            try {
+                currentCoroutineContext().ensureActive()
+                drawFace(canvas, image, face, RectF(convert(mm.left), convert(mm.top),
+                    convert(mm.right), convert(mm.bottom)), plan.lines)
+            } finally {
+                image.recycle()
+            }
+        }
+        currentCoroutineContext().ensureActive()
+    }
+
+    suspend fun png(out: OutputStream) {
+        val paper = plan.paper
+        val bitmap = Bitmap.createBitmap(rasterPixels(paper.width), rasterPixels(paper.height), Bitmap.Config.ARGB_8888)
+        try {
+            draw(Canvas(bitmap)) { (it * CARD_DPI / 25.4).toFloat() }
+            val encoded = DensityStream(out)
+            check(bitmap.compress(Bitmap.CompressFormat.PNG, 100, encoded))
+            check(encoded.tagged)
+            currentCoroutineContext().ensureActive()
+        } finally { bitmap.recycle() }
+    }
+
+    suspend fun pdf(out: OutputStream) {
+        val paper = plan.paper
+        val pdf = PdfDocument()
+        try {
+            val info = PdfDocument.PageInfo.Builder(PrintLayout.points(paper.width).roundToInt(),
+                PrintLayout.points(paper.height).roundToInt(), 1).create()
+            val page = pdf.startPage(info)
+            try {
+                draw(page.canvas) { PrintLayout.points(it).toFloat() }
+            } finally { pdf.finishPage(page) }
+            pdf.writeTo(out)
+            currentCoroutineContext().ensureActive()
+        } finally { pdf.close() }
+    }
+}
+
+// Bitmap.compress does not expose physical PNG resolution. Replace any existing pHYs
+// and inject the 300 DPI metric equivalent before IDAT, streaming the payload unchanged.
+private class DensityStream(private val target: OutputStream) : OutputStream() {
+    var tagged = false
+        private set
+    private var remaining = 8 // signature
+    private val header = ByteBuffer.allocate(8)
+    private var skip = false
+
+    override fun write(b: Int) = write(byteArrayOf(b.toByte()), 0, 1)
+
+    override fun write(bytes: ByteArray, off: Int, len: Int) {
+        var i = off
+        while (i < off + len) {
+            if (remaining > 0) {
+                val n = minOf(remaining, off + len - i)
+                if (!skip) target.write(bytes, i, n)
+                i += n
+                remaining -= n
+            } else {
+                val n = minOf(header.remaining(), off + len - i)
+                header.put(bytes, i, n)
+                i += n
+                if (header.hasRemaining()) continue
+                remaining = header.getInt(0) + 4 // includes trailing CRC
+                val type = String(header.array(), 4, 4, Charsets.US_ASCII)
+                skip = type == "pHYs"
+                if (!tagged && type == "IDAT") {
+                    val ppm = (CARD_DPI / .0254).roundToInt()
+                    val payload = ByteBuffer.allocate(13).put("pHYs".toByteArray())
+                        .putInt(ppm).putInt(ppm).put(1.toByte()).array()
+                    val crc = CRC32().apply { update(payload) }.value.toInt()
+                    target.write(ByteBuffer.allocate(21).putInt(9).put(payload).putInt(crc).array())
+                    tagged = true
+                }
+                if (!skip) target.write(header.array())
+                header.clear()
+            }
+        }
+    }
+}
