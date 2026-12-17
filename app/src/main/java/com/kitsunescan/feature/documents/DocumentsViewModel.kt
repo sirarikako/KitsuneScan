@@ -35,6 +35,9 @@ class DocumentsViewModel internal constructor(
 ) : AndroidViewModel(app) {
     constructor(app: Application, savedState: SavedStateHandle) :
         this(app, savedState, ExternalImportQueue.get(app))
+    // An in-memory S38 session only; never serialize a purpose string or a layout draft.
+    internal val cardSession = androidx.compose.runtime.mutableStateOf<com.kitsunescan.feature.idcard.CardSession?>(null)
+    internal val cardPdf = com.kitsunescan.feature.idcard.CardPdfSave(app, viewModelScope, savedState)
     internal val share = ShareController(app, viewModelScope, savedState)
 
     private val _data = MutableStateFlow<ScanData?>(null)

@@ -1,0 +1,32 @@
+<resources>
+    <string name="card_layout_title">ID card layout</string>
+    <string name="card_front">Front</string>
+    <string name="card_back">Back</string>
+    <string name="card_page">%1$s · Page %2$d</string>
+    <string name="card_swap">Swap front and back</string>
+    <string name="card_rotate">%1$s: rotate clockwise 90°</string>
+    <string name="card_remove">Remove %1$s image</string>
+    <string name="card_pick">Choose a page</string>
+    <string name="card_used">Page %1$d · In use</string>
+    <string name="card_number">Page %1$d</string>
+    <string name="card_save">Save</string>
+    <string name="card_save_album">Save to gallery</string>
+    <string name="card_save_pdf">Save as PDF file</string>
+    <string name="card_share_image">Share as image</string>
+    <string name="card_share_pdf">Share as PDF file</string>
+    <string name="card_check_file">Save incomplete. Check the file at the chosen location.</string>
+    <string name="card_saved">Saved to Pictures/KitsuneScan</string>
+    <string name="card_dimensions">Card size</string>
+    <string name="card_paper">Output paper</string>
+    <string name="card_watermark">Watermark</string>
+    <string name="card_date">Date</string>
+    <string name="card_limit">Restrict use</string>
+    <string name="card_purpose">Purpose</string>
+    <string name="card_print_size">Select the matching paper size in portrait orientation.</string>
+    <string name="card_no_space">The printable area does not fit the fixed card positions. Check paper and margins.</string>
+    <string name="card_wrong_ratio">Image proportions differ from the ID card. The image will be fitted to the card size.</string>
+    <string name="card_memory">Not enough memory to generate the layout.</string>
+    <string name="card_changed">A saved page changed. Reopen the layout to refresh it.</string>
+    <string name="card_prefix" translatable="false">仅限</string>
+    <string name="card_suffix" translatable="false">使用</string>
+</resources>

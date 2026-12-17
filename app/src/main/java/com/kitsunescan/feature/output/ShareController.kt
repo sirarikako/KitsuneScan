@@ -51,6 +51,7 @@ internal class ShareController(
             try {
                 withContext(Dispatchers.IO) {
                     recoverShareExportsOnce(context.cacheDir)
+                    com.kitsunescan.feature.idcard.CardPdfTemps.recover(context.cacheDir)
                     gallery.recover()
                 }?.let {
                     // Only dismiss a restored, interrupted sheet. The user may already

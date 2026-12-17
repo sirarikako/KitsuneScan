@@ -47,6 +47,9 @@ esac
                 self.assertIn(f"{label}/settings/{name}.png", layouts)
         for label in ("light-360dp-en", "dark-412dp-zh"):
             with self.subTest(label=label):
+                for name in ("home-selection.png", "detail-selection.png", "save-menu.png", "share-menu.png",
+                             "off.png", "off-options.png", "on.png", "keyboard.png", "input.png", "manual.png", "closed.png", "purpose.png", "marked.png", "test.png", "test.pdf"):
+                    self.assertIn(f"{label}/id-card/s38-{name}", layouts)
                 for route in ("settings-single", "settings-batch"):
                     for shot in ("entry", "engine", "returned"):
                         self.assertIn(f"{label}/{route}/{shot}.png", layouts)

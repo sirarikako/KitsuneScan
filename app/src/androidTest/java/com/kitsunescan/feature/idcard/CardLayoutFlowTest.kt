@@ -1,0 +1,740 @@
+package com.kitsunescan.feature.idcard
+
+import android.app.Activity
+import android.app.Instrumentation
+import android.content.Intent
+import android.content.IntentFilter
+import android.graphics.*
+import android.graphics.pdf.PdfRenderer
+import android.net.Uri
+import android.os.CancellationSignal
+import android.os.ParcelFileDescriptor
+import android.print.PageRange
+import android.provider.MediaStore
+import android.provider.MediaStore.Images.Media
+import android.view.WindowInsets
+import android.print.PrintAttributes
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.*
+import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.platform.app.InstrumentationRegistry
+import androidx.test.runner.intent.IntentCallback
+import androidx.test.runner.intent.IntentMonitorRegistry
+import com.kitsunescan.MainActivity
+import com.kitsunescan.R
+import com.kitsunescan.core.data.ScanData
+import com.kitsunescan.engine.output.*
+import com.kitsunescan.feature.awaitScreenshotFrames
+import java.io.ByteArrayInputStream
+import java.io.ByteArrayOutputStream
+import java.io.File
+import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicReference
+import kotlinx.coroutines.*
+import org.junit.*
+import org.junit.Assert.*
+import org.junit.runner.RunWith
+
+@RunWith(AndroidJUnit4::class)
+class CardLayoutFlowTest {
+    @get:Rule val ui = createAndroidComposeRule<MainActivity>()
+    private val instrumentation = InstrumentationRegistry.getInstrumentation()
+    private val app = instrumentation.targetContext
+    private val data get() = runBlocking { ScanData.get(app) }
+    private var doc = ""
+    private var ids = emptyList<String>()
+    private val artifacts = File(app.cacheDir, "comparison-screenshots")
+    private val capture get() = InstrumentationRegistry.getArguments().getString("comparisonScreenshots") == "true"
+
+    // Deliberately non-personal synthetic test charts, with a corner orientation fiducial.
+    private fun chart(index: Int): ByteArray {
+        val portrait = index == 1
+        val w = if (portrait) 540 else 856
+        val h = if (portrait) 856 else 540
+        val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+        try {
+            val canvas = Canvas(bmp)
+            if (portrait) { canvas.translate(0f, h.toFloat()); canvas.rotate(-90f) }
+            canvas.drawColor(listOf(0xffc7def5.toInt(), 0xffc4e7d8.toInt(), 0xfff7d5af.toInt())[index])
+            val ink = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xff203549.toInt() }
+            canvas.drawRect(0f, 0f, 48f, 48f, ink)
+            ink.textSize = 38f
+            canvas.drawText("TEST CHART   /   0" + (index + 1), 65f, 110f, ink)
+            ink.textSize = 26f
+            canvas.drawText("KitsuneScan    •    SAMPLE ONLY", 65f, 475f, ink)
+            for (x in 0..8) {
+                ink.color = Color.rgb(40 + x * 19, 98 + x * 13, 170 - x * 9)
+                canvas.drawRect(65f + x * 82, 370f, 132f + x * 82, 410f, ink)
+            }
+            return ByteArrayOutputStream().use {
+                check(bmp.compress(Bitmap.CompressFormat.PNG, 100, it))
+                it.toByteArray()
+            }
+        } finally { bmp.recycle() }
+    }
+
+    private fun seed(count: Int) = runBlocking {
+        val source = data
+        doc = source.documents.createDocument("Sample charts").id
+        repeat(count) { i ->
+            val png = chart(i)
+            source.importer.import(doc, "IMAGE") { ByteArrayInputStream(png) }
+        }
+        ids = source.documents.pages(doc).map { it.id }
+    }
+
+    @After fun cleanup() {
+        if (doc.isNotBlank()) runBlocking { data.documents.deleteDocuments(setOf(doc)) }
+    }
+
+    private fun await(tag: String) {
+        ui.waitUntil(30_000) { ui.onAllNodes(hasTestTag(tag) and isEnabled()).fetchSemanticsNodes().isNotEmpty() }
+    }
+
+    private fun click(tag: String) {
+        await(tag)
+        ui.onNodeWithTag(tag).performSemanticsAction(SemanticsActions.OnClick) { it() }
+    }
+
+    private fun shot(name: String, tag: String? = null) {
+        if (!capture) return
+        if (tag != null) ui.onNodeWithTag(tag).performScrollTo()
+        ui.waitForIdle()
+        ui.awaitScreenshotFrames(name)
+        artifacts.mkdirs()
+        val bmp = checkNotNull(instrumentation.uiAutomation.takeScreenshot())
+        try {
+            File(artifacts, "$name.png").outputStream().use { check(bmp.compress(Bitmap.CompressFormat.PNG, 100, it)) }
+        } finally { bmp.recycle() }
+    }
+
+    private fun checkPage(side: Side, number: Int) {
+        val label = app.getString(if (side == Side.FRONT) R.string.card_front else R.string.card_back)
+        ui.onNodeWithTag("card-$side-label").assertTextEquals(app.getString(R.string.card_page, label, number))
+    }
+
+    @Test fun selectionReplacementSwapAndNoSourceMutation() {
+        seed(3)
+        val before = runBlocking { data.documents.outputSnapshots(doc) }
+        click("document-$doc")
+        await("page-" + ids[2])
+        ui.onNodeWithTag("page-" + ids[2]).performSemanticsAction(SemanticsActions.OnLongClick)
+        click("page-" + ids[1])
+        click("selection-more")
+        click("card-layout-open")
+        await("card-save")
+        checkPage(Side.FRONT, 2)
+        checkPage(Side.BACK, 3)
+        val swap = ui.onNodeWithTag("card-swap").fetchSemanticsNode().boundsInRoot
+        val rotate = ui.onNodeWithTag("card-BACK-rotate").fetchSemanticsNode().boundsInRoot
+        val remove = ui.onNodeWithTag("card-BACK-remove").fetchSemanticsNode().boundsInRoot
+        assertEquals(rotate.center.y, swap.center.y, 1f)
+        assertTrue(swap.right <= rotate.left && rotate.right <= remove.left)
+        val height = ui.onNodeWithTag("card-FRONT").fetchSemanticsNode().boundsInRoot.height
+        click("card-FRONT-rotate")
+        ui.onNodeWithTag("card-FRONT-hint").assertTextEquals(app.getString(R.string.card_wrong_ratio))
+        ui.onNodeWithTag("card-BACK-hint").assertDoesNotExist()
+        ui.onNodeWithTag("card-warning").assertDoesNotExist()
+        for (tag in listOf("card-save", "card-share", "card-print")) ui.onNodeWithTag(tag).assertIsEnabled()
+        assertEquals(height, ui.onNodeWithTag("card-FRONT").fetchSemanticsNode().boundsInRoot.height, 1f)
+        click("card-swap")
+        checkPage(Side.FRONT, 3)
+        checkPage(Side.BACK, 2)
+        ui.onNodeWithTag("card-FRONT-hint").assertDoesNotExist()
+        ui.onNodeWithTag("card-BACK-hint").assertExists()
+        click("card-BACK-rotate")
+        ui.onNodeWithTag("card-BACK-hint").assertDoesNotExist()
+        await("card-save")
+        click("card-FRONT")
+        await("card-pick-" + ids[0])
+        ui.onNodeWithTag("card-pick-" + ids[1]).assertIsNotEnabled()
+        click("card-pick-" + ids[0])
+        await("card-save")
+        checkPage(Side.FRONT, 1)
+        click("card-FRONT-remove")
+        ui.onNodeWithTag("card-save").assertIsEnabled()
+        click("card-FRONT")
+        click("card-pick-" + ids[2])
+        await("card-save")
+        checkPage(Side.FRONT, 3)
+        click("card-back")
+        await("selection-close")
+        assertEquals(before, runBlocking { data.documents.outputSnapshots(doc) })
+    }
+
+    @Test fun onePageKeepsItsBackSlotAndRejectsPrinterReflow() {
+        seed(1)
+        click("document-$doc")
+        await("page-" + ids[0])
+        click("document-more")
+        click("card-layout-open")
+        await("card-save")
+        checkPage(Side.FRONT, 1)
+        ui.onNodeWithTag("card-BACK-rotate").assertIsNotEnabled()
+        click("card-swap")
+        checkPage(Side.BACK, 1)
+        val face = Face(ids.single(), 856, 540)
+        val plan = CardPlan(Faces(back = face), Paper.A6.mm, emptyList())
+        val driver = PrintAttributes.Builder().setMediaSize(PrintAttributes.MediaSize.ISO_A6)
+            .setMinMargins(PrintAttributes.Margins(0, 236, 0, 157)).build()
+        assertNull(plan.checkPrinter(driver))
+        assertEquals(LayoutProblem.MARGINS, plan.copy(faces = Faces(face)).checkPrinter(driver))
+        assertEquals(LayoutProblem.PAPER_CHANGED, plan.checkPrinter(ScanPrintAdapter.attributes(Paper.A4.mm)))
+        assertEquals(LayoutProblem.PAPER_CHANGED, plan.checkPrinter(ScanPrintAdapter.attributes(Paper.A6.mm.landscape())))
+        val bytes = runBlocking {
+            val page = data.documents.outputSnapshots(doc).single()
+            ByteArrayOutputStream().use {
+                CardArtwork(data.renderer, plan, mapOf(face.id to page)).png(it)
+                it.toByteArray()
+            }
+        }
+        val bmp = BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
+        try {
+            assertEquals(Color.WHITE, bmp.getPixel(bmp.width / 2, rasterPixels(30.0)))
+            assertNotEquals(Color.WHITE, bmp.getPixel(bmp.width / 2, rasterPixels(114.0)))
+        } finally { bmp.recycle() }
+    }
+
+    private data class CardFrame(
+        val top: Float, val actionBottom: Float, val barTop: Float, val height: Int,
+        val nav: Int, val status: Int
+    )
+
+    private fun frame(): CardFrame {
+        ui.waitForIdle()
+        val top = ui.onNodeWithTag("card-back").fetchSemanticsNode().boundsInRoot.top
+        val button = ui.onNodeWithTag("card-save").fetchSemanticsNode().boundsInRoot.bottom
+        val bar = ui.onNodeWithTag("card-bottom-bar").fetchSemanticsNode().boundsInRoot
+        return ui.runOnIdle {
+            val decor = ui.activity.window.decorView
+            val content = ui.activity.findViewById<android.view.ViewGroup>(android.R.id.content)
+            val position = IntArray(2)
+            content.getChildAt(0).getLocationOnScreen(position)
+            val bounds = ui.activity.windowManager.currentWindowMetrics.bounds
+            // Window pan can move every Compose node together, leaving root-relative checks green.
+            val y = position[1] - bounds.top
+            assertEquals("window panned", 0, y)
+            val insets = decor.rootWindowInsets
+            CardFrame(top + y, button + y, bar.top + y, bounds.height(),
+                insets.getInsets(WindowInsets.Type.navigationBars()).bottom,
+                insets.getInsets(WindowInsets.Type.statusBars()).top)
+        }
+    }
+
+    private fun assertFrame(before: CardFrame, keyboard: Int) {
+        val now = frame()
+        assertTrue("top bar under status bar: $now", now.top >= now.status)
+        assertEquals("top bar moved", before.top, now.top, 1f)
+        assertEquals(before.height, now.height)
+        // The normal button-to-navigation gap must be identical above the IME, not doubled.
+        val edge = now.height - maxOf(keyboard, now.nav)
+        val rest = before.height - before.nav
+        assertEquals("action gap, ime=$keyboard", rest - before.actionBottom, edge - now.actionBottom, 2f)
+        assertEquals("toolbar gap, ime=$keyboard", rest - before.barTop, edge - now.barTop, 2f)
+        val scroll = ui.onNodeWithTag("card-scroll").fetchSemanticsNode().boundsInRoot
+        assertTrue("scroll overlaps toolbar", scroll.bottom <= now.barTop + 1f)
+    }
+
+    @Suppress("DEPRECATION")
+    @Test fun cardOnlyScrollsTheFormDuringImeOpenAndClose() {
+        seed(2)
+        click("document-$doc")
+        await("page-" + ids[0])
+        click("document-more")
+        click("card-layout-open")
+        await("card-save")
+        val decor = ui.runOnIdle {
+            val flags = android.view.WindowManager.LayoutParams.SOFT_INPUT_MASK_ADJUST
+            assertEquals(android.view.WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE,
+                ui.activity.window.attributes.softInputMode and flags)
+            ui.activity.window.decorView
+        }
+        val original = ui.runOnIdle { checkNotNull(decor.rootWindowInsets) }
+        val before = frame()
+        assertFrame(before, 0)
+        // Deterministic intermediate frames even on runners with hardware keyboard/animations off.
+        val full = before.height / 3
+        try {
+            for (h in listOf(full / 4, full / 2, full, full / 2, full / 4)) {
+                ui.runOnIdle {
+                    decor.dispatchApplyWindowInsets(WindowInsets.Builder(original)
+                        .setInsets(WindowInsets.Type.ime(), Insets.of(0, 0, 0, h))
+                        .setVisible(WindowInsets.Type.ime(), true).build())
+                }
+                assertFrame(before, h)
+            }
+        } finally { ui.runOnIdle { decor.dispatchApplyWindowInsets(original) } }
+        assertFrame(before, 0)
+    }
+
+    @Test fun portraitWatermarkAndSharedFiles() {
+        seed(2)
+        val before = runBlocking { data.documents.outputSnapshots(doc) }
+        await("document-$doc")
+        ui.onNodeWithTag("document-$doc").performSemanticsAction(SemanticsActions.OnLongClick)
+        await("selection-all")
+        val toggle = ui.onNodeWithTag("selection-all")
+        val clear = app.getString(R.string.selection_clear_all)
+        val select = app.getString(R.string.selection_select_all)
+        if (ui.onAllNodes(hasTestTag("selection-all") and hasContentDescription(select))
+                .fetchSemanticsNodes().isNotEmpty()) click("selection-all")
+        toggle.assertContentDescriptionEquals(clear).assertIsDisplayed()
+        shot("s38-home-selection")
+        click("selection-all")
+        toggle.assertContentDescriptionEquals(select)
+        click("selection-close")
+        click("document-$doc")
+        await("page-" + ids[0])
+        ui.onNodeWithTag("page-" + ids[0]).performSemanticsAction(SemanticsActions.OnLongClick)
+        await("selection-all")
+        toggle.assertContentDescriptionEquals(select)
+        ui.onNodeWithTag("selection-more").assertIsDisplayed()
+        shot("s38-detail-selection")
+        click("selection-all")
+        toggle.assertContentDescriptionEquals(clear)
+        click("selection-close")
+        click("document-more")
+        click("card-layout-open")
+        await("card-save")
+        checkPage(Side.FRONT, 1)
+        checkPage(Side.BACK, 2)
+        if (capture) {
+            val front = ui.onNodeWithTag("card-FRONT").fetchSemanticsNode().boundsInRoot
+            val back = ui.onNodeWithTag("card-BACK").fetchSemanticsNode().boundsInRoot
+            val save = ui.onNodeWithTag("card-save").fetchSemanticsNode().boundsInRoot
+            val density = app.resources.displayMetrics.density
+            assertEquals(180f * density, front.height, 1f)
+            assertEquals(front.height, back.height, 1f)
+            assertTrue(front.bottom < back.top && back.bottom <= save.top)
+        }
+        shot("s38-off")
+        ui.onNodeWithTag("card-mark").assertDoesNotExist()
+        val date = ui.onNodeWithTag("card-date")
+        val limit = ui.onNodeWithTag("card-limit")
+        date.performScrollTo().assertIsOff()
+        limit.assertIsOff()
+        assertEquals(date.fetchSemanticsNode().boundsInRoot.center.y,
+            limit.fetchSemanticsNode().boundsInRoot.center.y, 1f)
+        shot("s38-off-options", "card-limit")
+        click("card-date")
+        date.assertIsOn()
+        shot("s38-on", "card-limit")
+        val resting = frame()
+        assertFrame(resting, 0)
+        click("card-limit")
+        limit.assertIsOn()
+        val field = ui.onNodeWithTag("card-purpose")
+        ui.waitUntil(10_000) { ui.onAllNodes(hasTestTag("card-purpose") and isFocused())
+            .fetchSemanticsNodes().isNotEmpty() }
+        fun ime(visible: Boolean) {
+            if (!capture) return // Screenshot job explicitly enables the software keyboard.
+            val type = WindowInsets.Type.ime()
+            ui.waitUntil(10_000) {
+                ui.runOnUiThread {
+                    val insets = ui.activity.window.decorView.rootWindowInsets
+                    insets.isVisible(type) == visible &&
+                        if (visible) insets.getInsets(type).bottom > resting.nav
+                        else insets.getInsets(type).bottom == 0
+                }
+            }
+            ui.awaitScreenshotFrames("s38-ime-$visible")
+            val keyboard = ui.runOnIdle { ui.activity.window.decorView.rootWindowInsets.getInsets(type).bottom }
+            assertFrame(resting, keyboard)
+        }
+        ime(true)
+        field.assertIsFocused().assertIsDisplayed()
+        if (capture) {
+            val input = field.fetchSemanticsNode().boundsInRoot
+            assertTrue("field under toolbar", input.bottom <= frame().barTop)
+            assertTrue("field clipped", input.height >= 55 * app.resources.displayMetrics.density)
+        }
+        shot("s38-keyboard")
+        field.performTextInput("测试")
+        field.assertTextContains("测试")
+        shot("s38-input")
+        if (capture) {
+            // Scroll away with the IME still up. Focus must not pull the form back into view.
+            val scroll = ui.onNodeWithTag("card-scroll")
+            fun position() = scroll.fetchSemanticsNode().config[SemanticsProperties.VerticalScrollAxisRange].value()
+            val initial = position()
+            scroll.performTouchInput { swipeDown() }
+            ui.waitForIdle()
+            val moved = position()
+            assertTrue("manual scroll: $initial -> $moved", moved < initial)
+            ui.awaitScreenshotFrames("s38-manual-scroll")
+            assertEquals(moved, position(), 1f)
+            ime(true)
+            shot("s38-manual")
+            field.assertIsFocused().performScrollTo()
+        }
+        click("card-limit")
+        field.assertDoesNotExist()
+        ime(false)
+        click("card-limit")
+        ime(true)
+        field.assertIsFocused().assertTextContains("测试")
+        field.performTextReplacement("测".repeat(31))
+        field.assertTextContains("测".repeat(30))
+        field.performTextReplacement("测试")
+        field.performImeAction()
+        ime(false)
+        ui.waitForIdle()
+        field.assertIsNotFocused().assertTextContains("测试")
+        shot("s38-closed")
+        shot("s38-purpose", "card-purpose")
+        shot("s38-marked", "card-FRONT-label")
+        val captured = CopyOnWriteArrayList<Intent>()
+        val callback = IntentCallback { if (it.action == Intent.ACTION_CHOOSER) captured += it }
+        val monitor = instrumentation.addMonitor(IntentFilter(Intent.ACTION_CHOOSER),
+            Instrumentation.ActivityResult(Activity.RESULT_CANCELED, null), true)
+        IntentMonitorRegistry.getInstance().addIntentCallback(callback)
+        try {
+            for ((index, format) in listOf("PNG", "PDF").withIndex()) {
+                click("card-share")
+                await("card-share-PDF")
+                ui.onNodeWithTag("card-share-PNG").assertTextEquals(app.getString(R.string.card_share_image))
+                ui.onNodeWithTag("card-share-PDF").assertTextEquals(app.getString(R.string.card_share_pdf))
+                if (index == 0) shot("s38-share-menu")
+                click("card-share-$format")
+                ui.waitUntil(40_000) { captured.size > index }
+                val send = checkNotNull(captured[index].getParcelableExtra(Intent.EXTRA_INTENT, Intent::class.java))
+                assertEquals(if (index == 0) "image/png" else "application/pdf", send.type)
+                assertTrue(send.flags and Intent.FLAG_GRANT_READ_URI_PERMISSION != 0)
+                val uri = checkNotNull(send.getParcelableExtra(Intent.EXTRA_STREAM, Uri::class.java))
+                artifacts.mkdirs()
+                val file = File(artifacts, "s38-test." + format.lowercase())
+                checkNotNull(app.contentResolver.openInputStream(uri)).use { input ->
+                    file.outputStream().use { input.copyTo(it) }
+                }
+                if (index == 0) verifyPng(file) else verifyPdf(file)
+                if (!capture) file.delete()
+            }
+        } finally {
+            IntentMonitorRegistry.getInstance().removeIntentCallback(callback)
+            instrumentation.removeMonitor(monitor)
+        }
+        click("card-save")
+        await("card-save-PDF")
+        ui.onNodeWithTag("card-save-PNG").assertTextEquals(app.getString(R.string.card_save_album))
+        ui.onNodeWithTag("card-save-PDF").assertTextEquals(app.getString(R.string.card_save_pdf))
+        shot("s38-save-menu")
+        val cancelPicker = instrumentation.addMonitor(pdfFilter(),
+            Instrumentation.ActivityResult(Activity.RESULT_CANCELED, null), true)
+        try {
+            click("card-save-PDF")
+            ui.waitUntil(30_000) { cancelPicker.hits == 1 }
+            await("card-save")
+        } finally { instrumentation.removeMonitor(cancelPicker) }
+        click("card-back")
+        await("document-more")
+        assertEquals(before, runBlocking { data.documents.outputSnapshots(doc) })
+    }
+
+    private fun pdfFilter() = IntentFilter(Intent.ACTION_CREATE_DOCUMENT).apply {
+        addCategory(Intent.CATEGORY_OPENABLE)
+        addDataType("application/pdf")
+    }
+
+    @Test fun savePdfCancelThenRetryAcrossRecreationWritesOneDocument() {
+        seed(2)
+        val service = data
+        val before = runBlocking { service.documents.outputSnapshots(doc) }
+        click("document-$doc")
+        await("page-" + ids[0])
+        click("document-more")
+        click("card-layout-open")
+        await("card-save")
+        val resolver = app.contentResolver
+        val destination = checkNotNull(resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI,
+            android.content.ContentValues().apply {
+                put(Media.DISPLAY_NAME, "s38-" + System.nanoTime() + ".pdf")
+                put(Media.MIME_TYPE, "application/pdf")
+                put(Media.IS_PENDING, 1)
+            }))
+        val captured = CopyOnWriteArrayList<Intent>()
+        val callback = IntentCallback { if (it.action == Intent.ACTION_CREATE_DOCUMENT) captured += it }
+        IntentMonitorRegistry.getInstance().addIntentCallback(callback)
+        fun save(cancel: Boolean) {
+            val response = if (cancel) Instrumentation.ActivityResult(Activity.RESULT_CANCELED, null)
+                else Instrumentation.ActivityResult(Activity.RESULT_OK, Intent().setData(destination))
+            val monitor = instrumentation.addMonitor(pdfFilter(), response, true)
+            val start = CountDownLatch(1)
+            val gate = CountDownLatch(1)
+            if (!cancel) service.renderer.onLayerRender = { spec ->
+                if (spec.maxEdge == rasterPixels(identityCard.width)) {
+                    start.countDown()
+                    check(gate.await(25, TimeUnit.SECONDS))
+                }
+            }
+            try {
+                click("card-save")
+                click("card-save-PDF")
+                if (!cancel) {
+                    assertTrue(start.await(15, TimeUnit.SECONDS))
+                    ui.onNodeWithTag("card-save").assertIsNotEnabled()
+                    ui.activityRule.scenario.recreate()
+                    ui.waitUntil(10_000) { ui.onAllNodesWithTag("card-save").fetchSemanticsNodes().isNotEmpty() }
+                    ui.onNodeWithTag("card-save").assertIsNotEnabled()
+                    gate.countDown()
+                }
+                ui.waitUntil(30_000) { captured.size >= if (cancel) 1 else 2 }
+                await("card-save")
+                assertEquals(1, monitor.hits)
+                assertEquals("application/pdf", captured.last().type)
+                assertTrue(captured.last().getStringExtra(Intent.EXTRA_TITLE)?.endsWith(".pdf") == true)
+                assertTrue(app.cacheDir.listFiles().orEmpty().none { it.name.startsWith("s38-save-") })
+            } finally {
+                gate.countDown()
+                service.renderer.onLayerRender = null
+                instrumentation.removeMonitor(monitor)
+            }
+        }
+        try {
+            // Inserting a pending MediaStore row alone does not create a backing file.
+            checkNotNull(resolver.openOutputStream(destination)).close()
+            save(true)
+            assertEquals(-1, checkNotNull(resolver.openInputStream(destination)).use { it.read() })
+            save(false)
+            val copy = File.createTempFile("verify-card", ".pdf", app.cacheDir)
+            try {
+                checkNotNull(resolver.openInputStream(destination)).use { input ->
+                    copy.outputStream().use { input.copyTo(it) }
+                }
+                verifyPdf(copy)
+            } finally { copy.delete() }
+            assertEquals(2, captured.size)
+            assertEquals(before, runBlocking { service.documents.outputSnapshots(doc) })
+        } finally {
+            IntentMonitorRegistry.getInstance().removeIntentCallback(callback)
+            resolver.delete(destination, null, null)
+        }
+    }
+
+    @Test fun galleryPublicationAndCancellationOnlyCleanUpThePendingRow() {
+        seed(2)
+        click("document-$doc")
+        await("page-" + ids[0])
+        click("document-more")
+        click("card-layout-open")
+        await("card-save")
+        val service = data
+        val journal = app.getSharedPreferences("gallery_output", android.content.Context.MODE_PRIVATE)
+        val resolver = app.contentResolver
+        fun row(uri: Uri): Int? {
+            val args = android.os.Bundle().apply {
+                putInt(MediaStore.QUERY_ARG_MATCH_PENDING, MediaStore.MATCH_INCLUDE)
+            }
+            return checkNotNull(resolver.query(uri, arrayOf(Media.IS_PENDING, Media.MIME_TYPE,
+                Media.RELATIVE_PATH), args, null)).use { c ->
+                if (!c.moveToFirst()) null else {
+                    assertEquals("image/png", c.getString(1))
+                    assertEquals("Pictures/KitsuneScan/", c.getString(2))
+                    c.getInt(0)
+                }
+            }
+        }
+        fun save(cancel: Boolean): Uri {
+            val gate = CountDownLatch(1)
+            val captured = AtomicReference<Uri>()
+            service.renderer.onLayerRender = { spec ->
+                if (spec.maxEdge == rasterPixels(identityCard.width)) {
+                    journal.getString("uri", null)?.let { captured.set(Uri.parse(it)) }
+                    check(gate.await(20, TimeUnit.SECONDS))
+                }
+            }
+            try {
+                click("card-save")
+                click("card-save-PNG")
+                ui.waitUntil(15_000) { captured.get() != null }
+                val uri = checkNotNull(captured.get())
+                assertEquals(1, row(uri))
+                if (cancel) click("card-back")
+                gate.countDown()
+                await("card-save")
+                assertFalse(journal.contains("uri"))
+                assertEquals(if (cancel) null else 0, row(uri))
+                return uri
+            } finally {
+                gate.countDown()
+                service.renderer.onLayerRender = null
+            }
+        }
+        val published = save(false)
+        try {
+            val file = File.createTempFile("s38-gallery", ".png", app.cacheDir)
+            try {
+                checkNotNull(resolver.openInputStream(published)).use { input ->
+                    file.outputStream().use { input.copyTo(it) }
+                }
+                verifyPng(file)
+            } finally { file.delete() }
+            save(true)
+            assertEquals(0, row(published))
+        } finally { resolver.delete(published, null, null) }
+    }
+
+    @Test fun printAdapterChecksEveryLayoutAndWritesRealOnePagePdf() {
+        seed(2)
+        val service = data
+        val pages = runBlocking { service.documents.outputSnapshots(doc) }
+        val plan = CardPlan(Faces(Face(ids[0], 856, 540), Face(ids[1], 540, 856)), Paper.A4.mm, emptyList())
+        val adapter = CardPrintAdapter(app, "test-sheet",
+            CardArtwork(service.renderer, plan, pages.associateBy { it.page.id }))
+        val file = File.createTempFile("s38-print", ".pdf", app.cacheDir)
+        fun layout(attrs: PrintAttributes, signal: CancellationSignal = CancellationSignal()): String {
+            var result = ""
+            ui.runOnUiThread {
+                adapter.onLayout(null, attrs, signal,
+                    { info, _ -> result = "pages=" + info.pageCount },
+                    { result = "failed" }, { result = "cancelled" })
+            }
+            return result
+        }
+        fun write(signal: CancellationSignal = CancellationSignal(), range: PageRange = PageRange.ALL_PAGES): String {
+            val done = CompletableDeferred<String>()
+            val fd = ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_WRITE_ONLY or
+                ParcelFileDescriptor.MODE_TRUNCATE)
+            ui.runOnUiThread {
+                adapter.onWrite(arrayOf(range), fd, signal,
+                    { ranges -> done.complete(if (ranges.singleOrNull() == PageRange(0, 0)) "written" else "wrong") },
+                    { done.complete("failed") }, { done.complete("cancelled") })
+            }
+            return runBlocking { withTimeout(30_000) { done.await() } }
+        }
+        try {
+            val valid = ScanPrintAdapter.attributes(Paper.A4.mm)
+            assertEquals("cancelled", layout(valid, CancellationSignal().apply { cancel() }))
+            assertEquals("failed", write())
+            assertEquals("pages=1", layout(valid))
+            assertEquals("cancelled", write(CancellationSignal().apply { cancel() }))
+            assertEquals("failed", write(range = PageRange(1, 2)))
+            assertEquals("written", write())
+            verifyPdf(file)
+            assertEquals("failed", layout(ScanPrintAdapter.attributes(Paper.A6.mm)))
+            assertEquals("failed", write())
+            assertEquals(0L, file.length())
+            assertEquals("pages=1", layout(valid))
+            val signal = CancellationSignal()
+            service.renderer.onLayerRender = { spec ->
+                if (spec.maxEdge == rasterPixels(identityCard.width)) signal.cancel()
+            }
+            assertEquals("cancelled", write(signal))
+            assertEquals(0L, file.length())
+        } finally {
+            service.renderer.onLayerRender = null
+            ui.runOnUiThread { adapter.onFinish() }
+            file.delete()
+        }
+    }
+
+    @Test fun stretchedSquareKeepsEdgesAndPurposeLengthDoesNotShrinkDate() {
+        val source = Bitmap.createBitmap(100, 100, Bitmap.Config.ARGB_8888)
+        val sample = Bitmap.createBitmap(856, 540, Bitmap.Config.ARGB_8888)
+        try {
+            source.eraseColor(Color.BLUE)
+            val paint = Paint().apply { color = Color.RED }
+            Canvas(source).drawRect(0f, 0f, 5f, 100f, paint)
+            val face = Face("square", 100, 100)
+            val box = RectF(0f, 0f, 856f, 540f)
+            val canvas = Canvas(sample)
+            fun render(purpose: String): IntArray {
+                sample.eraseColor(Color.WHITE)
+                drawFace(canvas, source, face, box, listOf("2026-12-17", purpose))
+                assertEquals(Color.RED, sample.getPixel(4, 500))
+                assertEquals(Color.BLUE, sample.getPixel(849, 2))
+                // Undo the watermark angle and compare the separate upper (date) line.
+                val pixels = mutableListOf<Int>()
+                for (x in -150..150) for (y in -65..-8) {
+                    val px = (428 + .90631 * x + .42262 * y).toInt()
+                    val py = (270 - .42262 * x + .90631 * y).toInt()
+                    pixels.add(sample.getPixel(px, py))
+                }
+                return pixels.toIntArray()
+            }
+            val short = render("仅限测试使用")
+            assertTrue(short.any { it != Color.BLUE })
+            assertArrayEquals(short, render("仅限" + "测".repeat(30) + "使用"))
+        } finally {
+            source.recycle()
+            sample.recycle()
+        }
+    }
+
+    @Test fun discardedPreviewRecyclesOnlyUnsubmittedImages() {
+        seed(2)
+        val pages = runBlocking { data.documents.outputSnapshots(doc) }
+        val session = CardSession(doc, ids)
+        val raw = Bitmap.createBitmap(8, 8, Bitmap.Config.ARGB_8888)
+        val replacement = Bitmap.createBitmap(8, 8, Bitmap.Config.ARGB_8888)
+        val target = Bitmap.createBitmap(16, 16, Bitmap.Config.ARGB_8888)
+        try {
+            val first = CardPreview(pages[0], raw)
+            val second = CardPreview(pages[1], replacement)
+            session.replace(Faces(first.face), listOf(first))
+            session.replace(Faces(second.face), listOf(second))
+            assertTrue(raw.isRecycled)
+            second.draw(Canvas(target), second.face, RectF(0f, 0f, 16f, 16f), emptyList())
+            session.replace(Faces())
+            assertTrue(session.images.isEmpty())
+            assertFalse(replacement.isRecycled)
+            target.eraseColor(Color.GREEN)
+            second.draw(Canvas(target), second.face, RectF(0f, 0f, 16f, 16f), emptyList())
+            assertEquals(Color.GREEN, target.getPixel(8, 8))
+        } finally {
+            if (!raw.isRecycled) raw.recycle()
+            replacement.recycle()
+            target.recycle()
+        }
+    }
+
+    private fun verifyPng(file: File) {
+        val bmp = BitmapFactory.decodeFile(file.path)
+        try {
+            assertEquals(2480, bmp.width)
+            assertEquals(3508, bmp.height)
+            checkPositions(bmp)
+        } finally { bmp.recycle() }
+        val header = file.inputStream().use { it.readNBytes(512) }
+        val start = String(header, Charsets.ISO_8859_1).indexOf("pHYs")
+        assertTrue(start > 0)
+        val chunk = java.nio.ByteBuffer.wrap(header, start + 4, 9)
+        assertEquals(11811, chunk.int)
+        assertEquals(11811, chunk.int)
+        assertEquals(1, chunk.get().toInt())
+    }
+
+    private fun verifyPdf(file: File) {
+        PdfRenderer(ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY)).use { pdf ->
+            assertEquals(1, pdf.pageCount)
+            pdf.openPage(0).use { page ->
+                assertEquals(595, page.width)
+                assertEquals(842, page.height)
+                val bmp = Bitmap.createBitmap(2480, 3508, Bitmap.Config.ARGB_8888)
+                try {
+                    page.render(bmp, null, null, PdfRenderer.Page.RENDER_MODE_FOR_PRINT)
+                    checkPositions(bmp)
+                } finally { bmp.recycle() }
+            }
+        }
+    }
+
+    private fun checkPositions(bmp: Bitmap) {
+        fun marked(x: Double, y: Double) = bmp.getPixel(rasterPixels(x), rasterPixels(y)) != Color.WHITE
+        for (top in listOf(79.52, 163.50)) {
+            assertFalse(marked(61.7, top + 22))
+            assertTrue(marked(62.7, top + 22))
+            assertTrue(marked(147.3, top + 22))
+            assertFalse(marked(148.3, top + 22))
+            assertFalse(marked(105.0, top - .5))
+            assertTrue(marked(105.0, top + .5))
+            assertTrue(marked(105.0, top + 53.48))
+            assertFalse(marked(105.0, top + 54.48))
+            // Both charts, including portrait input 2, have the fiducial at top left.
+            assertTrue(Color.red(bmp.getPixel(rasterPixels(64.2), rasterPixels(top + 2))) < 80)
+        }
+    }
+}

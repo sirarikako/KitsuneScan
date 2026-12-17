@@ -1,0 +1,429 @@
+package com.kitsunescan.feature.idcard
+
+import android.app.Activity
+import android.graphics.Bitmap
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.*
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.grid.*
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
+import androidx.compose.ui.graphics.nativeCanvas
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.*
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.kitsunescan.R
+import com.kitsunescan.core.data.PageRow
+import com.kitsunescan.core.data.RenderSnapshot
+import com.kitsunescan.core.data.ScanData
+import com.kitsunescan.core.designsystem.*
+import com.kitsunescan.engine.output.Paper
+import com.kitsunescan.engine.renderer.RenderSpec
+import com.kitsunescan.feature.documents.PageThumbnail
+import kotlinx.coroutines.*
+import java.time.LocalDate
+
+internal class CardSession(val documentId: String, val initial: List<String>) {
+    var faces by mutableStateOf(Faces())
+    var images by mutableStateOf(emptyMap<String, CardPreview>())
+    var initialized by mutableStateOf(false)
+    var paper by mutableStateOf(Paper.A4)
+    var mark by mutableStateOf(Mark())
+
+    fun replace(next: Faces, added: List<CardPreview> = emptyList()) {
+        val used = next.occupied.map { it.id }
+        val old = images
+        val retained = (old + added.associateBy { it.face.id }).filterKeys { it in used }
+        images = retained
+        faces = next
+        old.forEach { (id, preview) -> if (retained[id] !== preview) preview.release() }
+    }
+}
+
+// Owned by one session on the main thread. A display list may outlive its composable:
+// drop our reference after drawing, but never recycle a bitmap handed to RenderThread.
+internal class CardPreview(val source: RenderSnapshot, bitmap: Bitmap) {
+    val face = Face(source.page.id, source.geometry.width, source.geometry.height)
+    private var image: Bitmap? = bitmap
+    private var submitted = false
+
+    fun draw(canvas: android.graphics.Canvas, face: Face, box: android.graphics.RectF, lines: List<String>) {
+        val picture = image ?: return
+        submitted = true
+        drawFace(canvas, picture, face, box, lines)
+    }
+
+    fun release() {
+        if (!submitted) image?.recycle()
+        image = null
+    }
+}
+
+private enum class CardMenu(val tag: String, val image: Int, val pdf: Int) {
+    SAVE("card-save", R.string.card_save_album, R.string.card_save_pdf),
+    SHARE("card-share", R.string.card_share_image, R.string.card_share_pdf)
+}
+
+@Composable
+internal fun CardLayoutScreen(activity: Activity, data: ScanData, session: CardSession,
+                              pdfSave: CardPdfSave, close: () -> Unit) {
+    val flow = remember(session) { data.documents.observePages(session.documentId) }
+    val pages by flow.collectAsStateWithLifecycle(emptyList())
+    var picking by remember { mutableStateOf<Side?>(null) }
+    var menu by remember { mutableStateOf<CardMenu?>(null) }
+    var loading by remember { mutableStateOf(!session.initialized) }
+    var loadFailure by remember { mutableStateOf<Int?>(null) }
+    var attempt by remember { mutableIntStateOf(0) }
+    var output by remember { mutableStateOf<Job?>(null) }
+    val scope = rememberCoroutineScope()
+    val snackbar = remember { SnackbarHostState() }
+    LaunchedEffect(pdfSave.notice) {
+        pdfSave.notice?.let { snackbar.showSnackbar(activity.getString(it)); pdfSave.notice = null }
+    }
+    val busy = output != null || pdfSave.busy
+    val enabled = !busy && !loading
+    val faces = session.faces
+    val mark = session.mark
+    var today by remember { mutableStateOf(LocalDate.now()) }
+    LaunchedEffect(mark.date) {
+        if (mark.date) while (isActive) {
+            today = LocalDate.now()
+            delay(30_000L)
+        }
+    }
+    val plan = CardPlan(faces, session.paper.mm, mark.lines(today))
+    val warning = when {
+        faces.occupied.isEmpty() -> null
+        session.images.values.any { it.source.restoration?.actualBackend == "MOCK" } -> R.string.output_mock_error
+        !plan.fits() -> R.string.card_no_space
+        else -> null
+    }
+    val canOutput = enabled && faces.occupied.isNotEmpty() && warning == null
+
+    suspend fun load(ids: List<String>, side: Side?) {
+        loading = true
+        loadFailure = null
+        val items = ArrayList<CardPreview>(ids.size)
+        try {
+            val rows = data.documents.outputSnapshots(session.documentId, ids.toSet()).associateBy { it.page.id }
+            for (id in ids) {
+                val source = rows.getValue(id)
+                val bitmap = data.renderer.render(source, RenderSpec(maxEdge = 1024))
+                try {
+                    items.add(CardPreview(source, bitmap))
+                } catch (failure: Throwable) {
+                    bitmap.recycle()
+                    throw failure
+                }
+            }
+            currentCoroutineContext().ensureActive()
+            val next = if (side == null) Faces(items.first().face, items.getOrNull(1)?.face)
+                else session.faces.put(side, items.single().face)
+            session.replace(next, items)
+            items.clear() // ownership transferred, including across Activity recreation
+            session.initialized = true
+        } catch (e: CancellationException) { throw e }
+        catch (_: OutOfMemoryError) { loadFailure = R.string.card_memory }
+        catch (_: Exception) { loadFailure = R.string.preview_failed }
+        finally {
+            items.forEach { it.release() }
+            loading = false
+        }
+    }
+    LaunchedEffect(session, attempt) {
+        if (!session.initialized) load(session.initial, null)
+    }
+
+    fun deliver(action: CardAction, saveFile: Boolean = false) {
+        if (output != null || pdfSave.busy || !canOutput) return
+        val actual = plan.copy(lines = mark.lines(LocalDate.now()))
+        val selected = session.images.mapValues { it.value.source }
+        if (saveFile) {
+            pdfSave.prepare(data, session.documentId, actual, selected)
+            return
+        }
+        val job = scope.launch(start = CoroutineStart.LAZY) {
+            var message: Int? = null
+            val saved = java.util.concurrent.atomic.AtomicBoolean(false)
+            try {
+                // Refuse a stale preview if a background task updated either saved page.
+                if (!data.cardPagesCurrent(session.documentId, selected)) {
+                    message = R.string.card_changed
+                } else {
+                    deliverCard(activity, data, action, actual, selected) { saved.set(true) }
+                }
+            } catch (e: CancellationException) {
+                message = R.string.output_cancelled
+                throw e
+            } catch (_: OutOfMemoryError) { message = R.string.card_memory }
+            catch (_: Exception) { message = R.string.output_failed }
+            finally {
+                // Cancelling the dispatcher handoff cannot undo a published MediaStore row.
+                if (saved.get()) message = R.string.card_saved
+                output = null
+                message?.let { id -> scope.launch { snackbar.showSnackbar(activity.getString(id)) } }
+            }
+        }
+        output = job
+        job.start()
+    }
+    val back: () -> Unit = {
+        if (pdfSave.busy) pdfSave.cancel() else output?.cancel() ?: run {
+            session.replace(Faces())
+            close()
+        }
+    }
+    BackHandler(onBack = back)
+    Scaffold(
+        modifier = Modifier.fillMaxSize(),
+        containerColor = MaterialTheme.colorScheme.surface,
+        topBar = {
+            ScanTopBar(title = { Text(stringResource(R.string.card_layout_title)) },
+                navigationIcon = { ScanIconButton(ScanIcon.BACK, stringResource(R.string.back), back,
+                    Modifier.testTag("card-back")) })
+        },
+        snackbarHost = { SnackbarHost(snackbar) },
+        bottomBar = {
+            // Leave the window and the top bar at full size. imePadding consumes the IME
+            // here; Material handles only any remaining navigation bar inset. Scaffold
+            // then passes the measured bottom area to the scrolling content exactly once.
+            BottomAppBar(modifier = Modifier.imePadding().testTag("card-bottom-bar")) {
+                ScanTool(ScanIcon.EXPORT, stringResource(R.string.card_save), { menu = CardMenu.SAVE },
+                    Modifier.weight(1f).testTag("card-save"), canOutput)
+                ScanTool(ScanIcon.SHARE, stringResource(R.string.output_share), { menu = CardMenu.SHARE },
+                    Modifier.weight(1f).testTag("card-share"), canOutput)
+                ScanTool(ScanIcon.PRINT, stringResource(R.string.output_print), { deliver(CardAction.PRINT) },
+                    Modifier.weight(1f).testTag("card-print"), canOutput)
+            }
+        }
+    ) { padding ->
+        Column(Modifier.fillMaxSize().padding(padding).consumeWindowInsets(padding)) {
+            Box(Modifier.fillMaxWidth().height(4.dp)) {
+                if (loading || busy) LinearProgressIndicator(Modifier.fillMaxWidth())
+            }
+            if (busy) TextButton(onClick = back, modifier = Modifier.align(Alignment.End)) {
+                Text(stringResource(R.string.cancel))
+            }
+            Column(Modifier.fillMaxWidth().testTag("card-scroll").verticalScroll(rememberScrollState())
+                .padding(horizontal = ScanSpacing.page).padding(bottom = 24.dp)) {
+                loadFailure?.let {
+                    Text(stringResource(it), color = MaterialTheme.colorScheme.error)
+                    if (!session.initialized) TextButton(onClick = { attempt++ }) {
+                        Text(stringResource(R.string.retry))
+                    }
+                }
+                for (side in Side.entries) {
+                    if (side == Side.BACK) Spacer(Modifier.height(8.dp))
+                    val face = faces[side]
+                    val preview = face?.let { session.images[it.id] }
+                    FaceSlot(side, face, preview, plan.lines, enabled && session.initialized,
+                        swap = if (side == Side.BACK) ({ session.replace(faces.swap()) }) else null,
+                        swapEnabled = faces.occupied.isNotEmpty(),
+                        pick = { picking = side },
+                        rotate = { if (face != null) session.replace(faces.put(side, face.rotate())) },
+                        remove = { session.replace(faces.put(side, null)); loadFailure = null })
+                }
+                warning?.let {
+                    Text(stringResource(it), color = MaterialTheme.colorScheme.error,
+                        modifier = Modifier.testTag("card-warning").padding(top = 8.dp))
+                }
+                Spacer(Modifier.height(8.dp))
+                CardOptions(session.paper, mark, enabled, { session.paper = it }, { session.mark = it })
+            }
+        }
+    }
+    picking?.let { side ->
+        CardPicker(data, pages, faces, dismiss = { picking = null }) { page ->
+            picking = null
+            scope.launch { load(listOf(page.id), side) }
+        }
+    }
+    menu?.let { current ->
+        ScanSheet(onDismissRequest = { menu = null }, skipPartiallyExpanded = true) {
+            for (format in listOf(CardAction.PNG, CardAction.PDF)) {
+                val image = format == CardAction.PNG
+                ListItem(headlineContent = { Text(stringResource(if (image) current.image else current.pdf)) },
+                    leadingContent = { ScanGlyph(if (image) ScanIcon.IMAGES else ScanIcon.PDF) },
+                    modifier = Modifier.fillMaxWidth().testTag(current.tag + "-" + format.name).clickable {
+                        if (menu != current) return@clickable
+                        menu = null
+                        if (current == CardMenu.SHARE) deliver(format)
+                        else deliver(CardAction.SAVE, saveFile = !image)
+                    })
+            }
+        }
+    }
+}
+
+@Composable
+private fun FaceSlot(side: Side, face: Face?, preview: CardPreview?, lines: List<String>,
+                     enabled: Boolean, swap: (() -> Unit)?, swapEnabled: Boolean,
+                     pick: () -> Unit, rotate: () -> Unit, remove: () -> Unit) {
+    val tag = "card-" + side.name
+    val title = stringResource(if (side == Side.FRONT) R.string.card_front else R.string.card_back)
+    val label = if (preview == null) title else stringResource(R.string.card_page, title,
+        preview.source.page.position + 1)
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        Text(label, style = MaterialTheme.typography.titleMedium,
+            modifier = Modifier.weight(1f).testTag("$tag-label"))
+        if (swap != null) IconButton(onClick = swap, enabled = enabled && swapEnabled,
+            modifier = Modifier.testTag("card-swap")) {
+            Icon(painterResource(R.drawable.ic_card_swap), stringResource(R.string.card_swap))
+        }
+        ScanIconButton(ScanIcon.ROTATE, stringResource(R.string.card_rotate, title), rotate,
+            Modifier.testTag("$tag-rotate"), enabled && face != null)
+        ScanIconButton(ScanIcon.CLOSE, stringResource(R.string.card_remove, title), remove,
+            Modifier.testTag("$tag-remove"), enabled && face != null)
+    }
+    Surface(shape = MaterialTheme.shapes.medium, color = MaterialTheme.colorScheme.surfaceContainer,
+        modifier = Modifier.fillMaxWidth().height(180.dp)
+            .testTag(tag).semantics { contentDescription = label }.clickable(enabled, role = Role.Button, onClick = pick)) {
+        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+            if (preview != null && face != null) {
+                Canvas(Modifier.fillMaxSize().padding(6.dp)) {
+                    drawIntoCanvas {
+                        preview.draw(it.nativeCanvas, face,
+                            android.graphics.RectF(0f, 0f, size.width, size.height), lines)
+                    }
+                }
+            } else {
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    ScanGlyph(ScanIcon.ADD)
+                    Text(stringResource(R.string.card_pick))
+                }
+            }
+        }
+    }
+    if (face?.showSizeHint == true) {
+        Text(stringResource(R.string.card_wrong_ratio), style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.testTag("$tag-hint").padding(top = 4.dp))
+    }
+}
+
+@Composable
+private fun CardPicker(data: ScanData, pages: List<PageRow>, faces: Faces,
+                       dismiss: () -> Unit, choose: (PageRow) -> Unit) {
+    ScanSheet(onDismissRequest = dismiss, skipPartiallyExpanded = true) {
+        Text(stringResource(R.string.card_pick), style = MaterialTheme.typography.titleMedium,
+            modifier = Modifier.padding(16.dp))
+        LazyVerticalGrid(columns = GridCells.Adaptive(116.dp), modifier = Modifier.fillMaxWidth()
+            .heightIn(max = 460.dp), contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            items(pages, key = { it.id }) { page ->
+                val used = faces.occupied.any { it.id == page.id }
+                Surface(Modifier.testTag("card-pick-" + page.id).clickable(enabled = !used, role = Role.Button) {
+                    choose(page)
+                }, shape = MaterialTheme.shapes.medium, color = MaterialTheme.colorScheme.surfaceContainerHigh) {
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        PageThumbnail(data, page, Modifier.fillMaxWidth().height(100.dp))
+                        Text(stringResource(if (used) R.string.card_used else R.string.card_number,
+                            page.position + 1), modifier = Modifier.padding(8.dp))
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun RowScope.MarkCheck(label: String, tag: String, value: Boolean,
+                               enabled: Boolean, change: (Boolean) -> Unit) {
+    Row(Modifier.weight(1f).heightIn(min = 48.dp).testTag(tag)
+        .toggleable(value, enabled, Role.Checkbox, onValueChange = change),
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Checkbox(value, onCheckedChange = null, enabled = enabled)
+        Text(label, style = MaterialTheme.typography.bodyMedium)
+    }
+}
+
+@Composable
+private fun CardOptions(paper: Paper, mark: Mark, enabled: Boolean,
+                        changePaper: (Paper) -> Unit, changeMark: (Mark) -> Unit) {
+    val focus = LocalFocusManager.current
+    val keyboard = LocalSoftwareKeyboardController.current
+    fun finish() {
+        focus.clearFocus()
+        keyboard?.hide()
+    }
+    var menu by remember { mutableStateOf(false) }
+    var startEditing by remember { mutableStateOf(false) }
+    Surface(shape = MaterialTheme.shapes.large, color = MaterialTheme.colorScheme.surfaceContainer) {
+        Column {
+            Row(Modifier.fillMaxWidth().heightIn(min = 40.dp).padding(horizontal = 16.dp),
+                verticalAlignment = Alignment.CenterVertically) {
+                Text(stringResource(R.string.card_dimensions), Modifier.weight(1f))
+                Text("85.60 × 53.98 mm", style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            Box {
+                Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("card-paper")
+                    .clickable(enabled) { menu = true }.padding(horizontal = 16.dp),
+                    verticalAlignment = Alignment.CenterVertically) {
+                    Text(stringResource(R.string.card_paper), Modifier.weight(1f))
+                    Text(paper.name.replace('_', ' '), style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Spacer(Modifier.width(4.dp))
+                    ScanGlyph(ScanIcon.EXPAND_MORE)
+                }
+                DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                    Paper.entries.forEach { option ->
+                        DropdownMenuItem(text = { Text(option.name.replace('_', ' ')) },
+                            onClick = { menu = false; changePaper(option) },
+                            trailingIcon = { if (paper == option) ScanGlyph(ScanIcon.CHECK) })
+                    }
+                }
+            }
+            Text(stringResource(R.string.card_watermark), style = MaterialTheme.typography.titleSmall,
+                modifier = Modifier.padding(horizontal = 16.dp).padding(top = 4.dp))
+            Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp),
+                verticalAlignment = Alignment.CenterVertically) {
+                MarkCheck(stringResource(R.string.card_date), "card-date", mark.date, enabled) {
+                    changeMark(mark.copy(date = it))
+                }
+                MarkCheck(stringResource(R.string.card_limit), "card-limit", mark.restricted, enabled) {
+                    startEditing = it
+                    if (!it) finish()
+                    changeMark(mark.copy(restricted = it))
+                }
+            }
+            if (mark.restricted) {
+                val requester = remember { FocusRequester() }
+                OutlinedTextField(
+                    value = mark.purpose, singleLine = true, enabled = enabled,
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                    keyboardActions = KeyboardActions(onDone = { finish() }),
+                    onValueChange = { changeMark(mark.edited(it)) },
+                    prefix = { Text(stringResource(R.string.card_prefix)) },
+                    suffix = { Text(stringResource(R.string.card_suffix)) },
+                    label = { Text(stringResource(R.string.card_purpose)) },
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 12.dp)
+                        .testTag("card-purpose").focusRequester(requester)
+                )
+                // Request focus once per check. Compose owns caret visibility during IME resize;
+                // never compete with a manual drag by reissuing bringIntoView on inset changes.
+                LaunchedEffect(Unit) {
+                    if (startEditing) {
+                        startEditing = false
+                        requester.requestFocus()
+                        keyboard?.show()
+                    }
+                }
+            }
+        }
+    }
+}
