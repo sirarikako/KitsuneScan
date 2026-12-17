@@ -88,7 +88,7 @@ internal fun PresetDialog(prefs:OutputPreferences,rules:LayoutRules?,close:()->U
 }
 
 @Composable
-internal fun CalibrationDialog(prefs:OutputPreferences,initial:LayoutRules,close:()->Unit,outputBusy:Boolean,
+internal fun CalibrationForm(prefs:OutputPreferences,initial:LayoutRules,work:CalibrationWork,
     error:String?,status:String?,cancelOutput:()->Unit,export:(LayoutRules)->Unit,print:(LayoutRules)->Unit){
     var w by rememberSaveable{mutableStateOf(initial.paper.width.toString())}
     var h by rememberSaveable{mutableStateOf(initial.paper.height.toString())}
@@ -109,69 +109,66 @@ internal fun CalibrationDialog(prefs:OutputPreferences,initial:LayoutRules,close
     var left by rememberSaveable{mutableStateOf("")};var right by rememberSaveable{mutableStateOf("")}
     var top by rememberSaveable{mutableStateOf("")};var bottom by rememberSaveable{mutableStateOf("")}
     val marginsValid=listOf(left,right,top,bottom).all{it.isBlank()||it.toDoubleOrNull()?.let{v->v.isFinite()&&v in 0.0..1000.0}==true}
-    var busy by remember{mutableStateOf(false)}
     var failed by remember{mutableStateOf(false)}
     val actualX=x.toDoubleOrNull();val actualY=y.toDoubleOrNull()
     val canPrint=layout?.canDraw==true
-    val ready=!busy&&!outputBusy
+    val ready = !work.busy
     val validMeasurement=actualX!=null&&actualY!=null&&actualX.isFinite()&&actualY.isFinite()&&actualX>0&&actualY>0
-    FullOutputPage(stringResource(R.string.output_calibration),{if(ready)close()}){
-        Column(Modifier.fillMaxSize().padding(16.dp).verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(8.dp)){
-            Text(stringResource(R.string.output_paper),style=MaterialTheme.typography.titleMedium)
-            PaperFields(w,h,{a,b->w=a;h=b},ready,custom,{custom=it})
-            Text(stringResource(R.string.output_print_mode),style=MaterialTheme.typography.titleMedium)
-            PrintMode.entries.forEach{mode->OutputRadio(stringResource(modeLabel(mode)),modeName==mode.name,ready){modeName=mode.name}}
-            CalibrationMargins(layout, sessionMargin, ready) { sessionMargin = it }
-            if (layout != null && layout.canDraw) {
-                CalibrationPreview(layout)
-                Text(stringResource(R.string.output_calibration_notice))
-            }
-            error?.let{Text(it,color=MaterialTheme.colorScheme.error)}
-            status?.let{Text(it)}
-            if(outputBusy){
-                LinearProgressIndicator(Modifier.fillMaxWidth())
-                TextButton(onClick=cancelOutput){Text(stringResource(R.string.cancel))}
-            }
-            Row{
-                TextButton(modifier=Modifier.testTag("calibration-pdf"),enabled=canPrint&&ready,onClick={rules?.let(export)}){Text(stringResource(R.string.output_pdf))}
-                TextButton(modifier=Modifier.testTag("calibration-print"),enabled=canPrint&&ready,onClick={rules?.let(print)}){Text(stringResource(R.string.output_print))}
-            }
-            OutlinedTextField(printer,{printer=it},label={Text(stringResource(R.string.output_printer))},singleLine=true,enabled=ready,modifier=Modifier.fillMaxWidth().testTag("calibration-printer"))
-            NumberField(x,{x=it},stringResource(R.string.output_measured_x),Modifier.testTag("calibration-x"),min=Double.MIN_VALUE,max=Double.MAX_VALUE,enabled=ready)
-            NumberField(y,{y=it},stringResource(R.string.output_measured_y),Modifier.testTag("calibration-y"),min=Double.MIN_VALUE,max=Double.MAX_VALUE,enabled=ready)
-            Text(stringResource(R.string.output_measured_margins))
-            NumberFieldPair { field ->
-                NumberField(left,{left=it},stringResource(R.string.output_left),field,min=0.0,allowBlank=true,enabled=ready)
-                NumberField(right,{right=it},stringResource(R.string.output_right),field,min=0.0,allowBlank=true,enabled=ready)
-            }
-            NumberFieldPair { field ->
-                NumberField(top,{top=it},stringResource(R.string.output_top),field,min=0.0,allowBlank=true,enabled=ready)
-                NumberField(bottom,{bottom=it},stringResource(R.string.output_bottom),field,min=0.0,allowBlank=true,enabled=ready)
-            }
-            if(validMeasurement)Text(stringResource(R.string.output_calibration_error,
-                relativeCalibrationError(checkNotNull(actualX)),relativeCalibrationError(checkNotNull(actualY))),modifier=Modifier.testTag("calibration-error"))
-            Button(enabled=ready&&rules!=null&&printer.isNotBlank()&&marginsValid&&validMeasurement,modifier=Modifier.testTag("calibration-save-record"),
-                onClick={
-                    val r=checkNotNull(rules)
-                    val record=CalibrationRecord(printer.trim(),r.paper,r.mode,checkNotNull(actualX),checkNotNull(actualY),System.currentTimeMillis(),left.toDoubleOrNull(),right.toDoubleOrNull(),top.toDoubleOrNull(),bottom.toDoubleOrNull())
-                    busy=true;failed=false
-                    scope.launch{
-                        try{withContext(Dispatchers.IO){prefs.saveCalibration(record)};records=prefs.calibrations()}
-                        catch(_:Exception){failed=true}finally{busy=false}
-                    }
-                }){Text(stringResource(R.string.save))}
-            if(failed)Text(stringResource(R.string.output_failed),color=MaterialTheme.colorScheme.error)
-            records.take(20).forEach{record->
-                HorizontalDivider()
-                ListItem(headlineContent={Text(record.printer)},supportingContent={
-                    Column{
-                        Text(java.text.DateFormat.getDateTimeInstance().format(java.util.Date(record.recordedAt)))
-                        Text("${record.paper.width} × ${record.paper.height} mm · "+stringResource(modeLabel(record.mode)))
-                        Text(stringResource(R.string.output_calibration_error,relativeCalibrationError(record.horizontal100),relativeCalibrationError(record.vertical100)))
-                        Text(listOf(record.left,record.right,record.top,record.bottom).joinToString(" / "){it?.toString()?:"—"}+" mm")
-                    }
-                })
-            }
+    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text(stringResource(R.string.output_paper),style=MaterialTheme.typography.titleMedium)
+        PaperFields(w,h,{a,b->w=a;h=b},ready,custom,{custom=it})
+        Text(stringResource(R.string.output_print_mode),style=MaterialTheme.typography.titleMedium)
+        PrintMode.entries.forEach{mode->OutputRadio(stringResource(modeLabel(mode)),modeName==mode.name,ready){modeName=mode.name}}
+        CalibrationMargins(layout, sessionMargin, ready) { sessionMargin = it }
+        if (layout != null && layout.canDraw) {
+            CalibrationPreview(layout)
+            Text(stringResource(R.string.output_calibration_notice))
+        }
+        error?.let{Text(it,color=MaterialTheme.colorScheme.error)}
+        status?.let{Text(it)}
+        if(work.outputBusy){
+            LinearProgressIndicator(Modifier.fillMaxWidth())
+            TextButton(onClick=cancelOutput){Text(stringResource(R.string.cancel))}
+        }
+        Row{
+            TextButton(modifier=Modifier.testTag("calibration-pdf"),enabled=canPrint&&ready,onClick={rules?.let(export)}){Text(stringResource(R.string.output_pdf))}
+            TextButton(modifier=Modifier.testTag("calibration-print"),enabled=canPrint&&ready,onClick={rules?.let(print)}){Text(stringResource(R.string.output_print))}
+        }
+        OutlinedTextField(printer,{printer=it},label={Text(stringResource(R.string.output_printer))},singleLine=true,enabled=ready,modifier=Modifier.fillMaxWidth().testTag("calibration-printer"))
+        NumberField(x,{x=it},stringResource(R.string.output_measured_x),Modifier.testTag("calibration-x"),min=Double.MIN_VALUE,max=Double.MAX_VALUE,enabled=ready)
+        NumberField(y,{y=it},stringResource(R.string.output_measured_y),Modifier.testTag("calibration-y"),min=Double.MIN_VALUE,max=Double.MAX_VALUE,enabled=ready)
+        Text(stringResource(R.string.output_measured_margins))
+        NumberFieldPair { field ->
+            NumberField(left,{left=it},stringResource(R.string.output_left),field,min=0.0,allowBlank=true,enabled=ready)
+            NumberField(right,{right=it},stringResource(R.string.output_right),field,min=0.0,allowBlank=true,enabled=ready)
+        }
+        NumberFieldPair { field ->
+            NumberField(top,{top=it},stringResource(R.string.output_top),field,min=0.0,allowBlank=true,enabled=ready)
+            NumberField(bottom,{bottom=it},stringResource(R.string.output_bottom),field,min=0.0,allowBlank=true,enabled=ready)
+        }
+        if(validMeasurement)Text(stringResource(R.string.output_calibration_error,
+            relativeCalibrationError(checkNotNull(actualX)),relativeCalibrationError(checkNotNull(actualY))),modifier=Modifier.testTag("calibration-error"))
+        Button(enabled=ready&&rules!=null&&printer.isNotBlank()&&marginsValid&&validMeasurement,modifier=Modifier.testTag("calibration-save-record"),
+            onClick={
+                val r=checkNotNull(rules)
+                val record=CalibrationRecord(printer.trim(),r.paper,r.mode,checkNotNull(actualX),checkNotNull(actualY),System.currentTimeMillis(),left.toDoubleOrNull(),right.toDoubleOrNull(),top.toDoubleOrNull(),bottom.toDoubleOrNull())
+                work.saving=true;failed=false
+                scope.launch{
+                    try{withContext(Dispatchers.IO){prefs.saveCalibration(record)};records=prefs.calibrations()}
+                    catch(_:Exception){failed=true}finally{work.saving=false}
+                }
+            }){Text(stringResource(R.string.save))}
+        if(failed)Text(stringResource(R.string.output_failed),color=MaterialTheme.colorScheme.error)
+        records.take(20).forEach{record->
+            HorizontalDivider()
+            ListItem(headlineContent={Text(record.printer)},supportingContent={
+                Column{
+                    Text(java.text.DateFormat.getDateTimeInstance().format(java.util.Date(record.recordedAt)))
+                    Text("${record.paper.width} × ${record.paper.height} mm · "+stringResource(modeLabel(record.mode)))
+                    Text(stringResource(R.string.output_calibration_error,relativeCalibrationError(record.horizontal100),relativeCalibrationError(record.vertical100)))
+                    Text(listOf(record.left,record.right,record.top,record.bottom).joinToString(" / "){it?.toString()?:"—"}+" mm")
+                }
+            })
         }
     }
 }

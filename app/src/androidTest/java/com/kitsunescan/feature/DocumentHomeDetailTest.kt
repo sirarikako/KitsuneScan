@@ -1,7 +1,11 @@
 package com.kitsunescan.feature
 
+import android.content.pm.ActivityInfo
+import android.content.res.Configuration
 import android.graphics.Bitmap
 import android.graphics.Color
+import android.graphics.Insets
+import android.view.WindowInsets
 import androidx.compose.ui.MotionDurationScale
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.toPixelMap
@@ -635,6 +639,86 @@ class DocumentHomeDetailTest {
         } finally { bitmap.recycle() }
     }
 
+    private fun assertCalibrationPage() {
+        await("calibration-printer")
+        ui.onAllNodes(isDialog(), useUnmergedTree = true).assertCountEquals(0)
+        ui.onAllNodes(isRoot()).assertCountEquals(1)
+        ui.onNodeWithTag("settings-back").assertIsDisplayed()
+        ui.onNodeWithText(ui.activity.getString(R.string.output_calibration)).assertIsDisplayed()
+        ui.onNodeWithTag("output-calibration-entry").assertDoesNotExist()
+    }
+
+    @Test fun calibrationSharesSettingsWindowAndRestoresFormOnlyUntilBack() {
+        click("settings-open")
+        val entry = ui.onNodeWithTag("output-calibration-entry")
+        val printer = ui.onNodeWithTag("calibration-printer")
+        await("output-calibration-entry")
+        val root = ui.onRoot().fetchSemanticsNode().id
+        entry.performScrollTo().performClick()
+        assertCalibrationPage()
+        assertEquals(root, ui.onRoot().fetchSemanticsNode().id)
+        printer.performScrollTo().performTextReplacement("S30 test")
+        ui.onNodeWithTag("calibration-x").performScrollTo().performTextReplacement("98.5")
+        val orientation = ui.runOnIdle { ui.activity.resources.configuration.orientation }
+        val original = ui.runOnIdle { ui.activity.requestedOrientation }
+        try {
+            ui.activityRule.scenario.onActivity {
+                it.requestedOrientation = if (orientation == Configuration.ORIENTATION_LANDSCAPE)
+                    ActivityInfo.SCREEN_ORIENTATION_PORTRAIT else ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE
+            }
+            ui.waitUntil(30_000) { ui.runOnIdle { ui.activity.resources.configuration.orientation != orientation } }
+            assertCalibrationPage()
+            printer.performScrollTo().assertTextContains("S30 test")
+            ui.onNodeWithTag("calibration-x").performScrollTo().assertTextContains("98.5")
+            click("settings-back")
+            await("output-calibration-entry")
+            printer.assertDoesNotExist()
+            entry.performScrollTo().performClick()
+            assertCalibrationPage()
+            assertEquals("", printer.fetchSemanticsNode().config[SemanticsProperties.EditableText].text)
+            ui.onNodeWithTag("calibration-x").assertTextContains("100")
+            ui.activityRule.scenario.onActivity { it.onBackPressedDispatcher.onBackPressed() }
+            await("output-calibration-entry")
+            printer.assertDoesNotExist()
+        } finally {
+            ui.activityRule.scenario.onActivity { it.requestedOrientation = original }
+        }
+    }
+
+    @Test fun calibrationFormScrollsAboveKeyboardWithoutDoubleBottomPadding() {
+        click("settings-open")
+        await("output-calibration-entry")
+        ui.onNodeWithTag("output-calibration-entry").performScrollTo().performClick()
+        assertCalibrationPage()
+        // Inject IME insets into the Activity; CI emulators can have a hardware keyboard.
+        val decor = ui.runOnIdle { ui.activity.window.decorView }
+        val original = ui.runOnIdle { checkNotNull(decor.rootWindowInsets) }
+        val keyboard = ui.runOnIdle { decor.height / 3 }
+        val nav = original.getInsets(WindowInsets.Type.navigationBars()).bottom
+        val save = ui.onNodeWithTag("calibration-save-record")
+        val scroll = ui.onNode(hasScrollAction() and hasAnyDescendant(hasTestTag("calibration-save-record")))
+        // Restoring the viewport need not align an already visible button to the same pixel.
+        fun viewportHeight(): Float {
+            save.performScrollTo().assertIsDisplayed()
+            val viewport = scroll.fetchSemanticsNode().boundsInRoot
+            val button = save.fetchSemanticsNode().boundsInRoot
+            assertTrue(button.top >= viewport.top && button.bottom <= viewport.bottom)
+            return viewport.height
+        }
+        val before = viewportHeight()
+        try {
+            ui.runOnIdle {
+                decor.dispatchApplyWindowInsets(WindowInsets.Builder(original)
+                    .setInsets(WindowInsets.Type.ime(), Insets.of(0, 0, 0, keyboard))
+                    .setVisible(WindowInsets.Type.ime(), true).build())
+            }
+            assertEquals((keyboard - nav).toFloat(), before - viewportHeight(), 2f)
+        } finally {
+            ui.runOnIdle { decor.dispatchApplyWindowInsets(original) }
+        }
+        assertEquals(before, viewportHeight(), 2f)
+    }
+
     @Test fun calibrationMarginsAreTemporary() {
         val prefs = data().outputPreferences
         val previous = prefs.defaultPreset()
@@ -647,8 +731,11 @@ class DocumentHomeDetailTest {
             click("settings-open")
             await("output-calibration-entry")
             val entry = ui.onNodeWithTag("output-calibration-entry")
-            entry.performScrollTo().performClick()
+            entry.performScrollTo().assertIsDisplayed()
+            captureLayout("s30-settings-entry")
+            entry.performClick()
             await("calibration-limit")
+            assertCalibrationPage()
             val limit = ui.onNodeWithTag("calibration-limit")
             val recover = ui.onNodeWithTag("calibration-recover")
             val preview = ui.onNodeWithTag("calibration-preview")
@@ -672,9 +759,19 @@ class DocumentHomeDetailTest {
             pdf.assertIsNotEnabled()
             recover.performScrollTo().performClick()
             print.assertIsEnabled()
+            if (InstrumentationRegistry.getArguments().getString("comparisonScreenshots") != "true") {
+                ui.activityRule.scenario.recreate()
+                assertCalibrationPage()
+                ui.onNodeWithTag("calibration-session").assertExists()
+                print.assertIsEnabled()
+            }
             InstrumentationRegistry.getInstrumentation().sendKeyDownUpSync(android.view.KeyEvent.KEYCODE_BACK)
-            ui.waitUntil(10_000) { ui.onAllNodesWithTag("calibration-printer").fetchSemanticsNodes().isEmpty() }
-            entry.performScrollTo().performClick()
+            await("output-calibration-entry")
+            ui.onNodeWithTag("calibration-printer").assertDoesNotExist()
+            ui.onAllNodes(isDialog(), useUnmergedTree = true).assertCountEquals(0)
+            entry.performScrollTo().assertIsDisplayed()
+            captureLayout("s30-settings-return")
+            entry.performClick()
             await("calibration-recover")
             pdf.assertIsNotEnabled()
             ui.onNodeWithTag("paper-selector").performScrollTo().performClick()
@@ -698,7 +795,7 @@ class DocumentHomeDetailTest {
         click("settings-open")
         await("output-calibration-entry")
         ui.onNodeWithTag("output-calibration-entry").performScrollTo().performClick()
-        await("calibration-printer")
+        assertCalibrationPage()
         captureLayout("s30-calibration")
         ui.onNodeWithTag("calibration-printer").performScrollTo().performTextReplacement("CI printer")
         ui.onNodeWithTag("calibration-x").performScrollTo().performTextReplacement("98.5")
@@ -706,6 +803,7 @@ class DocumentHomeDetailTest {
         ui.onNodeWithTag("calibration-error").performScrollTo().assertTextEquals(
             ui.activity.getString(R.string.output_calibration_error,-1.5,1.0))
         ui.onNodeWithTag("calibration-save-record").performScrollTo().assertIsEnabled()
+        captureLayout("s30-measurements")
         ui.onNodeWithTag("calibration-x").performScrollTo().performTextReplacement("0")
         ui.onNodeWithTag("calibration-save-record").performScrollTo().assertIsNotEnabled()
         ui.onNodeWithTag("calibration-error").assertDoesNotExist()
