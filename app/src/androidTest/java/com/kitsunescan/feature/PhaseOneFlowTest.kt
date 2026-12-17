@@ -699,6 +699,26 @@ class PhaseOneFlowTest {
             awaitThumbnails()
             assertCanvas()
             ui.onNodeWithTag("adjust-reset").assertDoesNotExist()
+            val options = ui.onNodeWithTag("filter-options", useUnmergedTree = true)
+            val bounds = options.fetchSemanticsNode().boundsInRoot
+            val scroll = options.fetchSemanticsNode().config.getOrNull(SemanticsProperties.HorizontalScrollAxisRange)
+            val optionTags = PageFilter.entries.map { "filter-" + it.name }
+            if (ui.density.fontScale <= 1.1f && with(ui.density) { bounds.width.toDp() } >= 340.dp) {
+                assertNull("Ordinary phones should not scroll the filter row", scroll)
+            }
+            if (scroll == null) {
+                val gap = with(ui.density) { 8.dp.toPx() }
+                val cell = (bounds.width - (optionTags.size - 1) * gap) / optionTags.size
+                optionTags.forEachIndexed { i, tag ->
+                    val item = ui.onNodeWithTag(tag).assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+                    assertEquals(bounds.left + (cell + gap) * i + cell / 2, item.center.x, 2f)
+                    assertEquals(with(ui.density) { 72.dp.toPx() }, item.width, 1f)
+                }
+            } else {
+                assertTrue("Fallback actually scrolls", scroll.maxValue() > 0f)
+                ui.onNodeWithTag(optionTags.last()).performScrollTo().assertIsDisplayed()
+                ui.onNodeWithTag(optionTags.first()).performScrollTo().assertIsDisplayed()
+            }
             observe("s08-workspace", started)
             back()
 
