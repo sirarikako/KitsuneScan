@@ -15,6 +15,7 @@ import android.provider.MediaStore.Images.Media
 import android.view.WindowInsets
 import android.print.PrintAttributes
 import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -201,8 +202,29 @@ class CardLayoutFlowTest {
     @Test fun portraitWatermarkAndSharedFiles() {
         seed(2)
         val before = runBlocking { data.documents.outputSnapshots(doc) }
+        await("document-$doc")
+        ui.onNodeWithTag("document-$doc").performSemanticsAction(SemanticsActions.OnLongClick)
+        await("selection-all")
+        val toggle = ui.onNodeWithTag("selection-all")
+        val clear = app.getString(R.string.selection_clear_all)
+        val select = app.getString(R.string.selection_select_all)
+        if (ui.onAllNodes(hasTestTag("selection-all") and hasContentDescription(select))
+                .fetchSemanticsNodes().isNotEmpty()) click("selection-all")
+        toggle.assertContentDescriptionEquals(clear).assertIsDisplayed()
+        shot("s38-home-selection")
+        click("selection-all")
+        toggle.assertContentDescriptionEquals(select)
+        click("selection-close")
         click("document-$doc")
         await("page-" + ids[0])
+        ui.onNodeWithTag("page-" + ids[0]).performSemanticsAction(SemanticsActions.OnLongClick)
+        await("selection-all")
+        toggle.assertContentDescriptionEquals(select)
+        ui.onNodeWithTag("selection-more").assertIsDisplayed()
+        shot("s38-detail-selection")
+        click("selection-all")
+        toggle.assertContentDescriptionEquals(clear)
+        click("selection-close")
         click("document-more")
         click("card-layout-open")
         await("card-save")
@@ -249,6 +271,19 @@ class CardLayoutFlowTest {
         field.performTextInput("测试")
         field.assertTextContains("测试")
         shot("s38-input")
+        if (capture) {
+            // Scroll away with the IME still up. Focus must not pull the form back into view.
+            val scroll = ui.onNodeWithTag("card-scroll")
+            fun position() = scroll.fetchSemanticsNode().config[SemanticsProperties.VerticalScrollAxisRange].value()
+            val initial = position()
+            scroll.performTouchInput { swipeDown() }
+            ui.waitForIdle()
+            val moved = position()
+            assertTrue("manual scroll: $initial -> $moved", moved < initial)
+            ui.awaitScreenshotFrames("s38-manual-scroll")
+            assertEquals(moved, position(), 1f)
+            field.assertIsFocused().performScrollTo()
+        }
         click("card-limit")
         field.assertDoesNotExist()
         ime(false)
@@ -264,6 +299,13 @@ class CardLayoutFlowTest {
         field.assertIsNotFocused().assertTextContains("测试")
         shot("s38-purpose", "card-purpose")
         shot("s38-marked", "card-FRONT-label")
+        click("card-save")
+        await("card-save-PDF")
+        ui.onNodeWithTag("card-save-PNG").assertTextEquals(app.getString(R.string.card_save_album))
+        ui.onNodeWithTag("card-save-PDF").assertTextEquals(app.getString(R.string.card_save_pdf))
+        shot("s38-save-menu")
+        instrumentation.sendKeyDownUpSync(android.view.KeyEvent.KEYCODE_BACK)
+        ui.waitUntil(10_000) { ui.onAllNodesWithTag("card-save-PDF").fetchSemanticsNodes().isEmpty() }
         val captured = CopyOnWriteArrayList<Intent>()
         val callback = IntentCallback { if (it.action == Intent.ACTION_CHOOSER) captured += it }
         val monitor = instrumentation.addMonitor(IntentFilter(Intent.ACTION_CHOOSER),
@@ -272,6 +314,10 @@ class CardLayoutFlowTest {
         try {
             for ((index, format) in listOf("PNG", "PDF").withIndex()) {
                 click("card-share")
+                await("card-share-PDF")
+                ui.onNodeWithTag("card-share-PNG").assertTextEquals(app.getString(R.string.card_share_image))
+                ui.onNodeWithTag("card-share-PDF").assertTextEquals(app.getString(R.string.card_share_pdf))
+                if (index == 0) shot("s38-share-menu")
                 click("card-share-$format")
                 ui.waitUntil(40_000) { captured.size > index }
                 val send = checkNotNull(captured[index].getParcelableExtra(Intent.EXTRA_INTENT, Intent::class.java))
@@ -293,6 +339,82 @@ class CardLayoutFlowTest {
         click("card-back")
         await("document-more")
         assertEquals(before, runBlocking { data.documents.outputSnapshots(doc) })
+    }
+
+    @Test fun savePdfCancelThenRetryAcrossRecreationWritesOneDocument() {
+        seed(2)
+        val service = data
+        val before = runBlocking { service.documents.outputSnapshots(doc) }
+        click("document-$doc")
+        await("page-" + ids[0])
+        click("document-more")
+        click("card-layout-open")
+        await("card-save")
+        val resolver = app.contentResolver
+        val destination = checkNotNull(resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI,
+            android.content.ContentValues().apply {
+                put(Media.DISPLAY_NAME, "s38-" + System.nanoTime() + ".pdf")
+                put(Media.MIME_TYPE, "application/pdf")
+                put(Media.IS_PENDING, 1)
+            }))
+        val captured = CopyOnWriteArrayList<Intent>()
+        val callback = IntentCallback { if (it.action == Intent.ACTION_CREATE_DOCUMENT) captured += it }
+        IntentMonitorRegistry.getInstance().addIntentCallback(callback)
+        fun save(cancel: Boolean) {
+            val filter = IntentFilter(Intent.ACTION_CREATE_DOCUMENT).apply {
+                addCategory(Intent.CATEGORY_OPENABLE)
+                addDataType("application/pdf")
+            }
+            val response = if (cancel) Instrumentation.ActivityResult(Activity.RESULT_CANCELED, null)
+                else Instrumentation.ActivityResult(Activity.RESULT_OK, Intent().setData(destination))
+            val monitor = instrumentation.addMonitor(filter, response, true)
+            val start = CountDownLatch(1)
+            val gate = CountDownLatch(1)
+            if (!cancel) service.renderer.onLayerRender = { spec ->
+                if (spec.maxEdge == rasterPixels(identityCard.width)) {
+                    start.countDown()
+                    check(gate.await(25, TimeUnit.SECONDS))
+                }
+            }
+            try {
+                click("card-save")
+                click("card-save-PDF")
+                if (!cancel) {
+                    assertTrue(start.await(15, TimeUnit.SECONDS))
+                    ui.onNodeWithTag("card-save").assertIsNotEnabled()
+                    ui.activityRule.scenario.recreate()
+                    ui.onNodeWithTag("card-save").assertIsNotEnabled()
+                    gate.countDown()
+                }
+                ui.waitUntil(30_000) { captured.size >= if (cancel) 1 else 2 }
+                await("card-save")
+                assertEquals(1, monitor.hits)
+                assertEquals("application/pdf", captured.last().type)
+                assertTrue(captured.last().getStringExtra(Intent.EXTRA_TITLE)?.endsWith(".pdf") == true)
+                assertTrue(app.cacheDir.listFiles().orEmpty().none { it.name.startsWith("s38-save-") })
+            } finally {
+                gate.countDown()
+                service.renderer.onLayerRender = null
+                instrumentation.removeMonitor(monitor)
+            }
+        }
+        try {
+            save(true)
+            assertEquals(-1, checkNotNull(resolver.openInputStream(destination)).use { it.read() })
+            save(false)
+            val copy = File.createTempFile("verify-card", ".pdf", app.cacheDir)
+            try {
+                checkNotNull(resolver.openInputStream(destination)).use { input ->
+                    copy.outputStream().use { input.copyTo(it) }
+                }
+                verifyPdf(copy)
+            } finally { copy.delete() }
+            assertEquals(2, captured.size)
+            assertEquals(before, runBlocking { service.documents.outputSnapshots(doc) })
+        } finally {
+            IntentMonitorRegistry.getInstance().removeIntentCallback(callback)
+            resolver.delete(destination, null, null)
+        }
     }
 
     @Test fun galleryPublicationAndCancellationOnlyCleanUpThePendingRow() {
@@ -329,6 +451,7 @@ class CardLayoutFlowTest {
             }
             try {
                 click("card-save")
+                click("card-save-PNG")
                 ui.waitUntil(15_000) { captured.get() != null }
                 val uri = checkNotNull(captured.get())
                 assertEquals(1, row(uri))

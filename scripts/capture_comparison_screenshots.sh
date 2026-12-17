@@ -113,6 +113,7 @@ capture_portrait() {
   card_ime_before=$(adb shell settings get secure show_ime_with_hard_keyboard | tr -d '\r')
   adb shell settings put secure show_ime_with_hard_keyboard 1
   capture "$label/id-card" 'com.kitsunescan.feature.idcard.CardLayoutFlowTest#portraitWatermarkAndSharedFiles' \
+    s38-home-selection.png s38-detail-selection.png s38-save-menu.png s38-share-menu.png \
     s38-off.png s38-off-options.png s38-on.png s38-keyboard.png s38-input.png s38-purpose.png s38-marked.png s38-test.png s38-test.pdf
   restore_card_ime
   capture_share "$label"
