@@ -2,6 +2,8 @@ package com.kitsunescan.feature.idcard
 
 import android.graphics.*
 import android.graphics.pdf.PdfDocument
+import androidx.core.graphics.createBitmap
+import androidx.core.graphics.withRotation
 import com.kitsunescan.core.data.RenderSnapshot
 import com.kitsunescan.engine.output.PrintLayout
 import com.kitsunescan.engine.renderer.PageRenderer
@@ -28,11 +30,10 @@ internal fun drawFace(canvas: Canvas, bitmap: Bitmap, face: Face, box: RectF, li
             (if (horizontal) h else w) / face.height)
         val dx = face.width * scale / 2
         val dy = face.height * scale / 2
-        canvas.save()
-        canvas.rotate(90f * face.turns)
-        canvas.drawBitmap(bitmap, null, RectF(-dx, -dy, dx, dy),
-            Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG))
-        canvas.restore()
+        canvas.withRotation(90f * face.turns) {
+            drawBitmap(bitmap, null, RectF(-dx, -dy, dx, dy),
+                Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG))
+        }
         if (lines.isEmpty()) return
         val ink = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = Color.argb(128, 105, 105, 105)
@@ -83,7 +84,7 @@ internal class CardArtwork(private val renderer: PageRenderer, val plan: CardPla
 
     suspend fun png(out: OutputStream) {
         val paper = plan.paper
-        val bitmap = Bitmap.createBitmap(rasterPixels(paper.width), rasterPixels(paper.height), Bitmap.Config.ARGB_8888)
+        val bitmap = createBitmap(rasterPixels(paper.width), rasterPixels(paper.height))
         try {
             draw(Canvas(bitmap)) { (it * CARD_DPI / 25.4).toFloat() }
             val encoded = DensityStream(out)

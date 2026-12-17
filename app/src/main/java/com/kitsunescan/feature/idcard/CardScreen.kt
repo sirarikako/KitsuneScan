@@ -7,13 +7,17 @@ import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.grid.*
 import androidx.compose.foundation.selection.toggleable
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.graphics.nativeCanvas
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.*
@@ -275,6 +279,7 @@ private fun CardPicker(data: ScanData, pages: List<PageRow>, faces: Faces,
 @Composable
 private fun CardOptions(paper: Paper, mark: Mark, enabled: Boolean,
                         changePaper: (Paper) -> Unit, changeMark: (Mark) -> Unit) {
+    val focus = LocalFocusManager.current
     var menu by remember { mutableStateOf(false) }
     val background = ListItemDefaults.colors(containerColor = MaterialTheme.colorScheme.surfaceContainer)
     Surface(shape = MaterialTheme.shapes.large, color = MaterialTheme.colorScheme.surfaceContainer) {
@@ -312,6 +317,8 @@ private fun CardOptions(paper: Paper, mark: Mark, enabled: Boolean,
                     })
                 if (mark.restricted) OutlinedTextField(
                     value = mark.purpose, singleLine = true, enabled = enabled,
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                    keyboardActions = KeyboardActions(onDone = { focus.clearFocus() }),
                     onValueChange = { changeMark(mark.copy(purpose = it.replace('\n', ' ').replace('\r', ' '))) },
                     label = { Text(stringResource(R.string.card_purpose)) },
                     modifier = Modifier.fillMaxWidth().padding(16.dp).testTag("card-purpose"))
