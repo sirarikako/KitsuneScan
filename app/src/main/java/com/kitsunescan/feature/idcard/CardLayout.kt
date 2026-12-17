@@ -18,8 +18,8 @@ internal data class Face(val id: String, val width: Int, val height: Int,
 
     fun rotate() = copy(turns = (turns + 1) % 4)
     val aspect get() = if (turns % 2 == 0) width.toDouble() / height else height.toDouble() / width
-    // The existing strict-print tolerance accounts for rounded raster dimensions.
-    val compatible get() = abs(identityCard.aspect / aspect - 1.0) <= 0.005 + 1e-10
+    // Relative to the template, after rotation. Equality at either boundary is silent.
+    val showSizeHint get() = abs(aspect / identityCard.aspect - 1.0) > .05 + 1e-10
 }
 
 internal fun initialIds(documentOrder: List<String>, selected: Set<String>?) =
@@ -34,10 +34,15 @@ internal data class Faces(val front: Face? = null, val back: Face? = null) {
 }
 
 // Never serialized, logged, or copied to a preference or document.
-internal data class Mark(val enabled: Boolean = false, val date: Boolean = true,
+internal data class Mark(val date: Boolean = false,
                          val restricted: Boolean = false, val purpose: String = "") {
+    fun edited(value: String): Mark {
+        // Count Unicode code points so the limit never splits a surrogate pair.
+        val end = value.offsetByCodePoints(0, minOf(30, value.codePointCount(0, value.length)))
+        return copy(purpose = value.take(end).replace('\n', ' ').replace('\r', ' '))
+    }
+
     fun lines(today: LocalDate): List<String> = buildList {
-        if (!enabled) return@buildList
         if (date) add(today.toString())
         if (restricted && purpose.isNotBlank()) add("仅限" + purpose.trim() + "使用")
     }
@@ -61,7 +66,6 @@ internal data class CardPlan(val faces: Faces, val paper: MmSize, val lines: Lis
 
     fun validate() {
         require(faces.occupied.isNotEmpty())
-        if (!faces.occupied.all { it.compatible }) throw LayoutException(LayoutProblem.ASPECT_MISMATCH)
         if (!fits()) throw LayoutException(LayoutProblem.TOO_LARGE)
     }
 }

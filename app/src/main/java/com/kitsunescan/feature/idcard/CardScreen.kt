@@ -6,6 +6,8 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.grid.*
+import androidx.compose.foundation.relocation.BringIntoViewRequester
+import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
@@ -13,9 +15,14 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.graphics.nativeCanvas
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.res.painterResource
@@ -43,13 +50,31 @@ internal class CardSession(val documentId: String, val initial: List<String>) {
 
     fun replace(next: Faces, added: List<CardPreview> = emptyList()) {
         val used = next.occupied.map { it.id }
-        images = (images + added.associateBy { it.face.id }).filterKeys { it in used }
+        val old = images
+        val retained = (old + added.associateBy { it.face.id }).filterKeys { it in used }
+        images = retained
         faces = next
+        old.forEach { (id, preview) -> if (retained[id] !== preview) preview.release() }
     }
 }
 
-internal class CardPreview(val source: RenderSnapshot, val bitmap: Bitmap) {
+// Owned by one session on the main thread. A display list may outlive its composable:
+// drop our reference after drawing, but never recycle a bitmap handed to RenderThread.
+internal class CardPreview(val source: RenderSnapshot, bitmap: Bitmap) {
     val face = Face(source.page.id, source.geometry.width, source.geometry.height)
+    private var image: Bitmap? = bitmap
+    private var submitted = false
+
+    fun draw(canvas: android.graphics.Canvas, face: Face, box: android.graphics.RectF, lines: List<String>) {
+        val picture = image ?: return
+        submitted = true
+        drawFace(canvas, picture, face, box, lines)
+    }
+
+    fun release() {
+        if (!submitted) image?.recycle()
+        image = null
+    }
 }
 
 @Composable
@@ -69,8 +94,8 @@ internal fun CardLayoutScreen(activity: Activity, data: ScanData, session: CardS
     val faces = session.faces
     val mark = session.mark
     var today by remember { mutableStateOf(LocalDate.now()) }
-    LaunchedEffect(mark.enabled && mark.date) {
-        if (mark.enabled && mark.date) while (isActive) {
+    LaunchedEffect(mark.date) {
+        if (mark.date) while (isActive) {
             today = LocalDate.now()
             delay(30_000L)
         }
@@ -80,7 +105,6 @@ internal fun CardLayoutScreen(activity: Activity, data: ScanData, session: CardS
         faces.occupied.isEmpty() -> null
         session.images.values.any { it.source.restoration?.actualBackend == "MOCK" } -> R.string.output_mock_error
         !plan.fits() -> R.string.card_no_space
-        !faces.occupied.all { it.compatible } -> R.string.card_wrong_ratio
         else -> null
     }
     val canOutput = enabled && faces.occupied.isNotEmpty() && warning == null
@@ -88,21 +112,32 @@ internal fun CardLayoutScreen(activity: Activity, data: ScanData, session: CardS
     suspend fun load(ids: List<String>, side: Side?) {
         loading = true
         loadFailure = null
+        val items = ArrayList<CardPreview>(ids.size)
         try {
             val rows = data.documents.outputSnapshots(session.documentId, ids.toSet()).associateBy { it.page.id }
-            val items = ids.map { id ->
+            for (id in ids) {
                 val source = rows.getValue(id)
-                CardPreview(source, data.renderer.render(source, RenderSpec(maxEdge = 1024)))
+                val bitmap = data.renderer.render(source, RenderSpec(maxEdge = 1024))
+                try {
+                    items.add(CardPreview(source, bitmap))
+                } catch (failure: Throwable) {
+                    bitmap.recycle()
+                    throw failure
+                }
             }
             currentCoroutineContext().ensureActive()
             val next = if (side == null) Faces(items.first().face, items.getOrNull(1)?.face)
                 else session.faces.put(side, items.single().face)
             session.replace(next, items)
+            items.clear() // ownership transferred, including across Activity recreation
             session.initialized = true
         } catch (e: CancellationException) { throw e }
         catch (_: OutOfMemoryError) { loadFailure = R.string.card_memory }
         catch (_: Exception) { loadFailure = R.string.preview_failed }
-        finally { loading = false }
+        finally {
+            items.forEach { it.release() }
+            loading = false
+        }
     }
     LaunchedEffect(session, attempt) {
         if (!session.initialized) load(session.initial, null)
@@ -114,14 +149,14 @@ internal fun CardLayoutScreen(activity: Activity, data: ScanData, session: CardS
         val selected = session.images.mapValues { it.value.source }
         val job = scope.launch(start = CoroutineStart.LAZY) {
             var message: Int? = null
+            val saved = java.util.concurrent.atomic.AtomicBoolean(false)
             try {
                 // Refuse a stale preview if a background task updated either saved page.
                 val heads = data.documents.outputSnapshots(session.documentId, selected.keys)
                 if (heads.any { it.revision.id != selected.getValue(it.page.id).revision.id }) {
                     message = R.string.card_changed
                 } else {
-                    deliverCard(activity, data, action, actual, selected)
-                    if (action == CardAction.SAVE) message = R.string.card_saved
+                    deliverCard(activity, data, action, actual, selected) { saved.set(true) }
                 }
             } catch (e: CancellationException) {
                 message = R.string.output_cancelled
@@ -129,6 +164,8 @@ internal fun CardLayoutScreen(activity: Activity, data: ScanData, session: CardS
             } catch (_: OutOfMemoryError) { message = R.string.card_memory }
             catch (_: Exception) { message = R.string.output_failed }
             finally {
+                // Cancelling the dispatcher handoff cannot undo a published MediaStore row.
+                if (saved.get()) message = R.string.card_saved
                 output = null
                 message?.let { id -> scope.launch { snackbar.showSnackbar(activity.getString(id)) } }
             }
@@ -136,7 +173,12 @@ internal fun CardLayoutScreen(activity: Activity, data: ScanData, session: CardS
         output = job
         job.start()
     }
-    val back: () -> Unit = { output?.let { it.cancel() } ?: close() }
+    val back: () -> Unit = {
+        output?.cancel() ?: run {
+            session.replace(Faces())
+            close()
+        }
+    }
     BackHandler(onBack = back)
     Scaffold(
         modifier = Modifier.imePadding(),
@@ -174,16 +216,12 @@ internal fun CardLayoutScreen(activity: Activity, data: ScanData, session: CardS
                     }
                 }
                 for (side in Side.entries) {
-                    if (side == Side.BACK) {
-                        FilledTonalIconButton(onClick = { session.replace(faces.swap()) },
-                            modifier = Modifier.align(Alignment.CenterHorizontally).testTag("card-swap"),
-                            enabled = enabled && faces.occupied.isNotEmpty()) {
-                            Icon(painterResource(R.drawable.ic_card_swap), stringResource(R.string.card_swap))
-                        }
-                    }
+                    if (side == Side.BACK) Spacer(Modifier.height(8.dp))
                     val face = faces[side]
                     val preview = face?.let { session.images[it.id] }
                     FaceSlot(side, face, preview, plan.lines, enabled && session.initialized,
+                        swap = if (side == Side.BACK) ({ session.replace(faces.swap()) }) else null,
+                        swapEnabled = faces.occupied.isNotEmpty(),
                         pick = { picking = side },
                         rotate = { if (face != null) session.replace(faces.put(side, face.rotate())) },
                         remove = { session.replace(faces.put(side, null)); loadFailure = null })
@@ -192,7 +230,7 @@ internal fun CardLayoutScreen(activity: Activity, data: ScanData, session: CardS
                     Text(stringResource(it), color = MaterialTheme.colorScheme.error,
                         modifier = Modifier.testTag("card-warning").padding(top = 8.dp))
                 }
-                Spacer(Modifier.height(16.dp))
+                Spacer(Modifier.height(8.dp))
                 CardOptions(session.paper, mark, enabled, { session.paper = it }, { session.mark = it })
             }
         }
@@ -217,7 +255,8 @@ internal fun CardLayoutScreen(activity: Activity, data: ScanData, session: CardS
 
 @Composable
 private fun FaceSlot(side: Side, face: Face?, preview: CardPreview?, lines: List<String>,
-                     enabled: Boolean, pick: () -> Unit, rotate: () -> Unit, remove: () -> Unit) {
+                     enabled: Boolean, swap: (() -> Unit)?, swapEnabled: Boolean,
+                     pick: () -> Unit, rotate: () -> Unit, remove: () -> Unit) {
     val tag = "card-" + side.name
     val title = stringResource(if (side == Side.FRONT) R.string.card_front else R.string.card_back)
     val label = if (preview == null) title else stringResource(R.string.card_page, title,
@@ -225,19 +264,23 @@ private fun FaceSlot(side: Side, face: Face?, preview: CardPreview?, lines: List
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
         Text(label, style = MaterialTheme.typography.titleMedium,
             modifier = Modifier.weight(1f).testTag("$tag-label"))
+        if (swap != null) IconButton(onClick = swap, enabled = enabled && swapEnabled,
+            modifier = Modifier.testTag("card-swap")) {
+            Icon(painterResource(R.drawable.ic_card_swap), stringResource(R.string.card_swap))
+        }
         ScanIconButton(ScanIcon.ROTATE, stringResource(R.string.card_rotate, title), rotate,
             Modifier.testTag("$tag-rotate"), enabled && face != null)
         ScanIconButton(ScanIcon.CLOSE, stringResource(R.string.card_remove, title), remove,
             Modifier.testTag("$tag-remove"), enabled && face != null)
     }
     Surface(shape = MaterialTheme.shapes.medium, color = MaterialTheme.colorScheme.surfaceContainer,
-        modifier = Modifier.fillMaxWidth().aspectRatio(identityCard.aspect.toFloat())
+        modifier = Modifier.fillMaxWidth().height(180.dp)
             .testTag(tag).semantics { contentDescription = label }.clickable(enabled, role = Role.Button, onClick = pick)) {
         Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
             if (preview != null && face != null) {
-                Canvas(Modifier.fillMaxSize().padding(8.dp)) {
+                Canvas(Modifier.fillMaxSize().padding(6.dp)) {
                     drawIntoCanvas {
-                        drawFace(it.nativeCanvas, preview.bitmap, face,
+                        preview.draw(it.nativeCanvas, face,
                             android.graphics.RectF(0f, 0f, size.width, size.height), lines)
                     }
                 }
@@ -248,6 +291,11 @@ private fun FaceSlot(side: Side, face: Face?, preview: CardPreview?, lines: List
                 }
             }
         }
+    }
+    if (face?.showSizeHint == true) {
+        Text(stringResource(R.string.card_wrong_ratio), style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.testTag("$tag-hint").padding(top = 4.dp))
     }
 }
 
@@ -277,20 +325,45 @@ private fun CardPicker(data: ScanData, pages: List<PageRow>, faces: Faces,
 }
 
 @Composable
+private fun RowScope.MarkCheck(label: String, tag: String, value: Boolean,
+                               enabled: Boolean, change: (Boolean) -> Unit) {
+    Row(Modifier.weight(1f).heightIn(min = 48.dp).testTag(tag)
+        .toggleable(value, enabled, Role.Checkbox, onValueChange = change),
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Checkbox(value, onCheckedChange = null, enabled = enabled)
+        Text(label, style = MaterialTheme.typography.bodyMedium)
+    }
+}
+
+@Composable
 private fun CardOptions(paper: Paper, mark: Mark, enabled: Boolean,
                         changePaper: (Paper) -> Unit, changeMark: (Mark) -> Unit) {
     val focus = LocalFocusManager.current
+    val keyboard = LocalSoftwareKeyboardController.current
+    fun finish() {
+        focus.clearFocus()
+        keyboard?.hide()
+    }
     var menu by remember { mutableStateOf(false) }
-    val background = ListItemDefaults.colors(containerColor = MaterialTheme.colorScheme.surfaceContainer)
+    var startEditing by remember { mutableStateOf(false) }
     Surface(shape = MaterialTheme.shapes.large, color = MaterialTheme.colorScheme.surfaceContainer) {
         Column {
-            ListItem(headlineContent = { Text(stringResource(R.string.card_dimensions)) },
-                supportingContent = { Text("85.60 × 53.98 mm") }, colors = background)
+            Row(Modifier.fillMaxWidth().heightIn(min = 40.dp).padding(horizontal = 16.dp),
+                verticalAlignment = Alignment.CenterVertically) {
+                Text(stringResource(R.string.card_dimensions), Modifier.weight(1f))
+                Text("85.60 × 53.98 mm", style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
             Box {
-                ListItem(headlineContent = { Text(stringResource(R.string.card_paper)) },
-                    supportingContent = { Text(paper.name.replace('_', ' ')) },
-                    trailingContent = { ScanGlyph(ScanIcon.EXPAND_MORE) }, colors = background,
-                    modifier = Modifier.testTag("card-paper").clickable(enabled) { menu = true })
+                Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("card-paper")
+                    .clickable(enabled) { menu = true }.padding(horizontal = 16.dp),
+                    verticalAlignment = Alignment.CenterVertically) {
+                    Text(stringResource(R.string.card_paper), Modifier.weight(1f))
+                    Text(paper.name.replace('_', ' '), style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Spacer(Modifier.width(4.dp))
+                    ScanGlyph(ScanIcon.EXPAND_MORE)
+                }
                 DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
                     Paper.entries.forEach { option ->
                         DropdownMenuItem(text = { Text(option.name.replace('_', ' ')) },
@@ -299,29 +372,46 @@ private fun CardOptions(paper: Paper, mark: Mark, enabled: Boolean,
                     }
                 }
             }
-            ListItem(headlineContent = { Text(stringResource(R.string.card_watermark)) },
-                trailingContent = { Switch(mark.enabled, null, enabled = enabled) }, colors = background,
-                modifier = Modifier.testTag("card-mark").toggleable(mark.enabled, enabled, Role.Switch) {
-                    changeMark(mark.copy(enabled = it))
-                })
-            if (mark.enabled) {
-                ListItem(headlineContent = { Text(stringResource(R.string.card_date)) },
-                    trailingContent = { Checkbox(mark.date, null, enabled = enabled) }, colors = background,
-                    modifier = Modifier.testTag("card-date").toggleable(mark.date, enabled, Role.Checkbox) {
-                        changeMark(mark.copy(date = it))
-                    })
-                ListItem(headlineContent = { Text(stringResource(R.string.card_limit)) },
-                    trailingContent = { Checkbox(mark.restricted, null, enabled = enabled) }, colors = background,
-                    modifier = Modifier.testTag("card-limit").toggleable(mark.restricted, enabled, Role.Checkbox) {
-                        changeMark(mark.copy(restricted = it))
-                    })
-                if (mark.restricted) OutlinedTextField(
+            Text(stringResource(R.string.card_watermark), style = MaterialTheme.typography.titleSmall,
+                modifier = Modifier.padding(horizontal = 16.dp).padding(top = 4.dp))
+            Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp),
+                verticalAlignment = Alignment.CenterVertically) {
+                MarkCheck(stringResource(R.string.card_date), "card-date", mark.date, enabled) {
+                    changeMark(mark.copy(date = it))
+                }
+                MarkCheck(stringResource(R.string.card_limit), "card-limit", mark.restricted, enabled) {
+                    startEditing = it
+                    if (!it) finish()
+                    changeMark(mark.copy(restricted = it))
+                }
+            }
+            if (mark.restricted) {
+                val requester = remember { FocusRequester() }
+                val reveal = remember { BringIntoViewRequester() }
+                var focused by remember { mutableStateOf(false) }
+                val imeBottom = WindowInsets.ime.getBottom(LocalDensity.current)
+                OutlinedTextField(
                     value = mark.purpose, singleLine = true, enabled = enabled,
                     keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
-                    keyboardActions = KeyboardActions(onDone = { focus.clearFocus() }),
-                    onValueChange = { changeMark(mark.copy(purpose = it.replace('\n', ' ').replace('\r', ' '))) },
+                    keyboardActions = KeyboardActions(onDone = { finish() }),
+                    onValueChange = { changeMark(mark.edited(it)) },
+                    prefix = { Text(stringResource(R.string.card_prefix)) },
+                    suffix = { Text(stringResource(R.string.card_suffix)) },
                     label = { Text(stringResource(R.string.card_purpose)) },
-                    modifier = Modifier.fillMaxWidth().padding(16.dp).testTag("card-purpose"))
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 12.dp)
+                        .testTag("card-purpose").focusRequester(requester)
+                        .bringIntoViewRequester(reveal).onFocusChanged { focused = it.isFocused })
+                LaunchedEffect(Unit) {
+                    if (startEditing) {
+                        startEditing = false
+                        requester.requestFocus()
+                        keyboard?.show()
+                    }
+                }
+                // Recheck after the IME resizes the viewport. Do not scroll on every keystroke.
+                LaunchedEffect(focused, imeBottom) {
+                    if (focused) reveal.bringIntoView()
+                }
             }
         }
     }

@@ -25,11 +25,10 @@ internal fun drawFace(canvas: Canvas, bitmap: Bitmap, face: Face, box: RectF, li
         val unit = minOf(box.width() / w, box.height() / h)
         canvas.scale(unit, unit)
         val horizontal = face.turns % 2 == 0
-        // Uniform fit even in the sub-percent rounding band. No crop or stretch.
-        val scale = minOf((if (horizontal) w else h) / face.width,
-            (if (horizontal) h else w) / face.height)
-        val dx = face.width * scale / 2
-        val dy = face.height * scale / 2
+        // Adapt the entire source to the physical slot; only the enclosing preview
+        // is fitted uniformly to its phone container. Rotation swaps destination axes.
+        val dx = (if (horizontal) w else h) / 2
+        val dy = (if (horizontal) h else w) / 2
         canvas.withRotation(90f * face.turns) {
             drawBitmap(bitmap, null, RectF(-dx, -dy, dx, dy),
                 Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG))
@@ -40,12 +39,13 @@ internal fun drawFace(canvas: Canvas, bitmap: Bitmap, face: Face, box: RectF, li
             textAlign = Paint.Align.CENTER
             textSize = 52f
         }
-        val longest = lines.maxOf { ink.measureText(it) }.coerceAtLeast(1f)
-        ink.textSize *= minOf(1f, w * .8f / longest)
         canvas.rotate(-25f)
-        val center = -(ink.ascent() + ink.descent()) / 2
+        val spacing = ink.fontSpacing
         lines.forEachIndexed { i, line ->
-            canvas.drawText(line, 0f, center + (i - (lines.size - 1) / 2f) * ink.fontSpacing, ink)
+            ink.textSize = 52f
+            ink.textSize *= minOf(1f, w * .8f / ink.measureText(line).coerceAtLeast(1f))
+            val center = -(ink.ascent() + ink.descent()) / 2
+            canvas.drawText(line, 0f, center + (i - (lines.size - 1) / 2f) * spacing, ink)
         }
     } finally {
         canvas.restoreToCount(checkpoint)

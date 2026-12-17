@@ -11,15 +11,17 @@
     <string name="card_number">Page %1$d</string>
     <string name="card_save">Save</string>
     <string name="card_saved">Saved to Pictures/KitsuneScan</string>
-    <string name="card_dimensions">ID card size</string>
+    <string name="card_dimensions">Card size</string>
     <string name="card_paper">Output paper</string>
     <string name="card_watermark">Watermark</string>
-    <string name="card_date">Add date</string>
+    <string name="card_date">Date</string>
     <string name="card_limit">Restrict use</string>
-    <string name="card_purpose">Purpose (仅限…使用)</string>
+    <string name="card_purpose">Purpose</string>
     <string name="card_print_size">Select the matching paper size in portrait orientation.</string>
     <string name="card_no_space">The printable area does not fit the fixed card positions. Check paper and margins.</string>
-    <string name="card_wrong_ratio">Image proportions differ from the card. Rotate or replace the image, or crop it in the editor before output.</string>
+    <string name="card_wrong_ratio">Image proportions differ from the ID card. The image will be fitted to the card size.</string>
     <string name="card_memory">Not enough memory to generate the layout.</string>
     <string name="card_changed">A saved page changed. Reopen the layout to refresh it.</string>
+    <string name="card_prefix" translatable="false">仅限</string>
+    <string name="card_suffix" translatable="false">使用</string>
 </resources>

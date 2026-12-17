@@ -11,15 +11,15 @@
     <string name="card_number">第 %1$d 页</string>
     <string name="card_save">保存</string>
     <string name="card_saved">已保存到相册 Pictures/KitsuneScan</string>
-    <string name="card_dimensions">身份证尺寸</string>
+    <string name="card_dimensions">证件尺寸</string>
     <string name="card_paper">输出纸张</string>
     <string name="card_watermark">水印</string>
-    <string name="card_date">添加日期</string>
-    <string name="card_limit">添加用途限制</string>
-    <string name="card_purpose">用途（仅限…使用）</string>
+    <string name="card_date">日期</string>
+    <string name="card_limit">用途限制</string>
+    <string name="card_purpose">用途</string>
     <string name="card_print_size">请选择与排版相同的纵向纸张。</string>
     <string name="card_no_space">纸张或可打印区域无法容纳固定位置的证件，请检查纸张和边距。</string>
-    <string name="card_wrong_ratio">图片比例与身份证不符，请旋转、更换图片，或先在编辑页裁剪再输出。</string>
+    <string name="card_wrong_ratio">图片比例与身份证存在差异，输出时将适配尺寸。</string>
     <string name="card_memory">内存不足，无法生成证件排版。</string>
     <string name="card_changed">已有页面更新，请重新打开证件排版。</string>
 </resources>

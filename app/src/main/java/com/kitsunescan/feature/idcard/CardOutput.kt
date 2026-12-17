@@ -19,7 +19,7 @@ internal enum class CardAction { SAVE, PNG, PDF, PRINT }
 
 internal suspend fun deliverCard(
     activity: Activity, data: ScanData, action: CardAction, plan: CardPlan,
-    snapshots: Map<String, RenderSnapshot>
+    snapshots: Map<String, RenderSnapshot>, onSaved: () -> Unit = {}
 ) {
     val artwork = CardArtwork(data.renderer, plan, snapshots)
     val name = "KitsuneScan-" + System.currentTimeMillis()
@@ -27,7 +27,7 @@ internal suspend fun deliverCard(
     when (action) {
         CardAction.SAVE -> withContext(Dispatchers.IO) {
             GalleryWriter(app).save(1) { batch ->
-                batch.publish("$name.png") { artwork.png(it) }
+                batch.publish("$name.png", onPublished = onSaved) { artwork.png(it) }
             }
         }
         CardAction.PRINT -> {
@@ -77,32 +77,46 @@ internal fun CardPlan.checkPrinter(attributes: PrintAttributes): LayoutProblem? 
 }
 
 /** Always one sheet. Changing the driver margins must not shift or shrink the slots. */
-private class CardPrintAdapter(private val app: Context, private val name: String,
+internal class CardPrintAdapter(private val app: Context, private val name: String,
                                private val artwork: CardArtwork) : PrintDocumentAdapter() {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private var accepted = false
 
     override fun onLayout(oldAttributes: PrintAttributes?, newAttributes: PrintAttributes,
-        cancellationSignal: CancellationSignal, callback: LayoutResultCallback, extras: Bundle?) {
+        cancellationSignal: CancellationSignal, callback: LayoutResultCallback, extras: Bundle?) =
+        onLayout(oldAttributes, newAttributes, cancellationSignal, callback::onLayoutFinished,
+            callback::onLayoutFailed, callback::onLayoutCancelled)
+
+    // Android owns the result callback constructors. Keep the exact driver path testable
+    // with a real descriptor, cancellation signal, page ranges and PDF renderer.
+    internal fun onLayout(oldAttributes: PrintAttributes?, newAttributes: PrintAttributes,
+        cancellationSignal: CancellationSignal, finished: (PrintDocumentInfo, Boolean) -> Unit,
+        failed: (CharSequence) -> Unit, cancelled: () -> Unit) {
         accepted = false
-        if (cancellationSignal.isCanceled) return callback.onLayoutCancelled()
+        if (cancellationSignal.isCanceled) return cancelled()
         val problem = try { artwork.plan.checkPrinter(newAttributes) }
             catch (_: IllegalArgumentException) { LayoutProblem.MARGINS }
         if (problem != null) {
             val label = if (problem == LayoutProblem.PAPER_CHANGED) R.string.card_print_size else R.string.card_no_space
-            return callback.onLayoutFailed(app.getString(label))
+            return failed(app.getString(label))
         }
         accepted = true
-        callback.onLayoutFinished(PrintDocumentInfo.Builder("$name.pdf").setPageCount(1)
+        finished(PrintDocumentInfo.Builder("$name.pdf").setPageCount(1)
             .setContentType(PrintDocumentInfo.CONTENT_TYPE_DOCUMENT).build(), oldAttributes != newAttributes)
     }
 
     override fun onWrite(ranges: Array<out PageRange>, destination: ParcelFileDescriptor,
-        cancellationSignal: CancellationSignal, callback: WriteResultCallback) {
+        cancellationSignal: CancellationSignal, callback: WriteResultCallback) =
+        onWrite(ranges, destination, cancellationSignal, callback::onWriteFinished,
+            callback::onWriteFailed, callback::onWriteCancelled)
+
+    internal fun onWrite(ranges: Array<out PageRange>, destination: ParcelFileDescriptor,
+        cancellationSignal: CancellationSignal, finished: (Array<PageRange>) -> Unit,
+        failed: (CharSequence) -> Unit, cancelled: () -> Unit) {
         if (cancellationSignal.isCanceled || !accepted || ranges.none { it.start == 0 }) {
             runCatching { destination.close() }
-            if (cancellationSignal.isCanceled) callback.onWriteCancelled()
-            else callback.onWriteFailed(app.getString(R.string.output_failed))
+            if (cancellationSignal.isCanceled) cancelled()
+            else failed(app.getString(R.string.output_failed))
             return
         }
         val job = scope.launch(start = CoroutineStart.UNDISPATCHED) {
@@ -110,14 +124,14 @@ private class CardPrintAdapter(private val app: Context, private val name: Strin
                 withContext(Dispatchers.IO) {
                     ParcelFileDescriptor.AutoCloseOutputStream(destination).use { artwork.pdf(it) }
                 }
-                if (cancellationSignal.isCanceled) callback.onWriteCancelled()
-                else callback.onWriteFinished(arrayOf(PageRange(0, 0)))
+                if (cancellationSignal.isCanceled) cancelled()
+                else finished(arrayOf(PageRange(0, 0)))
             } catch (_: CancellationException) {
-                callback.onWriteCancelled()
+                cancelled()
             } catch (_: Exception) {
-                callback.onWriteFailed(app.getString(R.string.output_failed))
+                failed(app.getString(R.string.output_failed))
             } catch (_: OutOfMemoryError) {
-                callback.onWriteFailed(app.getString(R.string.card_memory))
+                failed(app.getString(R.string.card_memory))
             } finally {
                 runCatching { destination.close() }
                 cancellationSignal.setOnCancelListener(null)
