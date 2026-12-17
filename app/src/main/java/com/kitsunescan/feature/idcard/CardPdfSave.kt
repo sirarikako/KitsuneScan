@@ -152,9 +152,15 @@ internal class CardPdfSave(
                             uri.scheme == ContentResolver.SCHEME_CONTENT &&
                                 resolver.query(uri, arrayOf(OpenableColumns.SIZE), null, null, null)?.use {
                                     val column = it.getColumnIndex(OpenableColumns.SIZE)
-                                    column >= 0 && it.moveToFirst() &&
-                                        it.getType(column) == android.database.Cursor.FIELD_TYPE_INTEGER &&
-                                        it.getLong(column) == 0L
+                                    if (column < 0 || !it.moveToFirst()) false
+                                    else when (it.getType(column)) {
+                                        android.database.Cursor.FIELD_TYPE_INTEGER -> it.getLong(column) == 0L
+                                        // Pending MediaStore files can have a null _size even after
+                                        // creation. Require positive evidence from the backing file.
+                                        android.database.Cursor.FIELD_TYPE_NULL ->
+                                            resolver.openFileDescriptor(uri, "r")?.use { fd -> fd.statSize == 0L } == true
+                                        else -> false
+                                    }
                                 } == true
                         } catch (_: Exception) { false }
                         if (!empty) {

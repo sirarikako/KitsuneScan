@@ -48,7 +48,7 @@ class CardPdfRecoveryTest {
         override fun insert(uri: Uri, values: ContentValues?): Uri? = null
         override fun update(uri: Uri, values: ContentValues?, selection: String?, selectionArgs: Array<out String>?) = 0
         override fun openFile(uri: Uri, mode: String): ParcelFileDescriptor? {
-            writes++
+            if (mode != "r") writes++
             throw java.io.FileNotFoundException("test")
         }
         override fun delete(uri: Uri, selection: String?, selectionArgs: Array<out String>?): Int {
