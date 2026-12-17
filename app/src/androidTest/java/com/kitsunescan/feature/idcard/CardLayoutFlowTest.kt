@@ -299,13 +299,6 @@ class CardLayoutFlowTest {
         field.assertIsNotFocused().assertTextContains("测试")
         shot("s38-purpose", "card-purpose")
         shot("s38-marked", "card-FRONT-label")
-        click("card-save")
-        await("card-save-PDF")
-        ui.onNodeWithTag("card-save-PNG").assertTextEquals(app.getString(R.string.card_save_album))
-        ui.onNodeWithTag("card-save-PDF").assertTextEquals(app.getString(R.string.card_save_pdf))
-        shot("s38-save-menu")
-        instrumentation.sendKeyDownUpSync(android.view.KeyEvent.KEYCODE_BACK)
-        ui.waitUntil(10_000) { ui.onAllNodesWithTag("card-save-PDF").fetchSemanticsNodes().isEmpty() }
         val captured = CopyOnWriteArrayList<Intent>()
         val callback = IntentCallback { if (it.action == Intent.ACTION_CHOOSER) captured += it }
         val monitor = instrumentation.addMonitor(IntentFilter(Intent.ACTION_CHOOSER),
@@ -336,9 +329,26 @@ class CardLayoutFlowTest {
             IntentMonitorRegistry.getInstance().removeIntentCallback(callback)
             instrumentation.removeMonitor(monitor)
         }
+        click("card-save")
+        await("card-save-PDF")
+        ui.onNodeWithTag("card-save-PNG").assertTextEquals(app.getString(R.string.card_save_album))
+        ui.onNodeWithTag("card-save-PDF").assertTextEquals(app.getString(R.string.card_save_pdf))
+        shot("s38-save-menu")
+        val cancelPicker = instrumentation.addMonitor(pdfFilter(),
+            Instrumentation.ActivityResult(Activity.RESULT_CANCELED, null), true)
+        try {
+            click("card-save-PDF")
+            ui.waitUntil(30_000) { cancelPicker.hits == 1 }
+            await("card-save")
+        } finally { instrumentation.removeMonitor(cancelPicker) }
         click("card-back")
         await("document-more")
         assertEquals(before, runBlocking { data.documents.outputSnapshots(doc) })
+    }
+
+    private fun pdfFilter() = IntentFilter(Intent.ACTION_CREATE_DOCUMENT).apply {
+        addCategory(Intent.CATEGORY_OPENABLE)
+        addDataType("application/pdf")
     }
 
     @Test fun savePdfCancelThenRetryAcrossRecreationWritesOneDocument() {
@@ -361,13 +371,9 @@ class CardLayoutFlowTest {
         val callback = IntentCallback { if (it.action == Intent.ACTION_CREATE_DOCUMENT) captured += it }
         IntentMonitorRegistry.getInstance().addIntentCallback(callback)
         fun save(cancel: Boolean) {
-            val filter = IntentFilter(Intent.ACTION_CREATE_DOCUMENT).apply {
-                addCategory(Intent.CATEGORY_OPENABLE)
-                addDataType("application/pdf")
-            }
             val response = if (cancel) Instrumentation.ActivityResult(Activity.RESULT_CANCELED, null)
                 else Instrumentation.ActivityResult(Activity.RESULT_OK, Intent().setData(destination))
-            val monitor = instrumentation.addMonitor(filter, response, true)
+            val monitor = instrumentation.addMonitor(pdfFilter(), response, true)
             val start = CountDownLatch(1)
             val gate = CountDownLatch(1)
             if (!cancel) service.renderer.onLayerRender = { spec ->
@@ -383,6 +389,7 @@ class CardLayoutFlowTest {
                     assertTrue(start.await(15, TimeUnit.SECONDS))
                     ui.onNodeWithTag("card-save").assertIsNotEnabled()
                     ui.activityRule.scenario.recreate()
+                    ui.waitUntil(10_000) { ui.onAllNodesWithTag("card-save").fetchSemanticsNodes().isNotEmpty() }
                     ui.onNodeWithTag("card-save").assertIsNotEnabled()
                     gate.countDown()
                 }
@@ -399,6 +406,8 @@ class CardLayoutFlowTest {
             }
         }
         try {
+            // Inserting a pending MediaStore row alone does not create a backing file.
+            checkNotNull(resolver.openOutputStream(destination)).close()
             save(true)
             assertEquals(-1, checkNotNull(resolver.openInputStream(destination)).use { it.read() })
             save(false)
