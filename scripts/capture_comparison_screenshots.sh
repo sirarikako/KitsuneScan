@@ -97,6 +97,8 @@ capture_portrait() {
       entry.png engine.png returned.png
   done
   capture "$label/reuse" "$test_suite#editorPreviewRoundTrips" editor-reuse.csv editor-reuse-nanos.txt
+  capture "$label/id-card" 'com.kitsunescan.feature.idcard.CardLayoutFlowTest#portraitWatermarkAndSharedFiles' \
+    s38-off.png s38-off-options.png s38-on.png s38-purpose.png s38-marked.png s38-test.png s38-test.pdf
   capture_share "$label"
   capture_print "$label"
 }
