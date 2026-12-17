@@ -696,19 +696,27 @@ class DocumentHomeDetailTest {
         val keyboard = ui.runOnIdle { decor.height / 3 }
         val nav = original.getInsets(WindowInsets.Type.navigationBars()).bottom
         val save = ui.onNodeWithTag("calibration-save-record")
-        fun bottom() = save.performScrollTo().assertIsDisplayed().fetchSemanticsNode().boundsInRoot.bottom
-        val before = bottom()
+        val scroll = ui.onNode(hasScrollAction() and hasAnyDescendant(hasTestTag("calibration-save-record")))
+        // Restoring the viewport need not align an already visible button to the same pixel.
+        fun viewportHeight(): Float {
+            save.performScrollTo().assertIsDisplayed()
+            val viewport = scroll.fetchSemanticsNode().boundsInRoot
+            val button = save.fetchSemanticsNode().boundsInRoot
+            assertTrue(button.top >= viewport.top && button.bottom <= viewport.bottom)
+            return viewport.height
+        }
+        val before = viewportHeight()
         try {
             ui.runOnIdle {
                 decor.dispatchApplyWindowInsets(WindowInsets.Builder(original)
                     .setInsets(WindowInsets.Type.ime(), Insets.of(0, 0, 0, keyboard))
                     .setVisible(WindowInsets.Type.ime(), true).build())
             }
-            assertEquals((keyboard - nav).toFloat(), before - bottom(), 2f)
+            assertEquals((keyboard - nav).toFloat(), before - viewportHeight(), 2f)
         } finally {
             ui.runOnIdle { decor.dispatchApplyWindowInsets(original) }
         }
-        assertEquals(before, bottom(), 2f)
+        assertEquals(before, viewportHeight(), 2f)
     }
 
     @Test fun calibrationMarginsAreTemporary() {
@@ -723,7 +731,9 @@ class DocumentHomeDetailTest {
             click("settings-open")
             await("output-calibration-entry")
             val entry = ui.onNodeWithTag("output-calibration-entry")
-            entry.performScrollTo().performClick()
+            entry.performScrollTo().assertIsDisplayed()
+            captureLayout("s30-settings-entry")
+            entry.performClick()
             await("calibration-limit")
             assertCalibrationPage()
             val limit = ui.onNodeWithTag("calibration-limit")
@@ -756,8 +766,12 @@ class DocumentHomeDetailTest {
                 print.assertIsEnabled()
             }
             InstrumentationRegistry.getInstrumentation().sendKeyDownUpSync(android.view.KeyEvent.KEYCODE_BACK)
-            ui.waitUntil(10_000) { ui.onAllNodesWithTag("calibration-printer").fetchSemanticsNodes().isEmpty() }
-            entry.performScrollTo().performClick()
+            await("output-calibration-entry")
+            ui.onNodeWithTag("calibration-printer").assertDoesNotExist()
+            ui.onAllNodes(isDialog(), useUnmergedTree = true).assertCountEquals(0)
+            entry.performScrollTo().assertIsDisplayed()
+            captureLayout("s30-settings-return")
+            entry.performClick()
             await("calibration-recover")
             pdf.assertIsNotEnabled()
             ui.onNodeWithTag("paper-selector").performScrollTo().performClick()
@@ -789,6 +803,7 @@ class DocumentHomeDetailTest {
         ui.onNodeWithTag("calibration-error").performScrollTo().assertTextEquals(
             ui.activity.getString(R.string.output_calibration_error,-1.5,1.0))
         ui.onNodeWithTag("calibration-save-record").performScrollTo().assertIsEnabled()
+        captureLayout("s30-measurements")
         ui.onNodeWithTag("calibration-x").performScrollTo().performTextReplacement("0")
         ui.onNodeWithTag("calibration-save-record").performScrollTo().assertIsNotEnabled()
         ui.onNodeWithTag("calibration-error").assertDoesNotExist()
