@@ -135,6 +135,19 @@ fun DocumentScreen(
         }
     }
 
+    // Register even before Room or an S38 session is available: a picker can outlive the Activity.
+    val cardPdf = vm.cardPdf
+    val createCardPdf = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/pdf")) {
+        cardPdf.result(it)
+    }
+    LaunchedEffect(cardPdf.ready, lifecycleState) {
+        if (lifecycleState == Lifecycle.State.RESUMED) cardPdf.launchPicker { createCardPdf.launch(it) }
+    }
+    if (vm.cardSession.value == null) {
+        LaunchedEffect(cardPdf.notice) {
+            cardPdf.notice?.let { snack.showSnackbar(activity.getString(it)); cardPdf.notice = null }
+        }
+    }
     val photos = rememberLauncherForActivityResult(ActivityResultContracts.PickMultipleVisualMedia(50)) { uris ->
         externalBusy = false
         vm.import(requestTarget, uris, "IMAGE")
@@ -391,7 +404,7 @@ fun DocumentScreen(
         return
     }
     if (cardSession != null) {
-        CardLayoutScreen(activity, source, cardSession) { vm.cardSession.value = null }
+        CardLayoutScreen(activity, source, cardSession, cardPdf) { vm.cardSession.value = null }
         return
     }
     val outputDocument = if (outputDocuments.isEmpty()) document
@@ -773,15 +786,15 @@ fun DocumentScreen(
                             { exitSelection() }, Modifier.testTag("selection-close"), !blocked)
                     },
                     actions = {
-                        TextButton(
+                        ScanIconButton(
+                            if (allSelected) ScanIcon.DESELECT else ScanIcon.SELECT_ALL,
+                            stringResource(if (allSelected) R.string.selection_clear_all else R.string.selection_select_all),
                             onClick = {
                                 updateSelection(if (allSelected) active - selectableIds.toSet() else active + selectableIds)
                             },
                             modifier = Modifier.testTag("selection-all"),
                             enabled = !blocked && selectableIds.isNotEmpty()
-                        ) {
-                            Text(stringResource(if (allSelected) R.string.selection_clear_all else R.string.selection_select_all))
-                        }
+                        )
                         if (document != null) Box {
                             ScanIconButton(ScanIcon.MORE, stringResource(R.string.more_actions),
                                 { menuId = document.id }, Modifier.testTag("selection-more"), !blocked)

@@ -6,8 +6,6 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.grid.*
-import androidx.compose.foundation.relocation.BringIntoViewRequester
-import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
@@ -17,10 +15,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
-import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.graphics.nativeCanvas
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.testTag
@@ -77,19 +73,28 @@ internal class CardPreview(val source: RenderSnapshot, bitmap: Bitmap) {
     }
 }
 
+private enum class CardMenu(val tag: String, val image: Int, val pdf: Int) {
+    SAVE("card-save", R.string.card_save_album, R.string.card_save_pdf),
+    SHARE("card-share", R.string.card_share_image, R.string.card_share_pdf)
+}
+
 @Composable
-internal fun CardLayoutScreen(activity: Activity, data: ScanData, session: CardSession, close: () -> Unit) {
+internal fun CardLayoutScreen(activity: Activity, data: ScanData, session: CardSession,
+                              pdfSave: CardPdfSave, close: () -> Unit) {
     val flow = remember(session) { data.documents.observePages(session.documentId) }
     val pages by flow.collectAsStateWithLifecycle(emptyList())
     var picking by remember { mutableStateOf<Side?>(null) }
-    var sharing by remember { mutableStateOf(false) }
+    var menu by remember { mutableStateOf<CardMenu?>(null) }
     var loading by remember { mutableStateOf(!session.initialized) }
     var loadFailure by remember { mutableStateOf<Int?>(null) }
     var attempt by remember { mutableIntStateOf(0) }
     var output by remember { mutableStateOf<Job?>(null) }
     val scope = rememberCoroutineScope()
     val snackbar = remember { SnackbarHostState() }
-    val busy = output != null
+    LaunchedEffect(pdfSave.notice) {
+        pdfSave.notice?.let { snackbar.showSnackbar(activity.getString(it)); pdfSave.notice = null }
+    }
+    val busy = output != null || pdfSave.busy
     val enabled = !busy && !loading
     val faces = session.faces
     val mark = session.mark
@@ -143,17 +148,20 @@ internal fun CardLayoutScreen(activity: Activity, data: ScanData, session: CardS
         if (!session.initialized) load(session.initial, null)
     }
 
-    fun deliver(action: CardAction) {
-        if (output != null || !canOutput) return
+    fun deliver(action: CardAction, saveFile: Boolean = false) {
+        if (output != null || pdfSave.busy || !canOutput) return
         val actual = plan.copy(lines = mark.lines(LocalDate.now()))
         val selected = session.images.mapValues { it.value.source }
+        if (saveFile) {
+            pdfSave.prepare(data, session.documentId, actual, selected)
+            return
+        }
         val job = scope.launch(start = CoroutineStart.LAZY) {
             var message: Int? = null
             val saved = java.util.concurrent.atomic.AtomicBoolean(false)
             try {
                 // Refuse a stale preview if a background task updated either saved page.
-                val heads = data.documents.outputSnapshots(session.documentId, selected.keys)
-                if (heads.any { it.revision.id != selected.getValue(it.page.id).revision.id }) {
+                if (!data.cardPagesCurrent(session.documentId, selected)) {
                     message = R.string.card_changed
                 } else {
                     deliverCard(activity, data, action, actual, selected) { saved.set(true) }
@@ -174,7 +182,7 @@ internal fun CardLayoutScreen(activity: Activity, data: ScanData, session: CardS
         job.start()
     }
     val back: () -> Unit = {
-        output?.cancel() ?: run {
+        if (pdfSave.busy) pdfSave.cancel() else output?.cancel() ?: run {
             session.replace(Faces())
             close()
         }
@@ -191,9 +199,9 @@ internal fun CardLayoutScreen(activity: Activity, data: ScanData, session: CardS
         snackbarHost = { SnackbarHost(snackbar) },
         bottomBar = {
             BottomAppBar {
-                ScanTool(ScanIcon.EXPORT, stringResource(R.string.card_save), { deliver(CardAction.SAVE) },
+                ScanTool(ScanIcon.EXPORT, stringResource(R.string.card_save), { menu = CardMenu.SAVE },
                     Modifier.weight(1f).testTag("card-save"), canOutput)
-                ScanTool(ScanIcon.SHARE, stringResource(R.string.output_share), { sharing = true },
+                ScanTool(ScanIcon.SHARE, stringResource(R.string.output_share), { menu = CardMenu.SHARE },
                     Modifier.weight(1f).testTag("card-share"), canOutput)
                 ScanTool(ScanIcon.PRINT, stringResource(R.string.output_print), { deliver(CardAction.PRINT) },
                     Modifier.weight(1f).testTag("card-print"), canOutput)
@@ -204,10 +212,10 @@ internal fun CardLayoutScreen(activity: Activity, data: ScanData, session: CardS
             Box(Modifier.fillMaxWidth().height(4.dp)) {
                 if (loading || busy) LinearProgressIndicator(Modifier.fillMaxWidth())
             }
-            if (busy) TextButton(onClick = { output?.cancel() }, modifier = Modifier.align(Alignment.End)) {
+            if (busy) TextButton(onClick = back, modifier = Modifier.align(Alignment.End)) {
                 Text(stringResource(R.string.cancel))
             }
-            Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState())
+            Column(Modifier.fillMaxWidth().testTag("card-scroll").verticalScroll(rememberScrollState())
                 .padding(horizontal = ScanSpacing.page).padding(bottom = 24.dp)) {
                 loadFailure?.let {
                     Text(stringResource(it), color = MaterialTheme.colorScheme.error)
@@ -241,14 +249,19 @@ internal fun CardLayoutScreen(activity: Activity, data: ScanData, session: CardS
             scope.launch { load(listOf(page.id), side) }
         }
     }
-    if (sharing) ScanSheet(onDismissRequest = { sharing = false }, skipPartiallyExpanded = true) {
-        for (action in listOf(CardAction.PNG, CardAction.PDF)) {
-            ListItem(headlineContent = { Text(action.name) },
-                leadingContent = { ScanGlyph(if (action == CardAction.PNG) ScanIcon.IMAGES else ScanIcon.PDF) },
-                modifier = Modifier.fillMaxWidth().testTag("card-share-" + action.name).clickable {
-                    sharing = false
-                    deliver(action)
-                })
+    menu?.let { current ->
+        ScanSheet(onDismissRequest = { menu = null }, skipPartiallyExpanded = true) {
+            for (format in listOf(CardAction.PNG, CardAction.PDF)) {
+                val image = format == CardAction.PNG
+                ListItem(headlineContent = { Text(stringResource(if (image) current.image else current.pdf)) },
+                    leadingContent = { ScanGlyph(if (image) ScanIcon.IMAGES else ScanIcon.PDF) },
+                    modifier = Modifier.fillMaxWidth().testTag(current.tag + "-" + format.name).clickable {
+                        if (menu != current) return@clickable
+                        menu = null
+                        if (current == CardMenu.SHARE) deliver(format)
+                        else deliver(CardAction.SAVE, saveFile = !image)
+                    })
+            }
         }
     }
 }
@@ -387,9 +400,6 @@ private fun CardOptions(paper: Paper, mark: Mark, enabled: Boolean,
             }
             if (mark.restricted) {
                 val requester = remember { FocusRequester() }
-                val reveal = remember { BringIntoViewRequester() }
-                var focused by remember { mutableStateOf(false) }
-                val imeBottom = WindowInsets.ime.getBottom(LocalDensity.current)
                 OutlinedTextField(
                     value = mark.purpose, singleLine = true, enabled = enabled,
                     keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
@@ -400,17 +410,15 @@ private fun CardOptions(paper: Paper, mark: Mark, enabled: Boolean,
                     label = { Text(stringResource(R.string.card_purpose)) },
                     modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 12.dp)
                         .testTag("card-purpose").focusRequester(requester)
-                        .bringIntoViewRequester(reveal).onFocusChanged { focused = it.isFocused })
+                )
+                // Request focus once per check. Compose owns caret visibility during IME resize;
+                // never compete with a manual drag by reissuing bringIntoView on inset changes.
                 LaunchedEffect(Unit) {
                     if (startEditing) {
                         startEditing = false
                         requester.requestFocus()
                         keyboard?.show()
                     }
-                }
-                // Recheck after the IME resizes the viewport. Do not scroll on every keystroke.
-                LaunchedEffect(focused, imeBottom) {
-                    if (focused) reveal.bringIntoView()
                 }
             }
         }

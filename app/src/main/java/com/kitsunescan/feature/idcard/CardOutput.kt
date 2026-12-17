@@ -17,6 +17,11 @@ import java.io.File
 
 internal enum class CardAction { SAVE, PNG, PDF, PRINT }
 
+internal suspend fun ScanData.cardPagesCurrent(documentId: String, selected: Map<String, RenderSnapshot>): Boolean {
+    val heads = documents.outputSnapshots(documentId, selected.keys)
+    return heads.size == selected.size && heads.all { it.revision.id == selected[it.page.id]?.revision?.id }
+}
+
 internal suspend fun deliverCard(
     activity: Activity, data: ScanData, action: CardAction, plan: CardPlan,
     snapshots: Map<String, RenderSnapshot>, onSaved: () -> Unit = {}
