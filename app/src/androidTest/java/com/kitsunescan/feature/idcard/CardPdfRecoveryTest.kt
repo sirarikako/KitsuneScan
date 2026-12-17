@@ -9,6 +9,7 @@ import android.provider.OpenableColumns
 import androidx.lifecycle.SavedStateHandle
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import com.kitsunescan.R
 import java.io.File
 import java.nio.file.Files
 import kotlinx.coroutines.*
