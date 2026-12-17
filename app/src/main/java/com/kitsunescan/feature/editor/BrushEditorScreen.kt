@@ -331,21 +331,7 @@ internal fun BrushEditorScreen(
                         }
                     }
                     if (pending || busy) CircularProgressIndicator(Modifier.align(Alignment.Center))
-                    if (failed) {
-                        Surface(Modifier.align(Alignment.BottomCenter).padding(ScanSpacing.small)) {
-                            Column(Modifier.padding(ScanSpacing.grid), horizontalAlignment = Alignment.CenterHorizontally) {
-                                Text(stringResource(R.string.preview_failed))
-                                TextButton(onClick = { retry++ }, modifier = Modifier.testTag("brush-preview-retry")) {
-                                    Text(stringResource(R.string.retry))
-                                }
-                            }
-                        }
-                    } else if (prepared == null) {
-                        Surface(Modifier.align(Alignment.BottomCenter).padding(ScanSpacing.small)) {
-                            Text(stringResource(R.string.brush_checking_sources), Modifier.padding(8.dp),
-                                style = MaterialTheme.typography.labelSmall)
-                        }
-                    }
+                    BrushPreparationStatus(session.key, retry, prepared != null, failed) { retry++ }
                 }
             },
             bottom = { visualReady ->
@@ -430,6 +416,39 @@ internal fun BrushEditorScreen(
                 displayed.images, displayed.patches.values, layout.resultPage, target, radius,
                 atBottom = target.y < minOf(switchAt, visible.center.y)
             )
+        }
+    }
+}
+
+@Composable
+internal fun BoxScope.BrushPreparationStatus(
+    sessionKey: Any,
+    retry: Int,
+    ready: Boolean,
+    failed: Boolean,
+    onRetry: () -> Unit
+) {
+    if (failed) {
+        Surface(Modifier.align(Alignment.BottomCenter).padding(ScanSpacing.small)) {
+            Column(Modifier.padding(ScanSpacing.grid), horizontalAlignment = Alignment.CenterHorizontally) {
+                Text(stringResource(R.string.preview_failed))
+                TextButton(onClick = onRetry, modifier = Modifier.testTag("brush-preview-retry")) {
+                    Text(stringResource(R.string.retry))
+                }
+            }
+        }
+    } else if (!ready) {
+        // Only the hint waits. Leaving this attempt disposes both the timer and its visibility.
+        var showHint by remember(sessionKey, retry) { mutableStateOf(false) }
+        LaunchedEffect(sessionKey, retry) {
+            kotlinx.coroutines.delay(500L)
+            showHint = true
+        }
+        if (showHint) {
+            Surface(Modifier.align(Alignment.BottomCenter).padding(ScanSpacing.small).testTag("brush-preparation-hint")) {
+                Text(stringResource(R.string.brush_checking_sources), Modifier.padding(8.dp),
+                    style = MaterialTheme.typography.labelSmall)
+            }
         }
     }
 }
