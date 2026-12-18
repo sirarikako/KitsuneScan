@@ -51,4 +51,5 @@
     <string name="card_invalid_size">Enter positive dimensions with up to two decimal places.</string>
     <string name="card_paper_fit">The selected document does not fit. Change the paper or document dimensions.</string>
     <string name="card_size_value">%1$s × %2$s mm</string>
+    <string name="card_mm" translatable="false">mm</string>
 </resources>
