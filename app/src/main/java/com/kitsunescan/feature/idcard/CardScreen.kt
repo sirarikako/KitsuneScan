@@ -283,7 +283,14 @@ internal fun CardLayoutScreen(activity: Activity, data: ScanData, session: CardS
     picking?.let { side ->
         CardPicker(data, pages, faces, dismiss = { picking = null }) { page ->
             picking = null
-            pendingReplacement = scope.launch(start = CoroutineStart.UNDISPATCHED) { load(listOf(page.id), side) }
+            val parked = session.faces.back
+            if (!spec.doubleSided && side == Side.FRONT && parked != null && parked.id == page.id) {
+                // This image is already loaded: move its actual rotation and transfer ownership.
+                session.replace(session.faces.assign(side, parked, spec))
+                loadFailure = null
+            } else {
+                pendingReplacement = scope.launch(start = CoroutineStart.UNDISPATCHED) { load(listOf(page.id), side) }
+            }
         }
     }
     menu?.let { current ->

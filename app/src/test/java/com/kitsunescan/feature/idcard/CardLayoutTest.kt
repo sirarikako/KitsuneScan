@@ -95,4 +95,89 @@ class CardLayoutTest {
         assertEquals(listOf("仅限${expected}使用"), mark.copy(restricted = true).lines(LocalDate.now()))
         assertEquals("合同  核验", mark.edited("合同\r\n核验").purpose)
     }
+
+    @Test fun catalogOrderDimensionsLabelsAndA4Coordinates() {
+        val rows = listOf(
+            Triple(CardType.ID, CardSize(85.60, 53.98), 79.52),
+            Triple(CardType.BANK, CardSize(85.60, 53.98), 79.52),
+            Triple(CardType.SOCIAL, CardSize(85.60, 53.98), 79.52),
+            Triple(CardType.PASSPORT, CardSize(125.0, 88.0), 104.50),
+            Triple(CardType.DRIVER, CardSize(88.0, 60.0), 73.50),
+            Triple(CardType.VEHICLE, CardSize(88.0, 60.0), 73.50),
+            Triple(CardType.HOUSEHOLD, CardSize(140.0, 105.0), 28.50),
+            Triple(CardType.CUSTOM, CardSize(85.60, 53.98), 79.52))
+        assertEquals(rows.map { it.first }, CardType.entries.toList())
+        assertEquals(8, CardType.entries.map { it.label }.distinct().size)
+        assertSame(CardType.ID.size, CardType.SOCIAL.size)
+        assertEquals(listOf(.035f,.035f,.035f,0f,.045f,.045f,0f,0f), CardType.entries.map { it.cornerFraction })
+        rows.forEach { (type, mm, y) ->
+            val spec = type.resolve()
+            val plan = a4.copy(spec = spec)
+            assertEquals(mm, spec.size)
+            assertEquals(type != CardType.PASSPORT, spec.doubleSided)
+            plan.validate()
+            val front = plan.slots.getValue(Side.FRONT)
+            assertEquals((210 - mm.width) / 2, front.left, .000001)
+            assertEquals(y, front.top, .000001)
+            assertEquals(mm.width, front.width, .000001)
+            assertEquals(mm.height, front.height, .000001)
+            if (spec.doubleSided) {
+                val back = plan.slots.getValue(Side.BACK)
+                assertEquals(163.50, back.top, .000001)
+                assertEquals(plan.slots, plan.copy(faces = Faces(back = b)).slots)
+            } else {
+                assertFalse(plan.slots.containsKey(Side.BACK))
+                assertNull(plan.activeFaces.back)
+                assertTrue(runCatching { plan.copy(faces = Faces(back = b)).validate() }.isFailure)
+            }
+        }
+    }
+
+    @Test fun rawCustomFieldsDoNotRewriteCaretAndOnlyValidPairsUpdatePreview() {
+        val start = CustomCard()
+        assertTrue(start.doubleSided)
+        var c = start.edit(true, "0.01").edit(false, "120")
+        assertEquals(CardSize(.01,120.0), c.lastValid)
+        val last = c.lastValid
+        for (bad in listOf("", ".", "0", "0.00")) {
+            val input = c.edit(true, bad)
+            assertFalse(input.valid)
+            assertEquals(bad, input.width)
+            assertEquals(last, input.lastValid)
+        }
+        for (bad in listOf("-1","NaN","Infinity","1e3","1.222","foo","..")) assertEquals(c, c.edit(true, bad))
+        c = c.edit(true, "62.").edit(false, "90")
+        assertEquals("62.",c.width)
+        assertTrue(c.valid)
+        assertEquals(CardSize(90.0,62.0), c.swap().lastValid)
+        assertEquals(c, c.swap().swap())
+        assertEquals(0, CardType.CUSTOM.resolve(c.edit(true, "90")).initialTurns(20, 30))
+        val spec = CardType.CUSTOM.resolve(c.copy(doubleSided = false))
+        assertEquals(1, spec.initialTurns(90, 60))
+        assertEquals(0, spec.initialTurns(60, 90))
+        assertEquals(1, CardType.ID.resolve().initialTurns(60, 90))
+        assertEquals(0, CardType.ID.resolve().initialTurns(60, 60))
+        val plan = a4.copy(spec = spec)
+        assertEquals(rasterPixels(90.0), plan.detailEdge(a))
+        assertTrue(plan.fits())
+        val huge = c.edit(true, "9".repeat(64))
+        assertTrue(huge.valid)
+        assertFalse(a4.copy(spec = CardType.CUSTOM.resolve(huge)).fits())
+        val tooTall = c.edit(false, "140")
+        assertFalse(a4.copy(faces = Faces(a), spec = CardType.CUSTOM.resolve(tooTall)).fits())
+        assertTrue(a4.copy(faces = Faces(a), spec = CardType.CUSTOM.resolve(tooTall.copy(doubleSided = false))).fits())
+    }
+
+    @Test fun hiddenFaceIsRestoredUnlessExplicitlySelectedForTheActiveSlot() {
+        val spec = CardType.PASSPORT.resolve()
+        val stored = Faces(a.rotate(), b.rotate())
+        assertEquals(Faces(stored.front), spec.active(stored))
+        assertEquals(stored, CardType.ID.resolve().active(stored))
+        val picked = checkNotNull(stored.back)
+        assertEquals(Faces(picked), stored.assign(Side.FRONT, picked, spec))
+        assertTrue(runCatching { stored.assign(Side.FRONT, picked, CardType.ID.resolve()) }.isFailure)
+        val square = CardSize(55.0,55.0)
+        assertFalse(Face("edge",105,100,0).showSizeHint(square))
+        assertTrue(Face("outside",10501,10000,0).showSizeHint(square))
+    }
 }
