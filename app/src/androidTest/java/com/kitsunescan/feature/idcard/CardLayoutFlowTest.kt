@@ -822,6 +822,9 @@ class CardLayoutFlowTest {
         click("card-date")
         click("card-paper")
         ui.onNodeWithText("A5").performClick()
+        click("card-limit")
+        val purpose = ui.onNodeWithTag("card-purpose")
+        purpose.performTextInput("Sample").performImeAction()
         val starting = CountDownLatch(1)
         val release = CountDownLatch(1)
         try {
@@ -830,7 +833,9 @@ class CardLayoutFlowTest {
             }
             click("card-FRONT")
             click("card-pick-" + ids[2])
-            assertTrue(starting.await(10, TimeUnit.SECONDS))
+            // The preview coroutine resumes on Compose's test dispatcher after its Room query.
+            // Keep advancing frames while waiting for the real renderer to enter the gate.
+            ui.waitUntil(15_000) { starting.count == 0L }
             tab(CardType.PASSPORT)
             tab(CardType.DRIVER)
             tab(CardType.PASSPORT)
@@ -844,6 +849,8 @@ class CardLayoutFlowTest {
             checkPage(Side.BACK, 2)
             ui.onNodeWithTag("card-BACK-hint").assertExists()
             ui.onNodeWithTag("card-date").assertIsOn()
+            ui.onNodeWithTag("card-limit").assertIsOn()
+            purpose.assertTextContains("Sample")
             ui.onNodeWithText("A5").assertExists()
             tab(CardType.PASSPORT)
             click("card-FRONT")

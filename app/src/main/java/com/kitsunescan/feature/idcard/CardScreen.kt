@@ -18,6 +18,7 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.graphics.nativeCanvas
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.testTag
@@ -37,6 +38,7 @@ import com.kitsunescan.engine.renderer.RenderSpec
 import com.kitsunescan.feature.documents.PageThumbnail
 import kotlinx.coroutines.*
 import java.time.LocalDate
+import kotlin.math.roundToInt
 
 internal class CardSession(val documentId: String, val initial: List<String>) {
     var faces by mutableStateOf(Faces())
@@ -352,9 +354,16 @@ private fun FaceSlot(spec: CardSpec, side: Side, face: Face?, preview: CardPrevi
     }
     val aspect = spec.size.aspect
     BoxWithConstraints(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
-        // Compute in Double before conversion: text input may describe an extremely thin slot.
-        val frameWidth = minOf(maxWidth.value.toDouble(), 180.0 * aspect).toFloat().dp
-        val frameHeight = minOf(180.0, maxWidth.value / aspect).toFloat().dp
+        // Resolve the limiting edge in real pixels first. Independently rounding two
+        // Dp values can add an extra pixel of error at fractional device densities.
+        val density = LocalDensity.current
+        val maxHeightPx = with(density) { 180.dp.roundToPx() }
+        val maxWidthPx = constraints.maxWidth
+        val (wPx, hPx) = if (maxHeightPx * aspect <= maxWidthPx)
+            (maxHeightPx * aspect).roundToInt() to maxHeightPx
+        else maxWidthPx to (maxWidthPx / aspect).roundToInt()
+        val frameWidth = with(density) { wPx.toDp() }
+        val frameHeight = with(density) { hPx.toDp() }
         val radius = frameWidth * spec.type.cornerFraction
         Surface(shape = RoundedCornerShape(radius), color = MaterialTheme.colorScheme.surfaceContainer,
             modifier = Modifier.size(frameWidth, frameHeight)
