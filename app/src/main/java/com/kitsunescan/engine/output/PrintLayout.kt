@@ -32,7 +32,38 @@ data class MmRect(val left:Double,val top:Double,val right:Double,val bottom:Dou
 }
 data class Placement(val safe:MmRect,val image:MmRect,val clip:Boolean)
 enum class LayoutProblem { MARGINS, UNKNOWN_SIZE, ASPECT_MISMATCH, TOO_LARGE, PAPER_CHANGED }
-class LayoutException(val problem:LayoutProblem):IllegalArgumentException(problem.name)
+/** [pixelAspect]/[targetAspect] are width÷height and only set for ASPECT_MISMATCH. */
+class LayoutException(val problem:LayoutProblem,val pixelAspect:Double?=null,val targetAspect:Double?=null):IllegalArgumentException(problem.name){
+    /** Signed deviation of the requested physical aspect from the pixel aspect (0.019 = +1.9 %). */
+    val deviation get()=if(pixelAspect!=null&&targetAspect!=null)targetAspect/pixelAspect-1.0 else null
+    /** Swapping the target width/height would bring the page within 5 % and improve the mismatch. */
+    val swapExplains get()=if(pixelAspect!=null&&targetAspect!=null){
+        val now=abs(targetAspect/pixelAspect-1.0);val swapped=abs(1.0/targetAspect/pixelAspect-1.0)
+        now>SizeOrientation.TOLERANCE&&swapped<now&&swapped<=.05
+    }else false
+}
+
+/** Orientation helpers: physical size metadata must follow the pixel orientation of each page. */
+object SizeOrientation {
+    const val TOLERANCE=.005
+    /** Swaps [size] when its orientation is opposite to the pixels'. Near-square pages keep the entered size. */
+    fun matching(size:MmSize,pixelWidth:Int,pixelHeight:Int):MmSize{
+        val pagePortrait=pixelHeight>pixelWidth;val pageLandscape=pixelWidth>pixelHeight
+        val nearSquare=abs(pixelWidth.toDouble()/pixelHeight-1.0)<.02
+        return if(nearSquare||size.width==size.height)size
+        else if((pagePortrait&&size.width>size.height)||(pageLandscape&&size.height>size.width))size.landscape() else size
+    }
+    fun deviation(size:MmSize,pixelAspect:Double)=size.aspect/pixelAspect-1.0
+    fun deviation(size:MmSize,pixelWidth:Int,pixelHeight:Int)=deviation(size,pixelWidth.toDouble()/pixelHeight)
+    fun matching(size:MmSize,pixelAspect:Double):MmSize=matching(size,(pixelAspect*10000).toInt().coerceAtLeast(1),10000)
+    /** True only when swapping clearly explains a mismatch (within 5 % after swap and better than before). */
+    fun swapExplains(size:MmSize,pixelWidth:Int,pixelHeight:Int)=swapExplains(size,pixelWidth.toDouble()/pixelHeight)
+    fun swapExplains(size:MmSize,pixelAspect:Double):Boolean{
+        val now=abs(deviation(size,pixelAspect))
+        val swapped=abs(deviation(size.landscape(),pixelAspect))
+        return now>TOLERANCE&&swapped<now&&swapped<=.05
+    }
+}
 
 /** Physical coordinates only. Pixel density does not set the print size. */
 object PrintLayout {
@@ -54,8 +85,8 @@ object PrintLayout {
         val (w,h)=if(strict) {
             val size=checkNotNull(target)
             // Strict modes must preserve both requested dimensions, never silently shrink.
-            if(rules.keepAspect && abs(size.aspect/aspect-1.0)>.005)
-                throw LayoutException(LayoutProblem.ASPECT_MISMATCH)
+            if(rules.keepAspect && abs(size.aspect/aspect-1.0)>SizeOrientation.TOLERANCE)
+                throw LayoutException(LayoutProblem.ASPECT_MISMATCH,aspect,size.aspect)
             size.width to size.height
         } else if(!rules.keepAspect) safe.width to safe.height
         else {

@@ -2,6 +2,7 @@ package com.kitsunescan.core.data
 
 import androidx.room.withTransaction
 import com.kitsunescan.engine.output.MmSize
+import com.kitsunescan.engine.output.SizeOrientation
 import com.kitsunescan.engine.renderer.Quad
 import kotlinx.coroutines.CancellationException
 import java.util.UUID
@@ -51,7 +52,7 @@ class DocumentRepository internal constructor(private val db: ScanDatabase, priv
         }
         val page = PageRow(id(), documentId, position, sourceAssetId, pdfPageIndex)
         dao.insertPage(page)
-        val inherited = if (asset.kind == "IMAGE") defaultSize(documentId) else null
+        val inherited = if (asset.kind == "IMAGE") defaultSize(documentId)?.let { SizeOrientation.matching(it, width, height) } else null
         val geometry = GeometryRow(id(), page.id, width, height, "{\"type\":\"identity\"}",
             physicalWidthMm ?: inherited?.width, physicalHeightMm ?: inherited?.height,
             if (physicalWidthMm != null) "PDF" else if (inherited != null) "USER_DEFAULT" else "UNKNOWN")
@@ -246,7 +247,8 @@ class DocumentRepository internal constructor(private val db: ScanDatabase, priv
             if(onlyUnknown && snap.geometry.physicalWidthMm!=null)continue
             if(dao.draft(pageId)!=null)throw EditConflictException()
             val draft=beginDraft(pageId)
-            val next=savePhysicalSize(draft,size)
+            // Batch sizes follow each page's own orientation so landscape pages never inherit portrait A4.
+            val next=savePhysicalSize(draft,size?.let{SizeOrientation.matching(it,snap.geometry.width,snap.geometry.height)})
             if(next==draft)discardDraft(pageId,draft.token,draft.generation)
             else commitDraft(pageId,next.token,next.generation)
         }

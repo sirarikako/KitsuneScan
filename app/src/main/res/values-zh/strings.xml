@@ -659,4 +659,12 @@
     <string name="settings_model_failed">模型操作失败，请检查模型文件后重试。</string>
     <string name="editor_restore_original">恢复原图</string>
     <string name="editor_restore_original_message">恢复最初导入的图像、几何及物理尺寸，清除裁剪、旋转、翻转、拉正、去手写、局部修整、调整及滤镜。保存前可撤销。</string>
+    <string name="output_aspect_warning_percent">像素与物理宽高比例相差 %1$.1f%%，请修正尺寸，或明确允许非等比拉伸。</string>
+    <string name="output_swap_hint">方向可能相反，是否交换宽高？</string>
+    <string name="output_batch_orientation_notice">每页将按自身的纵向或横向方向应用该尺寸。</string>
+    <string name="output_batch_deviation">仍有 %1$d / %2$d 页与此尺寸的比例偏差超过 0.5%%，输出前会逐页提示。</string>
+    <string name="output_aspect_page_error">第 %1$d 页：像素比例 %2$.3f，目标比例 %3$.3f，偏差 %4$+.1f%%。请修正尺寸，或明确允许非等比拉伸。</string>
+    <string name="output_swap_page_error">第 %1$d 页：方向疑似相反（像素比例 %2$.3f，目标 %3$.3f）。</string>
+    <string name="output_go_to_page">跳到该页</string>
+    <string name="output_fix_original_size">修正原件尺寸</string>
 </resources>

@@ -148,9 +148,10 @@ fun OutputScreen(activity:Activity,data:ScanData,document:DocumentRow,selected:S
     val page=snapshots.getOrNull(index)
     val mock=snapshots.any{it.restoration?.actualBackend=="MOCK"}
     val pages=validRules?.let{r->snapshots.map{OutputPage(it,r)}}.orEmpty()
-    val layoutFailure=pages.firstNotNullOfOrNull{p->
-        try{p.placement();null}catch(e:LayoutException){e.problem}catch(_:IllegalArgumentException){LayoutProblem.UNKNOWN_SIZE}
+    val failure=pages.withIndex().firstNotNullOfOrNull{(i,p)->
+        try{p.placement();null}catch(e:LayoutException){i to e}catch(_:IllegalArgumentException){i to LayoutException(LayoutProblem.UNKNOWN_SIZE)}
     }
+    val layoutFailure=failure?.second?.problem
     val canLayout=!loading&&!working&&pages.isNotEmpty()&&layoutFailure==null&&!mock&&validRules!=null
     var preview by remember{mutableStateOf<Bitmap?>(null)}
     LaunchedEffect(page?.revision?.id){
@@ -251,7 +252,8 @@ fun OutputScreen(activity:Activity,data:ScanData,document:DocumentRow,selected:S
             finally{working=false}
         }
     }
-    if(showBatchSize)PhysicalSizeDialog(null,null,stringResource(R.string.output_batch_size),{showBatchSize=false}){size->
+    if(showBatchSize)PhysicalSizeDialog(null,null,stringResource(R.string.output_batch_size),{showBatchSize=false},
+        snapshots.filter{!batchUnknownOnly||it.geometry.physicalWidthMm==null}.map{it.geometry.width.toDouble()/it.geometry.height}){size->
         showBatchSize=false
         working=true;error=null
         val expected=snapshots.associate{it.page.id to it.revision.id}
@@ -363,7 +365,7 @@ fun OutputScreen(activity:Activity,data:ScanData,document:DocumentRow,selected:S
                             if(type==ExportType.PDF){
                                 SettingsEntry(ScanIcon.PRINT,stringResource(R.string.output_print_layout),{if(available)tab=1},
                                     modifier=Modifier.testTag("output-paper-layout"),summary="${paperW} × ${paperH} mm")
-                                layoutFailure?.let{Text(stringResource(problemLabel(it)),color=MaterialTheme.colorScheme.error,modifier=Modifier.testTag("output-layout-error"))}
+                                failure?.let{LayoutFailureNotice(it.first,it.second,index,available,{i->index=i},null,null)}
                                 if(validRules==null)Text(invalidFields,color=MaterialTheme.colorScheme.error)
                             }
                         }else{
@@ -416,7 +418,9 @@ fun OutputScreen(activity:Activity,data:ScanData,document:DocumentRow,selected:S
                             }
                             if(!rules.keepAspect)Text(stringResource(R.string.output_stretch_warning),color=MaterialTheme.colorScheme.error)
                             if(validRules==null)Text(invalidFields,color=MaterialTheme.colorScheme.error)
-                            layoutFailure?.let{Text(stringResource(problemLabel(it)),color=MaterialTheme.colorScheme.error,modifier=Modifier.testTag("output-layout-error"))}
+                            failure?.let{LayoutFailureNotice(it.first,it.second,index,available,{i->index=i},
+                                if(rules.mode==PrintMode.CUSTOM_SIZE){{customW=customH.also{customH=customW}}}else null,
+                                if(rules.mode==PrintMode.ORIGINAL_SIZE){{i->index=i;showSize=true}}else null)}
                             HorizontalDivider()
                             val position=if(manual)stringResource(R.string.output_manual) else stringResource(R.string.output_center)
                             val marginSummary=if(separate)stringResource(R.string.output_individual) else "$left mm"
@@ -458,6 +462,27 @@ fun OutputScreen(activity:Activity,data:ScanData,document:DocumentRow,selected:S
                     Spacer(Modifier.height(12.dp))
                 }
             }
+        }
+    }
+}
+
+/** Names the failing page and the real deviation; offers jump/swap/fix shortcuts for aspect mismatches. */
+@Composable
+private fun LayoutFailureNotice(pageIndex:Int,e:LayoutException,current:Int,enabled:Boolean,goTo:(Int)->Unit,
+    swapCustom:(()->Unit)?,fixOriginal:((Int)->Unit)?){
+    val number=pageIndex+1
+    val aspectKnown=e.problem==LayoutProblem.ASPECT_MISMATCH&&e.pixelAspect!=null&&e.targetAspect!=null
+    val message=if(aspectKnown){
+        val dev=checkNotNull(e.deviation)*100
+        if(e.swapExplains)stringResource(R.string.output_swap_page_error,number,e.pixelAspect!!,e.targetAspect!!)
+        else stringResource(R.string.output_aspect_page_error,number,e.pixelAspect!!,e.targetAspect!!,dev)
+    }else stringResource(problemLabel(e.problem))
+    Column{
+        Text(message,color=MaterialTheme.colorScheme.error,modifier=Modifier.testTag("output-layout-error"))
+        Row(horizontalArrangement=Arrangement.spacedBy(8.dp)){
+            if(pageIndex!=current)TextButton(enabled=enabled,onClick={goTo(pageIndex)}){Text(stringResource(R.string.output_go_to_page))}
+            if(aspectKnown&&e.swapExplains&&swapCustom!=null)TextButton(enabled=enabled,onClick=swapCustom,modifier=Modifier.testTag("output-swap-size")){Text(stringResource(R.string.output_rotate_paper))}
+            if(e.problem==LayoutProblem.ASPECT_MISMATCH&&fixOriginal!=null)TextButton(enabled=enabled,onClick={fixOriginal(pageIndex)},modifier=Modifier.testTag("output-fix-original")){Text(stringResource(R.string.output_fix_original_size))}
         }
     }
 }
