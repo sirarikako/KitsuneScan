@@ -94,7 +94,7 @@ internal interface DocumentDao {
     @Query("SELECT COALESCE(MAX(position), -1) + 1 FROM pages WHERE documentId = :documentId")
     suspend fun nextPosition(documentId: String): Int
     @Query("SELECT * FROM geometry WHERE id = :id") suspend fun geometry(id: String): GeometryRow?
-    @Query("SELECT * FROM geometry WHERE pageId = :pageId AND transformJson = :identity LIMIT 1")
+    @Query("SELECT * FROM geometry WHERE pageId = :pageId AND transformJson = :identity ORDER BY rowid ASC LIMIT 1")
     suspend fun initialGeometry(pageId: String, identity: String = "{\"type\":\"identity\"}"): GeometryRow?
     @Query("SELECT * FROM restorations WHERE id = :id") suspend fun restoration(id: String): RestorationRow?
     @Query("SELECT * FROM masks WHERE id = :id") suspend fun mask(id: String): MaskRow?

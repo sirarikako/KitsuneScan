@@ -55,7 +55,7 @@ capture() {
 
 capture_workspace() {
   capture "$1/workspace" 'com.kitsunescan.feature.PhaseOneFlowTest#workspaceControlsAndCanvasRemainReachable' \
-    s05-workspace.png s06-workspace.png s07-workspace.png s08-workspace.png s11-workspace.png \
+    s05-workspace.png s05-restore-original.png s06-workspace.png s07-workspace.png s08-workspace.png s11-workspace.png \
     workspace-baseline.csv workspace-frame-nanos.txt
 }
 

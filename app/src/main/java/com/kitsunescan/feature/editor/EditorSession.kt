@@ -149,6 +149,21 @@ internal data class EditorState(
     }
     val toolsEnabled get() = canNavigateDraft && snapshot != null && !previewFailed
 
+    // Room keeps the imported geometry even when the original version is pruned. Identity
+    // pixels alone are not sufficient: later physical calibration must be reversible too.
+    val canRestoreOriginal: Boolean get() {
+        if (workspace != EditorWorkspace.main || !toolsEnabled || bitmap == null) return false
+        val s = snapshot ?: return false
+        val original = s.sourceGeometry ?: return false
+        if (s.revision.id != draft?.workingRevisionId) return false
+        val g = s.geometry
+        return s.restoration != null || s.mask != null ||
+            Adjustment.parse(s.adjustment?.parametersJson) != Adjustment() ||
+            !g.hasEquivalentCropGeometry(original) || g.physicalWidthMm != original.physicalWidthMm ||
+            g.physicalHeightMm != original.physicalHeightMm || g.physicalSource != original.physicalSource ||
+            g.physicalMappingJson != original.physicalMappingJson
+    }
+
     init {
         require((workspace.mode == WorkspaceMode.GEOMETRY) == (tool is GeometryEdit))
         require((workspace.mode == WorkspaceMode.ADJUST || workspace.mode == WorkspaceMode.FILTER) == (tool is ParameterEditSession))

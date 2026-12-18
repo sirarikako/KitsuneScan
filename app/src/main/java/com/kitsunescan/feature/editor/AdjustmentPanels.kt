@@ -16,6 +16,8 @@ import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.Dp
@@ -94,10 +96,24 @@ internal fun FilterPanel(
 ) {
     val value = Adjustment.parse(snapshot.adjustment?.parametersJson)
     val labels = listOf(R.string.editor_original, R.string.editor_enhance, R.string.editor_gray, R.string.editor_bw)
-    Column(Modifier.fillMaxWidth().heightIn(max = maxHeight).verticalScroll(rememberScrollState()).padding(8.dp)) {
+    val names = labels.map { stringResource(it) }
+    val measurer = rememberTextMeasurer()
+    val labelStyle = MaterialTheme.typography.labelLarge
+    val density = LocalDensity.current
+    val minCell = remember(names, labelStyle, measurer, density) {
+        with(density) {
+            maxOf(72.dp, names.maxOf { measurer.measure(it, style = labelStyle, maxLines = 1).size.width }.toDp())
+        }
+    }
+    BoxWithConstraints(Modifier.fillMaxWidth().heightIn(max = maxHeight)
+        .verticalScroll(rememberScrollState()).padding(8.dp)) {
+        val gap = 8.dp
+        val fits = minCell * names.size + gap * (names.size - 1) <= maxWidth
+        val scroll = rememberScrollState()
         Row(
-            Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).selectableGroup(),
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
+            Modifier.fillMaxWidth().testTag("filter-options")
+                .then(if (fits) Modifier else Modifier.horizontalScroll(scroll)).selectableGroup(),
+            horizontalArrangement = Arrangement.spacedBy(gap)
         ) {
             PageFilter.entries.forEachIndexed { i, filter ->
                 // Keep displayed pixels across filter changes. A new working revision still
@@ -111,10 +127,11 @@ internal fun FilterPanel(
                     }
                 }
                 val selected = value.filter == filter
-                val name = stringResource(labels[i])
+                val name = names[i]
                 val colors = MaterialTheme.colorScheme
                 val shape = MaterialTheme.shapes.small
-                Column(horizontalAlignment = Alignment.CenterHorizontally,
+                Column(modifier = if (fits) Modifier.weight(1f) else Modifier.width(minCell),
+                    horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.spacedBy(ScanSpacing.small)) {
                     Box(
                         Modifier.size(width = 72.dp, height = (maxHeight - 100.dp).coerceIn(ScanSpacing.touch, 84.dp))
@@ -137,7 +154,7 @@ internal fun FilterPanel(
                             }
                         }
                     }
-                    Text(name, Modifier.clearAndSetSemantics {}, style = MaterialTheme.typography.labelLarge,
+                    Text(name, Modifier.clearAndSetSemantics {}, style = labelStyle, maxLines = 1, softWrap = false,
                         color = if (selected) colors.primary else colors.onSurfaceVariant)
                 }
             }
