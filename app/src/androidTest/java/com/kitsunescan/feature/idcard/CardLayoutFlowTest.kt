@@ -810,6 +810,300 @@ class CardLayoutFlowTest {
         }
     }
 
+    @Test fun switchTemplatesDuringReplacementAndRestoreOrMoveHiddenFace() {
+        seed(3)
+        val service = data
+        click("document-$doc")
+        click("document-more")
+        click("card-layout-open")
+        await("card-save")
+        fun tab(type: CardType) = click("card-type-" + type.name)
+        click("card-BACK-rotate")
+        click("card-date")
+        click("card-paper")
+        ui.onNodeWithText("A5").performClick()
+        click("card-limit")
+        val purpose = ui.onNodeWithTag("card-purpose")
+        purpose.performTextInput("Sample")
+        purpose.performImeAction()
+        val starting = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        try {
+            service.renderer.onLayerRender = { spec ->
+                if (spec.maxEdge == 1024) { starting.countDown(); check(release.await(20, TimeUnit.SECONDS)) }
+            }
+            click("card-FRONT")
+            click("card-pick-" + ids[2])
+            // The preview coroutine resumes on Compose's test dispatcher after its Room query.
+            // Keep advancing frames while waiting for the real renderer to enter the gate.
+            ui.waitUntil(15_000) { starting.count == 0L }
+            tab(CardType.PASSPORT)
+            tab(CardType.DRIVER)
+            tab(CardType.PASSPORT)
+            release.countDown()
+            await("card-save")
+            ui.onNodeWithTag("card-BACK").assertDoesNotExist()
+            ui.onNodeWithTag("card-swap").assertDoesNotExist()
+            ui.onNodeWithTag("card-FRONT-label").assertTextEquals(
+                app.getString(R.string.card_page, app.getString(R.string.card_personal_page), 1))
+            tab(CardType.ID)
+            checkPage(Side.BACK, 2)
+            ui.onNodeWithTag("card-BACK-hint").assertExists()
+            ui.onNodeWithTag("card-date").assertIsOn()
+            ui.onNodeWithTag("card-limit").assertIsOn()
+            purpose.assertTextContains("Sample")
+            ui.onNodeWithText("A5").assertExists()
+            tab(CardType.PASSPORT)
+            click("card-FRONT")
+            click("card-pick-" + ids[1])
+            tab(CardType.ID)
+            checkPage(Side.FRONT, 2)
+            ui.onNodeWithTag("card-FRONT-hint").assertExists()
+            ui.onNodeWithTag("card-BACK-rotate").assertIsNotEnabled()
+        } finally { release.countDown(); service.renderer.onLayerRender = null }
+    }
+
+    @Test fun hiddenStaleRevisionDoesNotBlockPassportButBlocksRestoredRearSlot() {
+        seed(2)
+        click("document-$doc")
+        click("document-more")
+        click("card-layout-open")
+        await("card-save")
+        // Change the committed rear revision without changing the front image.
+        val service = data
+        val snapshot = runBlocking { service.documents.renderSnapshot(ids[1]) }
+        runBlocking {
+            service.documents.setPhysicalSizes(doc, mapOf(ids[1] to snapshot.revision.id),
+                MmSize(90.0, 60.0), false)
+        }
+        ui.waitUntil(10_000) { ui.onAllNodes(hasTestTag("card-warning") and
+            hasText(app.getString(R.string.card_changed))).fetchSemanticsNodes().isNotEmpty() }
+        ui.onNodeWithTag("card-print").assertIsNotEnabled()
+        click("card-type-PASSPORT")
+        await("card-save")
+        ui.onNodeWithTag("card-warning").assertDoesNotExist()
+        ui.onNodeWithTag("card-BACK").assertDoesNotExist()
+        click("card-type-ID")
+        ui.waitUntil(10_000) { ui.onAllNodes(hasTestTag("card-warning") and
+            hasText(app.getString(R.string.card_changed))).fetchSemanticsNodes().isNotEmpty() }
+        ui.onNodeWithTag("card-print").assertIsNotEnabled()
+    }
+
+    @Test fun extremeCustomSlotsRemainSelectableWithoutChangingPhysicalOutput() {
+        seed(2)
+        click("document-$doc")
+        click("document-more")
+        click("card-layout-open")
+        await("card-save")
+        click("card-type-CUSTOM")
+        click("card-single")
+        val width = ui.onNodeWithTag("card-width")
+        val height = ui.onNodeWithTag("card-height")
+        val swap = ui.onNodeWithTag("card-swap-size")
+        width.performScrollTo().performClick().performTextReplacement("0.01")
+        height.performScrollTo().performClick().performTextReplacement("120")
+        height.performImeAction()
+        click("card-date")
+        val target = ui.onNodeWithTag("card-FRONT")
+        val frame = ui.onNodeWithTag("card-FRONT-frame", useUnmergedTree = true)
+        fun visual() = frame.fetchSemanticsNode().size
+        fun openPicker(vertical: Boolean) {
+            target.performScrollTo()
+            val size = target.fetchSemanticsNode().size
+            val minTarget = kotlin.math.round(48 * app.resources.displayMetrics.density).toInt()
+            assertTrue("target " + size, minOf(size.width, size.height) >= minTarget)
+            val drawn = visual()
+            assertEquals(1, if (vertical) drawn.width else drawn.height)
+            assertTrue((if (vertical) drawn.height else drawn.width) > minTarget)
+            // Tap well outside the one-pixel stroke, not the semantics click action.
+            target.performTouchInput {
+                click(androidx.compose.ui.geometry.Offset(if (vertical) center.x / 2 else center.x,
+                    if (vertical) center.y else center.y / 2))
+            }
+        }
+        val readback = StringBuilder("width_mm,height_mm,ink_pixels_across_short_edge_at_center\n")
+        for (vertical in listOf(true, false)) {
+            if (!vertical) click("card-swap-size")
+            val shortW = if (vertical) .01 else 120.0
+            val shortH = if (vertical) 120.0 else .01
+            val which = if (vertical) "portrait" else "landscape"
+            ui.onNodeWithTag("card-subpixel-png").assertExists()
+            click("card-FRONT-remove")
+            openPicker(vertical)
+            click("card-pick-" + ids[1])
+            await("card-save")
+            openPicker(vertical)
+            click("card-pick-" + ids[0])
+            await("card-save")
+            shot("template-subpixel-" + which, "card-FRONT-label")
+            readSharedFiles { format, uri ->
+                if (format == "PNG") {
+                    val bmp = checkNotNull(app.contentResolver.openInputStream(uri)).use { BitmapFactory.decodeStream(it) }
+                    try {
+                        assertEquals(2480, bmp.width)
+                        assertEquals(3508, bmp.height)
+                        val scale = 300.0 / 25.4
+                        val middle = (if (vertical) 105.0 else 148.5) * scale
+                        val cross = ((if (vertical) 148.5 else 105.0) * scale).toInt()
+                        val limit = if (vertical) bmp.width else bmp.height
+                        var ink = 0
+                        for (i in 0 until limit) {
+                            val pixel = if (vertical) bmp.getPixel(i, cross) else bmp.getPixel(cross, i)
+                            if (pixel != Color.WHITE) {
+                                // A subpixel may cover no sample or the adjoining pixel(s).
+                                assertTrue(i + 1 >= middle - .005 * scale && i <= middle + .005 * scale)
+                                ink++
+                            }
+                        }
+                        readback.append("$shortW,$shortH,$ink\n")
+                    } finally { bmp.recycle() }
+                }
+            }
+        }
+        // Physical and preview state survive each invalid field value, and recover immediately.
+        val lastFrame = visual()
+        for (raw in listOf("", ".", "0")) {
+            height.performScrollTo().performClick().performTextReplacement(raw)
+            swap.assertIsNotEnabled()
+            swap.performTouchInput { click() }
+            assertEquals(lastFrame, visual())
+            width.assertTextContains("120")
+            ui.onNodeWithTag("card-share").assertIsNotEnabled()
+        }
+        height.performTextReplacement("60")
+        height.performImeAction()
+        swap.assertIsEnabled()
+        click("card-swap-size")
+        width.assertTextContains("60")
+        height.assertTextContains("120")
+        ui.onNodeWithTag("card-subpixel-png").assertDoesNotExist()
+        await("card-save")
+        if (capture) File(artifacts, "subpixel-readback.csv").writeText(readback.toString())
+    }
+
+    @Test fun templateScreensAndActualPhysicalExports() {
+        seed(2)
+        val before = runBlocking { data.documents.outputSnapshots(doc) }
+        click("document-$doc")
+        click("document-more")
+        click("card-layout-open")
+        await("card-save")
+        val resting = frame()
+        val topTabs = ui.onNodeWithTag("card-tabs").fetchSemanticsNode().boundsInRoot
+        val report = StringBuilder("template,format,slot,x_mm,y_mm,width_mm,height_mm\n")
+        fun tab(type: CardType) {
+            click("card-type-" + type.name)
+            ui.onNodeWithTag("card-type-" + type.name).assertIsSelected()
+        }
+        fun exports(key: String, x: Double, w: Double, h: Double, vararg tops: Double) {
+            readSharedFiles { format, uri ->
+                artifacts.mkdirs()
+                val file = File(artifacts, "sample-" + key + "." + format.lowercase())
+                checkNotNull(app.contentResolver.openInputStream(uri)).use { input ->
+                    file.outputStream().use { input.copyTo(it) }
+                }
+                try {
+                    val bitmap = if (format == "PNG") BitmapFactory.decodeFile(file.path) else
+                        PdfRenderer(ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY)).use { pdf ->
+                            assertEquals(1, pdf.pageCount)
+                            pdf.openPage(0).use { page ->
+                                assertEquals(595, page.width)
+                                assertEquals(842, page.height)
+                                // Render actual PDF with a known 3 px/pt matrix, independently of model layout.
+                                Bitmap.createBitmap(page.width * 3, page.height * 3, Bitmap.Config.ARGB_8888).also {
+                                    it.eraseColor(Color.WHITE)
+                                    page.render(it, null, Matrix().apply { setScale(3f, 3f) }, PdfRenderer.Page.RENDER_MODE_FOR_PRINT)
+                                }
+                            }
+                        }
+                    try {
+                        val pxPerMm = if (format == "PNG") 300.0 / 25.4 else 216.0 / 25.4
+                        if (format == "PNG") { assertEquals(2480,bitmap.width); assertEquals(3508,bitmap.height) }
+                        fun ink(px: Int, py: Int): Boolean {
+                            val color = bitmap.getPixel(px, py)
+                            return minOf(Color.red(color),Color.green(color),Color.blue(color)) < 243
+                        }
+                        val midX = (105 * pxPerMm).toInt()
+                        val ranges = mutableListOf<IntRange>()
+                        var start = -1
+                        for (py in 0 until bitmap.height) {
+                            if (ink(midX, py)) { if (start < 0) start = py }
+                            else if (start >= 0) { ranges += start until py; start = -1 }
+                        }
+                        assertEquals(key + "/" + format + " occupied rows", tops.size, ranges.size)
+                        for ((i, range) in ranges.withIndex()) {
+                            val midY = (range.first + range.last) / 2
+                            val left = (0 until bitmap.width).first { ink(it, midY) }
+                            val right = (bitmap.width - 1 downTo 0).first { ink(it, midY) }
+                            val measured = listOf(left / pxPerMm, range.first / pxPerMm,
+                                (right - left + 1) / pxPerMm, (range.last - range.first + 1) / pxPerMm)
+                            val expected = listOf(x,tops[i],w,h)
+                            measured.zip(expected).forEach { (actual, want) -> assertEquals(key + "/" + format, want, actual, .30) }
+                            report.append(listOf(key, format, i + 1).joinToString(",") + "," +
+                                measured.joinToString(",") { it.cardNumber() } + "\n")
+                        }
+                    } finally { bitmap.recycle() }
+                } finally { if (!capture) file.delete() }
+            }
+        }
+        // Real S04 entry and system-share results, not renderer-only synthetic mockups.
+        for (type in CardType.entries) {
+            tab(type)
+            shot("template-" + type.name)
+            when (type) {
+                CardType.ID -> exports("id", 62.20, 85.60, 53.98, 79.52, 163.50)
+                CardType.PASSPORT -> {
+                    ui.onNodeWithTag("card-swap").assertDoesNotExist()
+                    exports("passport", 42.50, 125.00, 88.00, 104.50)
+                }
+                CardType.DRIVER -> exports("driver", 61.00, 88.00, 60.00, 73.50, 163.50)
+                CardType.HOUSEHOLD -> exports("household", 35.00, 140.00, 105.00, 28.50, 163.50)
+                else -> Unit
+            }
+        }
+        click("card-single")
+        val width = ui.onNodeWithTag("card-width")
+        val height = ui.onNodeWithTag("card-height")
+        width.performScrollTo().performClick()
+        width.performTextReplacement("")
+        ui.onNodeWithTag("card-save").assertIsNotEnabled()
+        width.performTextReplacement("60")
+        height.performScrollTo().performClick()
+        height.performTextReplacement("90")
+        if (capture) {
+            ui.waitUntil(10_000) { ui.runOnUiThread {
+                ui.activity.window.decorView.rootWindowInsets.getInsets(WindowInsets.Type.ime()).bottom > resting.nav
+            } }
+            ui.awaitScreenshotFrames("custom-dimensions-ime")
+            val ime = ui.runOnIdle { ui.activity.window.decorView.rootWindowInsets.getInsets(WindowInsets.Type.ime()).bottom }
+            assertFrame(resting, ime)
+            assertEquals(topTabs.top, ui.onNodeWithTag("card-tabs").fetchSemanticsNode().boundsInRoot.top, 1f)
+            height.assertIsFocused().assertIsDisplayed()
+        }
+        shot("template-keyboard")
+        height.performImeAction()
+        click("card-swap-size")
+        width.assertTextContains("90")
+        click("card-swap-size")
+        width.assertTextContains("60")
+        shot("template-custom-portrait", "card-FRONT-label")
+        exports("custom", 75.00, 60.00, 90.00, 103.50)
+        width.performScrollTo().performClick().performTextReplacement("211")
+        tab(CardType.BANK)
+        tab(CardType.CUSTOM)
+        ui.onNodeWithTag("card-warning").assertTextEquals(app.getString(R.string.card_paper_fit))
+        ui.onNodeWithTag("card-print").assertIsNotEnabled()
+        shot("template-no-space", "card-warning")
+        if (capture) File(artifacts, "physical-readback.csv").writeText(report.toString())
+        click("card-back")
+        click("document-more")
+        click("card-layout-open")
+        await("card-save")
+        ui.onNodeWithTag("card-type-ID").assertIsSelected()
+        checkPage(Side.BACK,2)
+        assertEquals(before, runBlocking { data.documents.outputSnapshots(doc) })
+    }
+
     private fun verifyPng(file: File) {
         val bmp = BitmapFactory.decodeFile(file.path)
         try {

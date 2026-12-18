@@ -21,10 +21,9 @@ internal fun drawFace(canvas: Canvas, bitmap: Bitmap, face: Face, box: RectF, li
     val checkpoint = canvas.save()
     try {
         canvas.translate(box.centerX(), box.centerY())
-        val w = (identityCard.width * 10).toFloat()
-        val h = (identityCard.height * 10).toFloat()
-        val unit = minOf(box.width() / w, box.height() / h)
-        canvas.scale(unit, unit)
+        val w = box.width()
+        val h = box.height()
+        if (w <= 0 || h <= 0) return
         val horizontal = face.turns % 2 == 0
         // Only the on-screen frame letterboxes. Physical outputs still use the full slot.
         val imageW = if (fitPreview) minOf(w, h * face.aspect.toFloat()) else w
@@ -36,20 +35,25 @@ internal fun drawFace(canvas: Canvas, bitmap: Bitmap, face: Face, box: RectF, li
                 Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG))
         }
         if (lines.isEmpty()) return
-        if (fitPreview) {
-            val scale = minOf(imageW / w, imageH / h)
-            canvas.scale(scale, scale) // Keep both watermark lines within the fitted image.
-        }
+        // Use the actual drawn area: portrait, square and unusually narrow slots need
+        // both horizontal AND vertical bounds after the fixed watermark rotation.
         val ink = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = Color.argb(128, 105, 105, 105)
             textAlign = Paint.Align.CENTER
-            textSize = 52f
+            textSize = minOf(imageW, imageH) * .0963f
         }
         canvas.rotate(-25f)
+        val base = ink.textSize
         val spacing = ink.fontSpacing
+        val extentY = spacing * lines.size / 2
+        // Bounding box of an axis-aligned text block after rotation by 25 degrees.
+        val cos = .9063078f
+        val sin = .4226183f
+        val safeWidth = minOf((imageW * .9f - 2 * extentY * sin) / cos,
+            (imageH * .9f - 2 * extentY * cos) / sin, imageW * .8f).coerceAtLeast(0f)
         lines.forEachIndexed { i, line ->
-            ink.textSize = 52f
-            ink.textSize *= minOf(1f, w * .8f / ink.measureText(line).coerceAtLeast(1f))
+            ink.textSize = base
+            ink.textSize *= minOf(1f, safeWidth / ink.measureText(line).coerceAtLeast(.000001f))
             val center = -(ink.ascent() + ink.descent()) / 2
             canvas.drawText(line, 0f, center + (i - (lines.size - 1) / 2f) * spacing, ink)
         }
@@ -62,7 +66,7 @@ internal class CardArtwork(private val renderer: PageRenderer, val plan: CardPla
                           private val sources: Map<String, RenderSnapshot>) {
     init {
         plan.validate()
-        plan.faces.occupied.forEach { face ->
+        plan.activeFaces.occupied.forEach { face ->
             val page = sources.getValue(face.id)
             require(page.page.id == face.id && page.restoration?.actualBackend != "MOCK")
             require(face.width == page.geometry.width && face.height == page.geometry.height)
@@ -73,10 +77,10 @@ internal class CardArtwork(private val renderer: PageRenderer, val plan: CardPla
     private suspend fun draw(canvas: Canvas, convert: (Double) -> Float) {
         canvas.drawColor(Color.WHITE)
         for ((side, mm) in plan.slots) {
-            val face = plan.faces[side] ?: continue
+            val face = plan.activeFaces[side] ?: continue
             currentCoroutineContext().ensureActive()
             val image = renderer.render(sources.getValue(face.id),
-                RenderSpec(maxEdge = rasterPixels(identityCard.width)))
+                RenderSpec(maxEdge = plan.detailEdge(face)))
             try {
                 currentCoroutineContext().ensureActive()
                 drawFace(canvas, image, face, RectF(convert(mm.left), convert(mm.top),

@@ -1,5 +1,5 @@
 <resources>
-    <string name="card_layout_title">ID card layout</string>
+    <string name="card_layout_title">Document layout</string>
     <string name="card_front">Front</string>
     <string name="card_back">Back</string>
     <string name="card_page">%1$s · Page %2$d</string>
@@ -24,9 +24,33 @@
     <string name="card_purpose">Purpose</string>
     <string name="card_print_size">Select the matching paper size in portrait orientation.</string>
     <string name="card_no_space">The printable area does not fit the fixed card positions. Check paper and margins.</string>
-    <string name="card_wrong_ratio">Image proportions differ from the ID card. The image will be fitted to the card size.</string>
+    <string name="card_wrong_ratio">Image proportions differ from the document size. The output may be distorted.</string>
     <string name="card_memory">Not enough memory to generate the layout.</string>
     <string name="card_changed">A saved page changed. Reopen the layout to refresh it.</string>
     <string name="card_prefix" translatable="false">仅限</string>
     <string name="card_suffix" translatable="false">使用</string>
+    <string name="card_type_id">ID card</string>
+    <string name="card_type_bank">Bank card</string>
+    <string name="card_type_social">Social security card</string>
+    <string name="card_type_passport">Passport</string>
+    <string name="card_type_driver">Driver’s licence</string>
+    <string name="card_type_vehicle">Vehicle licence</string>
+    <string name="card_type_household">Household register</string>
+    <string name="card_type_custom">Custom</string>
+    <string name="card_personal_page">Personal information page</string>
+    <string name="card_main_page">Main page</string>
+    <string name="card_aux_page">Supplementary page</string>
+    <string name="card_household_first">Household cover page</string>
+    <string name="card_household_self">Member page</string>
+    <string name="card_layout_mode">Layout</string>
+    <string name="card_single">One side</string>
+    <string name="card_double">Two sides</string>
+    <string name="card_width">Width</string>
+    <string name="card_height">Height</string>
+    <string name="card_swap_dimensions">Swap width and height</string>
+    <string name="card_invalid_size">Enter positive dimensions with up to two decimal places.</string>
+    <string name="card_paper_fit">The selected document does not fit. Change the paper or document dimensions.</string>
+    <string name="card_size_value">%1$s × %2$s mm</string>
+    <string name="card_mm" translatable="false">mm</string>
+    <string name="card_subpixel_png">One dimension is smaller than a pixel at 300 DPI. It may not be visible in the PNG; PDF and print keep the specified size.</string>
 </resources>

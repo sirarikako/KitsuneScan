@@ -116,6 +116,11 @@ capture_portrait() {
     s38-home-selection.png s38-detail-selection.png s38-save-menu.png s38-share-menu.png \
     s38-off.png s38-frame-rotated.png s38-frame-empty.png s38-off-options.png s38-on.png s38-keyboard.png s38-input.png s38-manual.png s38-closed.png s38-purpose.png s38-marked.png s38-test.png s38-test.pdf
   capture "$label/id-card-l4" 'com.kitsunescan.feature.idcard.CardLayoutFlowTest#neverRestoredPageUsesSavedL4PixelsInCardPreviewPngAndPdf' s38-no-ai-saved-l4.png
+  capture "$label/template-extremes" 'com.kitsunescan.feature.idcard.CardLayoutFlowTest#extremeCustomSlotsRemainSelectableWithoutChangingPhysicalOutput' \
+    template-subpixel-{portrait,landscape}.png subpixel-readback.csv
+  capture "$label/templates" 'com.kitsunescan.feature.idcard.CardLayoutFlowTest#templateScreensAndActualPhysicalExports' \
+    template-{ID,BANK,SOCIAL,PASSPORT,DRIVER,VEHICLE,HOUSEHOLD,CUSTOM,keyboard,custom-portrait,no-space}.png \
+    sample-{id,passport,driver,household,custom}.{png,pdf} physical-readback.csv
   restore_card_ime
   capture_share "$label"
   capture_print "$label"
