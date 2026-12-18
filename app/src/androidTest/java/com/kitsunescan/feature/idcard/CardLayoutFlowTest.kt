@@ -855,6 +855,30 @@ class CardLayoutFlowTest {
         } finally { release.countDown(); service.renderer.onLayerRender = null }
     }
 
+    @Test fun hiddenStaleRevisionDoesNotBlockPassportButBlocksRestoredRearSlot() {
+        seed(2)
+        click("document-$doc")
+        click("document-more")
+        click("card-layout-open")
+        await("card-save")
+        // Change the committed rear revision without changing the front image.
+        val service = data
+        val snapshot = runBlocking { service.documents.renderSnapshot(ids[1]) }
+        runBlocking {
+            service.documents.setPhysicalSizes(doc, mapOf(ids[1] to snapshot.revision.id),
+                MmSize(90.0, 60.0), false)
+        }
+        ui.waitUntil(10_000) { ui.onAllNodes(hasTestTag("card-warning") and
+            hasText(app.getString(R.string.card_changed))).fetchSemanticsNodes().isNotEmpty() }
+        ui.onNodeWithTag("card-print").assertIsNotEnabled()
+        click("card-type-PASSPORT")
+        await("card-save")
+        ui.onNodeWithTag("card-warning").assertDoesNotExist()
+        ui.onNodeWithTag("card-BACK").assertDoesNotExist()
+        click("card-type-ID")
+        ui.onNodeWithTag("card-print").assertIsNotEnabled()
+    }
+
     @Test fun templateScreensAndActualPhysicalExports() {
         seed(2)
         val before = runBlocking { data.documents.outputSnapshots(doc) }

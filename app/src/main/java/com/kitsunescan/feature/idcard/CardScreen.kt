@@ -41,7 +41,8 @@ import java.time.LocalDate
 internal class CardSession(val documentId: String, val initial: List<String>) {
     var faces by mutableStateOf(Faces())
     var images by mutableStateOf(emptyMap<String, CardPreview>())
-    var initialized by mutableStateOf(false)
+    // Restored with this in-memory session across Activity recreation, never persisted.
+    var pendingInitial by mutableStateOf(Side.entries.zip(initial).toMap())
     var type by mutableStateOf(CardType.ID)
     var custom by mutableStateOf(CustomCard())
     val spec get() = type.resolve(custom)
@@ -90,8 +91,10 @@ internal fun CardLayoutScreen(activity: Activity, data: ScanData, session: CardS
     val pages by flow.collectAsStateWithLifecycle(emptyList())
     var picking by remember { mutableStateOf<Side?>(null) }
     var menu by remember { mutableStateOf<CardMenu?>(null) }
-    var loading by remember { mutableStateOf(!session.initialized) }
-    var loadFailure by remember { mutableStateOf<Int?>(null) }
+    val initialErrors = remember(session) { mutableStateMapOf<Side, Int>() }
+    var replacementError by remember(session) { mutableStateOf<Int?>(null) }
+    var replacing by remember(session) { mutableStateOf(false) }
+    var generation by remember(session) { mutableIntStateOf(0) }
     var attempt by remember { mutableIntStateOf(0) }
     var output by remember { mutableStateOf<Job?>(null) }
     val scope = rememberCoroutineScope()
@@ -100,8 +103,12 @@ internal fun CardLayoutScreen(activity: Activity, data: ScanData, session: CardS
         pdfSave.notice?.let { snackbar.showSnackbar(activity.getString(it), withDismissAction = true); pdfSave.notice = null }
     }
     val busy = output != null || pdfSave.busy
-    val enabled = !busy && !loading
     val spec = session.spec
+    val pending = session.pendingInitial.filterKeys { it == Side.FRONT || spec.doubleSided }
+    val initialError = pending.keys.firstNotNullOfOrNull { initialErrors[it] }
+    val loadFailure = initialError ?: replacementError
+    val loading = replacing || pending.keys.any { it !in initialErrors }
+    val enabled = !busy && !replacing && pending.isEmpty()
     val faces = spec.active(session.faces)
     val scroll = rememberScrollState()
     val focus = LocalFocusManager.current
@@ -134,39 +141,44 @@ internal fun CardLayoutScreen(activity: Activity, data: ScanData, session: CardS
     }
     val canOutput = enabled && faces.occupied.isNotEmpty() && warning == null
 
-    suspend fun load(ids: List<String>, side: Side?) {
-        loading = true
-        loadFailure = null
-        val selectionSpec = session.spec // Auto-orient once for this selection, not on later tab changes.
-        val items = ArrayList<CardPreview>(ids.size)
+    suspend fun loadFace(id: String, side: Side, selectionSpec: CardSpec, ticket: Int?) {
+        var owned: CardPreview? = null
         try {
-            val rows = data.documents.outputSnapshots(session.documentId, ids.toSet()).associateBy { it.page.id }
-            for (id in ids) {
-                val source = rows.getValue(id)
-                val bitmap = data.renderer.render(source, RenderSpec(maxEdge = 1024))
-                try {
-                    items.add(CardPreview(source, bitmap, selectionSpec))
-                } catch (failure: Throwable) {
-                    bitmap.recycle()
-                    throw failure
-                }
+            val source = data.documents.outputSnapshots(session.documentId, setOf(id)).single()
+            val bitmap = data.renderer.render(source, RenderSpec(maxEdge = 1024))
+            val preview = try { CardPreview(source, bitmap, selectionSpec) } catch (failure: Throwable) {
+                bitmap.recycle(); throw failure
             }
+            owned = preview
             currentCoroutineContext().ensureActive()
-            val next = if (side == null) Faces(items.first().face, items.getOrNull(1)?.face)
-                else session.faces.assign(side, items.single().face, selectionSpec)
-            session.replace(next, items)
-            items.clear() // ownership transferred, including across Activity recreation
-            session.initialized = true
+            if (ticket != null && ticket != generation) return
+            if (ticket == null && session.pendingInitial[side] != id) return
+            session.replace(session.faces.assign(side, preview.face, selectionSpec), listOf(preview))
+            owned = null
+            // A deferred hidden selection may have just moved to the visible slot.
+            session.pendingInitial = session.pendingInitial.filterNot { it.value == id }
+            initialErrors.remove(side)
         } catch (e: CancellationException) { throw e }
-        catch (_: OutOfMemoryError) { loadFailure = R.string.card_memory }
-        catch (_: Exception) { loadFailure = R.string.preview_failed }
-        finally {
-            items.forEach { it.release() }
-            loading = false
+        catch (failure: Throwable) {
+            val label = when (failure) {
+                is OutOfMemoryError -> R.string.card_memory
+                is Exception -> R.string.preview_failed
+                else -> throw failure
+            }
+            if (ticket == null) initialErrors[side] = label
+            else if (ticket == generation) replacementError = label
+        } finally {
+            owned?.release()
+            if (ticket != null && ticket == generation) replacing = false
         }
     }
-    LaunchedEffect(session, attempt) {
-        if (!session.initialized) load(session.initial, null)
+    // Each initial page has its own lifecycle: hiding the second slot cancels its
+    // in-flight preview and never delays or invalidates single-sided front output.
+    for ((side, id) in pending) key(side) {
+        LaunchedEffect(session, id, attempt) {
+            initialErrors.remove(side)
+            loadFace(id, side, CardType.ID.resolve(), null)
+        }
     }
 
     fun deliver(action: CardAction, saveFile: Boolean = false) {
@@ -222,7 +234,10 @@ internal fun CardLayoutScreen(activity: Activity, data: ScanData, session: CardS
                         focus.clearFocus()
                         keyboard?.hide()
                         // Initial selections belong to every template; discard only an obsolete replacement.
+                        generation++
                         pendingReplacement?.cancel()
+                        replacing = false
+                        replacementError = null
                         picking = null
                         session.type = type
                     }
@@ -255,7 +270,7 @@ internal fun CardLayoutScreen(activity: Activity, data: ScanData, session: CardS
                 .padding(horizontal = ScanSpacing.page).padding(bottom = 24.dp)) {
                 loadFailure?.let {
                     Text(stringResource(it), color = MaterialTheme.colorScheme.error)
-                    if (!session.initialized) TextButton(onClick = { attempt++ }) {
+                    if (initialError != null) TextButton(onClick = { attempt++ }) {
                         Text(stringResource(R.string.retry))
                     }
                 }
@@ -263,12 +278,12 @@ internal fun CardLayoutScreen(activity: Activity, data: ScanData, session: CardS
                     if (side == Side.BACK) Spacer(Modifier.height(8.dp))
                     val face = faces[side]
                     val preview = face?.let { session.images[it.id] }
-                    FaceSlot(spec, side, face, preview, plan.lines, enabled && session.initialized,
+                    FaceSlot(spec, side, face, preview, plan.lines, enabled,
                         swap = if (side == Side.BACK) ({ session.replace(faces.swap()) }) else null,
                         swapEnabled = faces.occupied.isNotEmpty(),
                         pick = { picking = side },
                         rotate = { if (face != null) session.replace(session.faces.put(side, face.rotate())) },
-                        remove = { session.replace(session.faces.put(side, null)); loadFailure = null })
+                        remove = { session.replace(session.faces.put(side, null)); replacementError = null })
                 }
                 warning?.let {
                     Text(stringResource(it), color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -287,9 +302,14 @@ internal fun CardLayoutScreen(activity: Activity, data: ScanData, session: CardS
             if (!spec.doubleSided && side == Side.FRONT && parked != null && parked.id == page.id) {
                 // This image is already loaded: move its actual rotation and transfer ownership.
                 session.replace(session.faces.assign(side, parked, spec))
-                loadFailure = null
+                replacementError = null
             } else {
-                pendingReplacement = scope.launch(start = CoroutineStart.UNDISPATCHED) { load(listOf(page.id), side) }
+                val ticket = ++generation
+                replacing = true
+                replacementError = null
+                pendingReplacement = scope.launch(start = CoroutineStart.UNDISPATCHED) {
+                    loadFace(page.id, side, spec, ticket)
+                }
             }
         }
     }
