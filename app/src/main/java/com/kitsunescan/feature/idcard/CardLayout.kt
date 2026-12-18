@@ -53,18 +53,18 @@ internal data class Mark(val date: Boolean = false,
 internal data class CardPlan(val faces: Faces, val paper: MmSize, val lines: List<String>,
                             val spec: CardSpec = CardType.ID.resolve()) {
     val activeFaces = spec.active(faces)
-    private val size = spec.size
-    private val occupiedHeight = if (spec.doubleSided) size.height * 2 + CARD_GAP_MM else size.height
+    private val slotSize = spec.size
+    private val occupiedHeight = if (spec.doubleSided) slotSize.height * 2 + CARD_GAP_MM else slotSize.height
     val slots: Map<Side, MmRect> = buildMap {
-        val x = (paper.width - size.width) / 2
+        val x = (paper.width - slotSize.width) / 2
         val y = (paper.height - occupiedHeight) / 2
-        fun rect(top: Double) = MmRect(x, top, x + size.width, top + size.height)
+        fun rect(top: Double) = MmRect(x, top, x + slotSize.width, top + slotSize.height)
         put(Side.FRONT, rect(y))
-        if (spec.doubleSided) put(Side.BACK, rect(y + size.height + CARD_GAP_MM))
+        if (spec.doubleSided) put(Side.BACK, rect(y + slotSize.height + CARD_GAP_MM))
     }
 
     fun fits(margins: Margins = Margins(0.0, 0.0, 0.0, 0.0)): Boolean =
-        size.width <= paper.width && occupiedHeight <= paper.height && slots.all { (side, r) ->
+        slotSize.width <= paper.width && occupiedHeight <= paper.height && slots.all { (side, r) ->
             activeFaces[side] == null || (r.left >= margins.left && r.top >= margins.top &&
                 r.right <= paper.width - margins.right && r.bottom <= paper.height - margins.bottom)
         }
@@ -73,7 +73,7 @@ internal data class CardPlan(val faces: Faces, val paper: MmSize, val lines: Lis
     // budget for an invalid sheet; scale oversized square-ish sources below 16 MP.
     fun detailEdge(face: Face): Int {
         validate()
-        val requested = rasterPixels(maxOf(size.width, size.height)).coerceAtLeast(1)
+        val requested = rasterPixels(maxOf(slotSize.width, slotSize.height)).coerceAtLeast(1)
         val ratio = minOf(face.width, face.height).toDouble() / maxOf(face.width, face.height)
         val budget = kotlin.math.sqrt(16_000_000.0 / ratio).toInt().coerceAtLeast(1)
         val edge = minOf(requested, budget)
