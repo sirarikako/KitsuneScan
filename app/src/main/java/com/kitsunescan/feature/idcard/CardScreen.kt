@@ -6,6 +6,7 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.grid.*
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
@@ -64,7 +65,7 @@ internal class CardPreview(val source: RenderSnapshot, bitmap: Bitmap) {
     fun draw(canvas: android.graphics.Canvas, face: Face, box: android.graphics.RectF, lines: List<String>) {
         val picture = image ?: return
         submitted = true
-        drawFace(canvas, picture, face, box, lines)
+        drawFace(canvas, picture, face, box, lines, fitPreview = true)
     }
 
     fun release() {
@@ -289,21 +290,27 @@ private fun FaceSlot(side: Side, face: Face?, preview: CardPreview?, lines: List
         ScanIconButton(ScanIcon.CLOSE, stringResource(R.string.card_remove, title), remove,
             Modifier.testTag("$tag-remove"), enabled && face != null)
     }
-    Surface(shape = MaterialTheme.shapes.medium, color = MaterialTheme.colorScheme.surfaceContainer,
-        modifier = Modifier.fillMaxWidth().height(180.dp)
-            .testTag(tag).semantics { contentDescription = label }.clickable(enabled, role = Role.Button, onClick = pick)) {
-        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-            if (preview != null && face != null) {
-                Canvas(Modifier.fillMaxSize().padding(6.dp)) {
-                    drawIntoCanvas {
-                        preview.draw(it.nativeCanvas, face,
-                            android.graphics.RectF(0f, 0f, size.width, size.height), lines)
+    val aspect = identityCard.aspect.toFloat()
+    BoxWithConstraints(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+        val frameWidth = minOf(maxWidth, 180.dp * aspect)
+        val radius = frameWidth * .035f
+        Surface(shape = RoundedCornerShape(radius), color = MaterialTheme.colorScheme.surfaceContainer,
+            modifier = Modifier.width(frameWidth).aspectRatio(aspect)
+                .testTag(tag).semantics { contentDescription = label }.clickable(enabled, role = Role.Button, onClick = pick)) {
+            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                if (preview != null && face != null) {
+                    // Inscribe a rectangle inside the curved outline without clipping source corners.
+                    Canvas(Modifier.fillMaxSize().padding(radius * .35f)) {
+                        drawIntoCanvas {
+                            preview.draw(it.nativeCanvas, face,
+                                android.graphics.RectF(0f, 0f, size.width, size.height), lines)
+                        }
                     }
-                }
-            } else {
-                Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                    ScanGlyph(ScanIcon.ADD)
-                    Text(stringResource(R.string.card_pick))
+                } else {
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        ScanGlyph(ScanIcon.ADD)
+                        Text(stringResource(R.string.card_pick))
+                    }
                 }
             }
         }
