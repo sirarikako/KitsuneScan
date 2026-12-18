@@ -137,13 +137,16 @@ class CardLayoutFlowTest {
         val remove = ui.onNodeWithTag("card-BACK-remove").fetchSemanticsNode().boundsInRoot
         assertEquals(rotate.center.y, swap.center.y, 1f)
         assertTrue(swap.right <= rotate.left && rotate.right <= remove.left)
-        val height = ui.onNodeWithTag("card-FRONT").fetchSemanticsNode().boundsInRoot.height
+        fun frameSize(side: Side) = ui.onNodeWithTag("card-$side").fetchSemanticsNode().size
+        val originalSize = frameSize(Side.FRONT)
+        assertEquals(originalSize.height * identityCard.aspect, originalSize.width.toDouble(), 1.0)
+        assertEquals(originalSize, frameSize(Side.BACK))
         click("card-FRONT-rotate")
         ui.onNodeWithTag("card-FRONT-hint").assertTextEquals(app.getString(R.string.card_wrong_ratio))
         ui.onNodeWithTag("card-BACK-hint").assertDoesNotExist()
         ui.onNodeWithTag("card-warning").assertDoesNotExist()
         for (tag in listOf("card-save", "card-share", "card-print")) ui.onNodeWithTag(tag).assertIsEnabled()
-        assertEquals(height, ui.onNodeWithTag("card-FRONT").fetchSemanticsNode().boundsInRoot.height, 1f)
+        assertEquals(originalSize, frameSize(Side.FRONT))
         click("card-swap")
         checkPage(Side.FRONT, 3)
         checkPage(Side.BACK, 2)
@@ -158,7 +161,10 @@ class CardLayoutFlowTest {
         click("card-pick-" + ids[0])
         await("card-save")
         checkPage(Side.FRONT, 1)
+        assertEquals(originalSize, frameSize(Side.FRONT))
         click("card-FRONT-remove")
+        assertEquals(originalSize, frameSize(Side.FRONT))
+        assertEquals(originalSize, frameSize(Side.BACK))
         ui.onNodeWithTag("card-save").assertIsEnabled()
         click("card-FRONT")
         click("card-pick-" + ids[2])
@@ -310,11 +316,25 @@ class CardLayoutFlowTest {
             val back = ui.onNodeWithTag("card-BACK").fetchSemanticsNode().boundsInRoot
             val save = ui.onNodeWithTag("card-save").fetchSemanticsNode().boundsInRoot
             val density = app.resources.displayMetrics.density
-            assertEquals(180f * density, front.height, 1f)
+            assertTrue(front.height <= 180f * density + 1f)
+            assertEquals(front.height * identityCard.aspect, front.width.toDouble(), 1.0)
+            val screen = ui.onRoot().fetchSemanticsNode().boundsInRoot
+            assertEquals(screen.center.x, front.center.x, 1f)
+            assertEquals(front.center.x, back.center.x, 1f)
             assertEquals(front.height, back.height, 1f)
             assertTrue(front.bottom < back.top && back.bottom <= save.top)
         }
         shot("s38-off")
+        if (capture) {
+            click("card-FRONT-rotate")
+            shot("s38-frame-rotated")
+            click("card-FRONT-remove")
+            shot("s38-frame-empty")
+            click("card-FRONT")
+            click("card-pick-" + ids[0])
+            await("card-save")
+            checkPage(Side.FRONT, 1)
+        }
         ui.onNodeWithTag("card-mark").assertDoesNotExist()
         val date = ui.onNodeWithTag("card-date")
         val limit = ui.onNodeWithTag("card-limit")
@@ -701,6 +721,35 @@ class CardLayoutFlowTest {
         }
     }
 
+    @Test fun previewFitsEverySourceEdgeInBothOrientationsWhileOutputStillFillsSlot() {
+        val src = Bitmap.createBitmap(180, 60, Bitmap.Config.ARGB_8888)
+        val target = Bitmap.createBitmap(320, 200, Bitmap.Config.ARGB_8888)
+        try {
+            src.eraseColor(Color.BLUE)
+            Canvas(src).drawRect(0f, 0f, 20f, 60f, Paint().apply { color = Color.RED })
+            val face = Face("landscape", 180, 60)
+            val box = RectF(0f, 0f, 320f, 200f)
+            fun render(f: Face, preview: Boolean) {
+                target.eraseColor(Color.WHITE)
+                drawFace(Canvas(target), src, f, box, emptyList(), fitPreview = preview)
+            }
+            render(face, true)
+            assertEquals(Color.WHITE, target.getPixel(160, 40))
+            assertEquals(Color.RED, target.getPixel(5, 50))
+            assertEquals(Color.BLUE, target.getPixel(313, 150))
+            render(face.rotate(), true)
+            assertEquals(Color.WHITE, target.getPixel(120, 100))
+            assertEquals(Color.RED, target.getPixel(130, 4))
+            assertEquals(Color.BLUE, target.getPixel(190, 195))
+            render(face, false)
+            assertEquals(Color.RED, target.getPixel(5, 4))
+            assertEquals(Color.BLUE, target.getPixel(313, 195))
+        } finally {
+            src.recycle()
+            target.recycle()
+        }
+    }
+
     @Test fun stretchedSquareKeepsEdgesAndPurposeLengthDoesNotShrinkDate() {
         val source = Bitmap.createBitmap(100, 100, Bitmap.Config.ARGB_8888)
         val sample = Bitmap.createBitmap(856, 540, Bitmap.Config.ARGB_8888)
@@ -803,6 +852,9 @@ class CardLayoutFlowTest {
             assertTrue(marked(105.0, top + .5))
             assertTrue(marked(105.0, top + 53.48))
             assertFalse(marked(105.0, top + 54.48))
+            // Physical PNG/PDF corners stay square: no screen frame, padding or clipping.
+            for (x in listOf(62.7, 147.3)) for (y in listOf(top + .5, top + 53.48))
+                assertTrue(marked(x, y))
             // Both charts, including portrait input 2, have the fiducial at top left.
             assertTrue(Color.red(bmp.getPixel(rasterPixels(64.2), rasterPixels(top + 2))) < 80)
         }

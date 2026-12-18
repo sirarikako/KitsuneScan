@@ -16,7 +16,8 @@ import java.util.zip.CRC32
 import kotlin.math.roundToInt
 
 /** Draw in the same local coordinate space for phone, PNG, PDF and print. */
-internal fun drawFace(canvas: Canvas, bitmap: Bitmap, face: Face, box: RectF, lines: List<String>) {
+internal fun drawFace(canvas: Canvas, bitmap: Bitmap, face: Face, box: RectF, lines: List<String>,
+                      fitPreview: Boolean = false) {
     val checkpoint = canvas.save()
     try {
         canvas.translate(box.centerX(), box.centerY())
@@ -25,15 +26,20 @@ internal fun drawFace(canvas: Canvas, bitmap: Bitmap, face: Face, box: RectF, li
         val unit = minOf(box.width() / w, box.height() / h)
         canvas.scale(unit, unit)
         val horizontal = face.turns % 2 == 0
-        // Adapt the entire source to the physical slot; only the enclosing preview
-        // is fitted uniformly to its phone container. Rotation swaps destination axes.
-        val dx = (if (horizontal) w else h) / 2
-        val dy = (if (horizontal) h else w) / 2
+        // Only the on-screen frame letterboxes. Physical outputs still use the full slot.
+        val imageW = if (fitPreview) minOf(w, h * face.aspect.toFloat()) else w
+        val imageH = if (fitPreview) minOf(h, w / face.aspect.toFloat()) else h
+        val dx = (if (horizontal) imageW else imageH) / 2
+        val dy = (if (horizontal) imageH else imageW) / 2
         canvas.withRotation(90f * face.turns) {
             drawBitmap(bitmap, null, RectF(-dx, -dy, dx, dy),
                 Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG))
         }
         if (lines.isEmpty()) return
+        if (fitPreview) {
+            val scale = minOf(imageW / w, imageH / h)
+            canvas.scale(scale, scale) // Keep both watermark lines within the fitted image.
+        }
         val ink = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = Color.argb(128, 105, 105, 105)
             textAlign = Paint.Align.CENTER
