@@ -876,6 +876,8 @@ class CardLayoutFlowTest {
         ui.onNodeWithTag("card-warning").assertDoesNotExist()
         ui.onNodeWithTag("card-BACK").assertDoesNotExist()
         click("card-type-ID")
+        ui.waitUntil(10_000) { ui.onAllNodes(hasTestTag("card-warning") and
+            hasText(app.getString(R.string.card_changed))).fetchSemanticsNodes().isNotEmpty() }
         ui.onNodeWithTag("card-print").assertIsNotEnabled()
     }
 
