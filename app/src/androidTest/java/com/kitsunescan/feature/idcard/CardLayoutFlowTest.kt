@@ -824,7 +824,8 @@ class CardLayoutFlowTest {
         ui.onNodeWithText("A5").performClick()
         click("card-limit")
         val purpose = ui.onNodeWithTag("card-purpose")
-        purpose.performTextInput("Sample").performImeAction()
+        purpose.performTextInput("Sample")
+        purpose.performImeAction()
         val starting = CountDownLatch(1)
         val release = CountDownLatch(1)
         try {
