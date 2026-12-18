@@ -43,7 +43,7 @@ import kotlin.math.roundToInt
 
 internal class EditorSnackbar(override val message: String, val onShown: () -> Unit) : SnackbarVisuals {
     override val actionLabel: String? = null
-    override val withDismissAction = false
+    override val withDismissAction = true
     override val duration = SnackbarDuration.Short
 }
 

@@ -130,7 +130,7 @@ fun DocumentScreen(
     val errorText = message?.let { stringResource(it) }
     LaunchedEffect(message) {
         if (errorText != null) {
-            snack.showSnackbar(errorText)
+            snack.showSnackbar(errorText, withDismissAction = true)
             vm.clearMessage()
         }
     }
@@ -145,7 +145,7 @@ fun DocumentScreen(
     }
     if (vm.cardSession.value == null) {
         LaunchedEffect(cardPdf.notice) {
-            cardPdf.notice?.let { snack.showSnackbar(activity.getString(it)); cardPdf.notice = null }
+            cardPdf.notice?.let { snack.showSnackbar(activity.getString(it), withDismissAction = true); cardPdf.notice = null }
         }
     }
     val photos = rememberLauncherForActivityResult(ActivityResultContracts.PickMultipleVisualMedia(50)) { uris ->
@@ -527,7 +527,7 @@ fun DocumentScreen(
                     if (prepareTrackedBatch(job.id, source.batch::prepareResume) { bannerJobId = it }) {
                         val launched = source.batch.launchJobInForeground(activity, job.id)
                         if (launched.isFailure) {
-                            snack.showSnackbar(fgsStartFailedText)
+                            snack.showSnackbar(fgsStartFailedText, withDismissAction = true)
                         }
                     }
                     activeBatchJobId = job.id
@@ -639,7 +639,7 @@ fun DocumentScreen(
         val notice = galleryNotice
         if (shareDocuments.isEmpty() && notice != null && galleryMessage != null &&
             lifecycleState == Lifecycle.State.RESUMED) {
-            snack.showSnackbar(galleryMessage)
+            snack.showSnackbar(galleryMessage, withDismissAction = true)
             vm.share.acknowledgeNotice(notice)
         }
     }
@@ -859,7 +859,7 @@ fun DocumentScreen(
                     // Leaving this document or finishing the task cancels even a queued hint.
                     var requested by remember { mutableStateOf(false) }
                     if (requested) LaunchedEffect(conflict) {
-                        snack.showSnackbar(conflict, duration = SnackbarDuration.Short)
+                        snack.showSnackbar(conflict, withDismissAction = true, duration = SnackbarDuration.Short)
                         requested = false
                     }
                     val request = { requested = true }
@@ -1092,12 +1092,12 @@ fun DocumentScreen(
                         val launched = source.batch.launchJobInForeground(activity, job.id)
                         activeBatchJobId = job.id
                         if (launched.isFailure) {
-                            snack.showSnackbar(fgsStartFailedText)
+                            snack.showSnackbar(fgsStartFailedText, withDismissAction = true)
                         }
                     } catch (error: com.kitsunescan.engine.ai.InferencePixelLimitException) {
-                        snack.showSnackbar(batchScaleLimitText)
+                        snack.showSnackbar(batchScaleLimitText, withDismissAction = true)
                     } catch (_: Exception) {
-                        snack.showSnackbar(batchStartFailedText)
+                        snack.showSnackbar(batchStartFailedText, withDismissAction = true)
                     }
                 }
             }
