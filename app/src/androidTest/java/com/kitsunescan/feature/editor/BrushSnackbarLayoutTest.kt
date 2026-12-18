@@ -16,6 +16,8 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.hasClickAction
+import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
@@ -71,6 +73,24 @@ class BrushSnackbarLayoutTest {
         assertAbovePanel()
         ui.runOnIdle { layout.value = Layout(320.dp, 220.dp, 102.dp, 0.dp, 48.dp) }
         assertAbovePanel()
+    }
+
+    @Test
+    fun closeButtonDismissesCurrentEditorMessage() {
+        val snack = SnackbarHostState()
+        val message = "Unable to save"
+        ui.mainClock.autoAdvance = false
+        ui.setContent {
+            MaterialTheme {
+                LaunchedEffect(snack) { snack.showSnackbar(EditorSnackbar(message) {}) }
+                EditorSnackbarHost(snack)
+            }
+        }
+        ui.mainClock.advanceTimeBy(500)
+        ui.onNodeWithText(message).assertIsDisplayed()
+        ui.onNode(hasClickAction()).assertIsDisplayed().performClick()
+        ui.mainClock.advanceTimeBy(500)
+        ui.onNodeWithText(message).assertDoesNotExist()
     }
 
     private data class Layout(

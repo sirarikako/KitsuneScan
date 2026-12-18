@@ -77,7 +77,7 @@
 | 选择 | FilterChip、SingleChoiceSegmentedButtonRow、RadioButton；多选 Checkbox；布尔偏好 Switch |
 | 列表 | ListItem、LazyColumn / LazyVerticalGrid；可选项选中有勾选语义 |
 | 菜单 | DropdownMenu：重命名、删除、排序等短动作；ModalBottomSheet：一组来源/处理方式 |
-| 反馈 | Snackbar（轻量完成/错误）、Linear/CircularProgressIndicator（真实进度）、ScanDialog（破坏性动作或费用） |
+| 反馈 | Snackbar（轻量提示、完成或错误，右侧统一显示 M3 关闭图标，保留原有操作和自动消失时长）、Linear/CircularProgressIndicator（真实进度）、ScanDialog（破坏性动作或费用） |
 | 画布 | 自定义 Compose Canvas/大图预览；其他非专业控件仍使用 M3 |
 | 手势与返回 | 预测式返回；先关闭当前弹层或退出选择，再返回上级；编辑未提交时保存/放弃/继续编辑 |
 | 无障碍 | 所有操作图标 contentDescription，选择与禁用语义；屏幕阅读器可访问结果与错误；200% 字体缩放可滚动，不重叠 |

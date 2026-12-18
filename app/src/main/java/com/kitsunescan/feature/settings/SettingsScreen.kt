@@ -90,7 +90,7 @@ fun SettingsScreen(activity: Activity, start: SettingsStart = SettingsStart.HOME
         loadFailed = scanData == null
     }
 
-    fun message(text: String) { scope.launch { snackbarHostState.showSnackbar(text) } }
+    fun message(text: String) { scope.launch { snackbarHostState.showSnackbar(text, withDismissAction = true) } }
     fun navigate(target: SettingsPage) { pageName = target.name }
     fun back() {
         // Both back paths read live work state, even before the next recomposition.

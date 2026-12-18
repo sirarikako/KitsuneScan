@@ -92,7 +92,7 @@ internal fun CardLayoutScreen(activity: Activity, data: ScanData, session: CardS
     val scope = rememberCoroutineScope()
     val snackbar = remember { SnackbarHostState() }
     LaunchedEffect(pdfSave.notice) {
-        pdfSave.notice?.let { snackbar.showSnackbar(activity.getString(it)); pdfSave.notice = null }
+        pdfSave.notice?.let { snackbar.showSnackbar(activity.getString(it), withDismissAction = true); pdfSave.notice = null }
     }
     val busy = output != null || pdfSave.busy
     val enabled = !busy && !loading
@@ -175,7 +175,7 @@ internal fun CardLayoutScreen(activity: Activity, data: ScanData, session: CardS
                 // Cancelling the dispatcher handoff cannot undo a published MediaStore row.
                 if (saved.get()) message = R.string.card_saved
                 output = null
-                message?.let { id -> scope.launch { snackbar.showSnackbar(activity.getString(id)) } }
+                message?.let { id -> scope.launch { snackbar.showSnackbar(activity.getString(id), withDismissAction = true) } }
             }
         }
         output = job

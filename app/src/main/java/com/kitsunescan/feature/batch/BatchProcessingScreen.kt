@@ -483,7 +483,7 @@ internal fun BatchProgressScreen(
                                         if (prepareTrackedBatch(jobId, source.batch::prepareResume, onQueued)) {
                                             val launched = source.batch.launchJobInForeground(activity, jobId)
                                             if (launched.isFailure) {
-                                                snackbarHostState.showSnackbar(fgsStartFailedText)
+                                                snackbarHostState.showSnackbar(fgsStartFailedText, withDismissAction = true)
                                             }
                                         }
                                     } finally {
@@ -512,7 +512,7 @@ internal fun BatchProgressScreen(
                                         if (prepareTrackedBatch(jobId, source.batch::prepareRetryFailed, onQueued)) {
                                             val launched = source.batch.launchJobInForeground(activity, jobId)
                                             if (launched.isFailure) {
-                                                snackbarHostState.showSnackbar(fgsStartFailedText)
+                                                snackbarHostState.showSnackbar(fgsStartFailedText, withDismissAction = true)
                                             }
                                         }
                                     } finally {

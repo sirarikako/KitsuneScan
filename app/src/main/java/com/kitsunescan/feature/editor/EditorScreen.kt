@@ -20,7 +20,7 @@ import kotlinx.coroutines.launch
 
 private class BrushHintSnackbar(override val message: String) : SnackbarVisuals {
     override val actionLabel: String? = null
-    override val withDismissAction = false
+    override val withDismissAction = true
     override val duration = SnackbarDuration.Short
 }
 
