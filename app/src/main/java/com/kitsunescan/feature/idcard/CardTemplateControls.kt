@@ -50,7 +50,7 @@ internal fun CustomCardFields(custom: CustomCard, enabled: Boolean, change: (Cus
         }
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             for (isWidth in listOf(true, false)) {
-                if (!isWidth) IconButton(enabled = enabled, onClick = { change(custom.swap()) },
+                if (!isWidth) IconButton(enabled = enabled && custom.valid, onClick = { change(custom.swap()) },
                     modifier = Modifier.testTag("card-swap-size")) {
                     Icon(painterResource(R.drawable.ic_card_swap), stringResource(R.string.card_swap_dimensions),
                         modifier = Modifier.rotate(90f))
@@ -64,6 +64,11 @@ internal fun CustomCardFields(custom: CustomCard, enabled: Boolean, change: (Cus
                     keyboardActions = KeyboardActions(onDone = { focus.clearFocus(); keyboard?.hide() }),
                     modifier = Modifier.weight(1f).testTag(if (isWidth) "card-width" else "card-height"))
             }
+        }
+        // A PDF or printer still receives the exact millimetres; only the PNG raster is sampled.
+        if (custom.valid && minOf(custom.lastValid.width, custom.lastValid.height) < 25.4 / CARD_DPI) {
+            Text(stringResource(R.string.card_subpixel_png), style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.testTag("card-subpixel-png"))
         }
     }
 }

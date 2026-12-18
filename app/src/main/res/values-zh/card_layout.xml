@@ -49,4 +49,5 @@
     <string name="card_invalid_size">请输入大于 0 的尺寸，最多两位小数。</string>
     <string name="card_paper_fit">当前纸张无法容纳所选证件，请更换纸张或调整证件尺寸。</string>
     <string name="card_size_value">%1$s × %2$s mm</string>
+    <string name="card_subpixel_png">有一边小于 300 DPI 的一个像素，PNG 中可能不可见；PDF 和打印保留指定尺寸。</string>
 </resources>

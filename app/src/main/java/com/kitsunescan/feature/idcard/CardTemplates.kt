@@ -65,6 +65,6 @@ internal data class CustomCard(
         return copy(width = w, height = h, lastValid = parsed(w, h) ?: lastValid)
     }
 
-    fun swap() = copy(width = height, height = width, lastValid = CardSize(lastValid.height, lastValid.width))
+    fun swap() = if (!valid) this else copy(width = height, height = width, lastValid = CardSize(lastValid.height, lastValid.width))
     private companion object { val DECIMAL = Regex("[0-9]*(\\.[0-9]{0,2})?") }
 }

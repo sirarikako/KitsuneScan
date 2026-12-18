@@ -144,6 +144,11 @@ class CardLayoutTest {
             assertFalse(input.valid)
             assertEquals(bad, input.width)
             assertEquals(last, input.lastValid)
+            assertSame(input, input.swap())
+            val invalidHeight = c.edit(false, bad)
+            assertSame(invalidHeight, invalidHeight.swap())
+            assertEquals(last, invalidHeight.lastValid)
+            assertEquals(CardSize(120.0, .01), input.edit(true, "0.01").swap().lastValid)
         }
         for (bad in listOf("-1","NaN","Infinity","1e3","1.222","foo","..")) assertEquals(c, c.edit(true, bad))
         c = c.edit(true, "62.").edit(false, "90")

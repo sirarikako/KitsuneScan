@@ -889,6 +889,98 @@ class CardLayoutFlowTest {
         ui.onNodeWithTag("card-print").assertIsNotEnabled()
     }
 
+    @Test fun extremeCustomSlotsRemainSelectableWithoutChangingPhysicalOutput() {
+        seed(2)
+        click("document-$doc")
+        click("document-more")
+        click("card-layout-open")
+        await("card-save")
+        click("card-type-CUSTOM")
+        click("card-single")
+        val width = ui.onNodeWithTag("card-width")
+        val height = ui.onNodeWithTag("card-height")
+        val swap = ui.onNodeWithTag("card-swap-size")
+        width.performScrollTo().performClick().performTextReplacement("0.01")
+        height.performScrollTo().performClick().performTextReplacement("120")
+        height.performImeAction()
+        click("card-date")
+        val target = ui.onNodeWithTag("card-FRONT")
+        val frame = ui.onNodeWithTag("card-FRONT-frame", useUnmergedTree = true)
+        fun visual() = frame.fetchSemanticsNode().size
+        fun openPicker(vertical: Boolean) {
+            target.performScrollTo()
+            val size = target.fetchSemanticsNode().size
+            val minTarget = kotlin.math.round(48 * app.resources.displayMetrics.density).toInt()
+            assertTrue("target " + size, minOf(size.width, size.height) >= minTarget)
+            val drawn = visual()
+            assertEquals(1, if (vertical) drawn.width else drawn.height)
+            assertTrue((if (vertical) drawn.height else drawn.width) > minTarget)
+            // Tap well outside the one-pixel stroke, not the semantics click action.
+            target.performTouchInput {
+                click(androidx.compose.ui.geometry.Offset(if (vertical) center.x / 2 else center.x,
+                    if (vertical) center.y else center.y / 2))
+            }
+        }
+        val readback = StringBuilder("width_mm,height_mm,ink_pixels_across_short_edge_at_center\n")
+        for (vertical in listOf(true, false)) {
+            if (!vertical) click("card-swap-size")
+            val shortW = if (vertical) .01 else 120.0
+            val shortH = if (vertical) 120.0 else .01
+            val which = if (vertical) "portrait" else "landscape"
+            ui.onNodeWithTag("card-subpixel-png").assertExists()
+            click("card-FRONT-remove")
+            openPicker(vertical)
+            click("card-pick-" + ids[1])
+            await("card-save")
+            openPicker(vertical)
+            click("card-pick-" + ids[0])
+            await("card-save")
+            shot("template-subpixel-" + which, "card-FRONT-label")
+            readSharedFiles { format, uri ->
+                if (format == "PNG") {
+                    val bmp = checkNotNull(app.contentResolver.openInputStream(uri)).use { BitmapFactory.decodeStream(it) }
+                    try {
+                        assertEquals(2480, bmp.width)
+                        assertEquals(3508, bmp.height)
+                        val scale = 300.0 / 25.4
+                        val middle = (if (vertical) 105.0 else 148.5) * scale
+                        val cross = ((if (vertical) 148.5 else 105.0) * scale).toInt()
+                        val limit = if (vertical) bmp.width else bmp.height
+                        var ink = 0
+                        for (i in 0 until limit) {
+                            val pixel = if (vertical) bmp.getPixel(i, cross) else bmp.getPixel(cross, i)
+                            if (pixel != Color.WHITE) {
+                                // A subpixel may cover no sample or the adjoining pixel(s).
+                                assertTrue(i + 1 >= middle - .005 * scale && i <= middle + .005 * scale)
+                                ink++
+                            }
+                        }
+                        readback.append("$shortW,$shortH,$ink\n")
+                    } finally { bmp.recycle() }
+                }
+            }
+        }
+        // Physical and preview state survive each invalid field value, and recover immediately.
+        val lastFrame = visual()
+        for (raw in listOf("", ".", "0")) {
+            height.performScrollTo().performClick().performTextReplacement(raw)
+            swap.assertIsNotEnabled()
+            swap.performTouchInput { click() }
+            assertEquals(lastFrame, visual())
+            width.assertTextContains("120")
+            ui.onNodeWithTag("card-share").assertIsNotEnabled()
+        }
+        height.performTextReplacement("60")
+        height.performImeAction()
+        swap.assertIsEnabled()
+        click("card-swap-size")
+        width.assertTextContains("60")
+        height.assertTextContains("120")
+        ui.onNodeWithTag("card-subpixel-png").assertDoesNotExist()
+        await("card-save")
+        if (capture) File(artifacts, "subpixel-readback.csv").writeText(readback.toString())
+    }
+
     @Test fun templateScreensAndActualPhysicalExports() {
         seed(2)
         val before = runBlocking { data.documents.outputSnapshots(doc) }

@@ -362,22 +362,25 @@ private fun FaceSlot(spec: CardSpec, side: Side, face: Face?, preview: CardPrevi
         val (wPx, hPx) = if (maxHeightPx * aspect <= maxWidthPx)
             (maxHeightPx * aspect).roundToInt() to maxHeightPx
         else maxWidthPx to (maxWidthPx / aspect).roundToInt()
-        val frameWidth = with(density) { wPx.toDp() }
-        val frameHeight = with(density) { hPx.toDp() }
+        val frameWidth = with(density) { wPx.coerceAtLeast(1).toDp() }
+        val frameHeight = with(density) { hPx.coerceAtLeast(1).toDp() }
         val radius = frameWidth * spec.type.cornerFraction
         Surface(shape = RoundedCornerShape(radius), color = MaterialTheme.colorScheme.surfaceContainer,
-            modifier = Modifier.size(frameWidth, frameHeight)
-                .testTag(tag).semantics { contentDescription = label }.clickable(enabled, role = Role.Button, onClick = pick)) {
-            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+            modifier = Modifier.testTag(tag).semantics { contentDescription = label }
+                .clickable(enabled, role = Role.Button, onClick = pick)
+                // Allocate the target outside the visible frame, not in physical document coordinates.
+                .minimumInteractiveComponentSize().size(frameWidth, frameHeight)) {
+            Box(Modifier.fillMaxSize().testTag("$tag-frame"), contentAlignment = Alignment.Center) {
                 if (preview != null && face != null) {
                     // Inscribe a rectangle inside the curved outline without clipping source corners.
                     Canvas(Modifier.fillMaxSize().padding(radius * .35f)) {
                         drawIntoCanvas {
                             preview.draw(it.nativeCanvas, face,
-                                android.graphics.RectF(0f, 0f, size.width, size.height), lines)
+                                android.graphics.RectF(0f, 0f, size.width, size.height),
+                                if (minOf(size.width, size.height) >= 2f) lines else emptyList())
                         }
                     }
-                } else {
+                } else if (minOf(frameWidth, frameHeight) >= 48.dp) {
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
                         ScanGlyph(ScanIcon.ADD)
                         Text(stringResource(R.string.card_pick))
