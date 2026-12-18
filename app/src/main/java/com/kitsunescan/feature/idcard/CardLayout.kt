@@ -69,6 +69,17 @@ internal data class CardPlan(val faces: Faces, val paper: MmSize, val lines: Lis
                 r.right <= paper.width - margins.right && r.bottom <= paper.height - margins.bottom)
         }
 
+    // Physical slot needs at most 300 DPI along its longer edge. Never resolve a raster
+    // budget for an invalid sheet; scale oversized square-ish sources below 16 MP.
+    fun detailEdge(face: Face): Int {
+        validate()
+        val requested = rasterPixels(maxOf(size.width, size.height)).coerceAtLeast(1)
+        val ratio = minOf(face.width, face.height).toDouble() / maxOf(face.width, face.height)
+        val budget = kotlin.math.sqrt(16_000_000.0 / ratio).toInt().coerceAtLeast(1)
+        val edge = minOf(requested, budget)
+        return if (edge.toLong() * (edge * ratio).roundToInt() > 16_000_000) edge - 1 else edge
+    }
+
     fun validate() {
         require(activeFaces.occupied.isNotEmpty())
         if (!fits()) throw LayoutException(LayoutProblem.TOO_LARGE)
