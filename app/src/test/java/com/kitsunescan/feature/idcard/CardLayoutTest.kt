@@ -28,8 +28,8 @@ class CardLayoutTest {
         assertEquals(changed.back, changed.swap().front)
         assertEquals(changed, changed.swap().swap())
         assertEquals(a, a.rotate().rotate().rotate().rotate())
-        assertTrue(b.rotate().showSizeHint)
-        assertFalse(b.rotate().rotate().showSizeHint)
+        assertTrue(b.rotate().showSizeHint(identityCard))
+        assertFalse(b.rotate().rotate().showSizeHint(identityCard))
         assertTrue(runCatching { both.put(Side.FRONT, b) }.isFailure)
         val replacement = Face("c", 1079, 1712)
         assertEquals(1, both.put(Side.FRONT, replacement).front!!.turns)
@@ -63,12 +63,12 @@ class CardLayoutTest {
     @Test fun fivePercentIsInclusiveAndMismatchNeverBlocksOutput() {
         a4.validate()
         for (width in listOf(8132, 8560, 8988)) {
-            assertFalse(Face("crop", width, 5398).showSizeHint)
-            assertFalse(Face("vertical", 5398, width).showSizeHint)
+            assertFalse(Face("crop", width, 5398).showSizeHint(identityCard))
+            assertFalse(Face("vertical", 5398, width).showSizeHint(identityCard))
         }
         for (width in listOf(8131, 8989)) {
             val face = Face("outside", width, 5398)
-            assertTrue(face.showSizeHint)
+            assertTrue(face.showSizeHint(identityCard))
             a4.copy(faces = Faces(face)).validate()
         }
         a4.copy(faces = Faces(a.rotate())).validate()
