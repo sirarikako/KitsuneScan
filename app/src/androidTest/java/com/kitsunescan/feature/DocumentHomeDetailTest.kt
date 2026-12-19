@@ -673,6 +673,32 @@ class DocumentHomeDetailTest {
             .assertTextEquals(ui.activity.getString(R.string.output_corrected_page_ratio, 7, 2.0))
     }
 
+    @Test fun oneUpOriginalRequiresFreshConsentForOversizeOnly() {
+        val (doc, ids) = seed("Crop-" + UUID.randomUUID(), 1)
+        runBlocking {
+            val repo = data().documents
+            val draft = repo.beginDraft(ids.single())
+            val next = repo.savePhysicalSize(draft, com.kitsunescan.engine.output.MmSize(240.0, 360.0))
+            repo.commitDraft(ids.single(), next.token, next.generation)
+        }
+        click("document-$doc")
+        click("document-print")
+        await("paper-selector")
+        ui.onNodeWithTag("output-mode-ORIGINAL_SIZE").performScrollTo().performClick()
+        ui.onNodeWithTag("output-aspect").assertDoesNotExist()
+        ui.onNodeWithTag("output-print").assertIsNotEnabled()
+        ui.onNodeWithTag("output-save-pdf").assertIsNotEnabled()
+        ui.onNodeWithTag("output-allow-crop").performScrollTo().performClick()
+        ui.onNodeWithTag("output-print").assertIsEnabled()
+        ui.onNodeWithTag("output-save-pdf").assertIsEnabled()
+        ui.onNodeWithTag("output-nup-TWO").performScrollTo().performClick()
+        ui.onNodeWithTag("output-allow-crop").assertDoesNotExist()
+        ui.onNodeWithTag("output-print").assertIsNotEnabled()
+        ui.onNodeWithTag("output-nup-ONE").performScrollTo().performClick()
+        ui.onNodeWithTag("output-allow-crop").assertExists()
+        ui.onNodeWithTag("output-print").assertIsNotEnabled()
+    }
+
     @Test fun outputLayoutRoundTripAndStrictModeValidation() {
         val (doc, _) = seed("Output-"+UUID.randomUUID(), 1)
         click("document-$doc")
@@ -699,6 +725,7 @@ class DocumentHomeDetailTest {
         val original=ui.activity.getString(R.string.output_mode_original)
         ui.onNodeWithText(original).performScrollTo().performClick()
         ui.onNodeWithTag("output-original").assertExists()
+        ui.onNodeWithTag("output-fix-original").assertExists()
         ui.onNodeWithTag("output-manage-sizes").performScrollTo().performClick()
         ui.onNodeWithText(ui.activity.getString(R.string.output_batch_size)).assertExists()
         ui.onNodeWithTag("output-manage-sizes").performScrollTo().performClick()

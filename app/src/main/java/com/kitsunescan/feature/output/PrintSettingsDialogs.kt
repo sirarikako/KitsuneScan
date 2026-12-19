@@ -243,7 +243,8 @@ private fun PresetSummary(r:LayoutRules,isDefault:Boolean){
             (if(r.perSheet!=PagesPerSheet.ONE)" · "+stringResource(R.string.output_per_sheet_summary,r.perSheet.count) else ""))
         Text((if(r.mode==PrintMode.CUSTOM_SIZE)(if(r.basis==CustomBasis.BOTH)"${r.custom.width} × ${r.custom.height} mm"
             else stringResource(R.string.output_basis_summary,stringResource(when(r.basis){CustomBasis.WIDTH->R.string.output_width;CustomBasis.HEIGHT->R.string.output_height;else->R.string.output_basis_long}),r.length.toString()))+" · " else "")+position)
-        Text(stringResource(R.string.output_margins)+": "+listOf(r.margins.left,r.margins.top,r.margins.right,r.margins.bottom).let{
+        if(r.originalOnPaper)Text(stringResource(R.string.output_original_paper_note))
+        else Text(stringResource(R.string.output_margins)+": "+listOf(r.margins.left,r.margins.top,r.margins.right,r.margins.bottom).let{
             if(it.distinct().size==1)it.first().toString()+" mm" else it.joinToString(" / ")+" mm"
         })
         if(isDefault)Text(stringResource(R.string.output_default_marker),color=MaterialTheme.colorScheme.primary)

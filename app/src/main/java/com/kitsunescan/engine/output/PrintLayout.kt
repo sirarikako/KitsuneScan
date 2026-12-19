@@ -29,6 +29,7 @@ data class LayoutRules(
     val perSheet:PagesPerSheet=PagesPerSheet.ONE,val order:SheetOrder=SheetOrder.ROWS,
     val gutter:Double=5.0,val dividers:Boolean=false
 ) {
+    val originalOnPaper get() = mode == PrintMode.ORIGINAL_SIZE && perSheet == PagesPerSheet.ONE
     init { require(horizontal in 0.0..1.0 && vertical in 0.0..1.0 && length.isFinite() && length in 1.0..2000.0 && gutter.isFinite() && gutter in 0.0..30.0) }
 }
 data class MmRect(val left:Double,val top:Double,val right:Double,val bottom:Double) {
@@ -37,7 +38,7 @@ data class MmRect(val left:Double,val top:Double,val right:Double,val bottom:Dou
 }
 /** [correction] is the signed aspect deviation absorbed by a trusted original size (null when none). */
 data class Placement(val safe:MmRect,val image:MmRect,val clip:Boolean,val correction:Double?=null)
-enum class LayoutProblem { MARGINS, UNKNOWN_SIZE, ASPECT_MISMATCH, TOO_LARGE, PAPER_CHANGED }
+enum class LayoutProblem { MARGINS, UNKNOWN_SIZE, ASPECT_MISMATCH, TOO_LARGE, PAPER_OVERFLOW, PAPER_CHANGED }
 /** [pixelAspect]/[targetAspect] are width÷height and only set for ASPECT_MISMATCH. */
 class LayoutException(val problem:LayoutProblem,val pixelAspect:Double?=null,val targetAspect:Double?=null):IllegalArgumentException(problem.name){
     /** Signed deviation of the requested physical aspect from the pixel aspect (0.019 = +1.9 %). */
@@ -96,9 +97,14 @@ object PrintLayout {
     }
     fun solve(rules:LayoutRules,pixelWidth:Int,pixelHeight:Int,original:MmSize?,
         systemMargins:Margins=Margins(0.0,0.0,0.0,0.0),trustedOriginal:Boolean=false,
-        region:MmRect?=null):Placement {
+        region:MmRect?=null,allowPaperCrop:Boolean=false):Placement {
         require(pixelWidth>0 && pixelHeight>0)
-        val m=rules.margins.atLeast(systemMargins)
+        // A one-up original is registered to the physical sheet. Printer margins must
+        // never shift its centre or remove image data from the PDF.
+        val onPaper=rules.originalOnPaper && region==null
+        if(onPaper && (systemMargins.left+systemMargins.right>=rules.paper.width ||
+                systemMargins.top+systemMargins.bottom>=rules.paper.height))throw LayoutException(LayoutProblem.MARGINS)
+        val m=if(onPaper) Margins(0.0,0.0,0.0,0.0) else rules.margins.atLeast(systemMargins)
         // With [region] (an N-up cell) margins are already applied by [SheetLayout].
         val safe=region?:MmRect(m.left,m.top,rules.paper.width-m.right,rules.paper.height-m.bottom)
         if(safe.width<=0||safe.height<=0)throw LayoutException(LayoutProblem.MARGINS)
@@ -115,7 +121,7 @@ object PrintLayout {
             val size=checkNotNull(target)
             // Strict modes must preserve both requested dimensions, never silently shrink.
             val dev=SizeOrientation.deviation(size,aspect)
-            if(!derived && rules.keepAspect && SizeOrientation.exceedsTolerance(dev)){
+            if(!derived && (onPaper || rules.keepAspect) && SizeOrientation.exceedsTolerance(dev)){
                 // A user-confirmed/PDF original is the truth; small pixel-ratio estimation errors are absorbed.
                 if(rules.mode==PrintMode.ORIGINAL_SIZE&&trustedOriginal&&SizeOrientation.withinCorrectionLimit(dev))correction=dev
                 else throw LayoutException(LayoutProblem.ASPECT_MISMATCH,aspect,size.aspect)
@@ -127,10 +133,11 @@ object PrintLayout {
                 else max(safe.width/pixelWidth,safe.height/pixelHeight)
             pixelWidth*scale to pixelHeight*scale
         }
-        if(strict && (w>safe.width+1e-7||h>safe.height+1e-7))
-            throw LayoutException(LayoutProblem.TOO_LARGE)
+        val overflow=strict && (w>safe.width+1e-7||h>safe.height+1e-7)
+        if(overflow && !onPaper)throw LayoutException(LayoutProblem.TOO_LARGE)
+        if(overflow && !allowPaperCrop)throw LayoutException(LayoutProblem.PAPER_OVERFLOW)
         val x=safe.left+(safe.width-w)*rules.horizontal
         val y=safe.top+(safe.height-h)*rules.vertical
-        return Placement(safe,MmRect(x,y,x+w,y+h),rules.mode==PrintMode.FILL,correction)
+        return Placement(safe,MmRect(x,y,x+w,y+h),rules.mode==PrintMode.FILL || overflow,correction)
     }
 }

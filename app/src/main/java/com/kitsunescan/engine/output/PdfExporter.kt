@@ -22,12 +22,13 @@ import java.util.zip.ZipOutputStream
 import kotlin.coroutines.coroutineContext
 import kotlin.math.roundToInt
 
-data class OutputPage(val snapshot:RenderSnapshot,val rules:LayoutRules) {
+// Consent belongs to this output job only. Presets and quick share never inherit it.
+data class OutputPage(val snapshot:RenderSnapshot,val rules:LayoutRules,val allowPaperCrop:Boolean=false) {
     fun placement(system:Margins=Margins(0.0,0.0,0.0,0.0),region:MmRect?=null):Placement {
         val g=snapshot.geometry
         val original=if(rules.mode==PrintMode.ORIGINAL_SIZE)g.physicalWidthMm?.let { MmSize(it,checkNotNull(g.physicalHeightMm)) } else null
         val trusted=g.physicalSource=="USER_CONFIRMED"||g.physicalSource=="PDF"
-        return PrintLayout.solve(rules,g.width,g.height,original,system,trusted,region)
+        return PrintLayout.solve(rules,g.width,g.height,original,system,trusted,region,allowPaperCrop)
     }
 }
 interface PdfExporter {

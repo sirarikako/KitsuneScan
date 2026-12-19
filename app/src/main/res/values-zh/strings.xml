@@ -128,6 +128,14 @@
     <string name="output_mode_fill">填满纸张</string>
     <string name="output_mode_fit">适合纸张</string>
     <string name="output_mode_original">原件 1:1</string>
+    <string name="output_preview_invalid">请检查下方的尺寸和排版设置后再预览。</string>
+    <string name="output_original_paper_note" formatted="false">1:1 按整张纸定位，忽略布局边距。已确认尺寸可校正 5% 以内的比例偏差。打印机可能裁去边缘或缩放页面。</string>
+    <string name="output_crop_warning">共 %1$d 页超出纸张，从第 %2$d 页开始。打印预览中橙色部分将被裁掉。</string>
+    <string name="output_review_crop">查看裁切预览</string>
+    <string name="output_allow_crop">允许裁切当前版式下所有超出纸张的部分</string>
+    <string name="output_confirm_paper">确认原件纸型</string>
+    <string name="output_original_mismatch">第 %1$d 页：像素比例 %2$.3f，原件比例 %3$.3f，偏差 %4$+.1f%%。请核对原件尺寸与方向。</string>
+    <string name="output_share_crop">原件超出纸张。请在打印排版中选择更大纸张或确认裁切。</string>
     <string name="output_original_size">原件物理尺寸</string>
     <string name="output_overwrite_preset">覆盖已有预设？</string>
     <string name="output_paper">输出纸张</string>
@@ -659,7 +667,7 @@
     <string name="settings_model_failed">模型操作失败，请检查模型文件后重试。</string>
     <string name="editor_restore_original">恢复原图</string>
     <string name="editor_restore_original_message">恢复最初导入的图像、几何及物理尺寸，清除裁剪、旋转、翻转、拉正、去手写、局部修整、调整及滤镜。保存前可撤销。</string>
-    <string name="output_aspect_warning_percent">像素与物理宽高比例相差 %1$.1f%%，请修正尺寸，或明确允许非等比拉伸。</string>
+    <string name="output_aspect_warning_percent">像素与物理宽高比例相差 %1$.1f%%，请核对原件尺寸与方向。</string>
     <string name="output_swap_hint">方向可能相反，是否交换宽高？</string>
     <string name="output_batch_orientation_notice">每页将按自身的纵向或横向方向应用该尺寸。</string>
     <string name="output_batch_deviation">仍有 %1$d / %2$d 页与此尺寸的比例偏差超过 0.5%%，输出前会逐页提示。</string>

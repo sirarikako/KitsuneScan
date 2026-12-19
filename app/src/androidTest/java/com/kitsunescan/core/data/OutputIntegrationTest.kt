@@ -48,6 +48,39 @@ class OutputIntegrationTest {
         repeat(2){ImportCoordinator(db,store,repo).import(doc.id,"IMAGE"){ByteArrayInputStream(png())}}
         return doc
     }
+    @Test fun confirmingSameDefaultPromotesTrustOnceAndPrintsFullBleed()=runBlocking{
+        val size=MmSize(102.0,150.0)
+        val documents=DocumentRepository(db){size}
+        val doc=documents.createDocument("original")
+        ImportCoordinator(db,store,documents).import(doc.id,"IMAGE"){ByteArrayInputStream(png())}
+        val before=documents.outputSnapshots(doc.id).single()
+        val rules=LayoutRules(paper=size,mode=PrintMode.ORIGINAL_SIZE)
+        assertEquals("USER_DEFAULT",before.geometry.physicalSource)
+        try{OutputPage(before,rules).placement();fail("Unconfirmed 2% drift")}
+        catch(e:LayoutException){assertEquals(LayoutProblem.ASPECT_MISMATCH,e.problem)}
+        documents.setPhysicalSizes(doc.id,mapOf(before.page.id to before.revision.id),size,false)
+        val after=documents.outputSnapshots(doc.id).single()
+        assertEquals("USER_CONFIRMED",after.geometry.physicalSource)
+        documents.setPhysicalSizes(doc.id,mapOf(after.page.id to after.revision.id),size,false)
+        assertEquals(after.revision.id,documents.outputSnapshots(doc.id).single().revision.id)
+        val page=OutputPage(after,rules)
+        val system=Margins(3.0,5.0,7.0,2.0)
+        assertEquals(.02,page.placement(system).correction!!,1e-9)
+        val file=File(root,"original.pdf")
+        NativePdfExporter(renderer).write(listOf(page),file,system)
+        assertPdfMediaBoxMm(file,size.width,size.height)
+        PdfRenderer(ParcelFileDescriptor.open(file,ParcelFileDescriptor.MODE_READ_ONLY)).use { pdf ->
+            pdf.openPage(0).use { sheet ->
+                val bitmap=Bitmap.createBitmap(sheet.width,sheet.height,Bitmap.Config.ARGB_8888)
+                try {
+                    sheet.render(bitmap,null,null,PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
+                    assertEquals(Color.RED,bitmap.getPixel(2,2))
+                    assertEquals(Color.RED,bitmap.getPixel(bitmap.width-3,bitmap.height-3))
+                }finally{bitmap.recycle()}
+            }
+        }
+    }
+
     @Test fun physicalMetadataPreservesRestorationAndMaskAndIsUndoable()=runBlocking{
         val doc=doc();val page=repo.observePages(doc.id).first().first()
         val initial=repo.renderSnapshot(page.id)

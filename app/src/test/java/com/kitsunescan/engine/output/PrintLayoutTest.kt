@@ -17,9 +17,36 @@ class PrintLayoutTest {
         val p=PrintLayout.solve(rules,2100,2970,actual)
         assertEquals(210.0,p.image.width,1e-8);assertEquals(297.0,p.image.height,1e-8)
         assertEquals(43.5,p.image.left,1e-8)
-        reject(LayoutProblem.TOO_LARGE){PrintLayout.solve(rules.copy(paper=Paper.A4.mm),2100,2970,actual)}
+        val same=PrintLayout.solve(rules.copy(paper=Paper.A4.mm),2100,2970,actual,Margins(3.0,2.0,8.0,6.0))
+        assertEquals(MmRect(0.0,0.0,210.0,297.0),same.image)
+        assertFalse(same.clip)
+        reject(LayoutProblem.PAPER_OVERFLOW){PrintLayout.solve(rules.copy(paper=Paper.A5.mm),2100,2970,actual)}
         reject(LayoutProblem.UNKNOWN_SIZE){PrintLayout.solve(rules,2100,2970,null)}
     }
+    @Test fun oneUpPositionAndCropAreIndependentOfPrinterMargins(){
+        val rules=LayoutRules(mode=PrintMode.ORIGINAL_SIZE,margins=Margins(12.0,6.0,8.0,10.0))
+        val printer=Margins(9.0,2.0,5.0,4.0)
+        val small=PrintLayout.solve(rules,1480,2100,Paper.A5.mm,printer)
+        assertEquals(MmRect(31.0,43.5,179.0,253.5),small.image)
+        val large=PrintLayout.solve(rules,2970,4200,Paper.A3.mm,printer,allowPaperCrop=true)
+        assertTrue(large.clip)
+        assertEquals(MmRect(-43.5,-61.5,253.5,358.5),large.image)
+        assertEquals(MmRect(0.0,0.0,210.0,297.0),large.safe)
+        val aligned=PrintLayout.solve(rules.copy(horizontal=0.0,vertical=1.0),2970,4200,Paper.A3.mm,allowPaperCrop=true)
+        assertEquals(MmRect(0.0,-123.0,297.0,297.0),aligned.image)
+        reject(LayoutProblem.MARGINS){PrintLayout.solve(rules,2100,2970,Paper.A4.mm,Margins(110.0,0.0,100.0,0.0))}
+        reject(LayoutProblem.TOO_LARGE){PrintLayout.solve(rules,2100,2970,Paper.A4.mm,region=MmRect(0.0,0.0,100.0,150.0),allowPaperCrop=true)}
+        reject(LayoutProblem.TOO_LARGE){PrintLayout.solve(rules.copy(mode=PrintMode.CUSTOM_SIZE,custom=Paper.A4.mm),2100,2970,null,allowPaperCrop=true)}
+    }
+
+    @Test fun oneUpAlwaysChecksOriginalEvenAfterUnlockedCustomMode(){
+        val r=LayoutRules(mode=PrintMode.ORIGINAL_SIZE,keepAspect=false)
+        val corrected=PrintLayout.solve(r,3000,4200,Paper.A4.mm,trustedOriginal=true)
+        assertEquals(-0.0101010101,corrected.correction!!,1e-9)
+        reject(LayoutProblem.ASPECT_MISMATCH){PrintLayout.solve(r,3000,4200,Paper.A4.mm)}
+        reject(LayoutProblem.ASPECT_MISMATCH){PrintLayout.solve(r,3000,3000,Paper.A4.mm,trustedOriginal=true,allowPaperCrop=true)}
+    }
+
     @Test fun customDoesNotSilentlyStretchOrShrink(){
         val r=LayoutRules(mode=PrintMode.CUSTOM_SIZE,custom=MmSize(100.0,100.0))
         reject(LayoutProblem.ASPECT_MISMATCH){PrintLayout.solve(r,200,400,null)}

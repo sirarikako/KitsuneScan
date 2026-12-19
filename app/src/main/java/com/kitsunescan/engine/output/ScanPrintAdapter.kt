@@ -28,6 +28,11 @@ class ScanPrintAdapter(
     private val count get()=if(calibrationRules!=null)1 else SheetLayout.sheetCount(pages.size,pages.first().rules)
     private val rules get()=calibrationRules?:pages.first().rules
 
+    private fun layoutKey(system: Margins): PrintLayoutKey {
+        val effective = if (calibrationRules == null && rules.originalOnPaper) Margins(0.0,0.0,0.0,0.0) else system
+        return buildLayoutKey(rules, effective, if (calibrationRules != null) 1 else pages.size, count)
+    }
+
     internal fun setPerfSessionForTest(session:PrintPerfSession?){perf=session}
 
     override fun onStart(){
@@ -88,7 +93,7 @@ class ScanPrintAdapter(
                 if(pages.first().rules.perSheet!=PagesPerSheet.ONE)SheetLayout.grid(pages.first().rules,system)
             }
             margins=system
-            val layoutKey=if(session!=null) buildLayoutKey(rules,system,if(calibrationRules!=null)1 else pages.size,count) else null
+            val layoutKey=if(session!=null) layoutKey(system) else null
             logLayout(layoutKey,"OK")
             finished(PrintDocumentInfo.Builder(name).setContentType(PrintDocumentInfo.CONTENT_TYPE_DOCUMENT)
                 .setPageCount(count).build(),returnedChanged)
@@ -118,7 +123,7 @@ class ScanPrintAdapter(
         val indices=(0 until count).filter{i->ranges.any{i in it.start..it.end}}
         val selection=if(calibrationRules!=null) SelectedPrintPages(emptyList(),emptyList())
             else selectSheetPages(pages,indices)
-        val layoutKey=if(session!=null&&actual!=null) buildLayoutKey(rules,actual,if(calibrationRules!=null)1 else pages.size,count) else null
+        val layoutKey=if(session!=null&&actual!=null) layoutKey(actual) else null
         val logicalIndices=if(calibrationRules!=null) listOf(0) else selection.originalIndices
         val hadActive=writing?.isActive==true
         val handle=session?.beginWrite(
