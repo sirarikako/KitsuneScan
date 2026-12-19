@@ -3,12 +3,16 @@ package com.kitsunescan.feature.output
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import com.kitsunescan.R
@@ -32,9 +36,12 @@ internal fun NumberFieldPair(fields: @Composable (Modifier) -> Unit) {
 
 @Composable
 internal fun NumberField(value:String,change:(String)->Unit,label:String,modifier:Modifier=Modifier,min:Double=1.0,max:Double=2000.0,allowBlank:Boolean=false,enabled:Boolean=true){
+    val focus=LocalFocusManager.current
+    val keyboard=LocalSoftwareKeyboardController.current
     OutlinedTextField(value,change,modifier=modifier,label={Text(label)},singleLine=true,enabled=enabled,
         isError=!(allowBlank&&value.isBlank())&&(value.toDoubleOrNull()?.let{!it.isFinite()||it !in min..max}?:true),
-        keyboardOptions=KeyboardOptions(keyboardType=KeyboardType.Decimal))
+        keyboardOptions=KeyboardOptions(keyboardType=KeyboardType.Decimal,imeAction=ImeAction.Done),
+        keyboardActions=KeyboardActions(onDone={focus.clearFocus();keyboard?.hide()}))
 }
 @Composable
 internal fun SizeFields(width:String,height:String,change:(String,String)->Unit,

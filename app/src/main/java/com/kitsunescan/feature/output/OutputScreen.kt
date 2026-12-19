@@ -529,17 +529,24 @@ private fun LayoutFailureNotice(pageIndex:Int,e:LayoutException,current:Int,enab
     val aspectKnown=e.problem==LayoutProblem.ASPECT_MISMATCH&&e.pixelAspect!=null&&e.targetAspect!=null
     val message=if(aspectKnown){
         val dev=checkNotNull(e.deviation)*100
-        if(e.swapExplains)stringResource(R.string.output_swap_page_error,number,e.pixelAspect!!,e.targetAspect!!)
-        else stringResource(R.string.output_aspect_page_error,number,e.pixelAspect!!,e.targetAspect!!,dev)
+        if(e.swapExplains)stringResource(R.string.output_swap_page_error,number,e.pixelAspect,e.targetAspect)
+        else stringResource(R.string.output_aspect_page_error,number,e.pixelAspect,e.targetAspect,dev)
     }else stringResource(problemLabel(e.problem))
+    val showGoTo=pageIndex!=current
+    val showSwap=aspectKnown&&e.swapExplains&&swapCustom!=null
+    val showHfw=aspectKnown&&heightFromWidth!=null
+    val showWfh=aspectKnown&&widthFromHeight!=null
+    val showFixOrig=e.problem==LayoutProblem.ASPECT_MISMATCH&&fixOriginal!=null
     Column{
         Text(message,color=MaterialTheme.colorScheme.error,modifier=Modifier.testTag("output-layout-error"))
-        FlowRow(horizontalArrangement=Arrangement.spacedBy(8.dp)){
-            if(pageIndex!=current)TextButton(enabled=enabled,onClick={goTo(pageIndex)}){Text(stringResource(R.string.output_go_to_page))}
-            if(aspectKnown&&e.swapExplains&&swapCustom!=null)TextButton(enabled=enabled,onClick=swapCustom,modifier=Modifier.testTag("output-swap-size")){Text(stringResource(R.string.output_rotate_paper))}
-            if(aspectKnown&&heightFromWidth!=null)TextButton(enabled=enabled,onClick=heightFromWidth,modifier=Modifier.testTag("output-height-from-width")){Text(stringResource(R.string.output_fix_height_by_width))}
-            if(aspectKnown&&widthFromHeight!=null)TextButton(enabled=enabled,onClick=widthFromHeight,modifier=Modifier.testTag("output-width-from-height")){Text(stringResource(R.string.output_fix_width_by_height))}
-            if(e.problem==LayoutProblem.ASPECT_MISMATCH&&fixOriginal!=null)TextButton(enabled=enabled,onClick={fixOriginal(pageIndex)},modifier=Modifier.testTag("output-fix-original")){Text(stringResource(R.string.output_fix_original_size))}
+        if(showGoTo||showSwap||showHfw||showWfh||showFixOrig){
+            FlowRow(horizontalArrangement=Arrangement.spacedBy(8.dp)){
+                if(showGoTo)TextButton(enabled=enabled,onClick={goTo(pageIndex)}){Text(stringResource(R.string.output_go_to_page))}
+                if(showSwap)TextButton(enabled=enabled,onClick=swapCustom,modifier=Modifier.testTag("output-swap-size")){Text(stringResource(R.string.output_rotate_paper))}
+                if(showHfw)TextButton(enabled=enabled,onClick=heightFromWidth,modifier=Modifier.testTag("output-height-from-width")){Text(stringResource(R.string.output_fix_height_by_width))}
+                if(showWfh)TextButton(enabled=enabled,onClick=widthFromHeight,modifier=Modifier.testTag("output-width-from-height")){Text(stringResource(R.string.output_fix_width_by_height))}
+                if(showFixOrig)TextButton(enabled=enabled,onClick={fixOriginal(pageIndex)},modifier=Modifier.testTag("output-fix-original")){Text(stringResource(R.string.output_fix_original_size))}
+            }
         }
     }
 }

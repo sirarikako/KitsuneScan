@@ -586,10 +586,12 @@ class DocumentHomeDetailTest {
             ui.onNodeWithTag("output-aspect").performClick()
         }
         ui.onNodeWithTag("output-custom-width").performScrollTo().performTextReplacement("1000")
+        ui.onNodeWithTag("output-custom-width").performImeAction()
         ui.onNodeWithTag("output-layout-error").performScrollTo()
             .assertTextEquals(ui.activity.getString(R.string.output_too_large))
         ui.onNodeWithTag("output-print").assertIsDisplayed().assertIsNotEnabled()
-        ui.onNodeWithTag("output-more").performScrollTo().performClick()
+        ui.onNodeWithTag("output-more").performScrollTo().assertIsDisplayed().performClick()
+        await("output-guides")
         ui.onNodeWithTag("output-guides").performScrollTo()
         if(ui.onNodeWithTag("output-guides").fetchSemanticsNode().config[SemanticsProperties.ToggleableState]==ToggleableState.On){
             ui.onNodeWithTag("output-guides").performClick()
