@@ -45,7 +45,7 @@ class SheetLayoutTest {
     @Test fun pagesAreSolvedInsideTheirCellWithStrictRules(){
         val cell=SheetLayout.grid(LayoutRules(paper=landscape,perSheet=PagesPerSheet.TWO)).rects[1]
         val fit=PrintLayout.solve(LayoutRules(paper=landscape),2100,2970,null,region=cell)
-        assertEquals(cell,fit.safe);assertEquals(200.0,fit.image.height,1e-8)
+        assertEquals(cell,fit.safe);assertEquals(141.0,fit.image.width,1e-8);assertEquals(2970*141.0/2100,fit.image.height,1e-8)
         assertEquals(cell.left+(cell.width-fit.image.width)/2,fit.image.left,1e-8)
         // 1:1 A5 fits a 141 × 200 mm cell without shrinking; A4 does not.
         val a5=PrintLayout.solve(LayoutRules(paper=landscape,mode=PrintMode.ORIGINAL_SIZE),1480,2100,MmSize(148.0,210.0),region=cell.copy(right=cell.left+150.0,bottom=cell.top+212.0))
