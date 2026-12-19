@@ -30,6 +30,12 @@ class SheetLayoutTest {
         val g=SheetLayout.grid(LayoutRules())
         assertEquals(listOf(MmRect(5.0,5.0,205.0,292.0)),g.rects);assertTrue(g.dividers.isEmpty())
     }
+    @Test fun zeroGutterStillProducesBoundaryDividers(){
+        val g=SheetLayout.grid(LayoutRules(paper=landscape,perSheet=PagesPerSheet.TWO,gutter=0.0,dividers=true))
+        assertEquals(148.5,g.rects[0].right,1e-9);assertEquals(148.5,g.rects[1].left,1e-9)
+        assertEquals(1,g.dividers.size)
+        assertEquals(148.5,g.dividers[0].left,1e-9);assertEquals(148.5,g.dividers[0].right,1e-9)
+    }
     @Test fun systemMarginsShrinkCellsAndImpossibleGapsFail(){
         val r=LayoutRules(paper=landscape,perSheet=PagesPerSheet.TWO)
         assertEquals(12.0,SheetLayout.grid(r,Margins(12.0,0.0,0.0,0.0)).rects[0].left,1e-9)

@@ -140,7 +140,7 @@ fun OutputScreen(activity:Activity,data:ScanData,document:DocumentRow,selected:S
         rules.copy(paper=MmSize(paperW.toDouble(),paperH.toDouble()),
             custom=if(rules.mode==PrintMode.CUSTOM_SIZE&&rules.basis==CustomBasis.BOTH)MmSize(customW.toDouble(),customH.toDouble())else rules.custom,
             length=if(rules.mode==PrintMode.CUSTOM_SIZE&&rules.basis!=CustomBasis.BOTH)customLen.toDouble()else rules.length,
-            gutter=gutter.toDouble(),
+            gutter=if(rules.perSheet!=PagesPerSheet.ONE)gutter.toDouble()else rules.gutter,
             margins=Margins(left.toDouble(),top.toDouble(),right.toDouble(),bottom.toDouble()))
     }.getOrNull()
 
@@ -158,13 +158,13 @@ fun OutputScreen(activity:Activity,data:ScanData,document:DocumentRow,selected:S
     }
     val layoutFailure=failure?.second?.problem
     val canLayout=!loading&&!working&&pages.isNotEmpty()&&layoutFailure==null&&!mock&&validRules!=null
+    val nup=validRules?.perSheet?.count?:1
     var preview by remember{mutableStateOf<Bitmap?>(null)}
-    LaunchedEffect(page?.revision?.id){
+    LaunchedEffect(page?.revision?.id,nup,tab){
         preview=null
-        if(page!=null)try{preview=data.renderer.render(page,RenderSpec(maxEdge=960))}
+        if(page!=null&&(nup==1||tab==0))try{preview=data.renderer.render(page,RenderSpec(maxEdge=960))}
         catch(e:CancellationException){throw e}catch(_:Exception){error=failed}
     }
-    val nup=validRules?.perSheet?.count?:1
     val sheetStart=(index/nup)*nup
     var sheetBitmaps by remember{mutableStateOf<List<Bitmap?>>(emptyList())}
     val sheetKey=snapshots.drop(sheetStart).take(nup).map{it.revision.id}
@@ -384,7 +384,8 @@ fun OutputScreen(activity:Activity,data:ScanData,document:DocumentRow,selected:S
                                 suffix={Text("."+currentType.extension)},singleLine=true,isError=filename.isBlank(),modifier=Modifier.fillMaxWidth().testTag("output-filename"))
                             if(type==ExportType.PDF){
                                 SettingsEntry(ScanIcon.PRINT,stringResource(R.string.output_print_layout),{if(available)tab=1},
-                                    modifier=Modifier.testTag("output-paper-layout"),summary="${paperW} × ${paperH} mm")
+                                    modifier=Modifier.testTag("output-paper-layout"),summary="${paperW} × ${paperH} mm"+
+                                        (if(rules.perSheet!=PagesPerSheet.ONE)" · "+stringResource(R.string.output_per_sheet_summary,rules.perSheet.count) else ""))
                                 failure?.let{LayoutFailureNotice(it.first,it.second,index,available,{i->index=i},null,null)}
                                 if(validRules==null)Text(invalidFields,color=MaterialTheme.colorScheme.error)
                             }
@@ -392,7 +393,8 @@ fun OutputScreen(activity:Activity,data:ScanData,document:DocumentRow,selected:S
                             PaperFields(paperW,paperH,{w,h->paperW=w;paperH=h},available,customPaper,{customPaper=it},compact=true)
                             PagesPerSheetSelector(rules.perSheet,available){sel->
                                 // Two-up works on the long side: switch portrait paper to landscape once; the user may switch back.
-                                if(sel==PagesPerSheet.TWO&&(paperW.toDoubleOrNull()?:0.0)<(paperH.toDoubleOrNull()?:0.0)){val t=paperW;paperW=paperH;paperH=t;customPaper=matchingPaper(paperW,paperH)==null}
+                                val pw=paperW.toDoubleOrNull();val ph=paperH.toDoubleOrNull()
+                                if(sel==PagesPerSheet.TWO&&pw!=null&&ph!=null&&pw<ph){val t=paperW;paperW=paperH;paperH=t;customPaper=matchingPaper(paperW,paperH)==null}
                                 update(rules.copy(perSheet=sel));index=(index/sel.count)*sel.count
                             }
                             if(rules.perSheet!=PagesPerSheet.ONE){
@@ -469,7 +471,7 @@ fun OutputScreen(activity:Activity,data:ScanData,document:DocumentRow,selected:S
                             if(!rules.keepAspect&&!derivedCustom)Text(stringResource(R.string.output_stretch_warning),color=MaterialTheme.colorScheme.error)
                             if(validRules==null)Text(invalidFields,color=MaterialTheme.colorScheme.error)
                             failure?.let{LayoutFailureNotice(it.first,it.second,index,available,{i->index=i},
-                                if(rules.mode==PrintMode.CUSTOM_SIZE){{customW=customH.also{customH=customW}}}else null,
+                                if(rules.mode==PrintMode.CUSTOM_SIZE&&rules.basis==CustomBasis.BOTH){{customW=customH.also{customH=customW}}}else null,
                                 if(rules.mode==PrintMode.ORIGINAL_SIZE){{i->index=i;showSize=true}}else null,
                                 if(rules.mode==PrintMode.CUSTOM_SIZE&&rules.basis==CustomBasis.BOTH){{customW.toDoubleOrNull()?.let{w->it.second.pixelAspect?.let{a->customH=format(w/a)}}}}else null,
                                 if(rules.mode==PrintMode.CUSTOM_SIZE&&rules.basis==CustomBasis.BOTH){{customH.toDoubleOrNull()?.let{h->it.second.pixelAspect?.let{a->customW=format(h*a)}}}}else null)}
@@ -519,6 +521,7 @@ fun OutputScreen(activity:Activity,data:ScanData,document:DocumentRow,selected:S
 }
 
 /** Names the failing page and the real deviation; offers jump/swap/fix shortcuts for aspect mismatches. */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun LayoutFailureNotice(pageIndex:Int,e:LayoutException,current:Int,enabled:Boolean,goTo:(Int)->Unit,
     swapCustom:(()->Unit)?,fixOriginal:((Int)->Unit)?,heightFromWidth:(()->Unit)?=null,widthFromHeight:(()->Unit)?=null){
@@ -531,7 +534,7 @@ private fun LayoutFailureNotice(pageIndex:Int,e:LayoutException,current:Int,enab
     }else stringResource(problemLabel(e.problem))
     Column{
         Text(message,color=MaterialTheme.colorScheme.error,modifier=Modifier.testTag("output-layout-error"))
-        Row(horizontalArrangement=Arrangement.spacedBy(8.dp)){
+        FlowRow(horizontalArrangement=Arrangement.spacedBy(8.dp)){
             if(pageIndex!=current)TextButton(enabled=enabled,onClick={goTo(pageIndex)}){Text(stringResource(R.string.output_go_to_page))}
             if(aspectKnown&&e.swapExplains&&swapCustom!=null)TextButton(enabled=enabled,onClick=swapCustom,modifier=Modifier.testTag("output-swap-size")){Text(stringResource(R.string.output_rotate_paper))}
             if(aspectKnown&&heightFromWidth!=null)TextButton(enabled=enabled,onClick=heightFromWidth,modifier=Modifier.testTag("output-height-from-width")){Text(stringResource(R.string.output_fix_height_by_width))}
@@ -564,7 +567,7 @@ private class PreviewItem(val bitmap:Bitmap?,val placement:Placement?)
             }
             if(guide)grid?.rects?.forEach{c->drawRect(Color(0xFF67558D),Offset(x(c.left),y(c.top)),Size(c.width.toFloat()*scale,c.height.toFloat()*scale),
                 style=Stroke(1.dp.toPx(),pathEffect=PathEffect.dashPathEffect(floatArrayOf(6.dp.toPx(),4.dp.toPx()))))}
-            if(dividers&&grid!=null&&grid.gutter>0)grid.dividers.forEach{drawLine(Color.Gray,Offset(x(it.left),y(it.top)),Offset(x(it.right),y(it.bottom)),1f)}
+            if(dividers&&grid!=null)grid.dividers.forEach{drawLine(Color.Gray,Offset(x(it.left),y(it.top)),Offset(x(it.right),y(it.bottom)),1f)}
         }
     }
 }

@@ -235,8 +235,18 @@ class OutputIntegrationTest {
     @Test fun presetsRoundTripAndCalibrationStoredLocally(){
         val context=InstrumentationRegistry.getInstrumentation().targetContext
         val prefs=OutputPreferences(context);val key="ci-"+UUID.randomUUID()
-        val rules=LayoutRules(paper=Paper.JIS_B5.mm,mode=PrintMode.CUSTOM_SIZE,custom=MmSize(50.0,75.0),margins=Margins(3.0,4.0,5.0,6.0))
+        val rules=LayoutRules(paper=Paper.JIS_B5.mm,mode=PrintMode.CUSTOM_SIZE,custom=MmSize(50.0,75.0),
+            margins=Margins(3.0,4.0,5.0,6.0),basis=CustomBasis.LONG_EDGE,length=140.0,
+            perSheet=PagesPerSheet.FOUR,order=SheetOrder.COLUMNS,gutter=8.0,dividers=true)
         assertEquals(rules,OutputPreferences.decode(OutputPreferences.encode(rules)))
+        // Legacy preset JSON without basis/N-up keys must fall back to explicit BOTH and ONE.
+        val legacy=org.json.JSONObject().put("w",210.0).put("h",297.0).put("mode","CUSTOM_SIZE")
+            .put("cw",80.0).put("ch",120.0).put("l",5.0).put("t",5.0).put("r",5.0).put("b",5.0)
+            .put("aspect",true).put("x",0.5).put("y",0.5).toString()
+        val decoded=OutputPreferences.decode(legacy)
+        assertEquals(CustomBasis.BOTH,decoded.basis)
+        assertEquals(PagesPerSheet.ONE,decoded.perSheet)
+        assertEquals(MmSize(80.0,120.0),decoded.custom)
         val prior=prefs.defaultPreset()
         try{
             prefs.savePreset(key,rules);prefs.setDefaultPreset(key)
@@ -244,5 +254,69 @@ class OutputIntegrationTest {
             assertEquals(key,prefs.defaultPreset())
             prefs.deletePreset(key);assertNull(prefs.defaultPreset())
         }finally{prefs.deletePreset(key);prefs.setDefaultPreset(prior)}
+    }
+    @Test fun nUpPdfPacksSheetsRespectsOrderAndDividers()=runBlocking{
+        val doc=repo.createDocument("nup")
+        val colors=listOf(Color.RED,Color.GREEN,Color.BLUE,Color.YELLOW,Color.CYAN)
+        colors.forEach{c->ImportCoordinator(db,store,repo).import(doc.id,"IMAGE"){ByteArrayInputStream(png(c))}}
+        val snapshots=repo.outputSnapshots(doc.id)
+        val rules=LayoutRules(paper=Paper.A4.mm,perSheet=PagesPerSheet.FOUR,order=SheetOrder.COLUMNS,gutter=10.0,dividers=true)
+        val pages=snapshots.map{OutputPage(it,rules)}
+        val file=File(root,"nup4.pdf")
+        NativePdfExporter(renderer).write(pages,file)
+        val grid=SheetLayout.grid(rules)
+        PdfRenderer(ParcelFileDescriptor.open(file,ParcelFileDescriptor.MODE_READ_ONLY)).use{pdf->
+            assertEquals(2,pdf.pageCount)
+            pdf.openPage(0).use{page->
+                val bmp=Bitmap.createBitmap(page.width,page.height,Bitmap.Config.ARGB_8888)
+                try{
+                    bmp.eraseColor(Color.WHITE);page.render(bmp,null,null,PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
+                    // COLUMNS order: page 0 top-left (RED), page 1 bottom-left (GREEN), page 2 top-right (BLUE), page 3 bottom-right (YELLOW).
+                    fun sample(slot:Int):Int{
+                        val c=grid.cell(slot,SheetOrder.COLUMNS)
+                        return bmp.getPixel(PrintLayout.points((c.left+c.right)/2).roundToInt(),
+                            PrintLayout.points((c.top+c.bottom)/2).roundToInt())
+                    }
+                    assertTrue(Color.red(sample(0))>200&&Color.green(sample(0))<50)
+                    assertTrue(Color.green(sample(1))>200&&Color.red(sample(1))<50)
+                    assertTrue(Color.blue(sample(2))>200&&Color.red(sample(2))<50)
+                    assertTrue(Color.red(sample(3))>200&&Color.green(sample(3))>200&&Color.blue(sample(3))<50)
+                    // Cut line in the middle of the vertical gutter should not be pure white.
+                    val v=grid.dividers.first{it.left==it.right}
+                    val linePx=bmp.getPixel(PrintLayout.points(v.left).roundToInt(),page.height/2)
+                    assertTrue(Color.red(linePx)<240)
+                }finally{bmp.recycle()}
+            }
+            pdf.openPage(1).use{page->
+                val bmp=Bitmap.createBitmap(page.width,page.height,Bitmap.Config.ARGB_8888)
+                try{
+                    bmp.eraseColor(Color.WHITE);page.render(bmp,null,null,PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
+                    val first=grid.cell(0,SheetOrder.COLUMNS);val empty=grid.cell(1,SheetOrder.COLUMNS)
+                    val px0=bmp.getPixel(PrintLayout.points((first.left+first.right)/2).roundToInt(),PrintLayout.points((first.top+first.bottom)/2).roundToInt())
+                    val px1=bmp.getPixel(PrintLayout.points((empty.left+empty.right)/2).roundToInt(),PrintLayout.points((empty.top+empty.bottom)/2).roundToInt())
+                    assertTrue(Color.green(px0)>200&&Color.blue(px0)>200&&Color.red(px0)<50)
+                    assertTrue(Color.red(px1)>245&&Color.green(px1)>245&&Color.blue(px1)>245)
+                }finally{bmp.recycle()}
+            }
+        }
+    }
+    @Test fun trustedOriginalSizeCorrectsSmallRatioDriftInPdf()=runBlocking{
+        val doc=doc();val page=repo.observePages(doc.id).first().first()
+        val inherited=repo.renderSnapshot(page.id)
+        val rules=LayoutRules(paper=Paper.A4.mm,mode=PrintMode.ORIGINAL_SIZE)
+        // Confirm 102×150 mm for a 200×300 px page (+2.0% ratio drift).
+        val draft=repo.beginDraft(page.id)
+        val next=repo.savePhysicalSize(draft,MmSize(102.0,150.0))
+        repo.commitDraft(page.id,next.token,next.generation)
+        val confirmed=repo.renderSnapshot(page.id)
+        assertEquals("USER_CONFIRMED",confirmed.geometry.physicalSource)
+        val placement=OutputPage(confirmed,rules).placement()
+        assertEquals(102.0,placement.image.width,1e-6)
+        assertEquals(150.0,placement.image.height,1e-6)
+        assertEquals(0.02,checkNotNull(placement.correction),1e-6)
+        // An unconfirmed USER_DEFAULT with the same drift must still be rejected.
+        val drifted=inherited.copy(geometry=inherited.geometry.copy(physicalWidthMm=102.0,physicalHeightMm=150.0))
+        try{OutputPage(drifted,rules).placement();fail("Expected ASPECT_MISMATCH")}
+        catch(e:LayoutException){assertEquals(LayoutProblem.ASPECT_MISMATCH,e.problem)}
     }
 }

@@ -68,7 +68,7 @@ class NativePdfExporter(private val renderer:PageRenderer):PdfExporter {
                         } finally { bmp.recycle() }
                         progress(i+1,pages.size)
                     }
-                    if(rules.dividers&&grid!=null&&grid.gutter>0){
+                    if(rules.dividers&&grid!=null){
                         val line=Paint().apply{color=Color.GRAY;strokeWidth=.5f;style=Paint.Style.STROKE}
                         grid.dividers.forEach{canvas.drawLine(pt(it.left),pt(it.top),pt(it.right),pt(it.bottom),line)}
                     }
