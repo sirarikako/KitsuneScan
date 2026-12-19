@@ -678,6 +678,8 @@
     <string name="output_basis_both">Width × height</string>
     <string name="output_derived_size">Page size: %1$s × %2$s mm</string>
     <string name="output_corrected_ratio">Original size applied: image ratio corrected by %1$+.1f%% to the confirmed size.</string>
+    <string name="output_corrected_sheet_title">Original size applied (image ratio corrected):</string>
+    <string name="output_corrected_page_ratio">Page %1$d: %2$+.1f%%</string>
     <string name="output_fix_height_by_width">Set height from width</string>
     <string name="output_fix_width_by_height">Set width from height</string>
     <string name="output_basis_summary">%1$s %2$s mm</string>

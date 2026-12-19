@@ -43,15 +43,22 @@ class LayoutException(val problem:LayoutProblem,val pixelAspect:Double?=null,val
     /** Signed deviation of the requested physical aspect from the pixel aspect (0.019 = +1.9 %). */
     val deviation get()=if(pixelAspect!=null&&targetAspect!=null)targetAspect/pixelAspect-1.0 else null
     /** Swapping the target width/height would bring the page within 5 % and improve the mismatch. */
-    val swapExplains get()=if(pixelAspect!=null&&targetAspect!=null){
-        val now=abs(targetAspect/pixelAspect-1.0);val swapped=abs(1.0/targetAspect/pixelAspect-1.0)
-        now>SizeOrientation.TOLERANCE&&swapped<now&&swapped<=.05
-    }else false
+    val swapExplains get()=if(pixelAspect!=null&&targetAspect!=null)
+        SizeOrientation.swapExplains(pixelAspect,targetAspect)
+    else false
 }
 
 /** Orientation helpers: physical size metadata must follow the pixel orientation of each page. */
 object SizeOrientation {
     const val TOLERANCE=.005
+    /** Absorbs IEEE-754 rounding drift at exact 0.5 % / 5 % boundaries without relaxing validation. */
+    const val EPSILON=1e-12
+    fun exceedsTolerance(deviation:Double)=abs(deviation)>TOLERANCE+EPSILON
+    fun withinCorrectionLimit(deviation:Double)=abs(deviation)<=PrintLayout.CORRECTION_LIMIT+EPSILON
+    internal fun swapExplains(pixelAspect:Double,targetAspect:Double):Boolean{
+        val now=abs(targetAspect/pixelAspect-1.0);val swapped=abs(1.0/targetAspect/pixelAspect-1.0)
+        return exceedsTolerance(now)&&swapped<now-EPSILON&&withinCorrectionLimit(swapped)
+    }
     /** Swaps [size] when its orientation is opposite to the pixels'. Near-square pages keep the entered size. */
     fun matching(size:MmSize,pixelWidth:Int,pixelHeight:Int):MmSize{
         val pagePortrait=pixelHeight>pixelWidth;val pageLandscape=pixelWidth>pixelHeight
@@ -67,7 +74,7 @@ object SizeOrientation {
     fun swapExplains(size:MmSize,pixelAspect:Double):Boolean{
         val now=abs(deviation(size,pixelAspect))
         val swapped=abs(deviation(size.landscape(),pixelAspect))
-        return now>TOLERANCE&&swapped<now&&swapped<=.05
+        return exceedsTolerance(now)&&swapped<now-EPSILON&&withinCorrectionLimit(swapped)
     }
 }
 
@@ -107,10 +114,10 @@ object PrintLayout {
         val (w,h)=if(strict) {
             val size=checkNotNull(target)
             // Strict modes must preserve both requested dimensions, never silently shrink.
-            val dev=size.aspect/aspect-1.0
-            if(!derived && rules.keepAspect && abs(dev)>SizeOrientation.TOLERANCE){
+            val dev=SizeOrientation.deviation(size,aspect)
+            if(!derived && rules.keepAspect && SizeOrientation.exceedsTolerance(dev)){
                 // A user-confirmed/PDF original is the truth; small pixel-ratio estimation errors are absorbed.
-                if(rules.mode==PrintMode.ORIGINAL_SIZE&&trustedOriginal&&abs(dev)<=CORRECTION_LIMIT)correction=dev
+                if(rules.mode==PrintMode.ORIGINAL_SIZE&&trustedOriginal&&SizeOrientation.withinCorrectionLimit(dev))correction=dev
                 else throw LayoutException(LayoutProblem.ASPECT_MISMATCH,aspect,size.aspect)
             }
             size.width to size.height

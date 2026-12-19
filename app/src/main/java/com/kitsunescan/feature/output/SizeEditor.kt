@@ -20,7 +20,6 @@ import com.kitsunescan.core.designsystem.ScanDialog
 import com.kitsunescan.core.designsystem.ScanDialogAction
 import com.kitsunescan.core.designsystem.ScanDialogActionRole
 import com.kitsunescan.engine.output.*
-import kotlin.math.abs
 
 @Composable
 internal fun NumberFieldPair(fields: @Composable (Modifier) -> Unit) {
@@ -86,7 +85,7 @@ fun PhysicalSizeDialog(initial:MmSize?,aspect:Double?,title:String,dismiss:()->U
                     NumberField(w,{w=it},stringResource(R.string.output_width),Modifier.weight(1f))
                     NumberField(h,{h=it},stringResource(R.string.output_height),Modifier.weight(1f))
                 }
-                if(size!=null&&aspect!=null&&abs(SizeOrientation.deviation(size,aspect))>SizeOrientation.TOLERANCE){
+                if(size!=null&&aspect!=null&&SizeOrientation.exceedsTolerance(SizeOrientation.deviation(size,aspect))){
                     Text(stringResource(R.string.output_aspect_warning_percent,SizeOrientation.deviation(size,aspect)*100),color=MaterialTheme.colorScheme.error)
                     if(SizeOrientation.swapExplains(size,aspect)){
                         Text(stringResource(R.string.output_swap_hint))
@@ -94,7 +93,7 @@ fun PhysicalSizeDialog(initial:MmSize?,aspect:Double?,title:String,dismiss:()->U
                     }
                 }
                 if(size!=null&&batchAspects.isNotEmpty()){
-                    val off=batchAspects.count{abs(SizeOrientation.deviation(SizeOrientation.matching(size,it),it))>SizeOrientation.TOLERANCE}
+                    val off=batchAspects.count{SizeOrientation.exceedsTolerance(SizeOrientation.deviation(SizeOrientation.matching(size,it),it))}
                     Text(stringResource(R.string.output_batch_orientation_notice),style=MaterialTheme.typography.bodySmall)
                     if(off>0)Text(stringResource(R.string.output_batch_deviation,off,batchAspects.size),color=MaterialTheme.colorScheme.error)
                 }

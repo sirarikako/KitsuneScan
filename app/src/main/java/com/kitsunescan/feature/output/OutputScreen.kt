@@ -365,8 +365,13 @@ fun OutputScreen(activity:Activity,data:ScanData,document:DocumentRow,selected:S
                                     style=MaterialTheme.typography.bodySmall,textAlign=androidx.compose.ui.text.style.TextAlign.End)
                             }
                         }
-                        pagePlacement?.correction?.let{Text(stringResource(R.string.output_corrected_ratio,it*100),style=MaterialTheme.typography.bodySmall,modifier=Modifier.testTag("output-corrected"))}
                         val sheetNav=printing&&nup>1
+                        if(sheetNav){
+                            val corrections=sheetCorrections(pages,index)
+                            if(corrections.isNotEmpty())SheetCorrectionNotice(corrections)
+                        }else{
+                            pagePlacement?.correction?.let{Text(stringResource(R.string.output_corrected_ratio,it*100),style=MaterialTheme.typography.bodySmall,modifier=Modifier.testTag("output-corrected"))}
+                        }
                         val sheetTotal=(snapshots.size+nup-1)/nup
                         if(!printing||snapshots.size>1)Row(Modifier.fillMaxWidth().testTag("output-pages"),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.Center){
                             ScanIconButton(ScanIcon.PREVIOUS,stringResource(R.string.action_previous),{index=if(sheetNav)(index/nup-1)*nup else index-1},enabled=available&&index>=(if(sheetNav)nup else 1))
@@ -546,6 +551,33 @@ private fun LayoutFailureNotice(pageIndex:Int,e:LayoutException,current:Int,enab
                 if(showHfw)TextButton(enabled=enabled,onClick=heightFromWidth,modifier=Modifier.testTag("output-height-from-width")){Text(stringResource(R.string.output_fix_height_by_width))}
                 if(showWfh)TextButton(enabled=enabled,onClick=widthFromHeight,modifier=Modifier.testTag("output-width-from-height")){Text(stringResource(R.string.output_fix_width_by_height))}
                 if(showFixOrig)TextButton(enabled=enabled,onClick={fixOriginal(pageIndex)},modifier=Modifier.testTag("output-fix-original")){Text(stringResource(R.string.output_fix_original_size))}
+            }
+        }
+    }
+}
+
+internal data class SheetCorrection(val pageNumber:Int,val correction:Double)
+
+/** Collects signed aspect corrections for every placed page on the sheet containing [index], in original page order. */
+internal fun sheetCorrections(pages:List<OutputPage>,index:Int,system:Margins=Margins(0.0,0.0,0.0,0.0)):List<SheetCorrection>{
+    if(index !in pages.indices)return emptyList()
+    val perSheet=pages[index].rules.perSheet.count
+    val sheetStart=(index/perSheet)*perSheet
+    val sheetEnd=minOf(pages.size,sheetStart+perSheet)
+    return (sheetStart until sheetEnd).mapNotNull{i->
+        runCatching{SheetLayout.placement(pages,i,system).correction}.getOrNull()?.let{SheetCorrection(i+1,it)}
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun SheetCorrectionNotice(corrections:List<SheetCorrection>){
+    Column(Modifier.fillMaxWidth().testTag("output-corrected"),verticalArrangement=Arrangement.spacedBy(2.dp)){
+        Text(stringResource(R.string.output_corrected_sheet_title),style=MaterialTheme.typography.bodySmall)
+        FlowRow(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(12.dp),verticalArrangement=Arrangement.spacedBy(2.dp)){
+            corrections.forEach{item->
+                Text(stringResource(R.string.output_corrected_page_ratio,item.pageNumber,item.correction*100),
+                    style=MaterialTheme.typography.bodySmall,modifier=Modifier.testTag("output-corrected-page-${item.pageNumber}"))
             }
         }
     }

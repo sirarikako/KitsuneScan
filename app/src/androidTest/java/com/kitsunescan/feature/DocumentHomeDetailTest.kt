@@ -545,6 +545,92 @@ class DocumentHomeDetailTest {
         ui.onNodeWithTag("output-gutter").assertDoesNotExist()
     }
 
+    @Test fun nUpCorrectionHintsSummarizeAllCellsAndKeepOneUp() {
+        val unique = "NUpCorr-" + UUID.randomUUID()
+        val (doc, pageIds) = runBlocking {
+            val d = data()
+            val created = d.documents.createDocument(unique)
+            ids.add(created.id)
+            val bitmap = Bitmap.createBitmap(200, 200, Bitmap.Config.ARGB_8888)
+            bitmap.eraseColor(Color.LTGRAY)
+            val bytes = ByteArrayOutputStream().use {
+                bitmap.compress(Bitmap.CompressFormat.PNG, 100, it)
+                bitmap.recycle()
+                it.toByteArray()
+            }
+            repeat(6) { d.importer.import(created.id, "IMAGE") { ByteArrayInputStream(bytes) } }
+            val rows = d.documents.observePages(created.id).first()
+            val sizes = listOf(
+                com.kitsunescan.engine.output.MmSize(50.0, 50.0),   // page 1: 0.0%
+                com.kitsunescan.engine.output.MmSize(52.5, 50.0),   // page 2: +5.0% exact
+                com.kitsunescan.engine.output.MmSize(47.5, 50.0),   // page 3: -5.0% exact
+                com.kitsunescan.engine.output.MmSize(50.2, 50.0),   // page 4: +0.4% (no hint)
+                com.kitsunescan.engine.output.MmSize(50.0, 50.0),   // page 5: 0.0% (partial last sheet)
+                com.kitsunescan.engine.output.MmSize(49.0, 50.0)    // page 6: -2.0% (partial last sheet)
+            )
+            rows.forEachIndexed { i, row ->
+                val draft = d.documents.beginDraft(row.id)
+                val next = d.documents.savePhysicalSize(draft, sizes[i])
+                d.documents.commitDraft(row.id, next.token, next.generation)
+            }
+            created.id to rows.map { it.id }
+        }
+        assertEquals(6, pageIds.size)
+        click("document-$doc")
+        click("document-print")
+        await("paper-selector")
+        ui.onNodeWithTag("output-mode-ORIGINAL_SIZE").performScrollTo().performClick()
+        ui.onNodeWithTag("output-print").assertIsEnabled()
+
+        // 1-up keeps original single-page message.
+        ui.onNodeWithTag("output-corrected").assertDoesNotExist()
+        ui.onNodeWithContentDescription(ui.activity.getString(R.string.action_next)).performScrollTo().performClick()
+        ui.onNodeWithTag("output-corrected").performScrollTo()
+            .assertTextEquals(ui.activity.getString(R.string.output_corrected_ratio, 5.0))
+        ui.onNodeWithContentDescription(ui.activity.getString(R.string.action_previous)).performScrollTo().performClick()
+
+        // 2-up: sheet 1 has correction only on cell 2; sheet 2 has -5.0% on cell 1; sheet 3 has -2.0% on cell 2.
+        ui.onNodeWithTag("output-nup-TWO").performScrollTo().performClick()
+        ui.onNodeWithTag("output-print").assertIsEnabled()
+        ui.onNodeWithTag("output-corrected-page-1").assertDoesNotExist()
+        ui.onNodeWithTag("output-corrected-page-2").performScrollTo()
+            .assertTextEquals(ui.activity.getString(R.string.output_corrected_page_ratio, 2, 5.0))
+        ui.onNodeWithContentDescription(ui.activity.getString(R.string.action_next)).performScrollTo().performClick()
+        ui.onNodeWithTag("output-corrected-page-3").performScrollTo()
+            .assertTextEquals(ui.activity.getString(R.string.output_corrected_page_ratio, 3, -5.0))
+        ui.onNodeWithTag("output-corrected-page-4").assertDoesNotExist()
+        ui.onNodeWithContentDescription(ui.activity.getString(R.string.action_next)).performScrollTo().performClick()
+        ui.onNodeWithTag("output-corrected-page-5").assertDoesNotExist()
+        ui.onNodeWithTag("output-corrected-page-6").performScrollTo()
+            .assertTextEquals(ui.activity.getString(R.string.output_corrected_page_ratio, 6, -2.0))
+
+        // 4-up: partial last sheet (pages 5-6) preserves page 6 hint in both ROWS and COLUMNS order.
+        ui.onNodeWithTag("output-nup-FOUR").performScrollTo().performClick()
+        ui.onNodeWithTag("output-print").assertIsEnabled()
+        ui.onNodeWithText("2 / 2").assertExists()
+        ui.onNodeWithTag("output-corrected-page-5").assertDoesNotExist()
+        ui.onNodeWithTag("output-corrected-page-6").performScrollTo()
+            .assertTextEquals(ui.activity.getString(R.string.output_corrected_page_ratio, 6, -2.0))
+        ui.onNodeWithTag("output-order-COLUMNS").performScrollTo().performClick()
+        ui.onNodeWithTag("output-corrected-page-6").performScrollTo()
+            .assertTextEquals(ui.activity.getString(R.string.output_corrected_page_ratio, 6, -2.0))
+
+        // 4-up sheet 1 shows multiple corrected pages simultaneously with signed percentages.
+        ui.onNodeWithContentDescription(ui.activity.getString(R.string.action_previous)).performScrollTo().performClick()
+        ui.onNodeWithText("1 / 2").assertExists()
+        ui.onNodeWithTag("output-corrected-page-1").assertDoesNotExist()
+        ui.onNodeWithTag("output-corrected-page-2").performScrollTo()
+            .assertTextEquals(ui.activity.getString(R.string.output_corrected_page_ratio, 2, 5.0))
+        ui.onNodeWithTag("output-corrected-page-3").performScrollTo()
+            .assertTextEquals(ui.activity.getString(R.string.output_corrected_page_ratio, 3, -5.0))
+        ui.onNodeWithTag("output-corrected-page-4").assertDoesNotExist()
+        ui.onNodeWithTag("output-order-ROWS").performScrollTo().performClick()
+        ui.onNodeWithTag("output-corrected-page-2").performScrollTo()
+            .assertTextEquals(ui.activity.getString(R.string.output_corrected_page_ratio, 2, 5.0))
+        ui.onNodeWithTag("output-corrected-page-3").performScrollTo()
+            .assertTextEquals(ui.activity.getString(R.string.output_corrected_page_ratio, 3, -5.0))
+    }
+
     @Test fun outputLayoutRoundTripAndStrictModeValidation() {
         val (doc, _) = seed("Output-"+UUID.randomUUID(), 1)
         click("document-$doc")

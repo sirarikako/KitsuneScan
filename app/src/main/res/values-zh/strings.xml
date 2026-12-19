@@ -671,6 +671,8 @@
     <string name="output_basis_both">宽 × 高</string>
     <string name="output_derived_size">本页尺寸：%1$s × %2$s mm</string>
     <string name="output_corrected_ratio">已按原件尺寸校正比例 %1$+.1f%%。</string>
+    <string name="output_corrected_sheet_title">已按原件尺寸校正比例：</string>
+    <string name="output_corrected_page_ratio">第 %1$d 页：%2$+.1f%%</string>
     <string name="output_fix_height_by_width">按宽度修正高度</string>
     <string name="output_fix_width_by_height">按高度修正宽度</string>
     <string name="output_basis_summary">%1$s %2$s mm</string>
