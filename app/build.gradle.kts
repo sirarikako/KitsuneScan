@@ -86,6 +86,8 @@ dependencies {
     implementation(libs.material.kolor)
     implementation(libs.compose.ui)
     implementation(libs.activity.compose)
+    implementation(libs.navigation3.runtime)
+    implementation(libs.navigation3.ui)
     implementation(libs.coroutines.core)
     testImplementation(libs.junit)
     testImplementation(libs.coroutines.test)
