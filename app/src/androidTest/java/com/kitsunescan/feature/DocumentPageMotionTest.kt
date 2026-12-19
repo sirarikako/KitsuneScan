@@ -3,6 +3,8 @@ package com.kitsunescan.feature
 import android.graphics.Bitmap
 import androidx.activity.BackEventCompat
 import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.text.TextRange
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import androidx.compose.ui.test.*
@@ -63,6 +65,20 @@ class DocumentPageMotionTest {
                 else ui.runOnIdle { dispatcher.onBackPressed() }
                 assertEquals(top, card.assertIsDisplayed().fetchSemanticsNode().positionInRoot.y, 1f)
             }
+            ui.onNodeWithTag("search-open").performClick()
+            val input = ui.onNodeWithTag("document-search-input")
+            val query = "Motion-10"
+            input.performTextInput(query)
+            input.performTextInputSelection(TextRange(0))
+            input.performImeAction()
+            ui.onNodeWithTag("document-" + ids[10]).performClick()
+            ui.onNodeWithTag("document-back").performClick()
+            input.assertTextContains(query)
+            assertEquals(TextRange(query.length),
+                input.fetchSemanticsNode().config[SemanticsProperties.TextSelectionRange])
+            input.performTextInputSelection(TextRange(2))
+            input.performTextInput("X")
+            input.assertTextContains("MoXtion-10")
         } finally {
             prefs.update { it.copy(homeGrid = true, homeSortByName = false) }
             runBlocking { data.documents.deleteDocuments(ids.toSet()) }
