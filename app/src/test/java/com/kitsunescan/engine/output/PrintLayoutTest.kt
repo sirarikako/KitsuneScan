@@ -64,4 +64,121 @@ class PrintLayoutTest {
         assertFalse(checkNotNull(off).swapExplains)
         assertEquals(1.0/3/2-1,off.deviation!!,1e-9)
     }
+    @Test fun trustedOriginalAbsorbsSmallEstimationError(){
+        val r=LayoutRules(paper=Paper.A3.mm,mode=PrintMode.ORIGINAL_SIZE)
+        val a4=MmSize(210.0,297.0)
+        // Pixel ratio 0.7 vs A4 0.7071 → +1.0 %.
+        val trusted=PrintLayout.solve(r,2100,3000,a4,trustedOriginal=true)
+        assertEquals(210.0,trusted.image.width,1e-8);assertEquals(297.0,trusted.image.height,1e-8)
+        assertEquals(a4.aspect/(2100.0/3000)-1.0,trusted.correction!!,1e-9)
+        reject(LayoutProblem.ASPECT_MISMATCH){PrintLayout.solve(r,2100,3000,a4)} // inherited default stays strict
+        // 10 % off is beyond the correction limit even when confirmed.
+        reject(LayoutProblem.ASPECT_MISMATCH){PrintLayout.solve(r,2100,3300,a4,trustedOriginal=true)}
+        assertNull(PrintLayout.solve(r,2100,2970,a4,trustedOriginal=true).correction)
+    }
+    @Test fun customBasisDerivesEachPageWithoutMismatch(){
+        val r=LayoutRules(paper=Paper.A3.mm,mode=PrintMode.CUSTOM_SIZE,basis=CustomBasis.LONG_EDGE,length=150.0)
+        val portrait=PrintLayout.solve(r,2000,3000,null).image
+        assertEquals(150.0,portrait.height,1e-8);assertEquals(100.0,portrait.width,1e-8)
+        val landscape=PrintLayout.solve(r,3000,2000,null).image
+        assertEquals(150.0,landscape.width,1e-8);assertEquals(100.0,landscape.height,1e-8)
+        val w=PrintLayout.solve(r.copy(basis=CustomBasis.WIDTH,length=80.0),2000,3000,null).image
+        assertEquals(80.0,w.width,1e-8);assertEquals(120.0,w.height,1e-8)
+        val h=PrintLayout.solve(r.copy(basis=CustomBasis.HEIGHT,length=90.0),2000,3000,null).image
+        assertEquals(60.0,h.width,1e-8);assertEquals(90.0,h.height,1e-8)
+        // Strict: never shrinks to fit.
+        reject(LayoutProblem.TOO_LARGE){PrintLayout.solve(r.copy(paper=Paper.A4.mm,length=400.0),2000,3000,null)}
+        // Extreme ratios leave the supported range rather than crash.
+        reject(LayoutProblem.TOO_LARGE){PrintLayout.solve(r.copy(length=1500.0),1000,100000,null)}
+    }
+    @Test fun trustedAndStrictToleranceBoundariesHandleFloatingPointDrift(){
+        val orig=LayoutRules(paper=Paper.A3.mm,mode=PrintMode.ORIGINAL_SIZE)
+        val customBoth=LayoutRules(paper=Paper.A3.mm,mode=PrintMode.CUSTOM_SIZE,basis=CustomBasis.BOTH)
+
+        // Exact ±5% repro cases where IEEE-754 produces |dev| = 0.050000000000000044.
+        for(size in listOf(MmSize(105.0,100.0),MmSize(95.0,100.0))){
+            val expected=SizeOrientation.deviation(size,1000,1000)
+            val trusted=PrintLayout.solve(orig,1000,1000,size,trustedOriginal=true)
+            assertEquals(expected,checkNotNull(trusted.correction),1e-12)
+            reject(LayoutProblem.ASPECT_MISMATCH){PrintLayout.solve(orig,1000,1000,size,trustedOriginal=false)}
+            reject(LayoutProblem.ASPECT_MISMATCH){PrintLayout.solve(customBoth.copy(custom=size),1000,1000,null)}
+        }
+
+        // Exact ±0.5% cases including combinations whose double arithmetic exceeds 0.005 slightly.
+        val halfPercentCases=listOf(
+            Triple(1000,1000,MmSize(100.5,100.0)),
+            Triple(1000,1000,MmSize(99.5,100.0)),
+            Triple(200,300,MmSize(100.5,150.0)),
+            Triple(2100,2970,MmSize(208.95,297.0))
+        )
+        for((pw,ph,size) in halfPercentCases){
+            assertNull(PrintLayout.solve(orig,pw,ph,size,trustedOriginal=true).correction)
+            assertNull(PrintLayout.solve(orig,pw,ph,size,trustedOriginal=false).correction)
+            assertNull(PrintLayout.solve(customBoth.copy(custom=size),pw,ph,null).correction)
+            assertFalse(SizeOrientation.swapExplains(size,pw,ph))
+        }
+
+        // Slightly inside ±0.5%: normal output without correction in all strict modes.
+        for(size in listOf(MmSize(100.4999,100.0),MmSize(99.5001,100.0))){
+            assertNull(PrintLayout.solve(orig,1000,1000,size,trustedOriginal=true).correction)
+            assertNull(PrintLayout.solve(orig,1000,1000,size,trustedOriginal=false).correction)
+            assertNull(PrintLayout.solve(customBoth.copy(custom=size),1000,1000,null).correction)
+        }
+
+        // Slightly outside ±0.5%: trusted absorbs correction; USER_DEFAULT and CUSTOM_SIZE BOTH reject.
+        for(size in listOf(MmSize(100.5001,100.0),MmSize(99.4999,100.0))){
+            val expected=SizeOrientation.deviation(size,1000,1000)
+            assertEquals(expected,checkNotNull(PrintLayout.solve(orig,1000,1000,size,trustedOriginal=true).correction),1e-12)
+            reject(LayoutProblem.ASPECT_MISMATCH){PrintLayout.solve(orig,1000,1000,size,trustedOriginal=false)}
+            reject(LayoutProblem.ASPECT_MISMATCH){PrintLayout.solve(customBoth.copy(custom=size),1000,1000,null)}
+        }
+
+        // Slightly inside ±5%: trusted absorbs correction.
+        for(size in listOf(MmSize(104.9999,100.0),MmSize(95.0001,100.0))){
+            val expected=SizeOrientation.deviation(size,1000,1000)
+            assertEquals(expected,checkNotNull(PrintLayout.solve(orig,1000,1000,size,trustedOriginal=true).correction),1e-12)
+        }
+
+        // Slightly outside ±5% (including values that would round to ±5.0% for display): always rejected.
+        for(size in listOf(MmSize(105.0001,100.0),MmSize(94.9999,100.0),MmSize(105.000001,100.0),MmSize(94.999999,100.0))){
+            reject(LayoutProblem.ASPECT_MISMATCH){PrintLayout.solve(orig,1000,1000,size,trustedOriginal=true)}
+            reject(LayoutProblem.ASPECT_MISMATCH){PrintLayout.solve(orig,1000,1000,size,trustedOriginal=false)}
+            reject(LayoutProblem.ASPECT_MISMATCH){PrintLayout.solve(customBoth.copy(custom=size),1000,1000,null)}
+        }
+    }
+    @Test fun pdfAndUserDefaultSourcesHonorBoundaryRules(){
+        val rules=LayoutRules(paper=Paper.A3.mm,mode=PrintMode.ORIGINAL_SIZE)
+        fun page(source:String,size:MmSize):OutputPage{
+            val page=com.kitsunescan.core.data.PageRow("p","d",0,"a")
+            val rev=com.kitsunescan.core.data.EditRevisionRow("r","p","g",null,null,null,0)
+            val geo=com.kitsunescan.core.data.GeometryRow("g","p",1000,1000,"{}",size.width,size.height,source)
+            return OutputPage(com.kitsunescan.core.data.RenderSnapshot(page,rev,geo,null,null,null),rules)
+        }
+        assertNull(page("PDF",MmSize(100.5,100.0)).placement().correction)
+        assertEquals(0.05,checkNotNull(page("PDF",MmSize(105.0,100.0)).placement().correction),1e-12)
+        assertEquals(-0.05,checkNotNull(page("PDF",MmSize(95.0,100.0)).placement().correction),1e-12)
+        reject(LayoutProblem.ASPECT_MISMATCH){page("PDF",MmSize(105.0001,100.0)).placement()}
+        assertNull(page("USER_DEFAULT",MmSize(100.5,100.0)).placement().correction)
+        reject(LayoutProblem.ASPECT_MISMATCH){page("USER_DEFAULT",MmSize(100.5001,100.0)).placement()}
+    }
+    @Test fun swapExplainsMatchesToleranceAndCorrectionLimit(){
+        val customBoth=LayoutRules(paper=Paper.A3.mm,mode=PrintMode.CUSTOM_SIZE,basis=CustomBasis.BOTH)
+        fun mismatch(size:MmSize,pw:Int,ph:Int):LayoutException=
+            try{PrintLayout.solve(customBoth.copy(custom=size),pw,ph,null);fail("Expected ASPECT_MISMATCH");throw AssertionError()}
+            catch(e:LayoutException){assertEquals(LayoutProblem.ASPECT_MISMATCH,e.problem);e}
+
+        // Swapping yields exact +5% and -5% deviation.
+        for(size in listOf(MmSize(100.0,210.0),MmSize(100.0,190.0))){
+            assertTrue(SizeOrientation.swapExplains(size,200,100))
+            assertTrue(mismatch(size,200,100).swapExplains)
+        }
+        // Swapping yields slightly beyond ±5%.
+        for(size in listOf(MmSize(100.0,210.0001),MmSize(100.0,189.9999))){
+            assertFalse(SizeOrientation.swapExplains(size,200,100))
+            assertFalse(mismatch(size,200,100).swapExplains)
+        }
+        // Equal sides never benefit from swapping.
+        assertFalse(SizeOrientation.swapExplains(MmSize(100.0,100.0),1050,1000))
+        assertFalse(mismatch(MmSize(100.0,100.0),1050,1000).swapExplains)
+    }
 }

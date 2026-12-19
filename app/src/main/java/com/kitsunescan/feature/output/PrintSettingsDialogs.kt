@@ -126,10 +126,6 @@ internal fun CalibrationForm(prefs:OutputPreferences,initial:LayoutRules,work:Ca
         }
         error?.let{Text(it,color=MaterialTheme.colorScheme.error)}
         status?.let{Text(it)}
-        if(work.outputBusy){
-            LinearProgressIndicator(Modifier.fillMaxWidth())
-            TextButton(onClick=cancelOutput){Text(stringResource(R.string.cancel))}
-        }
         Row{
             TextButton(modifier=Modifier.testTag("calibration-pdf"),enabled=canPrint&&ready,onClick={rules?.let(export)}){Text(stringResource(R.string.output_pdf))}
             TextButton(modifier=Modifier.testTag("calibration-print"),enabled=canPrint&&ready,onClick={rules?.let(print)}){Text(stringResource(R.string.output_print))}
@@ -243,8 +239,10 @@ private fun PresetSummary(r:LayoutRules,isDefault:Boolean){
         else stringResource(R.string.output_preset_position,(r.horizontal*100).toInt(),(r.vertical*100).toInt())
     Column(verticalArrangement=Arrangement.spacedBy(2.dp)){
         Text((paper?.name?.replace('_',' ')?:stringResource(R.string.output_custom_paper))+
-            " · ${r.paper.width} × ${r.paper.height} mm · $orientation · "+stringResource(modeLabel(r.mode)))
-        Text((if(r.mode==PrintMode.CUSTOM_SIZE)"${r.custom.width} × ${r.custom.height} mm · " else "")+position)
+            " · ${r.paper.width} × ${r.paper.height} mm · $orientation · "+stringResource(modeLabel(r.mode))+
+            (if(r.perSheet!=PagesPerSheet.ONE)" · "+stringResource(R.string.output_per_sheet_summary,r.perSheet.count) else ""))
+        Text((if(r.mode==PrintMode.CUSTOM_SIZE)(if(r.basis==CustomBasis.BOTH)"${r.custom.width} × ${r.custom.height} mm"
+            else stringResource(R.string.output_basis_summary,stringResource(when(r.basis){CustomBasis.WIDTH->R.string.output_width;CustomBasis.HEIGHT->R.string.output_height;else->R.string.output_basis_long}),r.length.toString()))+" · " else "")+position)
         Text(stringResource(R.string.output_margins)+": "+listOf(r.margins.left,r.margins.top,r.margins.right,r.margins.bottom).let{
             if(it.distinct().size==1)it.first().toString()+" mm" else it.joinToString(" / ")+" mm"
         })

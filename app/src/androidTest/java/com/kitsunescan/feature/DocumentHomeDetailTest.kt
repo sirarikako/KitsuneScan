@@ -524,6 +524,155 @@ class DocumentHomeDetailTest {
         ui.onNodeWithText(ui.activity.getString(R.string.output_scope, 3)).assertDoesNotExist()
     }
 
+    @Test fun nUpSelectorNavigatesBySheetAndStrictCellsBlockOversize() {
+        val (doc, _) = seed("NUp-"+UUID.randomUUID(), 5)
+        click("document-$doc")
+        click("document-print")
+        await("paper-selector")
+        ui.onNodeWithTag("output-nup-FOUR").performScrollTo().performClick()
+        ui.onNodeWithTag("output-gutter").performScrollTo().assertExists()
+        ui.onNodeWithTag("output-order-COLUMNS").performScrollTo().assertExists()
+        ui.onNodeWithText("1 / 2").assertExists()
+        ui.onNodeWithContentDescription(ui.activity.getString(R.string.action_next)).performScrollTo().performClick()
+        ui.onNodeWithText("2 / 2").assertExists()
+        ui.onNodeWithTag("output-print").assertIsEnabled()
+        // A 100 × 150 mm strict size cannot fit a 4-up A4 cell (95 × 138 mm): blocked, never shrunk.
+        ui.onNodeWithTag("output-mode-CUSTOM_SIZE").performScrollTo().performClick()
+        ui.onNodeWithTag("output-custom-length").performScrollTo().performTextReplacement("150")
+        ui.onNodeWithTag("output-print").assertIsNotEnabled()
+        ui.onNodeWithTag("output-nup-ONE").performScrollTo().performClick()
+        ui.onNodeWithTag("output-print").assertIsEnabled()
+        ui.onNodeWithTag("output-gutter").assertDoesNotExist()
+    }
+
+    @Test fun nUpCorrectionHintsSummarizeAllCellsAndKeepOneUp() {
+        val unique = "NUpCorr-" + UUID.randomUUID()
+        val (doc, pageIds) = runBlocking {
+            val d = data()
+            val created = d.documents.createDocument(unique)
+            ids.add(created.id)
+            val bitmap = Bitmap.createBitmap(200, 200, Bitmap.Config.ARGB_8888)
+            bitmap.eraseColor(Color.LTGRAY)
+            val bytes = ByteArrayOutputStream().use {
+                bitmap.compress(Bitmap.CompressFormat.PNG, 100, it)
+                bitmap.recycle()
+                it.toByteArray()
+            }
+            repeat(6) { d.importer.import(created.id, "IMAGE") { ByteArrayInputStream(bytes) } }
+            val rows = d.documents.observePages(created.id).first()
+            val sizes = listOf(
+                com.kitsunescan.engine.output.MmSize(50.0, 50.0),   // page 1: 0.0%
+                com.kitsunescan.engine.output.MmSize(52.5, 50.0),   // page 2: +5.0% exact
+                com.kitsunescan.engine.output.MmSize(47.5, 50.0),   // page 3: -5.0% exact
+                com.kitsunescan.engine.output.MmSize(50.2, 50.0),   // page 4: +0.4% (no hint)
+                com.kitsunescan.engine.output.MmSize(50.0, 50.0),   // page 5: 0.0% (partial last sheet)
+                com.kitsunescan.engine.output.MmSize(49.0, 50.0)    // page 6: -2.0% (partial last sheet)
+            )
+            rows.forEachIndexed { i, row ->
+                val draft = d.documents.beginDraft(row.id)
+                val next = d.documents.savePhysicalSize(draft, sizes[i])
+                d.documents.commitDraft(row.id, next.token, next.generation)
+            }
+            created.id to rows.map { it.id }
+        }
+        assertEquals(6, pageIds.size)
+        click("document-$doc")
+        click("document-print")
+        await("paper-selector")
+        ui.onNodeWithTag("output-mode-ORIGINAL_SIZE").performScrollTo().performClick()
+        ui.onNodeWithTag("output-print").assertIsEnabled()
+
+        // 1-up keeps original single-page message.
+        ui.onNodeWithTag("output-corrected").assertDoesNotExist()
+        ui.onNodeWithContentDescription(ui.activity.getString(R.string.action_next)).performScrollTo().performClick()
+        ui.onNodeWithTag("output-corrected").performScrollTo()
+            .assertTextEquals(ui.activity.getString(R.string.output_corrected_ratio, 5.0))
+        ui.onNodeWithContentDescription(ui.activity.getString(R.string.action_previous)).performScrollTo().performClick()
+
+        // 2-up: sheet 1 has correction only on cell 2; sheet 2 has -5.0% on cell 1; sheet 3 has -2.0% on cell 2.
+        ui.onNodeWithTag("output-nup-TWO").performScrollTo().performClick()
+        ui.onNodeWithTag("output-print").assertIsEnabled()
+        ui.onNodeWithTag("output-corrected-page-1").assertDoesNotExist()
+        ui.onNodeWithTag("output-corrected-page-2").performScrollTo()
+            .assertTextEquals(ui.activity.getString(R.string.output_corrected_page_ratio, 2, 5.0))
+        ui.onNodeWithContentDescription(ui.activity.getString(R.string.action_next)).performScrollTo().performClick()
+        ui.onNodeWithTag("output-corrected-page-3").performScrollTo()
+            .assertTextEquals(ui.activity.getString(R.string.output_corrected_page_ratio, 3, -5.0))
+        ui.onNodeWithTag("output-corrected-page-4").assertDoesNotExist()
+        ui.onNodeWithContentDescription(ui.activity.getString(R.string.action_next)).performScrollTo().performClick()
+        ui.onNodeWithTag("output-corrected-page-5").assertDoesNotExist()
+        ui.onNodeWithTag("output-corrected-page-6").performScrollTo()
+            .assertTextEquals(ui.activity.getString(R.string.output_corrected_page_ratio, 6, -2.0))
+
+        // 4-up: partial last sheet (pages 5-6) preserves page 6 hint in both ROWS and COLUMNS order.
+        ui.onNodeWithTag("output-nup-FOUR").performScrollTo().performClick()
+        ui.onNodeWithTag("output-print").assertIsEnabled()
+        ui.onNodeWithText("2 / 2").assertExists()
+        ui.onNodeWithTag("output-corrected-page-5").assertDoesNotExist()
+        ui.onNodeWithTag("output-corrected-page-6").performScrollTo()
+            .assertTextEquals(ui.activity.getString(R.string.output_corrected_page_ratio, 6, -2.0))
+        ui.onNodeWithTag("output-order-COLUMNS").performScrollTo().performClick()
+        ui.onNodeWithTag("output-corrected-page-6").performScrollTo()
+            .assertTextEquals(ui.activity.getString(R.string.output_corrected_page_ratio, 6, -2.0))
+
+        // 4-up sheet 1 shows multiple corrected pages simultaneously with signed percentages.
+        ui.onNodeWithContentDescription(ui.activity.getString(R.string.action_previous)).performScrollTo().performClick()
+        ui.onNodeWithText("1 / 2").assertExists()
+        ui.onNodeWithTag("output-corrected-page-1").assertDoesNotExist()
+        ui.onNodeWithTag("output-corrected-page-2").performScrollTo()
+            .assertTextEquals(ui.activity.getString(R.string.output_corrected_page_ratio, 2, 5.0))
+        ui.onNodeWithTag("output-corrected-page-3").performScrollTo()
+            .assertTextEquals(ui.activity.getString(R.string.output_corrected_page_ratio, 3, -5.0))
+        ui.onNodeWithTag("output-corrected-page-4").assertDoesNotExist()
+        ui.onNodeWithTag("output-order-ROWS").performScrollTo().performClick()
+        ui.onNodeWithTag("output-corrected-page-2").performScrollTo()
+            .assertTextEquals(ui.activity.getString(R.string.output_corrected_page_ratio, 2, 5.0))
+        ui.onNodeWithTag("output-corrected-page-3").performScrollTo()
+            .assertTextEquals(ui.activity.getString(R.string.output_corrected_page_ratio, 3, -5.0))
+    }
+
+    @Test fun partialSelectionShowsOriginalPageNumberInCorrectionHint() {
+        val unique = "PartialCorr-" + UUID.randomUUID()
+        val (doc, pageIds) = runBlocking {
+            val d = data()
+            val created = d.documents.createDocument(unique)
+            ids.add(created.id)
+            val bitmap = Bitmap.createBitmap(200, 200, Bitmap.Config.ARGB_8888)
+            bitmap.eraseColor(Color.LTGRAY)
+            val bytes = ByteArrayOutputStream().use {
+                bitmap.compress(Bitmap.CompressFormat.PNG, 100, it)
+                bitmap.recycle()
+                it.toByteArray()
+            }
+            repeat(7) { d.importer.import(created.id, "IMAGE") { ByteArrayInputStream(bytes) } }
+            val rows = d.documents.observePages(created.id).first()
+            rows.forEachIndexed { i, row ->
+                val size = if (i == 6) com.kitsunescan.engine.output.MmSize(51.0, 50.0)
+                else com.kitsunescan.engine.output.MmSize(50.0, 50.0)
+                val draft = d.documents.beginDraft(row.id)
+                val next = d.documents.savePhysicalSize(draft, size)
+                d.documents.commitDraft(row.id, next.token, next.generation)
+            }
+            created.id to rows.map { it.id }
+        }
+        click("document-$doc")
+        await("pages-grid")
+        // Select original pages 3 (index 2) and 7 (index 6).
+        ui.onNodeWithTag("pages-grid").performScrollToNode(hasTestTag("page-${pageIds[2]}"))
+        ui.onNodeWithTag("page-${pageIds[2]}").performSemanticsAction(SemanticsActions.OnLongClick)
+        await("selection-delete")
+        ui.onNodeWithTag("pages-grid").performScrollToNode(hasTestTag("page-${pageIds[6]}"))
+        click("page-${pageIds[6]}")
+        click("document-print")
+        await("paper-selector")
+        ui.onNodeWithTag("output-mode-ORIGINAL_SIZE").performScrollTo().performClick()
+        ui.onNodeWithTag("output-nup-TWO").performScrollTo().performClick()
+        ui.onNodeWithTag("output-corrected-page-2").assertDoesNotExist()
+        ui.onNodeWithTag("output-corrected-page-3").assertDoesNotExist()
+        ui.onNodeWithTag("output-corrected-page-7").performScrollTo()
+            .assertTextEquals(ui.activity.getString(R.string.output_corrected_page_ratio, 7, 2.0))
+    }
+
     @Test fun outputLayoutRoundTripAndStrictModeValidation() {
         val (doc, _) = seed("Output-"+UUID.randomUUID(), 1)
         click("document-$doc")
@@ -558,16 +707,19 @@ class DocumentHomeDetailTest {
         ui.onNodeWithTag("output-layout-error").performScrollTo()
             .assertTextEquals(ui.activity.getString(R.string.output_unknown_error))
         ui.onNodeWithText(ui.activity.getString(R.string.output_mode_custom)).performScrollTo().performClick()
+        ui.onNodeWithTag("output-basis-BOTH").performScrollTo().performClick()
         // Unlock explicitly to isolate the size limit from an aspect mismatch.
         ui.onNodeWithTag("output-aspect").performScrollTo()
         if(ui.onNodeWithTag("output-aspect").fetchSemanticsNode().config[SemanticsProperties.ToggleableState]==ToggleableState.On){
             ui.onNodeWithTag("output-aspect").performClick()
         }
         ui.onNodeWithTag("output-custom-width").performScrollTo().performTextReplacement("1000")
+        ui.onNodeWithTag("output-custom-width").performImeAction()
         ui.onNodeWithTag("output-layout-error").performScrollTo()
             .assertTextEquals(ui.activity.getString(R.string.output_too_large))
         ui.onNodeWithTag("output-print").assertIsDisplayed().assertIsNotEnabled()
-        ui.onNodeWithTag("output-more").performScrollTo().performClick()
+        ui.onNodeWithTag("output-more").performScrollTo().assertIsDisplayed().performClick()
+        await("output-guides")
         ui.onNodeWithTag("output-guides").performScrollTo()
         if(ui.onNodeWithTag("output-guides").fetchSemanticsNode().config[SemanticsProperties.ToggleableState]==ToggleableState.On){
             ui.onNodeWithTag("output-guides").performClick()
@@ -613,6 +765,11 @@ class DocumentHomeDetailTest {
         ui.onNodeWithTag("output-more").performScrollTo().performClick()
         ui.onNodeWithTag("output-guides").assertDoesNotExist()
         ui.onNodeWithTag("output-mode-CUSTOM_SIZE").performScrollTo().performClick()
+        // New default basis is the long edge: one length, the other edge derived per page.
+        ui.onNodeWithTag("output-custom-length").performScrollTo().assertExists()
+        ui.onNodeWithTag("output-custom-width").assertDoesNotExist()
+        ui.onNodeWithTag("output-print").assertIsEnabled()
+        ui.onNodeWithTag("output-basis-BOTH").performScrollTo().performClick()
         val width = ui.onNodeWithTag("output-custom-width")
         val height = ui.onNodeWithTag("output-custom-height")
         width.performScrollTo().assertTextContains("66.67")

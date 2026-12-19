@@ -359,3 +359,9 @@ Android 端已接入共享预处理、单页和批量选择、Room v6 以及 S36
 ## P1-C2 S04 网格返回定位
 
 基线 503ae6925c9ff0aad4e5274c0d212dcee2cec5cf。采用文档隔离的轻量视口快照与首次有效页面列表初始化网格状态，不保留后台详情组合，不修改缩略图或编辑事务。核心基准 e438452bc2f362eb440531d1c9dfd1fe433d17c0 的 Android CI #355（49461375226）及 Engine merge gate 已通过，固定签名 Standard 和私有 QNN 交付成功。独立 Review 后分离滚动锚点与实际可视范围，补充真实网格连续观测、行间距、延迟/重复 Room 发布、真实空文档、正式版本元数据与缩略图刷新和实际列数变化测试，合并重复设计说明。修正后的完整 CI、视觉产物、固定签名交付及独立差分 Review、真机验收待确认；不宣称新增测试或全部边界已通过。
+
+## 打印 2 合 1 / 4 合 1 与比例报错优化
+
+- 设计文档（`REQUIREMENTS.md`、`PRINT_DESIGN.md`、`UI_DESIGN.md`、`TEST_PLAN.md`）与 Android 实现同步。PR #87（方向匹配与逐页比例报错提示）已通过 CI 并合并（`73a9065`）；可信原件尺寸 0.5%–5% 比例校正、指定尺寸默认长边/宽/高逐页推导及 2 合 1 / 4 合 1 拼版合并在 PR #89 交付，不涉及 Room Schema 与 Native 引擎变动。
+- 2026-12-19 审查与真机反馈修正：修复 N-up 多格校正提示汇总与 ±5%/±0.5% 浮点容差边界（`2c1b407`）；新增纯 Kotlin 流式 PDF 1.4 写入器 `StreamingPdfWriter` 移除 120 MP 整批硬上限并修正页码规则（`4e6fa0a`）；第三次 Review 后将 `StreamingPdfWriter` 纸张 `MediaBox`/背景及坐标系改为 4 位小数浮点 pt（`Locale.ROOT`，数字精度远优于 0.001 mm，不影响校准页与 S38），并在 `ScanPrintAdapter` 中经 `SelectedPrintPages` 保留筛选前逻辑页索引映射（`014d47f`）；随后按真机反馈新增统一 M3 模态进度对话框 `OutputProgressDialog` 与 ViewModel 作用域 `OutputExportController`（覆盖导出 PDF/PNG/ZIP、分享准备、相册保存、校准页 PDF 及安全 SAF 复制，300 ms 延迟显示、单调计时、固定「取消」按钮、返回取消、遮罩不关闭、等待清理完成），并新增仅 Debug 启用（`src/debug` vs `src/release` 空实现）的 `KitsunePrintPerf` 打印性能诊断（未改变既有 `changed` 行为或引入 PDF 缓存）。
+- CI 验证、固定签名 APK 交付、独立差分 Review 及真机复验（含大批量真实照片导出、QNN Debug 打印诊断日志采集与物理打印精度量测）均以 PR #89 最新运行记录为准；复验通过前暂缓合并。
