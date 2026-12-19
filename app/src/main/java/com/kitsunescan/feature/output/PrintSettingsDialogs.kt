@@ -244,7 +244,8 @@ private fun PresetSummary(r:LayoutRules,isDefault:Boolean){
     Column(verticalArrangement=Arrangement.spacedBy(2.dp)){
         Text((paper?.name?.replace('_',' ')?:stringResource(R.string.output_custom_paper))+
             " · ${r.paper.width} × ${r.paper.height} mm · $orientation · "+stringResource(modeLabel(r.mode)))
-        Text((if(r.mode==PrintMode.CUSTOM_SIZE)"${r.custom.width} × ${r.custom.height} mm · " else "")+position)
+        Text((if(r.mode==PrintMode.CUSTOM_SIZE)(if(r.basis==CustomBasis.BOTH)"${r.custom.width} × ${r.custom.height} mm"
+            else stringResource(R.string.output_basis_summary,stringResource(when(r.basis){CustomBasis.WIDTH->R.string.output_width;CustomBasis.HEIGHT->R.string.output_height;else->R.string.output_basis_long}),r.length.toString()))+" · " else "")+position)
         Text(stringResource(R.string.output_margins)+": "+listOf(r.margins.left,r.margins.top,r.margins.right,r.margins.bottom).let{
             if(it.distinct().size==1)it.first().toString()+" mm" else it.joinToString(" / ")+" mm"
         })

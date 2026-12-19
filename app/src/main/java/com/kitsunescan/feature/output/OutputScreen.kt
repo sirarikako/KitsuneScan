@@ -19,6 +19,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Dp
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -86,7 +87,7 @@ fun OutputScreen(activity:Activity,data:ScanData,document:DocumentRow,selected:S
     var progress by remember{mutableFloatStateOf(0f)}
     var exportJob by remember{mutableStateOf<Job?>(null)}
     var rulesJson by rememberSaveable{mutableStateOf(OutputPreferences.encode(
-        prefs.presets().firstOrNull{it.name==prefs.defaultPreset()}?.rules?:LayoutRules()))}
+        prefs.presets().firstOrNull{it.name==prefs.defaultPreset()}?.rules?:LayoutRules(basis=CustomBasis.LONG_EDGE)))}
     val rules=remember(rulesJson){OutputPreferences.decode(rulesJson)}
     fun update(value:LayoutRules){rulesJson=OutputPreferences.encode(value)}
     var paperW by rememberSaveable{mutableStateOf(rules.paper.width.toString())}
@@ -94,6 +95,7 @@ fun OutputScreen(activity:Activity,data:ScanData,document:DocumentRow,selected:S
     var suggestSize by rememberSaveable{mutableStateOf(prefs.defaultPreset()==null)}
     var customW by rememberSaveable{mutableStateOf(rules.custom.width.toString())}
     var customH by rememberSaveable{mutableStateOf(rules.custom.height.toString())}
+    var customLen by rememberSaveable{mutableStateOf(rules.length.toString())}
     var left by rememberSaveable{mutableStateOf(rules.margins.left.toString())}
     var top by rememberSaveable{mutableStateOf(rules.margins.top.toString())}
     var right by rememberSaveable{mutableStateOf(rules.margins.right.toString())}
@@ -130,12 +132,13 @@ fun OutputScreen(activity:Activity,data:ScanData,document:DocumentRow,selected:S
         separate=!value.margins.uniform()
         customPaper=matchingPaper(paperW,paperH)==null
         suggestSize=false
-        customW=value.custom.width.toString();customH=value.custom.height.toString()
+        customW=value.custom.width.toString();customH=value.custom.height.toString();customLen=value.length.toString()
         left=value.margins.left.toString();top=value.margins.top.toString();right=value.margins.right.toString();bottom=value.margins.bottom.toString()
     }
     val validRules=runCatching{
         rules.copy(paper=MmSize(paperW.toDouble(),paperH.toDouble()),
-            custom=if(rules.mode==PrintMode.CUSTOM_SIZE)MmSize(customW.toDouble(),customH.toDouble())else rules.custom,
+            custom=if(rules.mode==PrintMode.CUSTOM_SIZE&&rules.basis==CustomBasis.BOTH)MmSize(customW.toDouble(),customH.toDouble())else rules.custom,
+            length=if(rules.mode==PrintMode.CUSTOM_SIZE&&rules.basis!=CustomBasis.BOTH)customLen.toDouble()else rules.length,
             margins=Margins(left.toDouble(),top.toDouble(),right.toDouble(),bottom.toDouble()))
     }.getOrNull()
 
@@ -308,7 +311,7 @@ fun OutputScreen(activity:Activity,data:ScanData,document:DocumentRow,selected:S
                         else {
                             val r=validRules
                             val safe=MmRect(r.margins.left,r.margins.top,r.paper.width-r.margins.right,r.paper.height-r.margins.bottom)
-                            val target=when(r.mode){PrintMode.CUSTOM_SIZE->r.custom;PrintMode.ORIGINAL_SIZE->g.physicalWidthMm?.let{MmSize(it,checkNotNull(g.physicalHeightMm))};else->null}
+                            val target=when(r.mode){PrintMode.CUSTOM_SIZE->PrintLayout.customTarget(r,g.width,g.height);PrintMode.ORIGINAL_SIZE->g.physicalWidthMm?.let{MmSize(it,checkNotNull(g.physicalHeightMm))};else->null}
                             val shown=if(target!=null&&safe.width>0&&safe.height>0){
                                 val x=safe.left+(safe.width-target.width)*r.horizontal
                                 val y=safe.top+(safe.height-target.height)*r.vertical
@@ -348,6 +351,7 @@ fun OutputScreen(activity:Activity,data:ScanData,document:DocumentRow,selected:S
                                     style=MaterialTheme.typography.bodySmall,textAlign=androidx.compose.ui.text.style.TextAlign.End)
                             }
                         }
+                        pagePlacement?.correction?.let{Text(stringResource(R.string.output_corrected_ratio,it*100),style=MaterialTheme.typography.bodySmall,modifier=Modifier.testTag("output-corrected"))}
                         if(!printing||snapshots.size>1)Row(Modifier.fillMaxWidth().testTag("output-pages"),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.Center){
                             ScanIconButton(ScanIcon.PREVIOUS,stringResource(R.string.action_previous),{index--},enabled=available&&index>0)
                             Text("${index+1} / ${snapshots.size}",Modifier.padding(horizontal=16.dp))
@@ -406,21 +410,39 @@ fun OutputScreen(activity:Activity,data:ScanData,document:DocumentRow,selected:S
                             if(rules.mode==PrintMode.CUSTOM_SIZE){
                                 val aspect=g.width.toDouble()/g.height
                                 if(customPaper)Text(stringResource(R.string.output_custom_size),style=MaterialTheme.typography.titleSmall)
-                                NumberFieldPair { field ->
-                                    NumberField(customW,{v->customW=v;if(rules.keepAspect)v.toDoubleOrNull()?.let{customH=format(it/aspect)}},stringResource(R.string.output_width),field.testTag("output-custom-width"),enabled=available)
-                                    NumberField(customH,{v->customH=v;if(rules.keepAspect)v.toDoubleOrNull()?.let{customW=format(it*aspect)}},stringResource(R.string.output_height),field.testTag("output-custom-height"),enabled=available)
+                                Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(6.dp)){
+                                    listOf(CustomBasis.LONG_EDGE to R.string.output_basis_long,CustomBasis.WIDTH to R.string.output_width,
+                                        CustomBasis.HEIGHT to R.string.output_height,CustomBasis.BOTH to R.string.output_basis_both).forEach{(b,label)->
+                                        FilterChip(selected=rules.basis==b,enabled=available,onClick={update(rules.copy(basis=b))},
+                                            label={Text(stringResource(label))},modifier=Modifier.testTag("output-basis-${b.name}"))
+                                    }
+                                }
+                                if(rules.basis==CustomBasis.BOTH){
+                                    NumberFieldPair { field ->
+                                        NumberField(customW,{v->customW=v;if(rules.keepAspect)v.toDoubleOrNull()?.let{customH=format(it/aspect)}},stringResource(R.string.output_width),field.testTag("output-custom-width"),enabled=available)
+                                        NumberField(customH,{v->customH=v;if(rules.keepAspect)v.toDoubleOrNull()?.let{customW=format(it*aspect)}},stringResource(R.string.output_height),field.testTag("output-custom-height"),enabled=available)
+                                    }
+                                }else{
+                                    NumberField(customLen,{customLen=it},stringResource(when(rules.basis){CustomBasis.WIDTH->R.string.output_width;CustomBasis.HEIGHT->R.string.output_height;else->R.string.output_basis_long}),
+                                        Modifier.fillMaxWidth().testTag("output-custom-length"),enabled=available)
+                                    PrintLayout.customTarget(validRules?:rules,g.width,g.height)?.let{
+                                        Text(stringResource(R.string.output_derived_size,format(it.width),format(it.height)),style=MaterialTheme.typography.bodySmall)
+                                    }
                                 }
                             }
-                            if(rules.mode==PrintMode.CUSTOM_SIZE || rules.mode==PrintMode.ORIGINAL_SIZE || more || !rules.keepAspect){
+                            val derivedCustom=rules.mode==PrintMode.CUSTOM_SIZE&&rules.basis!=CustomBasis.BOTH
+                            if(!derivedCustom&&(rules.mode==PrintMode.CUSTOM_SIZE || rules.mode==PrintMode.ORIGINAL_SIZE || more || !rules.keepAspect)){
                                 PrintSwitch(stringResource(R.string.output_aspect),rules.keepAspect,available,"output-aspect"){
                                     update(rules.copy(keepAspect=it))
                                 }
                             }
-                            if(!rules.keepAspect)Text(stringResource(R.string.output_stretch_warning),color=MaterialTheme.colorScheme.error)
+                            if(!rules.keepAspect&&!derivedCustom)Text(stringResource(R.string.output_stretch_warning),color=MaterialTheme.colorScheme.error)
                             if(validRules==null)Text(invalidFields,color=MaterialTheme.colorScheme.error)
                             failure?.let{LayoutFailureNotice(it.first,it.second,index,available,{i->index=i},
                                 if(rules.mode==PrintMode.CUSTOM_SIZE){{customW=customH.also{customH=customW}}}else null,
-                                if(rules.mode==PrintMode.ORIGINAL_SIZE){{i->index=i;showSize=true}}else null)}
+                                if(rules.mode==PrintMode.ORIGINAL_SIZE){{i->index=i;showSize=true}}else null,
+                                if(rules.mode==PrintMode.CUSTOM_SIZE&&rules.basis==CustomBasis.BOTH){{customW.toDoubleOrNull()?.let{w->it.second.pixelAspect?.let{a->customH=format(w/a)}}}}else null,
+                                if(rules.mode==PrintMode.CUSTOM_SIZE&&rules.basis==CustomBasis.BOTH){{customH.toDoubleOrNull()?.let{h->it.second.pixelAspect?.let{a->customW=format(h*a)}}}}else null)}
                             HorizontalDivider()
                             val position=if(manual)stringResource(R.string.output_manual) else stringResource(R.string.output_center)
                             val marginSummary=if(separate)stringResource(R.string.output_individual) else "$left mm"
@@ -469,7 +491,7 @@ fun OutputScreen(activity:Activity,data:ScanData,document:DocumentRow,selected:S
 /** Names the failing page and the real deviation; offers jump/swap/fix shortcuts for aspect mismatches. */
 @Composable
 private fun LayoutFailureNotice(pageIndex:Int,e:LayoutException,current:Int,enabled:Boolean,goTo:(Int)->Unit,
-    swapCustom:(()->Unit)?,fixOriginal:((Int)->Unit)?){
+    swapCustom:(()->Unit)?,fixOriginal:((Int)->Unit)?,heightFromWidth:(()->Unit)?=null,widthFromHeight:(()->Unit)?=null){
     val number=pageIndex+1
     val aspectKnown=e.problem==LayoutProblem.ASPECT_MISMATCH&&e.pixelAspect!=null&&e.targetAspect!=null
     val message=if(aspectKnown){
@@ -482,6 +504,8 @@ private fun LayoutFailureNotice(pageIndex:Int,e:LayoutException,current:Int,enab
         Row(horizontalArrangement=Arrangement.spacedBy(8.dp)){
             if(pageIndex!=current)TextButton(enabled=enabled,onClick={goTo(pageIndex)}){Text(stringResource(R.string.output_go_to_page))}
             if(aspectKnown&&e.swapExplains&&swapCustom!=null)TextButton(enabled=enabled,onClick=swapCustom,modifier=Modifier.testTag("output-swap-size")){Text(stringResource(R.string.output_rotate_paper))}
+            if(aspectKnown&&heightFromWidth!=null)TextButton(enabled=enabled,onClick=heightFromWidth,modifier=Modifier.testTag("output-height-from-width")){Text(stringResource(R.string.output_fix_height_by_width))}
+            if(aspectKnown&&widthFromHeight!=null)TextButton(enabled=enabled,onClick=widthFromHeight,modifier=Modifier.testTag("output-width-from-height")){Text(stringResource(R.string.output_fix_width_by_height))}
             if(e.problem==LayoutProblem.ASPECT_MISMATCH&&fixOriginal!=null)TextButton(enabled=enabled,onClick={fixOriginal(pageIndex)},modifier=Modifier.testTag("output-fix-original")){Text(stringResource(R.string.output_fix_original_size))}
         }
     }

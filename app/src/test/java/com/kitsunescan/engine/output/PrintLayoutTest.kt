@@ -64,4 +64,31 @@ class PrintLayoutTest {
         assertFalse(checkNotNull(off).swapExplains)
         assertEquals(1.0/3/2-1,off.deviation!!,1e-9)
     }
+    @Test fun trustedOriginalAbsorbsSmallEstimationError(){
+        val r=LayoutRules(paper=Paper.A3.mm,mode=PrintMode.ORIGINAL_SIZE)
+        val a4=MmSize(210.0,297.0)
+        // Pixel ratio 0.7 vs A4 0.7071 → +1.0 %.
+        val trusted=PrintLayout.solve(r,2100,3000,a4,trustedOriginal=true)
+        assertEquals(210.0,trusted.image.width,1e-8);assertEquals(297.0,trusted.image.height,1e-8)
+        assertEquals(a4.aspect/(2100.0/3000)-1.0,trusted.correction!!,1e-9)
+        reject(LayoutProblem.ASPECT_MISMATCH){PrintLayout.solve(r,2100,3000,a4)} // inherited default stays strict
+        // 10 % off is beyond the correction limit even when confirmed.
+        reject(LayoutProblem.ASPECT_MISMATCH){PrintLayout.solve(r,2100,3300,a4,trustedOriginal=true)}
+        assertNull(PrintLayout.solve(r,2100,2970,a4,trustedOriginal=true).correction)
+    }
+    @Test fun customBasisDerivesEachPageWithoutMismatch(){
+        val r=LayoutRules(paper=Paper.A3.mm,mode=PrintMode.CUSTOM_SIZE,basis=CustomBasis.LONG_EDGE,length=150.0)
+        val portrait=PrintLayout.solve(r,2000,3000,null).image
+        assertEquals(150.0,portrait.height,1e-8);assertEquals(100.0,portrait.width,1e-8)
+        val landscape=PrintLayout.solve(r,3000,2000,null).image
+        assertEquals(150.0,landscape.width,1e-8);assertEquals(100.0,landscape.height,1e-8)
+        val w=PrintLayout.solve(r.copy(basis=CustomBasis.WIDTH,length=80.0),2000,3000,null).image
+        assertEquals(80.0,w.width,1e-8);assertEquals(120.0,w.height,1e-8)
+        val h=PrintLayout.solve(r.copy(basis=CustomBasis.HEIGHT,length=90.0),2000,3000,null).image
+        assertEquals(60.0,h.width,1e-8);assertEquals(90.0,h.height,1e-8)
+        // Strict: never shrinks to fit.
+        reject(LayoutProblem.TOO_LARGE){PrintLayout.solve(r.copy(paper=Paper.A4.mm,length=400.0),2000,3000,null)}
+        // Extreme ratios leave the supported range rather than crash.
+        reject(LayoutProblem.TOO_LARGE){PrintLayout.solve(r.copy(length=1500.0),1000,100000,null)}
+    }
 }

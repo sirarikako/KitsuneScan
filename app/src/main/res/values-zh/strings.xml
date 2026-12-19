@@ -667,4 +667,11 @@
     <string name="output_swap_page_error">第 %1$d 页：方向疑似相反（像素比例 %2$.3f，目标 %3$.3f）。</string>
     <string name="output_go_to_page">跳到该页</string>
     <string name="output_fix_original_size">修正原件尺寸</string>
+    <string name="output_basis_long">长边</string>
+    <string name="output_basis_both">宽 × 高</string>
+    <string name="output_derived_size">本页尺寸：%1$s × %2$s mm</string>
+    <string name="output_corrected_ratio">已按原件尺寸校正比例 %1$+.1f%%。</string>
+    <string name="output_fix_height_by_width">按宽度修正高度</string>
+    <string name="output_fix_width_by_height">按高度修正宽度</string>
+    <string name="output_basis_summary">%1$s %2$s mm</string>
 </resources>

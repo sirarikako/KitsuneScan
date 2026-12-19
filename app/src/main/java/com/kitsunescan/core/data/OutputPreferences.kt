@@ -63,12 +63,16 @@ class OutputPreferences(context:Context) {
         fun encode(r:LayoutRules)=JSONObject().put("w",r.paper.width).put("h",r.paper.height)
             .put("mode",r.mode.name).put("cw",r.custom.width).put("ch",r.custom.height)
             .put("l",r.margins.left).put("t",r.margins.top).put("r",r.margins.right).put("b",r.margins.bottom)
-            .put("aspect",r.keepAspect).put("x",r.horizontal).put("y",r.vertical).toString()
+            .put("aspect",r.keepAspect).put("x",r.horizontal).put("y",r.vertical)
+            .put("basis",r.basis.name).put("len",r.length).toString()
         fun decode(s:String):LayoutRules {
             val j=JSONObject(s)
             return LayoutRules(MmSize(j.getDouble("w"),j.getDouble("h")),PrintMode.valueOf(j.getString("mode")),
                 MmSize(j.getDouble("cw"),j.getDouble("ch")),Margins(j.getDouble("l"),j.getDouble("t"),j.getDouble("r"),j.getDouble("b")),
-                j.getBoolean("aspect"),j.getDouble("x"),j.getDouble("y"))
+                j.getBoolean("aspect"),j.getDouble("x"),j.getDouble("y"),
+                // Presets saved before the basis option keep their explicit width × height.
+                runCatching{CustomBasis.valueOf(j.getString("basis"))}.getOrDefault(CustomBasis.BOTH),
+                j.optDouble("len",100.0).takeIf{it.isFinite()&&it in 1.0..2000.0}?:100.0)
         }
     }
 }
