@@ -6,6 +6,40 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class PrintPerfTest {
+    private fun PrintPerfSession.WriteHandle.onPage(i: Int, width: Int, height: Int, renderMs: Long, encodeMs: Long) {
+        onRenderStarted(i)
+        onRendered(i, width, height, renderMs)
+        onEncodeFinished(i, encodeMs, completed = true)
+    }
+
+    @Test fun retriesDistinguishRequestsRendersAndCompletedPdfs() {
+        val logs = mutableListOf<String>()
+        val session = PrintPerfSession(1, 1, 1, 1, { 0L }, { logs.add(it) })
+        fun request(active: Boolean = false) =
+            session.beginWrite("[0]", listOf(0), listOf(0), layoutKey(), active)
+        session.finishWrite(request(true), PrintWriteResult.REJECTED_ACTIVE)
+        session.finishWrite(request(), PrintWriteResult.CANCELLED)
+        val interrupted = request()
+        interrupted.onRenderStarted(0)
+        interrupted.onRendered(0, 3000, 4000, 30)
+        interrupted.onEncodeFinished(0, 7, completed = false)
+        session.finishWrite(interrupted, PrintWriteResult.CANCELLED)
+        val copiedPartly = request()
+        copiedPartly.onPage(0, 3000, 4000, 40, 15)
+        session.finishWrite(copiedPartly, PrintWriteResult.CANCELLED, fileBytes = 123)
+        val retry = request()
+        retry.onPage(0, 3000, 4000, 20, 10)
+        session.onFinish()
+        assertFalse(logs.any { it.contains(" FINISH ") })
+        session.finishWrite(retry, PrintWriteResult.SUCCESS, fileBytes = 123)
+        val summary = logs.last()
+        assertTrue(summary, summary.contains("writes=5 success=1 cancelled=3 failed=1"))
+        assertTrue(summary, summary.contains("sameRequestRepeats=4 renderStarts=3 encoded=2"))
+        assertTrue(summary, summary.contains("samePayloadRepeats=1 rendered=3 repeated=2"))
+        assertTrue(summary, summary.contains("renderMs=90 encodeMs=32"))
+        assertTrue(logs.any { it.contains("write=3 page=1 encodeMs=7 encoded=false") })
+    }
+
     private fun attr(
         widthMm: Double = 210.0,
         heightMm: Double = 297.0,
@@ -135,7 +169,7 @@ class PrintPerfTest {
         val finishLine = logs.last()
         assertTrue(finishLine, finishLine.contains("layouts=4 repeatLayouts=1"))
         assertTrue(finishLine, finishLine.contains("writes=5 success=3 cancelled=1 failed=1"))
-        assertTrue(finishLine, finishLine.contains("samePayloadRepeats=2"))
+        assertTrue(finishLine, finishLine.contains("samePayloadRepeats=1"))
         assertTrue(finishLine, finishLine.contains("rendered=11 repeated=7 repeatedPages=[1..4]"))
         assertTrue(finishLine, finishLine.contains("renderMs=104 encodeMs=193 finalizeMs=30 copyMs=50"))
         assertTrue(finishLine, finishLine.contains("sessionMs=5000"))

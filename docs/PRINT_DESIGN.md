@@ -36,7 +36,7 @@ PdfExporter 独立接口；Lab 比较 Android PdfDocument、成熟 PDF 库、必
 
 PDF、系统打印和 S10 保存 PDF 复用同一份 mm 版式；导出页及默认预设分享 PDF 同样适用。拼版时每页按其放置尺寸以 300 DPI 渲染（只缩小，不放大），1 合 1 仍保持源分辨率。系统打印以纸张为页，页范围按纸张索引（非连续选择保留对应整张及末张空格，渲染报错时按筛选前映射回原文档实际页码或多文档合并输出序号），逐格检查系统最小边距。校准页、PNG/ZIP 和 S38 证件排版不受影响。预览以整张纸显示当前一组页，翻页按张；2/4 合 1 汇总当前纸张所有已校正页面的带符号百分比（单文档显示原文档实际页码，多文档合并明确标注合并输出序号）。
 
-- 系统打印诊断（仅 Debug：`standardDebug` / `qnnDebug` 经 `app/src/debug/.../PrintPerfLog.kt` 启用，Tag `KitsunePrintPerf`；Release 为空实现零开销）：按打印会话隔离 `sessionId`，记录不含文档名、路径、URI 或页 ID 的 `PrintAttributes` 差异、`contentChanged` vs 当前 `changed`（保留 `oldAttributes != newAttributes` 既有行为待真机日志核实）、页范围、重复写入/重复渲染（`samePayloadRepeats` 计入取消/拒绝后的同范围重试）、互斥分阶段耗时（`renderMs` / `encodeMs` / `finalizeMs` / `copyMs`，由外层 `totalMs` 包络）、Java/Native 堆快照及 `FINISH` 汇总。当前仅做诊断，不引入 PDF 缓存。SAF 复制仅在打开前确认为 `content://` 且大小为 0 字节的目标时于取消/失败后尝试删除，绝不删除用户已有非空或未知大小文件。
+- 系统打印诊断（仅 Debug：`standardDebug` / `qnnDebug` 经 `app/src/debug/.../PrintPerfLog.kt` 启用，Tag `KitsunePrintPerf`；Release 为空实现零开销）：按打印会话隔离 `sessionId`，记录不含文档名、路径、URI 或页 ID 的 `PrintAttributes` 差异、`contentChanged` vs 当前 `changed`（保留 `oldAttributes != newAttributes` 既有行为待真机日志核实）、页范围、重复写入/重复渲染（`sameRequestRepeats` 统计同版式同范围请求，含取消及拒绝；`samePayloadRepeats` 只统计重复完整生成的 PDF，包含生成后传输取消；`success` 统计成功回调）。`renderStarts`、`rendered`、`encoded` 分别统计渲染开始、渲染完成和编码完成，编码中断仍保留已完成的渲染记录。另记录互斥分阶段耗时（`renderMs` / `encodeMs` / `finalizeMs` / `copyMs`，由外层 `totalMs` 包络）、Java/Native 堆快照及 `FINISH` 汇总。当前仅做诊断，不引入 PDF 缓存。SAF 复制仅在打开前确认为 `content://` 且大小为 0 字节的目标时于取消/失败后尝试删除，绝不删除用户已有非空或未知大小文件。
 
 ## S38 证件排版
 

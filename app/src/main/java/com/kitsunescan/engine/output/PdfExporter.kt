@@ -210,6 +210,7 @@ class NativePdfExporter(private val renderer:PageRenderer):PdfExporter {
                     catch (e: IllegalArgumentException) {
                         throw PdfExportException(PdfExportProblem.PAGE_TOO_LARGE,pageNumber=pageNo,cause=e)
                     }
+                    perfSink?.onRenderStarted(i)
                     val renderStart=if(measurePerf) PrintPerfLog.nowNanos() else 0L
                     val bmp=try {
                         renderer.render(pages[i].snapshot,spec)
@@ -222,30 +223,23 @@ class NativePdfExporter(private val renderer:PageRenderer):PdfExporter {
                         throw PdfExportException(if(isNoSpaceError(e)) PdfExportProblem.NO_SPACE else PdfExportProblem.PAGE_FAILED,pageNumber=pageNo,cause=e)
                     }
                     val renderEnd=if(measurePerf) PrintPerfLog.nowNanos() else 0L
-                    val bmpW=bmp.width
-                    val bmpH=bmp.height
-                    val encodeStart=if(measurePerf) PrintPerfLog.nowNanos() else 0L
                     try {
+                        perfSink?.onRendered(i,bmp.width,bmp.height,(renderEnd-renderStart).coerceAtLeast(0L)/1_000_000L)
                         val imageRect=pdfRect(placement.image)
                         val clipRect=if(placement.clip) pdfRect(placement.safe) else null
-                        sheet.drawImage(BitmapRgbRaster(bmp),imageRect,clipRect){
-                            ctx.ensureActive()
+                        val encodeStart=if(measurePerf) PrintPerfLog.nowNanos() else 0L
+                        var encoded=false
+                        try {
+                            sheet.drawImage(BitmapRgbRaster(bmp),imageRect,clipRect){ ctx.ensureActive() }
+                            encoded=true
+                        } finally {
+                            perfSink?.onEncodeFinished(i,(PrintPerfLog.nowNanos()-encodeStart).coerceAtLeast(0L)/1_000_000L,encoded)
                         }
                     } catch (e: CancellationException) { throw e }
                     catch (e: PdfExportException) { throw e }
                     catch (e: Exception) {
                         throw PdfExportException(if(isNoSpaceError(e)) PdfExportProblem.NO_SPACE else PdfExportProblem.WRITE_FAILED,pageNumber=pageNo,cause=e)
                     } finally { bmp.recycle() }
-                    if(measurePerf){
-                        val encodeEnd=PrintPerfLog.nowNanos()
-                        perfSink?.onPage(
-                            subsetIndex=i,
-                            widthPx=bmpW,
-                            heightPx=bmpH,
-                            renderMs=(renderEnd-renderStart).coerceAtLeast(0L)/1_000_000L,
-                            encodeMs=(encodeEnd-encodeStart).coerceAtLeast(0L)/1_000_000L
-                        )
-                    }
                     progress(pageNo,pages.size)
                     if(pageNo==pages.size) onEvent?.invoke(ExportProgressEvent.FinalizingPdf)
                 }
@@ -308,7 +302,7 @@ class NativePdfExporter(private val renderer:PageRenderer):PdfExporter {
             FileOutputStream(target).use{pdf.writeTo(it);it.fd.sync()}
             if(measurePerf){
                 val writeEnd=PrintPerfLog.nowNanos()
-                perfSink?.onPage(0,wPt,hPt,0L,(drawEnd-drawStart).coerceAtLeast(0L)/1_000_000L)
+                perfSink?.onEncodeFinished(0,(drawEnd-drawStart).coerceAtLeast(0L)/1_000_000L,true)
                 perfSink?.onFinalize((writeEnd-writeStart).coerceAtLeast(0L)/1_000_000L)
             }
         }catch(e:Throwable){target.delete();throw e}

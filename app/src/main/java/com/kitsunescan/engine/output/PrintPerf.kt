@@ -1,7 +1,6 @@
 package com.kitsunescan.engine.output
 
 import java.util.Locale
-import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 
 internal object PrintPerfIds {
@@ -76,7 +75,9 @@ internal data class PrintLayoutKey(
 internal enum class PrintWriteResult { SUCCESS, CANCELLED, FAILED, REJECTED_ACTIVE, REJECTED_INVALID }
 
 internal interface PrintWritePerfSink {
-    fun onPage(subsetIndex: Int, widthPx: Int, heightPx: Int, renderMs: Long, encodeMs: Long)
+    fun onRenderStarted(subsetIndex: Int)
+    fun onRendered(subsetIndex: Int, widthPx: Int, heightPx: Int, renderMs: Long)
+    fun onEncodeFinished(subsetIndex: Int, encodeMs: Long, completed: Boolean)
     fun onFinalize(finalizeMs: Long)
 }
 
@@ -94,7 +95,8 @@ internal class PrintPerfSession(
     private val heapProvider: () -> String = { "" }
 ) {
     private val lock = Any()
-    private val finished = AtomicBoolean(false)
+    private var finishRequested = false
+    private var finished = false
     private var started = false
     private var startNanos = 0L
 
@@ -107,6 +109,10 @@ internal class PrintPerfSession(
     private var successWrites = 0
     private var cancelledWrites = 0
     private var failedWrites = 0
+    private var sameRequestRepeats = 0
+    private var totalRenderStarts = 0
+    private var totalEncodedPages = 0
+    private val generatedPayloads = mutableSetOf<Pair<PrintLayoutKey?, List<Int>>>()
     private var samePayloadRepeatWrites = 0
     private var activeWriteCount = 0
 
@@ -179,38 +185,52 @@ internal class PrintPerfSession(
     internal inner class WriteHandle(
         val writeId: Int,
         val startNanos: Long,
-        private val logicalPageIndices: List<Int>,
+        val payloadKey: Pair<PrintLayoutKey?, List<Int>>,
         private val calibration: Boolean
     ) : PrintWritePerfSink {
         var renderMs: Long = 0L
         var encodeMs: Long = 0L
         var finalizeMs: Long = 0L
         var copyMs: Long = 0L
+        private val logicalPageIndices get() = payloadKey.second
+        var renderStarts = 0
+        var encodedCount = 0
         var renderedCount: Int = 0
         var repeatedCount: Int = 0
         private var closed = false
 
-        override fun onPage(subsetIndex: Int, widthPx: Int, heightPx: Int, renderMs: Long, encodeMs: Long) {
+        private fun pageTag(index: Int) =
+            if (calibration) "calibration=1" else "page=${logicalPageIndices[index] + 1}"
+
+        override fun onRenderStarted(subsetIndex: Int) {
+            synchronized(lock) { renderStarts++ }
+            sink("session=$sessionId write=$writeId ${pageTag(subsetIndex)} render=START")
+        }
+
+        override fun onRendered(subsetIndex: Int, widthPx: Int, heightPx: Int, renderMs: Long) {
             val safeRender = renderMs.coerceAtLeast(0L)
-            val safeEncode = encodeMs.coerceAtLeast(0L)
-            val logicalIndex = logicalPageIndices.getOrNull(subsetIndex) ?: subsetIndex
-            val logicalNumber = logicalIndex + 1
+            val logicalIndex = logicalPageIndices[subsetIndex]
             val isRepeat: Boolean
             synchronized(lock) {
                 this.renderMs += safeRender
-                this.encodeMs += safeEncode
                 this.renderedCount++
                 isRepeat = !renderedLogicalPages.add(logicalIndex)
                 if (isRepeat) {
                     this.repeatedCount++
-                    repeatedLogicalPages.add(logicalNumber)
+                    repeatedLogicalPages.add(logicalIndex + 1)
                 }
             }
-            val tag = if (calibration) "calibration=1" else "page=$logicalNumber"
-            sink(
-                "session=$sessionId write=$writeId $tag px=${widthPx}x$heightPx " +
-                    "renderMs=$safeRender encodeMs=$safeEncode repeated=$isRepeat"
-            )
+            sink("session=$sessionId write=$writeId ${pageTag(subsetIndex)} px=${widthPx}x$heightPx " +
+                "renderMs=$safeRender repeated=$isRepeat")
+        }
+
+        override fun onEncodeFinished(subsetIndex: Int, encodeMs: Long, completed: Boolean) {
+            val elapsed = encodeMs.coerceAtLeast(0L)
+            synchronized(lock) {
+                this.encodeMs += elapsed
+                if (completed) encodedCount++
+            }
+            sink("session=$sessionId write=$writeId ${pageTag(subsetIndex)} encodeMs=$elapsed encoded=$completed")
         }
 
         override fun onFinalize(finalizeMs: Long) {
@@ -252,13 +272,13 @@ internal class PrintPerfSession(
             val payloadKey = layoutKey to logicalPageIndices
             val sameAsWrite = previousWritePayloads[payloadKey]
             if (sameAsWrite != null) {
-                samePayloadRepeatWrites++
+                sameRequestRepeats++
             } else {
                 previousWritePayloads[payloadKey] = id
             }
             val start = clockNanos()
             activeWriteCount++
-            handle = WriteHandle(id, start, logicalPageIndices, calibration)
+            handle = WriteHandle(id, start, payloadKey, calibration)
             val sheetDesc = "${formatIndexRanges(sheetIndices)}(${sheetIndices.size})"
             line = "session=$sessionId write=$id start ranges=$rangesText sheets=$sheetDesc " +
                 "pages=${logicalPageIndices.size} sameAsWrite=${sameAsWrite ?: "none"} " +
@@ -286,6 +306,11 @@ internal class PrintPerfSession(
             totalEncodeMs += handle.encodeMs
             totalFinalizeMs += handle.finalizeMs
             totalCopyMs += handle.copyMs
+            // The adapter captures fileBytes only after the exporter returns, before copying to Android.
+            // A cancelled copy can still represent a fully generated PDF.
+            if (fileBytes > 0 && !generatedPayloads.add(handle.payloadKey)) samePayloadRepeatWrites++
+            totalRenderStarts += handle.renderStarts
+            totalEncodedPages += handle.encodedCount
             totalRenderedPages += handle.renderedCount
             totalRepeatedPages += handle.repeatedCount
             when (result) {
@@ -295,18 +320,26 @@ internal class PrintPerfSession(
             }
             statsLine = "session=$sessionId write=${handle.writeId} renderMs=${handle.renderMs} " +
                 "encodeMs=${handle.encodeMs} finalizeMs=${handle.finalizeMs} copyMs=${handle.copyMs} " +
-                "fileBytes=$fileBytes rendered=${handle.renderedCount} repeated=${handle.repeatedCount}${heapSuffix()}"
+                "fileBytes=$fileBytes renderStarts=${handle.renderStarts} encoded=${handle.encodedCount} rendered=${handle.renderedCount} repeated=${handle.repeatedCount}${heapSuffix()}"
             resultLine = "session=$sessionId write=${handle.writeId} result=$result " +
                 "callbackRanges=$callbackRangesText totalMs=$totalMs"
         }
         sink(statsLine)
         sink(resultLine)
+        finishIfIdle()
     }
 
     fun onFinish() {
-        if (!finished.compareAndSet(false, true)) return
+        synchronized(lock) { finishRequested = true }
+        finishIfIdle()
+    }
+
+    // Android may finish the session before the cancelled writer reaches its finally block.
+    private fun finishIfIdle() {
         val line: String
         synchronized(lock) {
+            if (!finishRequested || finished || activeWriteCount > 0) return
+            finished = true
             val start = ensureStartedLocked()
             val sessionMs = elapsedMs(start)
             val computeMs = (totalLayoutMs + totalWriteWallMs).coerceAtMost(sessionMs)
@@ -314,6 +347,7 @@ internal class PrintPerfSession(
             val repeatedDesc = if (repeatedLogicalPages.isEmpty()) "none" else formatIndexRanges(repeatedLogicalPages.toList())
             line = "session=$sessionId FINISH layouts=$layoutCount repeatLayouts=$repeatLayoutCount " +
                 "writes=$writeCount success=$successWrites cancelled=$cancelledWrites failed=$failedWrites " +
+                "sameRequestRepeats=$sameRequestRepeats renderStarts=$totalRenderStarts encoded=$totalEncodedPages " +
                 "samePayloadRepeats=$samePayloadRepeatWrites rendered=$totalRenderedPages " +
                 "repeated=$totalRepeatedPages repeatedPages=$repeatedDesc " +
                 "renderMs=$totalRenderMs encodeMs=$totalEncodeMs finalizeMs=$totalFinalizeMs copyMs=$totalCopyMs " +

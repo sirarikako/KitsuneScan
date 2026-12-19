@@ -21,7 +21,6 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -148,12 +147,10 @@ internal class OutputExportController : ViewModel() {
                     else e.message ?: app.getString(R.string.output_failed)
                 )
             } finally {
-                if (!handedOff) {
-                    val temp = file
-                    if (temp != null) withContext(NonCancellable + Dispatchers.IO) { temp.delete() }
+                finishOutputTask(if (handedOff) null else file) {
+                    if (activeJob === currentJob) activeJob = null
+                    nextState?.let { mutableState.value = it }
                 }
-                if (activeJob === currentJob) activeJob = null
-                nextState?.let { mutableState.value = it }
             }
         }
         activeJob = currentJob
@@ -211,12 +208,10 @@ internal class OutputExportController : ViewModel() {
             } catch (_: Exception) {
                 nextState = UiState(error = app.getString(R.string.output_failed))
             } finally {
-                if (!handedOff) {
-                    val f = temp
-                    if (f != null) withContext(NonCancellable + Dispatchers.IO) { f.delete() }
+                finishOutputTask(if (handedOff) null else temp) {
+                    if (activeJob === currentJob) activeJob = null
+                    nextState?.let { mutableState.value = it }
                 }
-                if (activeJob === currentJob) activeJob = null
-                nextState?.let { mutableState.value = it }
             }
         }
         activeJob = currentJob
@@ -271,9 +266,10 @@ internal class OutputExportController : ViewModel() {
                     else e.message ?: app.getString(R.string.output_failed)
                 )
             } finally {
-                withContext(NonCancellable + Dispatchers.IO) { sourceFile.delete() }
-                if (activeJob === currentJob) activeJob = null
-                nextState?.let { mutableState.value = it }
+                finishOutputTask(sourceFile) {
+                    if (activeJob === currentJob) activeJob = null
+                    nextState?.let { mutableState.value = it }
+                }
             }
         }
         activeJob = currentJob

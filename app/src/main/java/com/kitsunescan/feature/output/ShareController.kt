@@ -15,7 +15,6 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -206,12 +205,10 @@ internal class ShareController(
                 }
                 if (error is CancellationException) throw error
             } finally {
-                savedState["shareRunning"] = false
-                val temporaryFolder = folder
-                if (!keepFolder && temporaryFolder != null) withContext(NonCancellable + Dispatchers.IO) {
-                    temporaryFolder.deleteRecursively()
+                finishOutputTask(if (keepFolder) null else folder, directory = true) {
+                    savedState["shareRunning"] = false
+                    nextState?.let { mutableState.value = it }
                 }
-                nextState?.let { mutableState.value = it }
             }
         }
     }
