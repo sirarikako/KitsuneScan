@@ -6,6 +6,15 @@ import android.content.Intent
 import android.net.Uri
 import android.os.LocaleList
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.tween
+import androidx.navigationevent.NavigationEvent
 import androidx.navigation3.runtime.NavEntry
 import androidx.navigation3.ui.NavDisplay
 import com.kitsunescan.feature.output.CalibrationWork
@@ -99,10 +108,18 @@ fun SettingsScreen(activity: Activity, start: SettingsStart = SettingsStart.HOME
     }
 
     BackHandler(enabled = stack.size == 1) { back() }
-    Box(Modifier.fillMaxSize()) {
+    Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surface)) {
         NavDisplay(
             backStack = stack,
             onBack = ::back,
+            transitionSpec = { settingsSlide(forward = true) },
+            popTransitionSpec = { settingsSlide(forward = false) },
+            predictivePopTransitionSpec = { edge ->
+                // Seek linearly with the gesture. Only the foreground travels a full width.
+                val direction = if (edge == NavigationEvent.EDGE_RIGHT) -1 else 1
+                slideInHorizontally(tween(220, easing = LinearEasing)) { -direction * it / 4 } togetherWith
+                    slideOutHorizontally(tween(220, easing = LinearEasing)) { direction * it }
+            },
             entryProvider = { name ->
                 NavEntry(name) {
                     val page = SettingsPage.restore(name, initialPage)
@@ -129,6 +146,17 @@ fun SettingsScreen(activity: Activity, start: SettingsStart = SettingsStart.HOME
     }
     // Consume before NavDisplay starts an interactive pop while the picker is open.
     BackHandler(enabled = stack.last() == SettingsPage.CALIBRATION.name && calibrationWork.busy) {}
+}
+
+private fun settingsSlide(forward: Boolean): androidx.compose.animation.ContentTransform {
+    val duration = if (forward) 280 else 220
+    val enter = slideInHorizontally(tween(duration, easing = FastOutSlowInEasing)) {
+        if (forward) it / 5 else -it / 10
+    } + fadeIn(tween(duration))
+    val exit = slideOutHorizontally(tween(duration, easing = FastOutSlowInEasing)) {
+        if (forward) -it / 10 else it / 5
+    } + fadeOut(tween(duration))
+    return enter togetherWith exit
 }
 
 @Composable

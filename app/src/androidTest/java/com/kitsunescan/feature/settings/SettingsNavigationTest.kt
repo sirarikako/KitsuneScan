@@ -12,6 +12,7 @@ import com.kitsunescan.R
 import com.kitsunescan.core.designsystem.KitsuneScanTheme
 import com.kitsunescan.core.designsystem.UiPreferences
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 
@@ -36,13 +37,24 @@ class SettingsNavigationTest {
         val licenses = ui.onNodeWithText(activity.getString(R.string.settings_licenses))
         licenses.performScrollTo().performClick()
         val dispatcher = activity.onBackPressedDispatcher
-        ui.runOnIdle {
-            dispatcher.dispatchOnBackStarted(BackEventCompat(0f, 100f, 0f, BackEventCompat.EDGE_LEFT))
-            dispatcher.dispatchOnBackProgressed(BackEventCompat(150f, 100f, 0.55f, BackEventCompat.EDGE_LEFT))
+        val heading = ui.onNodeWithText("Material Icons (Google)")
+        val origin = heading.fetchSemanticsNode().positionInRoot
+        for (edge in listOf(BackEventCompat.EDGE_LEFT, BackEventCompat.EDGE_RIGHT)) {
+            val fromLeft = edge == BackEventCompat.EDGE_LEFT
+            val width = activity.resources.displayMetrics.widthPixels.toFloat()
+            ui.runOnIdle {
+                dispatcher.dispatchOnBackStarted(BackEventCompat(if (fromLeft) 0f else width, 100f, 0f, edge))
+            }
+            ui.runOnIdle {
+                dispatcher.dispatchOnBackProgressed(BackEventCompat(width / 2, 100f, 0.5f, edge))
+            }
+            val midway = heading.fetchSemanticsNode().positionInRoot
+            assertTrue("edge=$edge origin=$origin midway=$midway",
+                if (fromLeft) midway.x > origin.x else midway.x < origin.x)
+            assertEquals(origin.y, midway.y, 1f)
+            ui.runOnIdle { dispatcher.dispatchOnBackCancelled() }
+            assertEquals(origin.x, heading.fetchSemanticsNode().positionInRoot.x, 1f)
         }
-        ui.waitForIdle()
-        ui.runOnIdle { dispatcher.dispatchOnBackCancelled() }
-        ui.onNodeWithText("Material Icons (Google)").assertExists()
         ui.onNodeWithTag("settings-back").performClick()
         licenses.assertIsDisplayed()
         ui.runOnIdle { dispatcher.onBackPressed() }
