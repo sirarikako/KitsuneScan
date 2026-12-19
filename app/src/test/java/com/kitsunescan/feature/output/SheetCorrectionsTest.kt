@@ -90,7 +90,11 @@ class SheetCorrectionsTest {
             outputPage(1, 1000, 1000, MmSize(51.0, 50.0), oneUpRules)
         )
         assertTrue(sheetCorrections(oneUpPages, 0).isEmpty())
-        assertEquals(listOf(2), sheetCorrections(oneUpPages, 1).map { it.pageNumber })
+        assertTrue(sheetCorrections(oneUpPages, 1).isEmpty())
+        val placement = SheetLayout.placement(oneUpPages, 1)
+        assertEquals(50.0, placement.image.width, 1e-9)
+        assertEquals(50.0, placement.image.height, 1e-9)
+        assertEquals(0.02, checkNotNull(placement.originalDeviation), 1e-12)
         assertTrue(sheetCorrections(emptyList(), 0).isEmpty())
         assertTrue(sheetCorrections(oneUpPages, 5).isEmpty())
 
