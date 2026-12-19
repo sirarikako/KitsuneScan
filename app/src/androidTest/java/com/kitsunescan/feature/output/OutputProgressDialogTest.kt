@@ -11,6 +11,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.unit.Density
@@ -46,12 +47,17 @@ class OutputProgressDialogTest {
         ui.setContent {
             val base = LocalContext.current
             val currentConfig = LocalConfiguration.current
-            val zhCtx = remember(base, currentConfig) {
-                base.createConfigurationContext(Configuration(currentConfig).apply {
-                    setLocale(Locale.SIMPLIFIED_CHINESE)
-                })
+            val zhConfig = remember(currentConfig) {
+                Configuration(currentConfig).apply { setLocale(Locale.SIMPLIFIED_CHINESE) }
             }
-            CompositionLocalProvider(LocalContext provides zhCtx) {
+            val zhCtx = remember(base, zhConfig) {
+                base.createConfigurationContext(zhConfig)
+            }
+            CompositionLocalProvider(
+                LocalConfiguration provides zhConfig,
+                LocalContext provides zhCtx,
+                LocalResources provides zhCtx.resources
+            ) {
                 MaterialTheme {
                     state?.let {
                         OutputProgressDialog(

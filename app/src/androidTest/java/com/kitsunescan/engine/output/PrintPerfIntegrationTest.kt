@@ -47,7 +47,7 @@ class PrintPerfIntegrationTest {
 
     private fun makeAttrs(colorMode: Int = PrintAttributes.COLOR_MODE_COLOR): PrintAttributes =
         PrintAttributes.Builder()
-            .setMediaSize(PrintAttributes.MediaSize.ISO_A4)
+            .setMediaSize(PrintAttributes.MediaSize.ISO_A4.asLandscape())
             .setMinMargins(PrintAttributes.Margins.NO_MARGINS)
             .setResolution(PrintAttributes.Resolution("r", "r", 300, 300))
             .setColorMode(colorMode)
