@@ -3,6 +3,7 @@ agp = "9.5.3"
 kotlin = "2.4.21"
 compose = "2026.11.01"
 activity = "1.13.0"
+navigation3 = "1.2.2"
 junit = "4.13.2"
 coroutines = "1.11.0"
 
@@ -18,6 +19,8 @@ materialKolor = "4.0.5"
 
 [libraries]
 material-kolor = { module = "com.materialkolor:material-kolor", version.ref = "materialKolor" }
+navigation3-runtime = { module = "androidx.navigation3:navigation3-runtime", version.ref = "navigation3" }
+navigation3-ui = { module = "androidx.navigation3:navigation3-ui", version.ref = "navigation3" }
 activity-compose = { module = "androidx.activity:activity-compose", version.ref = "activity" }
 compose-bom = { module = "androidx.compose:compose-bom", version.ref = "compose" }
 compose-material = { module = "androidx.compose.material3:material3" }
