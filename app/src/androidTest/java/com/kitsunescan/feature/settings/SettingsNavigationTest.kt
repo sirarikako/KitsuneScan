@@ -55,6 +55,19 @@ class SettingsNavigationTest {
             ui.runOnIdle { dispatcher.dispatchOnBackCancelled() }
             assertEquals(origin.x, heading.fetchSemanticsNode().positionInRoot.x, 1f)
         }
+        // A system button can send the same progress as a swipe, but has no edge.
+        val pageWidth = ui.onRoot().fetchSemanticsNode().size.width
+        ui.runOnIdle {
+            dispatcher.dispatchOnBackStarted(BackEventCompat(0f, 0f, 0f, BackEventCompat.EDGE_NONE))
+        }
+        ui.runOnIdle {
+            dispatcher.dispatchOnBackProgressed(BackEventCompat(0f, 0f, 0.5f, BackEventCompat.EDGE_NONE))
+        }
+        val buttonTravel = heading.fetchSemanticsNode().positionInRoot.x - origin.x
+        assertTrue("buttonTravel=$buttonTravel width=$pageWidth",
+            buttonTravel > 0f && buttonTravel <= pageWidth / 5f + 1f)
+        ui.runOnIdle { dispatcher.dispatchOnBackCancelled() }
+        assertEquals(origin.x, heading.fetchSemanticsNode().positionInRoot.x, 1f)
         ui.onNodeWithTag("settings-back").performClick()
         licenses.assertIsDisplayed()
         ui.runOnIdle { dispatcher.onBackPressed() }

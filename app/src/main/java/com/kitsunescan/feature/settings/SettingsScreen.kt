@@ -115,10 +115,14 @@ fun SettingsScreen(activity: Activity, start: SettingsStart = SettingsStart.HOME
             transitionSpec = { settingsSlide(forward = true) },
             popTransitionSpec = { settingsSlide(forward = false) },
             predictivePopTransitionSpec = { edge ->
-                // Seek linearly with the gesture. Only the foreground travels a full width.
-                val direction = if (edge == NavigationEvent.EDGE_RIGHT) -1 else 1
-                slideInHorizontally(tween(220, easing = LinearEasing)) { -direction * it / 4 } togetherWith
-                    slideOutHorizontally(tween(220, easing = LinearEasing)) { direction * it }
+                // Three-button navigation can deliver progress with EDGE_NONE.
+                if (edge == NavigationEvent.EDGE_LEFT || edge == NavigationEvent.EDGE_RIGHT) {
+                    val direction = if (edge == NavigationEvent.EDGE_RIGHT) -1 else 1
+                    slideInHorizontally(tween(220, easing = LinearEasing)) { -direction * it / 4 } togetherWith
+                        slideOutHorizontally(tween(220, easing = LinearEasing)) { direction * it }
+                } else {
+                    settingsSlide(forward = false)
+                }
             },
             entryProvider = { name ->
                 NavEntry(name) {
