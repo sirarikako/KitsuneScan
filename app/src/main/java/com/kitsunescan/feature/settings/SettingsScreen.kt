@@ -6,6 +6,18 @@ import android.content.Intent
 import android.net.Uri
 import android.os.LocaleList
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.tween
+import androidx.navigationevent.NavigationEvent
+import androidx.navigation3.runtime.NavEntry
+import androidx.navigation3.ui.NavDisplay
+import com.kitsunescan.feature.output.CalibrationWork
 import androidx.annotation.StringRes
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
@@ -68,8 +80,6 @@ internal enum class SettingsPage(
 
 @Composable
 fun SettingsScreen(activity: Activity, start: SettingsStart = SettingsStart.HOME, close: () -> Unit) {
-    val prefs = LocalUiPreferences.current
-    val settings = prefs.settings
     val scope = rememberCoroutineScope()
     val snackbarHostState = remember { SnackbarHostState() }
     val initialPage = when (start) {
@@ -77,13 +87,13 @@ fun SettingsScreen(activity: Activity, start: SettingsStart = SettingsStart.HOME
         SettingsStart.LOCAL_AI -> SettingsPage.LOCAL_AI
         SettingsStart.MODELS -> SettingsPage.MODELS
     }
-    var pageName by rememberSaveable(start) { mutableStateOf(initialPage.name) }
-    var modelsReturnPage by rememberSaveable(start) { mutableStateOf(initialPage.name) }
+    // A fresh list for each change keeps both sides of a transition immutable.
+    var stack by rememberSaveable(start) { mutableStateOf(arrayListOf(initialPage.name)) }
     var selectedModelId by rememberSaveable(start) { mutableStateOf<String?>(null) }
     var scanData by remember { mutableStateOf<ScanData?>(null) }
     var loadFailed by remember { mutableStateOf(false) }
-    val page = SettingsPage.restore(pageName, initialPage)
-    val calibrationWork = if (page == SettingsPage.CALIBRATION && !loadFailed) rememberCalibrationWork() else null
+    // Keep this alive until the outgoing calibration entry finishes its transition.
+    val calibrationWork = rememberCalibrationWork()
 
     LaunchedEffect(activity) {
         scanData = runCatching { ScanData.get(activity.applicationContext) }.getOrNull()
@@ -91,35 +101,87 @@ fun SettingsScreen(activity: Activity, start: SettingsStart = SettingsStart.HOME
     }
 
     fun message(text: String) { scope.launch { snackbarHostState.showSnackbar(text, withDismissAction = true) } }
-    fun navigate(target: SettingsPage) { pageName = target.name }
     fun back() {
-        // Both back paths read live work state, even before the next recomposition.
-        if (calibrationWork?.busy == true) return
-        when (page) {
-            SettingsPage.HOME -> close()
-            SettingsPage.LICENSES -> navigate(SettingsPage.ABOUT)
-            SettingsPage.MLKIT_MODE -> navigate(SettingsPage.SCANNER)
-            SettingsPage.BACKEND, SettingsPage.DIAGNOSTICS -> navigate(SettingsPage.ENGINE)
-            SettingsPage.ENGINE -> navigate(initialPage) // HOME or the processing page that suspended S11
-            SettingsPage.MODEL_DETAIL -> navigate(SettingsPage.MODELS)
-            SettingsPage.MODELS -> {
-                if (start == SettingsStart.MODELS) close()
-                else navigate(SettingsPage.restore(modelsReturnPage, initialPage))
-            }
-            SettingsPage.ENHANCE, SettingsPage.GAUSSIAN, SettingsPage.EDGES,
-            SettingsPage.INK, SettingsPage.RECOGNITION, SettingsPage.CLEANUP -> navigate(SettingsPage.LOCAL_AI)
-            SettingsPage.LOCAL_AI -> {
-                if (start == SettingsStart.LOCAL_AI) close()
-                else navigate(SettingsPage.HOME)
-            }
-            else -> if (start == SettingsStart.HOME) navigate(SettingsPage.HOME) else close()
-        }
+        // Read live state even when export/save and back occur in the same frame.
+        if (stack.last() == SettingsPage.CALIBRATION.name && calibrationWork.busy) return
+        if (stack.size == 1) close() else stack = ArrayList(stack.dropLast(1))
     }
-    BackHandler { back() }
+
+    BackHandler(enabled = stack.size == 1) { back() }
+    Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surface)) {
+        NavDisplay(
+            backStack = stack,
+            onBack = ::back,
+            transitionSpec = { settingsSlide(forward = true) },
+            popTransitionSpec = { settingsSlide(forward = false) },
+            predictivePopTransitionSpec = { edge ->
+                // Three-button navigation can deliver progress with EDGE_NONE.
+                if (edge == NavigationEvent.EDGE_LEFT || edge == NavigationEvent.EDGE_RIGHT) {
+                    val direction = if (edge == NavigationEvent.EDGE_RIGHT) -1 else 1
+                    slideInHorizontally(tween(220, easing = LinearEasing)) { -direction * it / 4 } togetherWith
+                        slideOutHorizontally(tween(220, easing = LinearEasing)) { direction * it }
+                } else {
+                    settingsSlide(forward = false)
+                }
+            },
+            entryProvider = { name ->
+                NavEntry(name) {
+                    val page = SettingsPage.restore(name, initialPage)
+                    SettingsDestination(
+                        activity, start, page, scanData, loadFailed, calibrationWork, selectedModelId,
+                        navigate = { target ->
+                            if (stack.last() == name && target.name !in stack) {
+                                stack = ArrayList(stack + target.name)
+                            }
+                        },
+                        openDetail = { id ->
+                            if (stack.last() == name) {
+                                selectedModelId = id
+                                stack = ArrayList(stack + SettingsPage.MODEL_DETAIL.name)
+                            }
+                        },
+                        back = { if (stack.last() == name) back() },
+                        message = ::message
+                    )
+                }
+            }
+        )
+        SnackbarHost(snackbarHostState, Modifier.align(Alignment.BottomCenter).safeDrawingPadding())
+    }
+    // Consume before NavDisplay starts an interactive pop while the picker is open.
+    BackHandler(enabled = stack.last() == SettingsPage.CALIBRATION.name && calibrationWork.busy) {}
+}
+
+private fun settingsSlide(forward: Boolean): androidx.compose.animation.ContentTransform {
+    val duration = if (forward) 280 else 220
+    val enter = slideInHorizontally(tween(duration, easing = FastOutSlowInEasing)) {
+        if (forward) it / 5 else -it / 10
+    } + fadeIn(tween(duration))
+    val exit = slideOutHorizontally(tween(duration, easing = FastOutSlowInEasing)) {
+        if (forward) -it / 10 else it / 5
+    } + fadeOut(tween(duration))
+    return enter togetherWith exit
+}
+
+@Composable
+private fun SettingsDestination(
+    activity: Activity,
+    start: SettingsStart,
+    page: SettingsPage,
+    scanData: ScanData?,
+    loadFailed: Boolean,
+    calibrationWork: CalibrationWork,
+    selectedModelId: String?,
+    navigate: (SettingsPage) -> Unit,
+    openDetail: (String) -> Unit,
+    back: () -> Unit,
+    message: (String) -> Unit
+) {
+    val prefs = LocalUiPreferences.current
+    val settings = prefs.settings
     val modelPage = page == SettingsPage.MODELS || page == SettingsPage.MODEL_DETAIL
     Scaffold(
         containerColor = if (modelPage) MaterialTheme.colorScheme.background else MaterialTheme.colorScheme.surface,
-        snackbarHost = { SnackbarHost(snackbarHostState) },
         topBar = {
             ScanTopBar(
                 title = { Text(stringResource(page.title), maxLines = 1, overflow = TextOverflow.Ellipsis) },
@@ -127,14 +189,14 @@ fun SettingsScreen(activity: Activity, start: SettingsStart = SettingsStart.HOME
                     ScanIconButton(
                         ScanIcon.BACK,
                         stringResource(R.string.back),
-                        ::back,
+                        back,
                         Modifier.testTag("settings-back")
                     )
                 }
             )
         }
     ) { padding ->
-        key(page, selectedModelId) {
+        key(page) {
             val viewport = if (page == SettingsPage.CALIBRATION) {
                 Modifier.outputInsets(padding, WindowInsets.ime).padding(vertical = ScanSpacing.page)
             } else Modifier.padding(padding)
@@ -176,7 +238,7 @@ fun SettingsScreen(activity: Activity, start: SettingsStart = SettingsStart.HOME
                                     { navigate(SettingsPage.LOCAL_AI) }, Modifier.testTag("settings-local-ai"),
                                     stringResource(R.string.settings_local_ai_summary), icon = ScanIcon.AI)
                             }
-                            item { EngineEntry(::navigate, home = true) }
+                            item { EngineEntry(navigate, home = true) }
                         }
                         SettingsSection(stringResource(R.string.settings_output)) {
                             item {
@@ -233,7 +295,7 @@ fun SettingsScreen(activity: Activity, start: SettingsStart = SettingsStart.HOME
                         if (loaded == null) {
                             LinearProgressIndicator(Modifier.fillMaxWidth().padding(ScanSpacing.page))
                         } else {
-                            ProcessingPage(page, loaded.aiPreferences, ::navigate, ::message,
+                            ProcessingPage(page, loaded.aiPreferences, navigate, message,
                                 fromSheet = start == SettingsStart.LOCAL_AI)
                         }
                     }
@@ -242,10 +304,7 @@ fun SettingsScreen(activity: Activity, start: SettingsStart = SettingsStart.HOME
                         if (loaded == null) {
                             LinearProgressIndicator(Modifier.fillMaxWidth().padding(ScanSpacing.page))
                         } else {
-                            EnginePage(page, loaded, { target ->
-                                if (target == SettingsPage.MODELS) modelsReturnPage = page.name
-                                navigate(target)
-                            }, ::message)
+                            EnginePage(page, loaded, navigate, message)
                         }
                     }
                     SettingsPage.MODELS -> {
@@ -256,11 +315,8 @@ fun SettingsScreen(activity: Activity, start: SettingsStart = SettingsStart.HOME
                             ModelManagementContent(
                                 activity = activity,
                                 data = loaded,
-                                openDetail = { id ->
-                                    selectedModelId = id
-                                    navigate(SettingsPage.MODEL_DETAIL)
-                                },
-                                onMessage = ::message
+                                openDetail = openDetail,
+                                onMessage = message
                             )
                         }
                     }
@@ -273,11 +329,8 @@ fun SettingsScreen(activity: Activity, start: SettingsStart = SettingsStart.HOME
                             ModelDetailsContent(
                                 data = loaded,
                                 modelId = targetId,
-                                onMessage = ::message,
-                                onDeleted = {
-                                    selectedModelId = null
-                                    navigate(SettingsPage.MODELS)
-                                }
+                                onMessage = message,
+                                onDeleted = back
                             )
                         }
                     }
@@ -286,7 +339,7 @@ fun SettingsScreen(activity: Activity, start: SettingsStart = SettingsStart.HOME
                         if (loaded == null) {
                             LinearProgressIndicator(Modifier.fillMaxWidth().padding(ScanSpacing.page))
                         } else {
-                            CalibrationOutput(activity, loaded, checkNotNull(calibrationWork))
+                            CalibrationOutput(activity, loaded, calibrationWork)
                         }
                     }
                     SettingsPage.ABOUT -> {
