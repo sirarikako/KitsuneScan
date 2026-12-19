@@ -66,14 +66,13 @@ class ScanPrintAdapter(
             try{
                 temp=withContext(Dispatchers.IO){File.createTempFile("print-", ".pdf",cache)}
                 val file=checkNotNull(temp)
-                val writtenPages=if(calibrationRules!=null) emptyList()
-                else selectedSheetPages(pages,indices)
+                val selection=if(calibrationRules!=null) SelectedPrintPages(emptyList(),emptyList())
+                else selectSheetPages(pages,indices)
                 try{
                     if(calibrationRules!=null)exporter.calibration(calibrationRules,file,actual)
-                    else exporter.write(writtenPages,file,actual)
+                    else exporter.write(selection.pages,file,actual)
                 }catch(e:PdfExportException){
-                    val multi=pages.map{it.snapshot.page.documentId}.distinct().size>1
-                    callback.onWriteFailed(pdfExportMessage(app,e,writtenPages,multi))
+                    callback.onWriteFailed(printWriteErrorMessage(app,pages,selection,e))
                     return@launch
                 }
                 withContext(Dispatchers.IO){
@@ -109,12 +108,50 @@ class ScanPrintAdapter(
     }
 }
 
-internal fun selectedSheetPages(pages:List<OutputPage>,sheetIndices:List<Int>):List<OutputPage>{
-    if(pages.isEmpty()||sheetIndices.isEmpty())return emptyList()
+internal data class SelectedPrintPages(
+    val pages:List<OutputPage>,
+    /** Maps each index in [pages] back to its index in the full print job list before range filtering. */
+    val originalIndices:List<Int>
+){
+    fun originalIndexOf(errorPageNumber:Int?):Int?{
+        val subsetIndex=errorPageNumber?.minus(1)?:return null
+        return originalIndices.getOrNull(subsetIndex)
+    }
+}
+
+internal fun selectSheetPages(pages:List<OutputPage>,sheetIndices:List<Int>):SelectedPrintPages{
+    if(pages.isEmpty()||sheetIndices.isEmpty())return SelectedPrintPages(emptyList(),emptyList())
     val n=pages.first().rules.perSheet.count
-    return sheetIndices.sorted().distinct().flatMap{sheet->
+    val pickedIndices=sheetIndices.sorted().distinct().flatMap{sheet->
         if(sheet<0) return@flatMap emptyList()
         val start=sheet.toLong()*n
-        if(start<pages.size) pages.subList(start.toInt(),minOf(pages.size,(start+n).toInt())) else emptyList()
+        if(start<pages.size) (start.toInt() until minOf(pages.size.toLong(),start+n).toInt()).toList()
+        else emptyList()
     }
+    return SelectedPrintPages(pickedIndices.map{pages[it]},pickedIndices)
+}
+
+internal fun selectedSheetPages(pages:List<OutputPage>,sheetIndices:List<Int>):List<OutputPage> =
+    selectSheetPages(pages,sheetIndices).pages
+
+internal fun printWriteErrorMessage(
+    context:Context,
+    allPages:List<OutputPage>,
+    selection:SelectedPrintPages,
+    error:PdfExportException
+):String{
+    val mappedIndex=selection.originalIndexOf(error.pageNumber)
+    if(error.pageNumber!=null&&mappedIndex==null&&
+        (error.problem==PdfExportProblem.PAGE_TOO_LARGE||error.problem==PdfExportProblem.PAGE_FAILED)
+    ){
+        return context.getString(com.kitsunescan.R.string.output_failed)
+    }
+    val multi=allPages.map{it.snapshot.page.documentId}.distinct().size>1
+    return pdfExportMessage(
+        context,
+        error,
+        allPages,
+        multiple=multi,
+        originalPageIndex=mappedIndex
+    )
 }

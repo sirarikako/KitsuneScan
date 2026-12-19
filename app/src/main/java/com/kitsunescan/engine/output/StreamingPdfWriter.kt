@@ -5,7 +5,7 @@ import java.io.OutputStream
 import java.util.Locale
 import java.util.zip.Deflater
 import java.util.zip.DeflaterOutputStream
-import kotlin.math.roundToInt
+import kotlin.math.abs
 
 enum class PdfExportProblem { PAGE_TOO_LARGE, NO_SPACE, PAGE_FAILED, WRITE_FAILED }
 
@@ -58,19 +58,27 @@ internal class StreamingPdfWriter(
     fun startSheet(paperWidthMm: Double, paperHeightMm: Double): SheetWriter {
         check(started && !finished) { "PDF writer is not open for sheets" }
         check(!sheetOpen) { "Previous sheet has not been finished" }
+        require(paperWidthMm.isFinite() && paperHeightMm.isFinite() && paperWidthMm > 0.0 && paperHeightMm > 0.0) {
+            "Paper dimensions must be finite and positive"
+        }
+        val widthPt = PrintLayout.points(paperWidthMm)
+        val heightPt = PrintLayout.points(paperHeightMm)
+        require(widthPt.isFinite() && heightPt.isFinite() && widthPt >= MIN_POINT_DIMENSION && heightPt >= MIN_POINT_DIMENSION) {
+            "Paper dimensions in points must be finite and at least $MIN_POINT_DIMENSION pt"
+        }
         sheetOpen = true
-        val widthPt = PrintLayout.points(paperWidthMm).roundToInt().coerceAtLeast(1)
-        val heightPt = PrintLayout.points(paperHeightMm).roundToInt().coerceAtLeast(1)
         return SheetWriter(widthPt, heightPt)
     }
 
     inner class SheetWriter internal constructor(
-        private val pageWidthPt: Int,
-        private val pageHeightPt: Int
+        private val pageWidthPt: Double,
+        private val pageHeightPt: Double
     ) {
+        private val pageWidthStr = formatPt(pageWidthPt)
+        private val pageHeightStr = formatPt(pageHeightPt)
         private val imageRefs = mutableListOf<Pair<String, Int>>()
         private val content = StringBuilder(256).apply {
-            append("q 1 g 0 0 ").append(pageWidthPt).append(' ').append(pageHeightPt).append(" re f Q\n")
+            append("q 1 g 0 0 ").append(pageWidthStr).append(' ').append(pageHeightStr).append(" re f Q\n")
         }
         private var closed = false
 
@@ -88,22 +96,17 @@ internal class StreamingPdfWriter(
             content.append("q\n")
             if (clipRect != null) {
                 val clipY = pageHeightPt - clipRect.bottomPt
-                content.append(
-                    String.format(
-                        Locale.ROOT,
-                        "%.4f %.4f %.4f %.4f re W n\n",
-                        clipRect.leftPt, clipY, clipRect.widthPt, clipRect.heightPt
-                    )
-                )
+                content.append(formatPt(clipRect.leftPt)).append(' ')
+                    .append(formatPt(clipY)).append(' ')
+                    .append(formatPt(clipRect.widthPt)).append(' ')
+                    .append(formatPt(clipRect.heightPt)).append(" re W n\n")
             }
             val imageY = pageHeightPt - imageRect.bottomPt
-            content.append(
-                String.format(
-                    Locale.ROOT,
-                    "%.4f 0 0 %.4f %.4f %.4f cm\n%s Do\nQ\n",
-                    imageRect.widthPt, imageRect.heightPt, imageRect.leftPt, imageY, name
-                )
-            )
+            content.append(formatPt(imageRect.widthPt)).append(" 0 0 ")
+                .append(formatPt(imageRect.heightPt)).append(' ')
+                .append(formatPt(imageRect.leftPt)).append(' ')
+                .append(formatPt(imageY)).append(" cm\n")
+                .append(name).append(" Do\nQ\n")
         }
 
         fun drawDividers(lines: List<PdfLine>) {
@@ -113,13 +116,10 @@ internal class StreamingPdfWriter(
             for (line in lines) {
                 val y1 = pageHeightPt - line.y1Pt
                 val y2 = pageHeightPt - line.y2Pt
-                content.append(
-                    String.format(
-                        Locale.ROOT,
-                        "%.4f %.4f m %.4f %.4f l S\n",
-                        line.x1Pt, y1, line.x2Pt, y2
-                    )
-                )
+                content.append(formatPt(line.x1Pt)).append(' ')
+                    .append(formatPt(y1)).append(" m ")
+                    .append(formatPt(line.x2Pt)).append(' ')
+                    .append(formatPt(y2)).append(" l S\n")
             }
             content.append("Q\n")
         }
@@ -149,7 +149,7 @@ internal class StreamingPdfWriter(
                 append(" >>")
             }
             writeAscii(
-                "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 $pageWidthPt $pageHeightPt] " +
+                "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 $pageWidthStr $pageHeightStr] " +
                     "/Resources $resources /Contents $contentObjId 0 R >>\nendobj\n"
             )
             pageObjIds.add(pageObjId)
@@ -324,6 +324,13 @@ internal class StreamingPdfWriter(
         private const val DEFLATER_BUFFER_BYTES = 32 * 1024
         // PDF 1.4 xref byte offsets are fixed 10-digit ASCII decimals.
         private const val MAX_XREF_OFFSET = 9_999_999_999L
+        // Prevents formatPt from normalizing tiny positive sheet sizes down to 0.0000 pt.
+        private const val MIN_POINT_DIMENSION = 0.0001
+        internal fun formatPt(value: Double): String {
+            require(value.isFinite()) { "PDF coordinate must be finite: $value" }
+            val normalized = if (abs(value) < 0.00005) 0.0 else value
+            return String.format(Locale.ROOT, "%.4f", normalized)
+        }
         private val HEADER_BYTES = byteArrayOf(
             '%'.code.toByte(), 'P'.code.toByte(), 'D'.code.toByte(), 'F'.code.toByte(),
             '-'.code.toByte(), '1'.code.toByte(), '.'.code.toByte(), '4'.code.toByte(),

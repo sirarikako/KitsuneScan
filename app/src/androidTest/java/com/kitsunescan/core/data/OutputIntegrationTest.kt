@@ -143,12 +143,13 @@ class OutputIntegrationTest {
         val rules=LayoutRules(mode=PrintMode.ORIGINAL_SIZE)
         val file=File(root,"pages.pdf")
         NativePdfExporter(renderer).write(snapshots.map{OutputPage(it,rules)},file)
+        assertPdfMediaBoxMm(file,210.0,297.0)
         val fd=ParcelFileDescriptor.open(file,ParcelFileDescriptor.MODE_READ_ONLY)
         PdfRenderer(fd).use{pdf->
             assertEquals(2,pdf.pageCount)
             pdf.openPage(0).use{page->
-                assertEquals(PrintLayout.points(210.0).roundToInt(),page.width)
-                assertEquals(PrintLayout.points(297.0).roundToInt(),page.height)
+                assertTrue(kotlin.math.abs(page.width-PrintLayout.points(210.0))<=1.0)
+                assertTrue(kotlin.math.abs(page.height-PrintLayout.points(297.0))<=1.0)
                 val bmp=Bitmap.createBitmap(page.width,page.height,Bitmap.Config.ARGB_8888)
                 try{
                     bmp.eraseColor(Color.WHITE);page.render(bmp,null,null,PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
@@ -364,6 +365,7 @@ class OutputIntegrationTest {
             val elapsedMs=(System.nanoTime()-startNs)/1_000_000L
             assertEquals(27,lastProgress)
             assertFalse(root.listFiles().orEmpty().any{it.name.endsWith(".tmp")})
+            assertPdfMediaBoxMm(file,rules.paper.width,rules.paper.height)
             android.util.Log.i("KitsunePdfBench","27x3000x4000 $label sheets=$expectedSheets sizeBytes=${file.length()} elapsedMs=$elapsedMs peakHeapMB=${peakHeap/(1024*1024)} peakNativeMB=${peakNative/(1024*1024)}")
             val grid=SheetLayout.grid(rules)
             val fd=ParcelFileDescriptor.open(file,ParcelFileDescriptor.MODE_READ_ONLY)
@@ -371,8 +373,8 @@ class OutputIntegrationTest {
                 assertEquals(expectedSheets,pdf.pageCount)
                 for(s in 0 until expectedSheets){
                     pdf.openPage(s).use{page->
-                        assertEquals(PrintLayout.points(rules.paper.width).roundToInt(),page.width)
-                        assertEquals(PrintLayout.points(rules.paper.height).roundToInt(),page.height)
+                        assertTrue(kotlin.math.abs(page.width-PrintLayout.points(rules.paper.width))<=1.0)
+                        assertTrue(kotlin.math.abs(page.height-PrintLayout.points(rules.paper.height))<=1.0)
                         val bmp=Bitmap.createBitmap(page.width,page.height,Bitmap.Config.ARGB_8888)
                         try{
                             bmp.eraseColor(Color.WHITE)
@@ -493,5 +495,88 @@ class OutputIntegrationTest {
         PdfRenderer(ParcelFileDescriptor.open(fourUpHuge,ParcelFileDescriptor.MODE_READ_ONLY)).use{pdf->
             assertEquals(1,pdf.pageCount)
         }
+    }
+
+    private fun assertPdfMediaBoxMm(file:File,expectedWidthMm:Double,expectedHeightMm:Double){
+        val text=file.readBytes().toString(Charsets.ISO_8859_1)
+        val matches=Regex("/MediaBox \\[0 0 ([0-9.]+) ([0-9.]+)\\]").findAll(text).toList()
+        check(matches.isNotEmpty()){"MediaBox not found in ${file.name}"}
+        matches.forEach{match->
+            assertEquals(expectedWidthMm,PrintLayout.millimeters(match.groupValues[1].toDouble()),0.001)
+            assertEquals(expectedHeightMm,PrintLayout.millimeters(match.groupValues[2].toDouble()),0.001)
+        }
+    }
+
+    @Test fun fractionalPaperSizesOpenCleanlyInPdfRendererAndKeepSubThousandthMmMediaBox()=runBlocking{
+        val doc=doc()
+        val snap=repo.outputSnapshots(doc.id).first()
+        val exporter=NativePdfExporter(renderer)
+        for(paper in listOf(MmSize(85.6,53.98),MmSize(210.3,297.7),Paper.JIS_B5.mm)){
+            val file=File(root,"paper-${paper.width}x${paper.height}.pdf")
+            exporter.write(listOf(OutputPage(snap,LayoutRules(paper=paper,margins=Margins(1.0,2.0,3.0,4.0)))),file)
+            assertPdfMediaBoxMm(file,paper.width,paper.height)
+            PdfRenderer(ParcelFileDescriptor.open(file,ParcelFileDescriptor.MODE_READ_ONLY)).use{pdf->
+                assertEquals(1,pdf.pageCount)
+                pdf.openPage(0).use{page->
+                    assertTrue(kotlin.math.abs(page.width-PrintLayout.points(paper.width))<=1.0)
+                    assertTrue(kotlin.math.abs(page.height-PrintLayout.points(paper.height))<=1.0)
+                }
+            }
+        }
+    }
+
+    @Test fun printWriteErrorMessagePreservesOriginalAndMergedPageNumbersAcrossFilteredRanges(){
+        val context=InstrumentationRegistry.getInstrumentation().targetContext
+        val zhConfig=android.content.res.Configuration(context.resources.configuration).apply{setLocale(java.util.Locale.SIMPLIFIED_CHINESE)}
+        val enConfig=android.content.res.Configuration(context.resources.configuration).apply{setLocale(java.util.Locale.US)}
+        val zhCtx=context.createConfigurationContext(zhConfig)
+        val enCtx=context.createConfigurationContext(enConfig)
+
+        fun page(docId:String,pos:Int,rules:LayoutRules):OutputPage{
+            val p=PageRow("$docId-p$pos",docId,pos,"a-$docId-$pos")
+            val r=EditRevisionRow("$docId-r$pos",p.id,"$docId-g$pos",null,null,null,0)
+            val g=GeometryRow("$docId-g$pos",p.id,1000,1000,"{}",100.0,100.0,"USER_CONFIRMED")
+            return OutputPage(RenderSnapshot(p,r,g,null,null,null),rules)
+        }
+
+        // Single doc non-contiguous selection: original pages 3 and 7 -> failing page 7 reports Page 7 (not 1 or 2).
+        val oneUp=LayoutRules(perSheet=PagesPerSheet.ONE)
+        val singleSubset=listOf(page("doc1",2,oneUp),page("doc1",6,oneUp))
+        val singleSel=selectSheetPages(singleSubset,listOf(1))
+        val singleErr=PdfExportException(PdfExportProblem.PAGE_FAILED,pageNumber=1)
+        assertEquals(enCtx.getString(com.kitsunescan.R.string.output_pdf_page_failed,7),printWriteErrorMessage(enCtx,singleSubset,singleSel,singleErr))
+        assertEquals(zhCtx.getString(com.kitsunescan.R.string.output_pdf_page_failed,7),printWriteErrorMessage(zhCtx,singleSubset,singleSel,singleErr))
+
+        // Multi-doc 10-page job: selecting 5..8 in 1-up, merged page 6 fails (internal #2) -> reports Page 6 + merged note.
+        val merged10=(0 until 10).map{i->page(if(i<5)"docA" else "docB",i%5,oneUp)}
+        val sel5to8=selectSheetPages(merged10,listOf(4,5,6,7))
+        val mergedErr=PdfExportException(PdfExportProblem.PAGE_FAILED,pageNumber=2)
+        val expectedEn6="${enCtx.getString(com.kitsunescan.R.string.output_pdf_page_failed,6)} ${enCtx.getString(com.kitsunescan.R.string.output_merged_page_note)}"
+        val expectedZh6="${zhCtx.getString(com.kitsunescan.R.string.output_pdf_page_failed,6)} ${zhCtx.getString(com.kitsunescan.R.string.output_merged_page_note)}"
+        assertEquals(expectedEn6,printWriteErrorMessage(enCtx,merged10,sel5to8,mergedErr))
+        assertEquals(expectedZh6,printWriteErrorMessage(zhCtx,merged10,sel5to8,mergedErr))
+
+        // Range falling inside docA only (pages 3..4) still uses merged output numbering.
+        val selDocAOnly=selectSheetPages(merged10,listOf(2,3))
+        val expectedEn4="${enCtx.getString(com.kitsunescan.R.string.output_pdf_page_failed,4)} ${enCtx.getString(com.kitsunescan.R.string.output_merged_page_note)}"
+        assertEquals(expectedEn4,printWriteErrorMessage(enCtx,merged10,selDocAOnly,PdfExportException(PdfExportProblem.PAGE_FAILED,pageNumber=2)))
+
+        // 2-up non-contiguous & duplicate sheets [4, 1, 1] -> original indices [2, 3, 8, 9]; internal #3 fails -> Page 9.
+        val twoUp=merged10.map{it.copy(rules=LayoutRules(paper=Paper.A4.mm.landscape(),perSheet=PagesPerSheet.TWO))}
+        val sel2=selectSheetPages(twoUp,listOf(4,1,1))
+        val expectedEn9="${enCtx.getString(com.kitsunescan.R.string.output_pdf_page_too_large,9)} ${enCtx.getString(com.kitsunescan.R.string.output_merged_page_note)}"
+        assertEquals(expectedEn9,printWriteErrorMessage(enCtx,twoUp,sel2,PdfExportException(PdfExportProblem.PAGE_TOO_LARGE,pageNumber=3)))
+
+        // 4-up partial last sheet (sheet 2 -> pages 9, 10); internal #2 fails -> Page 10.
+        val fourUp=merged10.map{it.copy(rules=LayoutRules(paper=Paper.A4.mm,perSheet=PagesPerSheet.FOUR))}
+        val sel4=selectSheetPages(fourUp,listOf(2))
+        val expectedZh10="${zhCtx.getString(com.kitsunescan.R.string.output_pdf_page_failed,10)} ${zhCtx.getString(com.kitsunescan.R.string.output_merged_page_note)}"
+        assertEquals(expectedZh10,printWriteErrorMessage(zhCtx,fourUp,sel4,PdfExportException(PdfExportProblem.PAGE_FAILED,pageNumber=2)))
+
+        // Unmapped out-of-range subset pageNumber must not fall back to allPages indices.
+        assertEquals(enCtx.getString(com.kitsunescan.R.string.output_failed),printWriteErrorMessage(enCtx,merged10,sel5to8,PdfExportException(PdfExportProblem.PAGE_FAILED,pageNumber=5)))
+        assertEquals(zhCtx.getString(com.kitsunescan.R.string.output_failed),printWriteErrorMessage(zhCtx,merged10,sel5to8,PdfExportException(PdfExportProblem.PAGE_TOO_LARGE,pageNumber=0)))
+        assertEquals(enCtx.getString(com.kitsunescan.R.string.output_failed),printWriteErrorMessage(enCtx,merged10,sel5to8,PdfExportException(PdfExportProblem.PAGE_FAILED,pageNumber=null)))
+        assertEquals(enCtx.getString(com.kitsunescan.R.string.output_pdf_no_space),printWriteErrorMessage(enCtx,merged10,sel5to8,PdfExportException(PdfExportProblem.NO_SPACE)))
     }
 }

@@ -89,7 +89,8 @@ class StreamingPdfWriterTest {
         val text = bytes.toString(Charsets.ISO_8859_1)
         assertTrue(text.startsWith("%PDF-1.4\n"))
         assertTrue(text.contains("/Count 1"))
-        assertTrue(text.contains("/MediaBox [0 0 595 842]"))
+        assertTrue(text.contains("/MediaBox [0 0 595.2756 841.8898]"))
+        assertTrue(text.contains("q 1 g 0 0 595.2756 841.8898 re f Q\n"))
         assertTrue(text.contains("re W n\n"))
         assertTrue(text.contains("0.5333 G\n0.5 w\n"))
         assertTrue(text.trimEnd().endsWith("%%EOF"))
@@ -228,5 +229,126 @@ class StreamingPdfWriterTest {
         val content = outFile.readBytes().toString(Charsets.ISO_8859_1)
         assertTrue(content.contains("/Count 100"))
         assertTrue("Expected non-empty PDF (elapsed=${elapsedMs}ms peak=${peakUsed / 1024}KB)", outFile.length() > 10_000L)
+    }
+
+    @Test fun floatPaperDimensionsAndGeometryStayWithinThousandthMm() {
+        val papers = listOf(
+            Paper.A4.mm,
+            Paper.A4.mm.landscape(),
+            Paper.A3.mm,
+            Paper.JIS_B5.mm,
+            MmSize(85.6, 53.98),
+            MmSize(210.3, 297.7),
+            MmSize(297.7, 210.3)
+        )
+        val marginCases = listOf(
+            Margins(0.0, 0.0, 0.0, 0.0),
+            Margins(3.25, 7.5, 11.75, 4.2)
+        )
+        val previousLocale = java.util.Locale.getDefault()
+        java.util.Locale.setDefault(java.util.Locale.GERMANY)
+        try {
+            for (paper in papers) {
+                for (margins in marginCases) {
+                    for (perSheet in PagesPerSheet.entries) {
+                        val rules = LayoutRules(
+                            paper = paper,
+                            margins = margins,
+                            perSheet = perSheet,
+                            gutter = if (perSheet == PagesPerSheet.ONE) 0.0 else 4.3,
+                            dividers = perSheet != PagesPerSheet.ONE
+                        )
+                        val grid = SheetLayout.grid(rules)
+                        val out = ByteArrayOutputStream()
+                        val writer = StreamingPdfWriter(out)
+                        writer.begin()
+                        val sheet = writer.startSheet(paper.width, paper.height)
+                        val raster = PatternRaster(4, 4) { _, _ -> 0xFF336699.toInt() }
+                        val placed = PrintLayout.solve(rules, 400, 300, null, region = grid.cell(0, rules.order))
+                        val imgRect = PdfRect(
+                            PrintLayout.points(placed.image.left),
+                            PrintLayout.points(placed.image.top),
+                            PrintLayout.points(placed.image.right),
+                            PrintLayout.points(placed.image.bottom)
+                        )
+                        val clipRect = PdfRect(
+                            PrintLayout.points(placed.safe.left),
+                            PrintLayout.points(placed.safe.top),
+                            PrintLayout.points(placed.safe.right),
+                            PrintLayout.points(placed.safe.bottom)
+                        )
+                        sheet.drawImage(raster, imgRect, clipRect)
+                        val dividers = if (rules.dividers) grid.dividers.map {
+                            PdfLine(PrintLayout.points(it.left), PrintLayout.points(it.top), PrintLayout.points(it.right), PrintLayout.points(it.bottom))
+                        } else emptyList()
+                        sheet.drawDividers(dividers)
+                        sheet.finishSheet()
+                        writer.finish()
+
+                        val text = out.toByteArray().toString(Charsets.ISO_8859_1)
+                        val pdfSyntaxText = text.replace(
+                            Regex("(/Subtype /Image[\\s\\S]*?stream\\n)[\\s\\S]*?(\\nendstream)"),
+                            "$1<image>$2"
+                        )
+                        assertFalse("Comma decimal leak or scientific notation in PDF", Regex("\\d,\\d|\\d[eE][+-]?\\d|-0\\.0000").containsMatchIn(pdfSyntaxText))
+
+                        val mediaMatch = Regex("/MediaBox \\[0 0 ([0-9.]+) ([0-9.]+)\\]").find(text)
+                        checkNotNull(mediaMatch)
+                        val mediaW = mediaMatch.groupValues[1].toDouble()
+                        val mediaH = mediaMatch.groupValues[2].toDouble()
+                        assertEquals(paper.width, PrintLayout.millimeters(mediaW), 0.001)
+                        assertEquals(paper.height, PrintLayout.millimeters(mediaH), 0.001)
+
+                        val bgMatch = Regex("q 1 g 0 0 ([0-9.]+) ([0-9.]+) re f Q").find(text)
+                        checkNotNull(bgMatch)
+                        assertEquals(mediaW, bgMatch.groupValues[1].toDouble(), 1e-6)
+                        assertEquals(mediaH, bgMatch.groupValues[2].toDouble(), 1e-6)
+
+                        val clipMatch = Regex("([0-9.-]+) ([0-9.-]+) ([0-9.-]+) ([0-9.-]+) re W n").find(text)
+                        checkNotNull(clipMatch)
+                        assertEquals(placed.safe.left, PrintLayout.millimeters(clipMatch.groupValues[1].toDouble()), 0.001)
+                        assertEquals(placed.safe.width, PrintLayout.millimeters(clipMatch.groupValues[3].toDouble()), 0.001)
+                        assertEquals(placed.safe.height, PrintLayout.millimeters(clipMatch.groupValues[4].toDouble()), 0.001)
+                        val clipTopPt = mediaH - (clipMatch.groupValues[2].toDouble() + clipMatch.groupValues[4].toDouble())
+                        assertEquals(placed.safe.top, PrintLayout.millimeters(clipTopPt), 0.001)
+
+                        val cmMatch = Regex("([0-9.-]+) 0 0 ([0-9.-]+) ([0-9.-]+) ([0-9.-]+) cm").find(text)
+                        checkNotNull(cmMatch)
+                        assertEquals(placed.image.width, PrintLayout.millimeters(cmMatch.groupValues[1].toDouble()), 0.001)
+                        assertEquals(placed.image.height, PrintLayout.millimeters(cmMatch.groupValues[2].toDouble()), 0.001)
+                        assertEquals(placed.image.left, PrintLayout.millimeters(cmMatch.groupValues[3].toDouble()), 0.001)
+                        val imgTopPt = mediaH - (cmMatch.groupValues[4].toDouble() + cmMatch.groupValues[2].toDouble())
+                        assertEquals(placed.image.top, PrintLayout.millimeters(imgTopPt), 0.001)
+
+                        if (dividers.isNotEmpty()) {
+                            val lineMatches = Regex("([0-9.-]+) ([0-9.-]+) m ([0-9.-]+) ([0-9.-]+) l S").findAll(text).toList()
+                            assertEquals(dividers.size, lineMatches.size)
+                            lineMatches.forEachIndexed { idx, m ->
+                                val d = grid.dividers[idx]
+                                assertEquals(d.left, PrintLayout.millimeters(m.groupValues[1].toDouble()), 0.001)
+                                assertEquals(d.top, PrintLayout.millimeters(mediaH - m.groupValues[2].toDouble()), 0.001)
+                                assertEquals(d.right, PrintLayout.millimeters(m.groupValues[3].toDouble()), 0.001)
+                                assertEquals(d.bottom, PrintLayout.millimeters(mediaH - m.groupValues[4].toDouble()), 0.001)
+                            }
+                        }
+                    }
+                }
+            }
+        } finally {
+            java.util.Locale.setDefault(previousLocale)
+        }
+
+        // Negative zero normalization & non-finite/sub-precision guards.
+        assertEquals("0.0000", StreamingPdfWriter.formatPt(-0.00001))
+        assertEquals("0.0000", StreamingPdfWriter.formatPt(-0.0))
+        for (bad in listOf(Double.NaN, Double.POSITIVE_INFINITY, Double.NEGATIVE_INFINITY)) {
+            try { StreamingPdfWriter.formatPt(bad); fail("Expected IllegalArgumentException") } catch (_: IllegalArgumentException) {}
+            val w = StreamingPdfWriter(ByteArrayOutputStream()).apply { begin() }
+            try { w.startSheet(bad, 100.0); fail("Expected IllegalArgumentException") } catch (_: IllegalArgumentException) {}
+        }
+        val w2 = StreamingPdfWriter(ByteArrayOutputStream()).apply { begin() }
+        try { w2.startSheet(0.0, 100.0); fail("Expected IllegalArgumentException") } catch (_: IllegalArgumentException) {}
+        val w3 = StreamingPdfWriter(ByteArrayOutputStream()).apply { begin() }
+        try { w3.startSheet(1e-5, 100.0); fail("Expected IllegalArgumentException") } catch (_: IllegalArgumentException) {}
     }
 }

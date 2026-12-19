@@ -209,7 +209,7 @@ S25 1200 万像素目标：冷启动 <=20s、复用 <=12s、采样 PSS 尽量 <=
 
 ## 流式批量 PDF 与拼版页码回归
 
-- JVM（`StreamingPdfWriterTest`、`SheetLayoutTest`、`SheetCorrectionsTest`）：验证无损 RGB24 FlateDecode + PNG Up 预测器往返（含半透明合成与奇数宽高）、精确 20 字节 `xref`、中途取消、写入失败不破坏已有文件及临时文件清理；验证非连续系统打印纸张范围及末张不足；验证单文档非连续选择显示原文档实际页码、多文档合并明确使用合并输出序号。
-- 独立 PDF 读取器与压力校验：`-Xmx64m` 下验证 27×3000×4000（324 MP，1/2/4 合 1 分别生成 27/14/7 张）、50×2480×3508（435 MP）、100×1600×2200（352 MP）及含噪图全部通过 `qpdf --check`、`pdfinfo` 及 `pdftoppm` 逐页像素核对，记录峰值堆内存、耗时和输出体积。
-- API 36 仪器测试（`OutputIntegrationTest`、`DocumentHomeDetailTest`）：经 `NativePdfExporter` + `PageRenderer` + `PdfRenderer` 端到端验证 27×3000×4000（1/2/4 合 1）、混合横竖与宽高比、`FILL` 裁剪、指定尺寸、取消/损坏页/>16 MP 单页限制及原文件保留；验证 2/4 合 1 多格校正提示及单文档非连续选择显示原页码。
+- JVM（`StreamingPdfWriterTest`、`SheetLayoutTest`、`SheetCorrectionsTest`）：验证无损 RGB24 FlateDecode + PNG Up 预测器往返（含半透明合成与奇数宽高）、精确 20 字节 `xref`、浮点 `MediaBox`/背景/裁剪/图像矩阵/分隔线（含 `85.6 × 53.98 mm`、`210.3 × 297.7 mm`、`Locale.GERMANY` 及 0.001 mm 数值精度断言）、中途取消、写入失败不破坏已有文件及临时文件清理；验证非连续/重复/乱序系统打印纸张范围及 `SelectedPrintPages` 原索引映射；验证单文档非连续选择显示原文档实际页码、多文档合并明确使用合并输出序号。
+- 独立 PDF 读取器与压力校验：`-Xmx64m` 下验证 27×3000×4000（324 MP，1/2/4 合 1 分别生成 27/14/7 张）、50×2480×3508（435 MP）、100×1600×2200（352 MP）及含噪图、浮点纸张全部通过 `qpdf --check`、`pdfinfo` 及 `pdftoppm` 逐页像素核对，记录峰值堆内存、耗时和输出体积。
+- API 36 仪器测试（`OutputIntegrationTest`、`DocumentHomeDetailTest`）：经 `NativePdfExporter` + `PageRenderer` + `PdfRenderer` 端到端验证 27×3000×4000（1/2/4 合 1）、混合横竖与宽高比、`FILL` 裁剪、指定尺寸、小数毫米纸张兼容性与原始 `MediaBox` 精度、中英文 `printWriteErrorMessage` 筛选范围页码映射、取消/损坏页/>16 MP 单页限制及原文件保留；验证 2/4 合 1 多格校正提示及单文档非连续选择显示原页码。
 - 真机：大批量导出（含真实拍照 JPEG 压缩体积、耗电、磁盘写入与系统打印预览/保存 PDF）、低存储空间场景与纸面物理精度量测单独验收，不以合成图或模拟器替代真机。

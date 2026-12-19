@@ -363,5 +363,5 @@ Android 端已接入共享预处理、单页和批量选择、Room v6 以及 S36
 ## 打印 2 合 1 / 4 合 1 与比例报错优化
 
 - 设计文档（`REQUIREMENTS.md`、`PRINT_DESIGN.md`、`UI_DESIGN.md`、`TEST_PLAN.md`）与 Android 实现同步。PR #87（方向匹配与逐页比例报错提示）已通过 CI 并合并（`73a9065`）；可信原件尺寸 0.5%–5% 比例校正、指定尺寸默认长边/宽/高逐页推导及 2 合 1 / 4 合 1 拼版合并在 PR #89 交付，不涉及 Room Schema 与 Native 引擎变动。
-- 2026-12-19 审查与真机反馈修正：修复 N-up 多格校正提示汇总与 ±5%/±0.5% 浮点容差边界（`2c1b407`）；随后针对真机 27 张图导出触发 120 MP 整批硬上限的阻断问题，新增纯 Kotlin 流式 PDF 1.4 写入器 `StreamingPdfWriter`（逐页无损 FlateDecode + PNG Up 预测器、同目录临时文件原子替换、分类中英文错误），移除 120 MP 整批硬上限（保留单页 16 MP 保护与 N-up 300 DPI 降采样），并修正单文档部分选择/多文档合并在校正提示及布局报错中的页码规则。
+- 2026-12-19 审查与真机反馈修正：修复 N-up 多格校正提示汇总与 ±5%/±0.5% 浮点容差边界（`2c1b407`）；新增纯 Kotlin 流式 PDF 1.4 写入器 `StreamingPdfWriter` 移除 120 MP 整批硬上限并修正页码规则（`4e6fa0a`）；第三次 Review 后将 `StreamingPdfWriter` 纸张 `MediaBox`/背景及坐标系改为 4 位小数浮点 pt（`Locale.ROOT`，数字精度远优于 0.001 mm，不影响校准页与 S38），并在 `ScanPrintAdapter` 中经 `SelectedPrintPages` 保留筛选前逻辑页索引映射，确保部分/非连续打印范围报错仍显示原文档实际页码或多文档合并输出序号。
 - CI 验证、固定签名 APK 交付、独立差分 Review 及真机复验（含大批量真实照片导出、系统打印与物理打印精度量测）均以 PR #89 最新运行记录为准；复验通过前暂缓合并。

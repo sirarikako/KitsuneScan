@@ -65,10 +65,11 @@ internal fun pdfExportMessage(
     context: android.content.Context,
     error: PdfExportException,
     pages: List<OutputPage> = emptyList(),
-    multiple: Boolean = false
+    multiple: Boolean = false,
+    originalPageIndex: Int? = null
 ): String {
     val label = pdfErrorLabel(error.problem)
-    val pageIndex = error.pageNumber?.minus(1)
+    val pageIndex = originalPageIndex ?: error.pageNumber?.minus(1)
     val shownPage = if (pageIndex != null && pageIndex in pages.indices) {
         displayPageNumber(pages, pageIndex, multiple)
     } else error.pageNumber

@@ -74,5 +74,37 @@ class SheetLayoutTest {
         assertEquals(3,SheetLayout.sheetCount(chosen.size,rules))
         // Partial last sheet alone keeps 3 pages.
         assertEquals(listOf(24,25,26),selectedSheetPages(pages,listOf(6)).map{it.snapshot.page.position})
+
+        // Verify originalIndices mapping preserves full-job positions for duplicate, unsorted, negative, and out-of-range sheets.
+        val mapped=selectSheetPages(pages,listOf(6,-1,0,3,3,99))
+        assertEquals(listOf(0,1,2,3,12,13,14,15,24,25,26),mapped.originalIndices)
+        assertEquals(0,mapped.originalIndexOf(1))
+        assertEquals(12,mapped.originalIndexOf(5))
+        assertEquals(26,mapped.originalIndexOf(11))
+        assertNull(mapped.originalIndexOf(null))
+        assertNull(mapped.originalIndexOf(0))
+        assertNull(mapped.originalIndexOf(12))
+
+        // Multi-doc 10-page job: selecting sheets for pages 5..8 maps internal page 2 back to index 5 (page 6).
+        val tenPages=(0 until 10).map{i->
+            val docId=if(i<5)"docA" else "docB"
+            val p=com.kitsunescan.core.data.PageRow("m$i",docId,i%5,"a$i")
+            val r=com.kitsunescan.core.data.EditRevisionRow("mr$i","m$i","mg$i",null,null,null,0)
+            val g=com.kitsunescan.core.data.GeometryRow("mg$i","m$i",1000,1000,"{}",100.0,100.0,"USER_CONFIRMED")
+            OutputPage(com.kitsunescan.core.data.RenderSnapshot(p,r,g,null,null,null),LayoutRules(perSheet=PagesPerSheet.ONE))
+        }
+        val slice5to8=selectSheetPages(tenPages,listOf(4,5,6,7))
+        assertEquals(listOf(4,5,6,7),slice5to8.originalIndices)
+        assertEquals(5,slice5to8.originalIndexOf(2))
+
+        // 2-up (5 sheets) and 4-up (3 sheets, partial last sheet = indices 8,9).
+        val twoUp=tenPages.map{it.copy(rules=LayoutRules(paper=Paper.A4.mm.landscape(),perSheet=PagesPerSheet.TWO))}
+        val twoUpSel=selectSheetPages(twoUp,listOf(4,1,1))
+        assertEquals(listOf(2,3,8,9),twoUpSel.originalIndices)
+        assertEquals(8,twoUpSel.originalIndexOf(3))
+        val fourUp=tenPages.map{it.copy(rules=LayoutRules(perSheet=PagesPerSheet.FOUR))}
+        val fourUpPartial=selectSheetPages(fourUp,listOf(2))
+        assertEquals(listOf(8,9),fourUpPartial.originalIndices)
+        assertEquals(9,fourUpPartial.originalIndexOf(2))
     }
 }
