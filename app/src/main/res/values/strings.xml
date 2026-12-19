@@ -666,4 +666,12 @@
     <string name="settings_model_failed">Could not complete the model operation. Check the model file and try again.</string>
     <string name="editor_restore_original">Restore original</string>
     <string name="editor_restore_original_message">Restore the imported image, geometry and physical size. Crop, rotation, flip, straightening, handwriting removal, touch-ups, adjustments and filters will be cleared. You can undo this before saving.</string>
+    <string name="output_aspect_warning_percent">Pixel and physical aspect ratios differ by %1$.1f%%. Correct the size or explicitly allow stretching.</string>
+    <string name="output_swap_hint">The orientation may be swapped. Swap width and height?</string>
+    <string name="output_batch_orientation_notice">Each page receives the size in its own portrait or landscape orientation.</string>
+    <string name="output_batch_deviation">%1$d of %2$d pages still deviate by more than 0.5%% from this size; they will be reported before output.</string>
+    <string name="output_aspect_page_error">Page %1$d: pixel ratio %2$.3f, requested ratio %3$.3f, deviation %4$+.1f%%. Correct the size or explicitly allow stretching.</string>
+    <string name="output_swap_page_error">Page %1$d: orientation looks swapped (pixel ratio %2$.3f, requested %3$.3f).</string>
+    <string name="output_go_to_page">Go to page</string>
+    <string name="output_fix_original_size">Fix original size</string>
 </resources>

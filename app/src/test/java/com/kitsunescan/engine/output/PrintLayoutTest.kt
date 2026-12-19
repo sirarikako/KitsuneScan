@@ -45,4 +45,23 @@ class PrintLayoutTest {
     private fun reject(expected:LayoutProblem,action:()->Unit){
         try{action();fail("Expected "+expected)}catch(e:LayoutException){assertEquals(expected,e.problem)}
     }
+    @Test fun orientationFollowsEachPage(){
+        val a4=Paper.A4.mm
+        assertEquals(a4,SizeOrientation.matching(a4,2100,2970))
+        assertEquals(a4.landscape(),SizeOrientation.matching(a4,2970,2100))
+        assertEquals(a4,SizeOrientation.matching(a4.landscape(),2100,2970))
+        assertEquals(a4,SizeOrientation.matching(a4,1000,1005)) // near-square keeps the entered size
+        assertEquals(MmSize(100.0,100.0),SizeOrientation.matching(MmSize(100.0,100.0),300,200))
+    }
+    @Test fun mismatchCarriesRatiosAndSwapHint(){
+        val r=LayoutRules(mode=PrintMode.CUSTOM_SIZE,custom=MmSize(297.0,210.0))
+        val e=try{PrintLayout.solve(r,2100,2970,null);null}catch(e:LayoutException){e}
+        checkNotNull(e);assertEquals(LayoutProblem.ASPECT_MISMATCH,e.problem)
+        assertEquals(2100.0/2970,e.pixelAspect!!,1e-9);assertEquals(297.0/210,e.targetAspect!!,1e-9)
+        assertTrue(e.swapExplains)
+        assertTrue(SizeOrientation.swapExplains(r.custom,2100,2970))
+        val off=try{PrintLayout.solve(r.copy(custom=MmSize(100.0,300.0)),200,100,null);null}catch(e:LayoutException){e}
+        assertFalse(checkNotNull(off).swapExplains)
+        assertEquals(1.0/3/2-1,off.deviation!!,1e-9)
+    }
 }
