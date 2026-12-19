@@ -80,6 +80,8 @@ import com.kitsunescan.feature.editor.EditorScreen
 import com.kitsunescan.feature.editor.EditorViewModel
 import com.kitsunescan.feature.idcard.CardLayoutScreen
 import com.kitsunescan.feature.idcard.CardSession
+import com.kitsunescan.feature.idcard.CardOutputState
+import com.kitsunescan.feature.idcard.Faces
 import com.kitsunescan.feature.idcard.initialIds
 import com.kitsunescan.feature.output.OutputScreen
 import com.kitsunescan.feature.output.ShareContent
@@ -405,10 +407,6 @@ fun DocumentScreen(
         )
         return
     }
-    if (cardSession != null) {
-        CardLayoutScreen(activity, source, cardSession, cardPdf) { vm.cardSession.value = null }
-        return
-    }
     val outputDocument = if (outputDocuments.isEmpty()) document
         else documents.firstOrNull { it.id == outputDocuments.first() }
     if (outputMode >= 0 && outputDocument != null) {
@@ -491,7 +489,7 @@ fun DocumentScreen(
     } else null
     if (detailGrid != null && returnViewport != null) {
         SideEffect {
-            if (detailViewport == returnViewport && editorPage == null) detailViewport = null
+            if (detailViewport == returnViewport && editorPage == null && cardSession == null) detailViewport = null
         }
     }
     fun captureDetailViewport(documentId: String, pageId: String) {
@@ -732,7 +730,8 @@ fun DocumentScreen(
         renameText = TextFieldValue(doc.name, selection = TextRange(0, doc.name.length))
         renameId = doc.id
     }
-    BackHandler(enabled = selecting || (document == null && searchOpen) || selected != null) {
+    BackHandler(enabled = cardSession == null && !homeSettings &&
+        (selecting || (document == null && searchOpen) || selected != null)) {
         // The page click updates navigation before Compose replaces this callback.
         // Forward that back to the editor session instead of clearing the detail.
         if (vm.cardSession.value != null) {
@@ -774,11 +773,35 @@ fun DocumentScreen(
     LaunchedEffect(searchOpen, selecting, document?.id) {
         if (searchOpen && !selecting && document == null) searchFocus.requestFocus()
     }
+    val cardWork = remember(cardSession, cardPdf) { CardOutputState(cardPdf) }
+    fun closeCards(session: CardSession) {
+        if (vm.cardSession.value === session) vm.cardSession.value = null
+    }
     DocumentScaffold(
-        child = if (homeSettings) "settings" else null,
-        onBack = { settingsStart = null },
-        childContent = {
-            SettingsScreen(activity, handleRootBack = false) { settingsStart = null }
+        child = when {
+            homeSettings -> "settings"
+            cardSession != null -> "cards"
+            else -> null
+        },
+        onBack = {
+            if (cardSession != null) cardWork.back { closeCards(cardSession) }
+            else settingsStart = null
+        },
+        childContent = { route ->
+            if (route == "settings") {
+                SettingsScreen(activity, handleRootBack = false) { settingsStart = null }
+            } else {
+                // Keep the outgoing entry intact until its last frame. A recreated
+                // Activity still owns the same session and must retain its images.
+                val session = remember { checkNotNull(cardSession) }
+                val work = remember { cardWork }
+                DisposableEffect(session) {
+                    onDispose {
+                        if (vm.cardSession.value !== session) session.replace(Faces())
+                    }
+                }
+                CardLayoutScreen(activity, source, session, work) { closeCards(session) }
+            }
         },
         topBar = {
             when {
@@ -1061,6 +1084,9 @@ fun DocumentScreen(
                 }
             }
         }
+    }
+    BackHandler(enabled = cardSession != null && cardWork.busy) {
+        cardWork.back {}
     }
     // A restored selection must never temporarily become an all-pages operation.
     if (batchSheetOpen && document != null &&
