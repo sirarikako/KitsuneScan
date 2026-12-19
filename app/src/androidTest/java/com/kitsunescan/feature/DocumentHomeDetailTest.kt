@@ -536,8 +536,9 @@ class DocumentHomeDetailTest {
         ui.onNodeWithContentDescription(ui.activity.getString(R.string.action_next)).performScrollTo().performClick()
         ui.onNodeWithText("2 / 2").assertExists()
         ui.onNodeWithTag("output-print").assertIsEnabled()
-        // A 100 mm-wide strict size cannot fit a 4-up A4 cell (95 mm): blocked, never shrunk.
+        // A 100 × 150 mm strict size cannot fit a 4-up A4 cell (95 × 138 mm): blocked, never shrunk.
         ui.onNodeWithTag("output-mode-CUSTOM_SIZE").performScrollTo().performClick()
+        ui.onNodeWithTag("output-custom-length").performScrollTo().performTextReplacement("150")
         ui.onNodeWithTag("output-print").assertIsNotEnabled()
         ui.onNodeWithTag("output-nup-ONE").performScrollTo().performClick()
         ui.onNodeWithTag("output-print").assertIsEnabled()
