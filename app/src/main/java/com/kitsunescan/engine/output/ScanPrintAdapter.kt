@@ -20,7 +20,7 @@ class ScanPrintAdapter(
     private val scope=CoroutineScope(SupervisorJob()+Dispatchers.Main.immediate)
     private var writing:Job?=null
     private var margins:Margins?=null
-    private val count get()=if(calibrationRules!=null)1 else pages.size
+    private val count get()=if(calibrationRules!=null)1 else SheetLayout.sheetCount(pages.size,pages.first().rules)
     private val rules get()=calibrationRules?:pages.first().rules
 
     override fun onLayout(oldAttributes:PrintAttributes?,newAttributes:PrintAttributes,
@@ -44,7 +44,8 @@ class ScanPrintAdapter(
                 }
             }else{
                 require(pages.none{it.snapshot.restoration?.actualBackend=="MOCK"})
-                pages.forEach{it.placement(system)}
+                pages.indices.forEach{SheetLayout.placement(pages,it,system)}
+                if(pages.first().rules.perSheet!=PagesPerSheet.ONE)SheetLayout.grid(pages.first().rules,system)
             }
             margins=system
             callback.onLayoutFinished(PrintDocumentInfo.Builder(name).setContentType(PrintDocumentInfo.CONTENT_TYPE_DOCUMENT)
@@ -66,7 +67,7 @@ class ScanPrintAdapter(
                 temp=withContext(Dispatchers.IO){File.createTempFile("print-", ".pdf",cache)}
                 val file=checkNotNull(temp)
                 if(calibrationRules!=null)exporter.calibration(calibrationRules,file,actual)
-                else exporter.write(indices.map{pages[it]},file,actual)
+                else exporter.write(indices.flatMap{sheet->val n=pages.first().rules.perSheet.count;pages.subList(sheet*n,minOf(pages.size,sheet*n+n))},file,actual)
                 withContext(Dispatchers.IO){
                     file.inputStream().use{input->
                         ParcelFileDescriptor.AutoCloseOutputStream(destination).use{out->

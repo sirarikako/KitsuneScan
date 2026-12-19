@@ -681,4 +681,12 @@
     <string name="output_fix_height_by_width">Set height from width</string>
     <string name="output_fix_width_by_height">Set width from height</string>
     <string name="output_basis_summary">%1$s %2$s mm</string>
+    <string name="output_pages_per_sheet">Pages per sheet</string>
+    <string name="output_sheet_summary">Committed pages: %1$d → %2$d sheets</string>
+    <string name="output_order_rows">Across first</string>
+    <string name="output_order_columns">Down first</string>
+    <string name="output_gutter">Gap (mm)</string>
+    <string name="output_dividers">Cut lines</string>
+    <string name="output_nup_dpi_note">Each page is rendered at 300 DPI of its placed size to keep the PDF small.</string>
+    <string name="output_per_sheet_summary">%1$d per sheet</string>
 </resources>

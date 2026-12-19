@@ -96,6 +96,7 @@ fun OutputScreen(activity:Activity,data:ScanData,document:DocumentRow,selected:S
     var customW by rememberSaveable{mutableStateOf(rules.custom.width.toString())}
     var customH by rememberSaveable{mutableStateOf(rules.custom.height.toString())}
     var customLen by rememberSaveable{mutableStateOf(rules.length.toString())}
+    var gutter by rememberSaveable{mutableStateOf(rules.gutter.toString())}
     var left by rememberSaveable{mutableStateOf(rules.margins.left.toString())}
     var top by rememberSaveable{mutableStateOf(rules.margins.top.toString())}
     var right by rememberSaveable{mutableStateOf(rules.margins.right.toString())}
@@ -132,13 +133,14 @@ fun OutputScreen(activity:Activity,data:ScanData,document:DocumentRow,selected:S
         separate=!value.margins.uniform()
         customPaper=matchingPaper(paperW,paperH)==null
         suggestSize=false
-        customW=value.custom.width.toString();customH=value.custom.height.toString();customLen=value.length.toString()
+        customW=value.custom.width.toString();customH=value.custom.height.toString();customLen=value.length.toString();gutter=value.gutter.toString()
         left=value.margins.left.toString();top=value.margins.top.toString();right=value.margins.right.toString();bottom=value.margins.bottom.toString()
     }
     val validRules=runCatching{
         rules.copy(paper=MmSize(paperW.toDouble(),paperH.toDouble()),
             custom=if(rules.mode==PrintMode.CUSTOM_SIZE&&rules.basis==CustomBasis.BOTH)MmSize(customW.toDouble(),customH.toDouble())else rules.custom,
             length=if(rules.mode==PrintMode.CUSTOM_SIZE&&rules.basis!=CustomBasis.BOTH)customLen.toDouble()else rules.length,
+            gutter=gutter.toDouble(),
             margins=Margins(left.toDouble(),top.toDouble(),right.toDouble(),bottom.toDouble()))
     }.getOrNull()
 
@@ -152,7 +154,7 @@ fun OutputScreen(activity:Activity,data:ScanData,document:DocumentRow,selected:S
     val mock=snapshots.any{it.restoration?.actualBackend=="MOCK"}
     val pages=validRules?.let{r->snapshots.map{OutputPage(it,r)}}.orEmpty()
     val failure=pages.withIndex().firstNotNullOfOrNull{(i,p)->
-        try{p.placement();null}catch(e:LayoutException){i to e}catch(_:IllegalArgumentException){i to LayoutException(LayoutProblem.UNKNOWN_SIZE)}
+        try{SheetLayout.placement(pages,i);null}catch(e:LayoutException){i to e}catch(_:IllegalArgumentException){i to LayoutException(LayoutProblem.UNKNOWN_SIZE)}
     }
     val layoutFailure=failure?.second?.problem
     val canLayout=!loading&&!working&&pages.isNotEmpty()&&layoutFailure==null&&!mock&&validRules!=null
@@ -160,6 +162,15 @@ fun OutputScreen(activity:Activity,data:ScanData,document:DocumentRow,selected:S
     LaunchedEffect(page?.revision?.id){
         preview=null
         if(page!=null)try{preview=data.renderer.render(page,RenderSpec(maxEdge=960))}
+        catch(e:CancellationException){throw e}catch(_:Exception){error=failed}
+    }
+    val nup=validRules?.perSheet?.count?:1
+    val sheetStart=(index/nup)*nup
+    var sheetBitmaps by remember{mutableStateOf<List<Bitmap?>>(emptyList())}
+    val sheetKey=snapshots.drop(sheetStart).take(nup).map{it.revision.id}
+    LaunchedEffect(sheetKey,nup,tab){
+        sheetBitmaps=emptyList()
+        if(nup>1&&tab==1)try{sheetBitmaps=snapshots.drop(sheetStart).take(nup).map{data.renderer.render(it,RenderSpec(maxEdge=640))}}
         catch(e:CancellationException){throw e}catch(_:Exception){error=failed}
     }
     val createPdf=rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/pdf")){uri->
@@ -301,13 +312,16 @@ fun OutputScreen(activity:Activity,data:ScanData,document:DocumentRow,selected:S
             val printing=tab==1
             val pinPreview=printing && maxHeight>=384.dp
             val previewHeight=(maxHeight*.40f).coerceIn(144.dp,280.dp)
-            val pagePlacement=runCatching{pages.getOrNull(index)?.placement()}.getOrNull()
+            val pagePlacement=runCatching{if(index in pages.indices)SheetLayout.placement(pages,index) else null}.getOrNull()
             val previewPanel: @Composable () -> Unit = {
                 if(page!=null && printing){
                     val g=page.geometry
                     val placement=pagePlacement
                     if(validRules!=null){
-                        if(placement!=null)LayoutPreview(preview,validRules.paper,placement,guide,previewHeight)
+                        if(nup>1)SheetPreview(validRules.paper,
+                            (sheetStart until minOf(pages.size,sheetStart+nup)).map{i->PreviewItem(sheetBitmaps.getOrNull(i-sheetStart),runCatching{SheetLayout.placement(pages,i)}.getOrNull())},
+                            runCatching{SheetLayout.grid(validRules)}.getOrNull(),validRules.dividers,guide,previewHeight)
+                        else if(placement!=null)LayoutPreview(preview,validRules.paper,placement,guide,previewHeight)
                         else {
                             val r=validRules
                             val safe=MmRect(r.margins.left,r.margins.top,r.paper.width-r.margins.right,r.paper.height-r.margins.bottom)
@@ -345,17 +359,19 @@ fun OutputScreen(activity:Activity,data:ScanData,document:DocumentRow,selected:S
                         }
                         if(printing) Row(Modifier.fillMaxWidth().padding(top=4.dp),verticalAlignment=Alignment.CenterVertically,
                             horizontalArrangement=Arrangement.spacedBy(8.dp)){
-                            Text(stringResource(R.string.output_scope,snapshots.size),Modifier.weight(1f),style=MaterialTheme.typography.bodySmall)
+                            Text(if(nup>1)stringResource(R.string.output_sheet_summary,snapshots.size,(snapshots.size+nup-1)/nup) else stringResource(R.string.output_scope,snapshots.size),Modifier.weight(1f),style=MaterialTheme.typography.bodySmall)
                             pagePlacement?.let{
                                 Text("${format(it.image.width)} × ${format(it.image.height)} mm",Modifier.weight(1f),
                                     style=MaterialTheme.typography.bodySmall,textAlign=androidx.compose.ui.text.style.TextAlign.End)
                             }
                         }
                         pagePlacement?.correction?.let{Text(stringResource(R.string.output_corrected_ratio,it*100),style=MaterialTheme.typography.bodySmall,modifier=Modifier.testTag("output-corrected"))}
+                        val sheetNav=printing&&nup>1
+                        val sheetTotal=(snapshots.size+nup-1)/nup
                         if(!printing||snapshots.size>1)Row(Modifier.fillMaxWidth().testTag("output-pages"),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.Center){
-                            ScanIconButton(ScanIcon.PREVIOUS,stringResource(R.string.action_previous),{index--},enabled=available&&index>0)
-                            Text("${index+1} / ${snapshots.size}",Modifier.padding(horizontal=16.dp))
-                            ScanIconButton(ScanIcon.NEXT,stringResource(R.string.action_next),{index++},enabled=available&&index<snapshots.lastIndex)
+                            ScanIconButton(ScanIcon.PREVIOUS,stringResource(R.string.action_previous),{index=if(sheetNav)(index/nup-1)*nup else index-1},enabled=available&&index>=(if(sheetNav)nup else 1))
+                            Text(if(sheetNav)"${index/nup+1} / $sheetTotal" else "${index+1} / ${snapshots.size}",Modifier.padding(horizontal=16.dp))
+                            ScanIconButton(ScanIcon.NEXT,stringResource(R.string.action_next),{index=if(sheetNav)(index/nup+1)*nup else index+1},enabled=available&&(if(sheetNav)index/nup<sheetTotal-1 else index<snapshots.lastIndex))
                         }
                         if(tab==0){
                             Text("${g.width} × ${g.height} px",style=MaterialTheme.typography.bodySmall)
@@ -374,6 +390,20 @@ fun OutputScreen(activity:Activity,data:ScanData,document:DocumentRow,selected:S
                             }
                         }else{
                             PaperFields(paperW,paperH,{w,h->paperW=w;paperH=h},available,customPaper,{customPaper=it},compact=true)
+                            PagesPerSheetSelector(rules.perSheet,available){sel->
+                                // Two-up works on the long side: switch portrait paper to landscape once; the user may switch back.
+                                if(sel==PagesPerSheet.TWO&&(paperW.toDoubleOrNull()?:0.0)<(paperH.toDoubleOrNull()?:0.0)){val t=paperW;paperW=paperH;paperH=t;customPaper=matchingPaper(paperW,paperH)==null}
+                                update(rules.copy(perSheet=sel));index=(index/sel.count)*sel.count
+                            }
+                            if(rules.perSheet!=PagesPerSheet.ONE){
+                                if(rules.perSheet==PagesPerSheet.FOUR)SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()){
+                                    SegmentedButton(selected=rules.order==SheetOrder.ROWS,onClick={update(rules.copy(order=SheetOrder.ROWS))},shape=SegmentedButtonDefaults.itemShape(0,2),enabled=available,modifier=Modifier.testTag("output-order-ROWS")){Text(stringResource(R.string.output_order_rows))}
+                                    SegmentedButton(selected=rules.order==SheetOrder.COLUMNS,onClick={update(rules.copy(order=SheetOrder.COLUMNS))},shape=SegmentedButtonDefaults.itemShape(1,2),enabled=available,modifier=Modifier.testTag("output-order-COLUMNS")){Text(stringResource(R.string.output_order_columns))}
+                                }
+                                NumberField(gutter,{gutter=it},stringResource(R.string.output_gutter),Modifier.fillMaxWidth().testTag("output-gutter"),min=0.0,max=30.0,enabled=available)
+                                PrintSwitch(stringResource(R.string.output_dividers),rules.dividers,available,"output-dividers"){update(rules.copy(dividers=it))}
+                                Text(stringResource(R.string.output_nup_dpi_note),style=MaterialTheme.typography.bodySmall)
+                            }
                             PrintModes(rules.mode,available){mode->
                                 if(mode==PrintMode.CUSTOM_SIZE && suggestSize){
                                     // Seed once. Page and mode changes must never resize a user-entered target.
@@ -507,6 +537,48 @@ private fun LayoutFailureNotice(pageIndex:Int,e:LayoutException,current:Int,enab
             if(aspectKnown&&heightFromWidth!=null)TextButton(enabled=enabled,onClick=heightFromWidth,modifier=Modifier.testTag("output-height-from-width")){Text(stringResource(R.string.output_fix_height_by_width))}
             if(aspectKnown&&widthFromHeight!=null)TextButton(enabled=enabled,onClick=widthFromHeight,modifier=Modifier.testTag("output-width-from-height")){Text(stringResource(R.string.output_fix_width_by_height))}
             if(e.problem==LayoutProblem.ASPECT_MISMATCH&&fixOriginal!=null)TextButton(enabled=enabled,onClick={fixOriginal(pageIndex)},modifier=Modifier.testTag("output-fix-original")){Text(stringResource(R.string.output_fix_original_size))}
+        }
+    }
+}
+
+private class PreviewItem(val bitmap:Bitmap?,val placement:Placement?)
+
+/** N-up preview: the whole sheet with every cell of the current group; guides and cut lines match the PDF. */
+@Composable private fun SheetPreview(paper:MmSize,items:List<PreviewItem>,grid:SheetGrid?,dividers:Boolean,guide:Boolean,height:Dp){
+    Box(Modifier.fillMaxWidth().height(height).testTag("output-preview").background(Color(0xFF383838)).padding(10.dp),contentAlignment=Alignment.Center){
+        Canvas(Modifier.fillMaxSize()){
+            val scale=minOf(size.width/paper.width,size.height/paper.height).toFloat()
+            val origin=Offset((size.width-paper.width.toFloat()*scale)/2,(size.height-paper.height.toFloat()*scale)/2)
+            fun x(mm:Double)=origin.x+mm.toFloat()*scale
+            fun y(mm:Double)=origin.y+mm.toFloat()*scale
+            drawRect(Color.White,origin,Size(paper.width.toFloat()*scale,paper.height.toFloat()*scale))
+            items.forEach{item->
+                val image=item.bitmap?.asImageBitmap();val pl=item.placement
+                if(image!=null&&pl!=null){
+                    val r=pl.image;val c=pl.safe
+                    clipRect(x(c.left),y(c.top),x(c.right),y(c.bottom)){
+                        drawImage(image,dstOffset=IntOffset(x(r.left).roundToInt(),y(r.top).roundToInt()),
+                            dstSize=IntSize((r.width*scale).roundToInt().coerceAtLeast(1),(r.height*scale).roundToInt().coerceAtLeast(1)))
+                    }
+                }
+            }
+            if(guide)grid?.rects?.forEach{c->drawRect(Color(0xFF67558D),Offset(x(c.left),y(c.top)),Size(c.width.toFloat()*scale,c.height.toFloat()*scale),
+                style=Stroke(1.dp.toPx(),pathEffect=PathEffect.dashPathEffect(floatArrayOf(6.dp.toPx(),4.dp.toPx()))))}
+            if(dividers&&grid!=null&&grid.gutter>0)grid.dividers.forEach{drawLine(Color.Gray,Offset(x(it.left),y(it.top)),Offset(x(it.right),y(it.bottom)),1f)}
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun PagesPerSheetSelector(selected:PagesPerSheet,enabled:Boolean,choose:(PagesPerSheet)->Unit){
+    Column{
+        Text(stringResource(R.string.output_pages_per_sheet),style=MaterialTheme.typography.titleSmall)
+        SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()){
+            PagesPerSheet.entries.forEachIndexed{i,n->
+                SegmentedButton(selected=selected==n,onClick={choose(n)},shape=SegmentedButtonDefaults.itemShape(i,PagesPerSheet.entries.size),
+                    enabled=enabled,modifier=Modifier.testTag("output-nup-${n.name}")){Text(n.count.toString())}
+            }
         }
     }
 }

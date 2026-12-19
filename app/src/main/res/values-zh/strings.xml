@@ -674,4 +674,12 @@
     <string name="output_fix_height_by_width">按宽度修正高度</string>
     <string name="output_fix_width_by_height">按高度修正宽度</string>
     <string name="output_basis_summary">%1$s %2$s mm</string>
+    <string name="output_pages_per_sheet">每张页数</string>
+    <string name="output_sheet_summary">已提交页数：%1$d → %2$d 张</string>
+    <string name="output_order_rows">横向优先</string>
+    <string name="output_order_columns">纵向优先</string>
+    <string name="output_gutter">间距 (mm)</string>
+    <string name="output_dividers">分隔线</string>
+    <string name="output_nup_dpi_note">拼版时每页按其放置尺寸以 300 DPI 渲染，减小 PDF 体积。</string>
+    <string name="output_per_sheet_summary">每张 %1$d 页</string>
 </resources>

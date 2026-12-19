@@ -25,9 +25,11 @@ data class LayoutRules(
     val paper:MmSize=Paper.A4.mm,val mode:PrintMode=PrintMode.FIT,
     val custom:MmSize=MmSize(100.0,100.0),val margins:Margins=Margins(),
     val keepAspect:Boolean=true,val horizontal:Double=.5,val vertical:Double=.5,
-    val basis:CustomBasis=CustomBasis.BOTH,val length:Double=100.0
+    val basis:CustomBasis=CustomBasis.BOTH,val length:Double=100.0,
+    val perSheet:PagesPerSheet=PagesPerSheet.ONE,val order:SheetOrder=SheetOrder.ROWS,
+    val gutter:Double=5.0,val dividers:Boolean=false
 ) {
-    init { require(horizontal in 0.0..1.0 && vertical in 0.0..1.0 && length.isFinite() && length in 1.0..2000.0) }
+    init { require(horizontal in 0.0..1.0 && vertical in 0.0..1.0 && length.isFinite() && length in 1.0..2000.0 && gutter.isFinite() && gutter in 0.0..30.0) }
 }
 data class MmRect(val left:Double,val top:Double,val right:Double,val bottom:Double) {
     val width get()=right-left
@@ -86,10 +88,12 @@ object PrintLayout {
         }}.getOrNull()
     }
     fun solve(rules:LayoutRules,pixelWidth:Int,pixelHeight:Int,original:MmSize?,
-        systemMargins:Margins=Margins(0.0,0.0,0.0,0.0),trustedOriginal:Boolean=false):Placement {
+        systemMargins:Margins=Margins(0.0,0.0,0.0,0.0),trustedOriginal:Boolean=false,
+        region:MmRect?=null):Placement {
         require(pixelWidth>0 && pixelHeight>0)
         val m=rules.margins.atLeast(systemMargins)
-        val safe=MmRect(m.left,m.top,rules.paper.width-m.right,rules.paper.height-m.bottom)
+        // With [region] (an N-up cell) margins are already applied by [SheetLayout].
+        val safe=region?:MmRect(m.left,m.top,rules.paper.width-m.right,rules.paper.height-m.bottom)
         if(safe.width<=0||safe.height<=0)throw LayoutException(LayoutProblem.MARGINS)
         val aspect=pixelWidth.toDouble()/pixelHeight
         val strict=rules.mode==PrintMode.ORIGINAL_SIZE||rules.mode==PrintMode.CUSTOM_SIZE

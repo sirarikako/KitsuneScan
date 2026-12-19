@@ -16,11 +16,11 @@ import kotlin.coroutines.coroutineContext
 import kotlin.math.roundToInt
 
 data class OutputPage(val snapshot:RenderSnapshot,val rules:LayoutRules) {
-    fun placement(system:Margins=Margins(0.0,0.0,0.0,0.0)):Placement {
+    fun placement(system:Margins=Margins(0.0,0.0,0.0,0.0),region:MmRect?=null):Placement {
         val g=snapshot.geometry
         val original=if(rules.mode==PrintMode.ORIGINAL_SIZE)g.physicalWidthMm?.let { MmSize(it,checkNotNull(g.physicalHeightMm)) } else null
         val trusted=g.physicalSource=="USER_CONFIRMED"||g.physicalSource=="PDF"
-        return PrintLayout.solve(rules,g.width,g.height,original,system,trusted)
+        return PrintLayout.solve(rules,g.width,g.height,original,system,trusted,region)
     }
 }
 interface PdfExporter {
@@ -34,31 +34,45 @@ class NativePdfExporter(private val renderer:PageRenderer):PdfExporter {
     override suspend fun write(pages:List<OutputPage>,target:File,systemMargins:Margins,progress:(Int,Int)->Unit)=withContext(Dispatchers.IO){
         require(pages.isNotEmpty())
         require(pages.none{it.snapshot.restoration?.actualBackend=="MOCK"}){"Mock results cannot be exported"}
-        val placements=pages.map{it.placement(systemMargins)}
-        // Native PdfDocument may retain page resources until writeTo. Do not silently downsample.
+        val placements=pages.indices.map{SheetLayout.placement(pages,it,systemMargins)}
+        // Native PdfDocument may retain page resources until writeTo. 1-up keeps full source resolution;
+        // only N-up cells are rendered at 300 DPI of their placed size.
         require(pages.sumOf{it.snapshot.geometry.width.toLong()*it.snapshot.geometry.height}<=120_000_000L){
             "PDF exceeds initial 120 MP batch budget; export fewer pages"
         }
+        val rules=pages.first().rules
+        val per=rules.perSheet.count
+        val sheets=SheetLayout.sheetCount(pages.size,rules)
+        val grid=if(per>1)SheetLayout.grid(rules,systemMargins) else null
         val pdf=PdfDocument()
         try {
-            pages.forEachIndexed { i,item ->
+            for(sheet in 0 until sheets){
                 coroutineContext.ensureActive()
-                val bmp=renderer.render(item.snapshot,RenderSpec())
+                val paper=rules.paper
+                val page=pdf.startPage(PdfDocument.PageInfo.Builder(
+                    PrintLayout.points(paper.width).roundToInt(),PrintLayout.points(paper.height).roundToInt(),sheet+1).create())
                 try {
-                    val paper=item.rules.paper
-                    val page=pdf.startPage(PdfDocument.PageInfo.Builder(
-                        PrintLayout.points(paper.width).roundToInt(),PrintLayout.points(paper.height).roundToInt(),i+1).create())
-                    try {
-                        val canvas=page.canvas
-                        canvas.drawColor(Color.WHITE)
+                    val canvas=page.canvas
+                    canvas.drawColor(Color.WHITE)
+                    for(i in sheet*per until minOf(pages.size,(sheet+1)*per)){
+                        coroutineContext.ensureActive()
                         val placement=placements[i]
-                        canvas.save()
-                        if(placement.clip)canvas.clipRect(rect(placement.safe))
-                        canvas.drawBitmap(bmp,null,rect(placement.image),Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG))
-                        canvas.restore()
-                    } finally { pdf.finishPage(page) }
-                } finally { bmp.recycle() }
-                progress(i+1,pages.size)
+                        // N-up cells are small: render at 300 DPI of the placed size instead of full source resolution.
+                        val spec=if(per>1)RenderSpec(maxEdge=(maxOf(placement.image.width,placement.image.height)/25.4*300.0).roundToInt().coerceAtLeast(64)) else RenderSpec()
+                        val bmp=renderer.render(pages[i].snapshot,spec)
+                        try {
+                            canvas.save()
+                            if(placement.clip)canvas.clipRect(rect(placement.safe))
+                            canvas.drawBitmap(bmp,null,rect(placement.image),Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG))
+                            canvas.restore()
+                        } finally { bmp.recycle() }
+                        progress(i+1,pages.size)
+                    }
+                    if(rules.dividers&&grid!=null&&grid.gutter>0){
+                        val line=Paint().apply{color=Color.GRAY;strokeWidth=.5f;style=Paint.Style.STROKE}
+                        grid.dividers.forEach{canvas.drawLine(pt(it.left),pt(it.top),pt(it.right),pt(it.bottom),line)}
+                    }
+                } finally { pdf.finishPage(page) }
             }
             coroutineContext.ensureActive()
             FileOutputStream(target).use { out -> pdf.writeTo(out);out.fd.sync() }

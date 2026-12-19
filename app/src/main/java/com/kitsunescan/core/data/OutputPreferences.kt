@@ -64,7 +64,8 @@ class OutputPreferences(context:Context) {
             .put("mode",r.mode.name).put("cw",r.custom.width).put("ch",r.custom.height)
             .put("l",r.margins.left).put("t",r.margins.top).put("r",r.margins.right).put("b",r.margins.bottom)
             .put("aspect",r.keepAspect).put("x",r.horizontal).put("y",r.vertical)
-            .put("basis",r.basis.name).put("len",r.length).toString()
+            .put("basis",r.basis.name).put("len",r.length)
+            .put("nup",r.perSheet.name).put("order",r.order.name).put("gutter",r.gutter).put("div",r.dividers).toString()
         fun decode(s:String):LayoutRules {
             val j=JSONObject(s)
             return LayoutRules(MmSize(j.getDouble("w"),j.getDouble("h")),PrintMode.valueOf(j.getString("mode")),
@@ -72,7 +73,10 @@ class OutputPreferences(context:Context) {
                 j.getBoolean("aspect"),j.getDouble("x"),j.getDouble("y"),
                 // Presets saved before the basis option keep their explicit width × height.
                 runCatching{CustomBasis.valueOf(j.getString("basis"))}.getOrDefault(CustomBasis.BOTH),
-                j.optDouble("len",100.0).takeIf{it.isFinite()&&it in 1.0..2000.0}?:100.0)
+                j.optDouble("len",100.0).takeIf{it.isFinite()&&it in 1.0..2000.0}?:100.0,
+                runCatching{PagesPerSheet.valueOf(j.getString("nup"))}.getOrDefault(PagesPerSheet.ONE),
+                runCatching{SheetOrder.valueOf(j.getString("order"))}.getOrDefault(SheetOrder.ROWS),
+                j.optDouble("gutter",5.0).takeIf{it.isFinite()&&it in 0.0..30.0}?:5.0,j.optBoolean("div",false))
         }
     }
 }
