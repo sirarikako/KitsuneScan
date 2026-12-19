@@ -119,6 +119,19 @@ internal class ShareController(
                 val failure = when (error) {
                     is CancellationException -> Error(R.string.output_cancelled)
                     is LayoutException -> Error(problemLabel(error.problem), layout = true)
+                    is com.kitsunescan.engine.output.PdfExportException -> Error(
+                        when (error.problem) {
+                            com.kitsunescan.engine.output.PdfExportProblem.NO_SPACE -> R.string.output_pdf_no_space
+                            com.kitsunescan.engine.output.PdfExportProblem.WRITE_FAILED -> R.string.output_pdf_write_failed
+                            else -> R.string.output_failed
+                        },
+                        com.kitsunescan.engine.output.pdfExportMessage(
+                            context,
+                            error,
+                            content.pages.map { com.kitsunescan.engine.output.OutputPage(it.snapshot, com.kitsunescan.engine.output.LayoutRules()) },
+                            multiple = content.documents.size > 1
+                        )
+                    )
                     is ShareFailure -> Error(error.label)
                     else -> Error(R.string.output_failed, error.localizedMessage)
                 }

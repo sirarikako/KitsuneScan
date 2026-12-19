@@ -66,8 +66,16 @@ class ScanPrintAdapter(
             try{
                 temp=withContext(Dispatchers.IO){File.createTempFile("print-", ".pdf",cache)}
                 val file=checkNotNull(temp)
-                if(calibrationRules!=null)exporter.calibration(calibrationRules,file,actual)
-                else exporter.write(indices.flatMap{sheet->val n=pages.first().rules.perSheet.count;pages.subList(sheet*n,minOf(pages.size,sheet*n+n))},file,actual)
+                val writtenPages=if(calibrationRules!=null) emptyList()
+                else selectedSheetPages(pages,indices)
+                try{
+                    if(calibrationRules!=null)exporter.calibration(calibrationRules,file,actual)
+                    else exporter.write(writtenPages,file,actual)
+                }catch(e:PdfExportException){
+                    val multi=pages.map{it.snapshot.page.documentId}.distinct().size>1
+                    callback.onWriteFailed(pdfExportMessage(app,e,writtenPages,multi))
+                    return@launch
+                }
                 withContext(Dispatchers.IO){
                     file.inputStream().use{input->
                         ParcelFileDescriptor.AutoCloseOutputStream(destination).use{out->
@@ -83,7 +91,7 @@ class ScanPrintAdapter(
                 if(cancellationSignal.isCanceled)callback.onWriteCancelled()
                 else callback.onWriteFinished(indices.map{PageRange(it,it)}.toTypedArray())
             }catch(e:CancellationException){callback.onWriteCancelled()}
-            catch(e:Exception){callback.onWriteFailed(e.message?:"Print write failed")}
+            catch(e:Exception){callback.onWriteFailed(if(isNoSpaceError(e))app.getString(R.string.output_no_space) else e.message?:app.getString(R.string.output_failed))}
             finally{
                 runCatching{destination.close()};temp?.delete()
                 cancellationSignal.setOnCancelListener(null)
@@ -98,5 +106,15 @@ class ScanPrintAdapter(
             .setMediaSize(PrintMedia.request(paper))
             .setMinMargins(PrintAttributes.Margins.NO_MARGINS)
             .setColorMode(PrintAttributes.COLOR_MODE_COLOR).build()
+    }
+}
+
+internal fun selectedSheetPages(pages:List<OutputPage>,sheetIndices:List<Int>):List<OutputPage>{
+    if(pages.isEmpty()||sheetIndices.isEmpty())return emptyList()
+    val n=pages.first().rules.perSheet.count
+    return sheetIndices.sorted().distinct().flatMap{sheet->
+        if(sheet<0) return@flatMap emptyList()
+        val start=sheet.toLong()*n
+        if(start<pages.size) pages.subList(start.toInt(),minOf(pages.size,(start+n).toInt())) else emptyList()
     }
 }

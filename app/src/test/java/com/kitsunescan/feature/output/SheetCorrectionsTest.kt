@@ -12,6 +12,7 @@ import com.kitsunescan.engine.output.Paper
 import com.kitsunescan.engine.output.PrintMode
 import com.kitsunescan.engine.output.SheetLayout
 import com.kitsunescan.engine.output.SheetOrder
+import com.kitsunescan.engine.output.displayPageNumber
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -101,5 +102,33 @@ class SheetCorrectionsTest {
         val summary = sheetCorrections(withFailure, 0)
         assertEquals(listOf(2), summary.map { it.pageNumber })
         assertEquals(-0.02, summary.single().correction, 1e-12)
+    }
+
+    @Test fun nonContiguousSelectionUsesOriginalPageNumbersAndMultiDocUsesMergedOrder() {
+        val rules = LayoutRules(paper = Paper.A4.mm.landscape(), mode = PrintMode.ORIGINAL_SIZE, perSheet = PagesPerSheet.TWO)
+        // Selected original pages 3 (position 2) and 7 (position 6) from one document.
+        val singleSubset = listOf(
+            outputPage(2, 1000, 1000, MmSize(50.0, 50.0), rules),
+            outputPage(6, 1000, 1000, MmSize(51.0, 50.0), rules) // +2.0% on original page 7
+        )
+        val singleCorrections = sheetCorrections(singleSubset, 0, multiple = false)
+        assertEquals(listOf(7), singleCorrections.map { it.pageNumber })
+        assertEquals(0.02, singleCorrections.single().correction, 1e-12)
+        assertEquals(3, displayPageNumber(singleSubset, 0, multiple = false))
+        assertEquals(7, displayPageNumber(singleSubset, 1, multiple = false))
+
+        // Same positions coming from two different documents use merged output order (1, 2).
+        val docAPage = PageRow("pA", "docA", 2, "aA")
+        val docBPage = PageRow("pB", "docB", 6, "aB")
+        val merged = listOf(
+            OutputPage(RenderSnapshot(docAPage, EditRevisionRow("rA", "pA", "gA", null, null, null, 0),
+                GeometryRow("gA", "pA", 1000, 1000, "{}", 50.0, 50.0, "USER_CONFIRMED"), null, null, null), rules),
+            OutputPage(RenderSnapshot(docBPage, EditRevisionRow("rB", "pB", "gB", null, null, null, 0),
+                GeometryRow("gB", "pB", 1000, 1000, "{}", 51.0, 50.0, "USER_CONFIRMED"), null, null, null), rules)
+        )
+        val mergedCorrections = sheetCorrections(merged, 0, multiple = true)
+        assertEquals(listOf(2), mergedCorrections.map { it.pageNumber })
+        assertEquals(1, displayPageNumber(merged, 0, multiple = true))
+        assertEquals(2, displayPageNumber(merged, 1, multiple = true))
     }
 }

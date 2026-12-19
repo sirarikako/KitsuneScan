@@ -319,4 +319,179 @@ class OutputIntegrationTest {
         try{OutputPage(drifted,rules).placement();fail("Expected ASPECT_MISMATCH")}
         catch(e:LayoutException){assertEquals(LayoutProblem.ASPECT_MISMATCH,e.problem)}
     }
+
+    private fun solidPng(w:Int,h:Int,color:Int,markerColor:Int=color):ByteArray{
+        val bmp=Bitmap.createBitmap(w,h,Bitmap.Config.ARGB_8888)
+        bmp.eraseColor(color)
+        if(markerColor!=color){
+            val p=android.graphics.Paint().apply{this.color=markerColor}
+            android.graphics.Canvas(bmp).drawRect(0f,0f,w.toFloat(),(h/8).coerceAtLeast(8).toFloat(),p)
+        }
+        return ByteArrayOutputStream().use{bmp.compress(Bitmap.CompressFormat.PNG,100,it);bmp.recycle();it.toByteArray()}
+    }
+
+    @Test fun streamingPdfExports27HighResPagesAcross1Up2UpAnd4UpAndLogsMetrics()=runBlocking{
+        val doc=repo.createDocument("batch-27")
+        val colors=(0 until 27).map{i->Color.rgb((i*37+30)%220,(i*71+50)%220,(i*113+70)%220)}
+        colors.forEach{c->
+            ImportCoordinator(db,store,repo).import(doc.id,"IMAGE"){ByteArrayInputStream(solidPng(3000,4000,c))}
+        }
+        val snapshots=repo.outputSnapshots(doc.id)
+        assertEquals(27,snapshots.size)
+        // 324 MP total exceeds the old 120 MP cap.
+        assertEquals(324_000_000L,snapshots.sumOf{it.geometry.width.toLong()*it.geometry.height})
+
+        val configs=listOf(
+            Triple("1up",LayoutRules(paper=Paper.A4.mm,mode=PrintMode.FIT,perSheet=PagesPerSheet.ONE),27),
+            Triple("2up",LayoutRules(paper=Paper.A4.mm.landscape(),mode=PrintMode.FIT,perSheet=PagesPerSheet.TWO,dividers=true),14),
+            Triple("4up",LayoutRules(paper=Paper.A4.mm,mode=PrintMode.FIT,perSheet=PagesPerSheet.FOUR,order=SheetOrder.ROWS,dividers=true),7)
+        )
+        val exporter=NativePdfExporter(renderer)
+        val runtime=Runtime.getRuntime()
+        for((label,rules,expectedSheets) in configs){
+            val file=File(root,"batch27-$label.pdf")
+            var lastProgress=0
+            val startNs=System.nanoTime()
+            var peakHeap=0L
+            var peakNative=0L
+            exporter.write(snapshots.map{OutputPage(it,rules)},file){done,total->
+                assertEquals(27,total)
+                assertTrue(done>lastProgress)
+                lastProgress=done
+                peakHeap=maxOf(peakHeap,runtime.totalMemory()-runtime.freeMemory())
+                peakNative=maxOf(peakNative,android.os.Debug.getNativeHeapAllocatedSize())
+            }
+            val elapsedMs=(System.nanoTime()-startNs)/1_000_000L
+            assertEquals(27,lastProgress)
+            assertFalse(root.listFiles().orEmpty().any{it.name.endsWith(".tmp")})
+            android.util.Log.i("KitsunePdfBench","27x3000x4000 $label sheets=$expectedSheets sizeBytes=${file.length()} elapsedMs=$elapsedMs peakHeapMB=${peakHeap/(1024*1024)} peakNativeMB=${peakNative/(1024*1024)}")
+            val grid=SheetLayout.grid(rules)
+            val fd=ParcelFileDescriptor.open(file,ParcelFileDescriptor.MODE_READ_ONLY)
+            PdfRenderer(fd).use{pdf->
+                assertEquals(expectedSheets,pdf.pageCount)
+                for(s in 0 until expectedSheets){
+                    pdf.openPage(s).use{page->
+                        assertEquals(PrintLayout.points(rules.paper.width).roundToInt(),page.width)
+                        assertEquals(PrintLayout.points(rules.paper.height).roundToInt(),page.height)
+                        val bmp=Bitmap.createBitmap(page.width,page.height,Bitmap.Config.ARGB_8888)
+                        try{
+                            bmp.eraseColor(Color.WHITE)
+                            page.render(bmp,null,null,PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
+                            val per=rules.perSheet.count
+                            for(slot in 0 until per){
+                                val cell=grid.cell(slot,rules.order)
+                                val cx=PrintLayout.points((cell.left+cell.right)/2).roundToInt()
+                                val cy=PrintLayout.points((cell.top+cell.bottom)/2).roundToInt()
+                                val px=bmp.getPixel(cx,cy)
+                                val pageIdx=s*per+slot
+                                if(pageIdx<colors.size){
+                                    val exp=colors[pageIdx]
+                                    assertTrue("$label sheet $s slot $slot R mismatch: ${Color.red(px)} vs ${Color.red(exp)}",kotlin.math.abs(Color.red(px)-Color.red(exp))<=3)
+                                    assertTrue("$label sheet $s slot $slot G mismatch: ${Color.green(px)} vs ${Color.green(exp)}",kotlin.math.abs(Color.green(px)-Color.green(exp))<=3)
+                                    assertTrue("$label sheet $s slot $slot B mismatch: ${Color.blue(px)} vs ${Color.blue(exp)}",kotlin.math.abs(Color.blue(px)-Color.blue(exp))<=3)
+                                }else{
+                                    // Empty trailing cell stays white.
+                                    assertTrue("$label empty slot not white",Color.red(px)>245&&Color.green(px)>245&&Color.blue(px)>245)
+                                }
+                            }
+                        }finally{bmp.recycle()}
+                    }
+                }
+            }
+            file.delete()
+        }
+    }
+
+    @Test fun streamingPdfHandlesMixedResolutionsFillClipCustomSizeCancelAndPreservesExistingTarget()=runBlocking{
+        val doc=repo.createDocument("mixed-and-errors")
+        val specs=listOf(
+            Triple(1200,1800,Color.rgb(200,40,40)),
+            Triple(1800,1200,Color.rgb(40,180,60)),
+            Triple(800,1600,Color.rgb(40,80,220))
+        )
+        specs.forEach{(w,h,c)->
+            ImportCoordinator(db,store,repo).import(doc.id,"IMAGE"){ByteArrayInputStream(solidPng(w,h,c))}
+        }
+        val snapshots=repo.outputSnapshots(doc.id)
+        val exporter=NativePdfExporter(renderer)
+
+        // Mixed orientations/aspect ratios with FILL clipping and custom derived size.
+        val fillFile=File(root,"mixed-fill.pdf")
+        exporter.write(snapshots.map{OutputPage(it,LayoutRules(mode=PrintMode.FILL))},fillFile)
+        PdfRenderer(ParcelFileDescriptor.open(fillFile,ParcelFileDescriptor.MODE_READ_ONLY)).use{pdf->
+            assertEquals(3,pdf.pageCount)
+            pdf.openPage(0).use{p->
+                val bmp=Bitmap.createBitmap(p.width,p.height,Bitmap.Config.ARGB_8888)
+                try{
+                    bmp.eraseColor(Color.WHITE);p.render(bmp,null,null,PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
+                    // Outside 5mm margin stays white even in FILL mode.
+                    assertTrue(Color.red(bmp.getPixel(2,p.height/2))>245&&Color.green(bmp.getPixel(2,p.height/2))>245)
+                    assertTrue(Color.red(bmp.getPixel(p.width/2,p.height/2))>180&&Color.green(bmp.getPixel(p.width/2,p.height/2))<60)
+                }finally{bmp.recycle()}
+            }
+        }
+
+        // Non-contiguous sheet range via selectedSheetPages (sheets 0 and 2 in 1-up).
+        val subsetFile=File(root,"subset.pdf")
+        val subsetPages=selectedSheetPages(
+            snapshots.map{OutputPage(it,LayoutRules(mode=PrintMode.CUSTOM_SIZE,basis=CustomBasis.LONG_EDGE,length=120.0))},
+            listOf(0,2)
+        )
+        exporter.write(subsetPages,subsetFile)
+        PdfRenderer(ParcelFileDescriptor.open(subsetFile,ParcelFileDescriptor.MODE_READ_ONLY)).use{pdf->
+            assertEquals(2,pdf.pageCount)
+            pdf.openPage(1).use{p->
+                val bmp=Bitmap.createBitmap(p.width,p.height,Bitmap.Config.ARGB_8888)
+                try{
+                    bmp.eraseColor(Color.WHITE);p.render(bmp,null,null,PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
+                    val px=bmp.getPixel(p.width/2,p.height/2)
+                    assertTrue(Color.blue(px)>200&&Color.red(px)<60)
+                }finally{bmp.recycle()}
+            }
+        }
+
+        // Existing valid target must stay intact on cancellation and corrupt page failure.
+        val target=File(root,"keep.pdf")
+        target.writeText("VALID-EXISTING")
+        var cancelled=false
+        try{
+            exporter.write(snapshots.map{OutputPage(it,LayoutRules())},target){done,_->
+                if(done==1)throw kotlinx.coroutines.CancellationException("stop")
+            }
+        }catch(_:kotlinx.coroutines.CancellationException){cancelled=true}
+        assertTrue(cancelled)
+        assertEquals("VALID-EXISTING",target.readText())
+        assertFalse(root.listFiles().orEmpty().any{it.name.endsWith(".tmp")})
+
+        // Corrupt asset on page 2 raises PdfExportException(PAGE_FAILED, pageNumber=2) and keeps existing file.
+        val corruptAsset=store.ingest("IMAGE"){ByteArrayInputStream(byteArrayOf(1,2,3,4))}
+        val badSnap=snapshots[1].copy(page=snapshots[1].page.copy(sourceAssetId=corruptAsset.id))
+        try{
+            exporter.write(listOf(snapshots[0],badSnap).map{OutputPage(it,LayoutRules())},target)
+            fail("Expected PdfExportException")
+        }catch(e:PdfExportException){
+            assertEquals(PdfExportProblem.PAGE_FAILED,e.problem)
+            assertEquals(2,e.pageNumber)
+        }
+        assertEquals("VALID-EXISTING",target.readText())
+        assertFalse(root.listFiles().orEmpty().any{it.name.endsWith(".tmp")})
+
+        // Per-page 16 MP limit stays enforced in 1-up, while 4-up downscales safely.
+        val hugeDoc=repo.createDocument("huge-page")
+        ImportCoordinator(db,store,repo).import(hugeDoc.id,"IMAGE"){ByteArrayInputStream(solidPng(4200,4200,Color.rgb(50,150,200)))}
+        val hugeSnap=repo.outputSnapshots(hugeDoc.id).single()
+        try{
+            exporter.write(listOf(OutputPage(hugeSnap,LayoutRules(mode=PrintMode.FIT,perSheet=PagesPerSheet.ONE))),target)
+            fail("Expected PAGE_TOO_LARGE")
+        }catch(e:PdfExportException){
+            assertEquals(PdfExportProblem.PAGE_TOO_LARGE,e.problem)
+            assertEquals(1,e.pageNumber)
+        }
+        assertEquals("VALID-EXISTING",target.readText())
+        val fourUpHuge=File(root,"huge-4up.pdf")
+        exporter.write(listOf(OutputPage(hugeSnap,LayoutRules(mode=PrintMode.FIT,perSheet=PagesPerSheet.FOUR))),fourUpHuge)
+        PdfRenderer(ParcelFileDescriptor.open(fourUpHuge,ParcelFileDescriptor.MODE_READ_ONLY)).use{pdf->
+            assertEquals(1,pdf.pageCount)
+        }
+    }
 }

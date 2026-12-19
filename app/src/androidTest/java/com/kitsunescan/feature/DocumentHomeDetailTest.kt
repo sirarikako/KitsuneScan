@@ -631,6 +631,48 @@ class DocumentHomeDetailTest {
             .assertTextEquals(ui.activity.getString(R.string.output_corrected_page_ratio, 3, -5.0))
     }
 
+    @Test fun partialSelectionShowsOriginalPageNumberInCorrectionHint() {
+        val unique = "PartialCorr-" + UUID.randomUUID()
+        val (doc, pageIds) = runBlocking {
+            val d = data()
+            val created = d.documents.createDocument(unique)
+            ids.add(created.id)
+            val bitmap = Bitmap.createBitmap(200, 200, Bitmap.Config.ARGB_8888)
+            bitmap.eraseColor(Color.LTGRAY)
+            val bytes = ByteArrayOutputStream().use {
+                bitmap.compress(Bitmap.CompressFormat.PNG, 100, it)
+                bitmap.recycle()
+                it.toByteArray()
+            }
+            repeat(7) { d.importer.import(created.id, "IMAGE") { ByteArrayInputStream(bytes) } }
+            val rows = d.documents.observePages(created.id).first()
+            rows.forEachIndexed { i, row ->
+                val size = if (i == 6) com.kitsunescan.engine.output.MmSize(51.0, 50.0)
+                else com.kitsunescan.engine.output.MmSize(50.0, 50.0)
+                val draft = d.documents.beginDraft(row.id)
+                val next = d.documents.savePhysicalSize(draft, size)
+                d.documents.commitDraft(row.id, next.token, next.generation)
+            }
+            created.id to rows.map { it.id }
+        }
+        click("document-$doc")
+        await("pages-grid")
+        // Select original pages 3 (index 2) and 7 (index 6).
+        ui.onNodeWithTag("pages-grid").performScrollToNode(hasTestTag("page-${pageIds[2]}"))
+        ui.onNodeWithTag("page-${pageIds[2]}").performSemanticsAction(SemanticsActions.OnLongClick)
+        await("selection-delete")
+        ui.onNodeWithTag("pages-grid").performScrollToNode(hasTestTag("page-${pageIds[6]}"))
+        click("page-${pageIds[6]}")
+        click("document-print")
+        await("paper-selector")
+        ui.onNodeWithTag("output-mode-ORIGINAL_SIZE").performScrollTo().performClick()
+        ui.onNodeWithTag("output-nup-TWO").performScrollTo().performClick()
+        ui.onNodeWithTag("output-corrected-page-2").assertDoesNotExist()
+        ui.onNodeWithTag("output-corrected-page-3").assertDoesNotExist()
+        ui.onNodeWithTag("output-corrected-page-7").performScrollTo()
+            .assertTextEquals(ui.activity.getString(R.string.output_corrected_page_ratio, 7, 2.0))
+    }
+
     @Test fun outputLayoutRoundTripAndStrictModeValidation() {
         val (doc, _) = seed("Output-"+UUID.randomUUID(), 1)
         click("document-$doc")

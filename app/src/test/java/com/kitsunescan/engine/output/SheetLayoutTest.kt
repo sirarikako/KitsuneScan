@@ -59,4 +59,20 @@ class SheetLayoutTest {
         try{PrintLayout.solve(LayoutRules(paper=landscape,mode=PrintMode.ORIGINAL_SIZE),2100,2970,MmSize(210.0,297.0),region=cell);fail()}
         catch(e:LayoutException){assertEquals(LayoutProblem.TOO_LARGE,e.problem)}
     }
+    @Test fun nonContiguousPrintRangeSelectsExactSheetsIncludingPartialLastSheet(){
+        val rules=LayoutRules(paper=Paper.A4.mm,perSheet=PagesPerSheet.FOUR)
+        val pages=(0 until 27).map{i->
+            val p=com.kitsunescan.core.data.PageRow("p$i","doc",i,"a$i")
+            val r=com.kitsunescan.core.data.EditRevisionRow("r$i","p$i","g$i",null,null,null,0)
+            val g=com.kitsunescan.core.data.GeometryRow("g$i","p$i",1000,1000,"{}",100.0,100.0,"USER_CONFIRMED")
+            OutputPage(com.kitsunescan.core.data.RenderSnapshot(p,r,g,null,null,null),rules)
+        }
+        assertEquals(7,SheetLayout.sheetCount(pages.size,rules))
+        // Sheets 0 (pages 0..3), 3 (pages 12..15), and partial last sheet 6 (pages 24..26).
+        val chosen=selectedSheetPages(pages,listOf(6,0,3,3))
+        assertEquals(listOf(0,1,2,3,12,13,14,15,24,25,26),chosen.map{it.snapshot.page.position})
+        assertEquals(3,SheetLayout.sheetCount(chosen.size,rules))
+        // Partial last sheet alone keeps 3 pages.
+        assertEquals(listOf(24,25,26),selectedSheetPages(pages,listOf(6)).map{it.snapshot.page.position})
+    }
 }

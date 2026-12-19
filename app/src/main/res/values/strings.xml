@@ -679,7 +679,14 @@
     <string name="output_derived_size">Page size: %1$s × %2$s mm</string>
     <string name="output_corrected_ratio">Original size applied: image ratio corrected by %1$+.1f%% to the confirmed size.</string>
     <string name="output_corrected_sheet_title">Original size applied (image ratio corrected):</string>
+    <string name="output_corrected_sheet_title_merged">Original size applied (merged output order):</string>
     <string name="output_corrected_page_ratio">Page %1$d: %2$+.1f%%</string>
+    <string name="output_merged_page_note">Page numbers follow the merged output order.</string>
+    <string name="output_pdf_page_too_large">Page %1$d exceeds the 16 MP single-page render limit. Crop or lower its resolution, or use 2-up / 4-up imposition.</string>
+    <string name="output_pdf_no_space">Not enough storage space to write the PDF. Free up space and try again; any existing file was kept.</string>
+    <string name="output_no_space">Not enough storage space to save the file. Free up space and try again.</string>
+    <string name="output_pdf_page_failed">Could not read or render page %1$d. Check the page file and try again; any existing file was kept.</string>
+    <string name="output_pdf_write_failed">Could not finish writing the PDF. Check target permissions and storage space, then try again; any existing file was kept.</string>
     <string name="output_fix_height_by_width">Set height from width</string>
     <string name="output_fix_width_by_height">Set width from height</string>
     <string name="output_basis_summary">%1$s %2$s mm</string>

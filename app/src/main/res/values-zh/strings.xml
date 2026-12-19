@@ -672,7 +672,14 @@
     <string name="output_derived_size">本页尺寸：%1$s × %2$s mm</string>
     <string name="output_corrected_ratio">已按原件尺寸校正比例 %1$+.1f%%。</string>
     <string name="output_corrected_sheet_title">已按原件尺寸校正比例：</string>
+    <string name="output_corrected_sheet_title_merged">已按原件尺寸校正比例（合并输出序号）：</string>
     <string name="output_corrected_page_ratio">第 %1$d 页：%2$+.1f%%</string>
+    <string name="output_merged_page_note">页码为合并后的输出序号。</string>
+    <string name="output_pdf_page_too_large">第 %1$d 页超过单页 1600 万像素渲染上限。请裁剪、降低原图分辨率，或改用 2 合 1 / 4 合 1 拼版。</string>
+    <string name="output_pdf_no_space">存储空间不足，无法写入 PDF。请清理空间后重试，原有文件未被覆盖。</string>
+    <string name="output_no_space">存储空间不足，无法保存文件。请清理空间后重试。</string>
+    <string name="output_pdf_page_failed">无法读取或渲染第 %1$d 页。请检查该页文件后重试，原有文件未被覆盖。</string>
+    <string name="output_pdf_write_failed">无法完成 PDF 写入。请检查目标位置权限与可用空间后重试，原有文件未被覆盖。</string>
     <string name="output_fix_height_by_width">按宽度修正高度</string>
     <string name="output_fix_width_by_height">按高度修正宽度</string>
     <string name="output_basis_summary">%1$s %2$s mm</string>

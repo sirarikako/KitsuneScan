@@ -181,7 +181,7 @@ fun OutputScreen(activity:Activity,data:ScanData,document:DocumentRow,selected:S
             working=true
             exportJob=scope.launch{
                 try{copyToUri(activity,File(path),uri);status=saved}
-                catch(e:CancellationException){throw e}catch(e:Exception){error=e.message?:failed}
+                catch(e:CancellationException){throw e}catch(e:Exception){error=if(isNoSpaceError(e))activity.getString(R.string.output_no_space) else e.message?:failed}
                 finally{File(path).delete();working=false}
             }
         }else path?.let{File(it).delete()}
@@ -191,7 +191,7 @@ fun OutputScreen(activity:Activity,data:ScanData,document:DocumentRow,selected:S
         if(uri!=null&&path!=null){
             working=true;exportJob=scope.launch{
                 try{copyToUri(activity,File(path),uri);status=saved}
-                catch(e:CancellationException){throw e}catch(e:Exception){error=e.message?:failed}
+                catch(e:CancellationException){throw e}catch(e:Exception){error=if(isNoSpaceError(e))activity.getString(R.string.output_no_space) else e.message?:failed}
                 finally{File(path).delete();working=false}
             }
         }else path?.let{File(it).delete()}
@@ -201,7 +201,7 @@ fun OutputScreen(activity:Activity,data:ScanData,document:DocumentRow,selected:S
         if(uri!=null&&path!=null){
             working=true;exportJob=scope.launch{
                 try{copyToUri(activity,File(path),uri);status=saved}
-                catch(e:CancellationException){throw e}catch(e:Exception){error=e.message?:failed}
+                catch(e:CancellationException){throw e}catch(e:Exception){error=if(isNoSpaceError(e))activity.getString(R.string.output_no_space) else e.message?:failed}
                 finally{File(path).delete();working=false}
             }
         }else path?.let{File(it).delete()}
@@ -241,7 +241,8 @@ fun OutputScreen(activity:Activity,data:ScanData,document:DocumentRow,selected:S
                     handedOff=true
                 }
             }catch(e:CancellationException){status=cancelled;throw e}
-            catch(e:Exception){error=e.message?:failed;stagedPath=null}
+            catch(e:PdfExportException){error=pdfExportMessage(activity,e,pages,multiple);stagedPath=null}
+            catch(e:Exception){error=if(isNoSpaceError(e))activity.getString(R.string.output_no_space) else e.message?:failed;stagedPath=null}
             finally{if(!handedOff)file?.delete();working=false}
         }
     }
@@ -367,8 +368,8 @@ fun OutputScreen(activity:Activity,data:ScanData,document:DocumentRow,selected:S
                         }
                         val sheetNav=printing&&nup>1
                         if(sheetNav){
-                            val corrections=sheetCorrections(pages,index)
-                            if(corrections.isNotEmpty())SheetCorrectionNotice(corrections)
+                            val corrections=sheetCorrections(pages,index,multiple)
+                            if(corrections.isNotEmpty())SheetCorrectionNotice(corrections,multiple)
                         }else{
                             pagePlacement?.correction?.let{Text(stringResource(R.string.output_corrected_ratio,it*100),style=MaterialTheme.typography.bodySmall,modifier=Modifier.testTag("output-corrected"))}
                         }
@@ -391,7 +392,7 @@ fun OutputScreen(activity:Activity,data:ScanData,document:DocumentRow,selected:S
                                 SettingsEntry(ScanIcon.PRINT,stringResource(R.string.output_print_layout),{if(available)tab=1},
                                     modifier=Modifier.testTag("output-paper-layout"),summary="${paperW} × ${paperH} mm"+
                                         (if(rules.perSheet!=PagesPerSheet.ONE)" · "+stringResource(R.string.output_per_sheet_summary,rules.perSheet.count) else ""))
-                                failure?.let{LayoutFailureNotice(it.first,it.second,index,available,{i->index=i},null,null)}
+                                failure?.let{LayoutFailureNotice(it.first,it.second,displayPageNumber(pages,it.first,multiple),multiple,index,available,{i->index=i},null,null)}
                                 if(validRules==null)Text(invalidFields,color=MaterialTheme.colorScheme.error)
                             }
                         }else{
@@ -475,7 +476,7 @@ fun OutputScreen(activity:Activity,data:ScanData,document:DocumentRow,selected:S
                             }
                             if(!rules.keepAspect&&!derivedCustom)Text(stringResource(R.string.output_stretch_warning),color=MaterialTheme.colorScheme.error)
                             if(validRules==null)Text(invalidFields,color=MaterialTheme.colorScheme.error)
-                            failure?.let{LayoutFailureNotice(it.first,it.second,index,available,{i->index=i},
+                            failure?.let{LayoutFailureNotice(it.first,it.second,displayPageNumber(pages,it.first,multiple),multiple,index,available,{i->index=i},
                                 if(rules.mode==PrintMode.CUSTOM_SIZE&&rules.basis==CustomBasis.BOTH){{customW=customH.also{customH=customW}}}else null,
                                 if(rules.mode==PrintMode.ORIGINAL_SIZE){{i->index=i;showSize=true}}else null,
                                 if(rules.mode==PrintMode.CUSTOM_SIZE&&rules.basis==CustomBasis.BOTH){{customW.toDoubleOrNull()?.let{w->it.second.pixelAspect?.let{a->customH=format(w/a)}}}}else null,
@@ -528,14 +529,13 @@ fun OutputScreen(activity:Activity,data:ScanData,document:DocumentRow,selected:S
 /** Names the failing page and the real deviation; offers jump/swap/fix shortcuts for aspect mismatches. */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun LayoutFailureNotice(pageIndex:Int,e:LayoutException,current:Int,enabled:Boolean,goTo:(Int)->Unit,
+private fun LayoutFailureNotice(pageIndex:Int,e:LayoutException,displayNumber:Int,multiple:Boolean,current:Int,enabled:Boolean,goTo:(Int)->Unit,
     swapCustom:(()->Unit)?,fixOriginal:((Int)->Unit)?,heightFromWidth:(()->Unit)?=null,widthFromHeight:(()->Unit)?=null){
-    val number=pageIndex+1
     val aspectKnown=e.problem==LayoutProblem.ASPECT_MISMATCH&&e.pixelAspect!=null&&e.targetAspect!=null
     val message=if(aspectKnown){
         val dev=checkNotNull(e.deviation)*100
-        if(e.swapExplains)stringResource(R.string.output_swap_page_error,number,e.pixelAspect,e.targetAspect)
-        else stringResource(R.string.output_aspect_page_error,number,e.pixelAspect,e.targetAspect,dev)
+        if(e.swapExplains)stringResource(R.string.output_swap_page_error,displayNumber,e.pixelAspect,e.targetAspect)
+        else stringResource(R.string.output_aspect_page_error,displayNumber,e.pixelAspect,e.targetAspect,dev)
     }else stringResource(problemLabel(e.problem))
     val showGoTo=pageIndex!=current
     val showSwap=aspectKnown&&e.swapExplains&&swapCustom!=null
@@ -544,6 +544,7 @@ private fun LayoutFailureNotice(pageIndex:Int,e:LayoutException,current:Int,enab
     val showFixOrig=e.problem==LayoutProblem.ASPECT_MISMATCH&&fixOriginal!=null
     Column{
         Text(message,color=MaterialTheme.colorScheme.error,modifier=Modifier.testTag("output-layout-error"))
+        if(aspectKnown&&multiple)Text(stringResource(R.string.output_merged_page_note),style=MaterialTheme.typography.bodySmall)
         if(showGoTo||showSwap||showHfw||showWfh||showFixOrig){
             FlowRow(horizontalArrangement=Arrangement.spacedBy(8.dp)){
                 if(showGoTo)TextButton(enabled=enabled,onClick={goTo(pageIndex)}){Text(stringResource(R.string.output_go_to_page))}
@@ -558,22 +559,22 @@ private fun LayoutFailureNotice(pageIndex:Int,e:LayoutException,current:Int,enab
 
 internal data class SheetCorrection(val pageNumber:Int,val correction:Double)
 
-/** Collects signed aspect corrections for every placed page on the sheet containing [index], in original page order. */
-internal fun sheetCorrections(pages:List<OutputPage>,index:Int,system:Margins=Margins(0.0,0.0,0.0,0.0)):List<SheetCorrection>{
+/** Collects signed aspect corrections on the sheet containing [index], using original page numbers for single-doc output or merged sequence numbers when [multiple] is true. */
+internal fun sheetCorrections(pages:List<OutputPage>,index:Int,multiple:Boolean=false,system:Margins=Margins(0.0,0.0,0.0,0.0)):List<SheetCorrection>{
     if(index !in pages.indices)return emptyList()
     val perSheet=pages[index].rules.perSheet.count
     val sheetStart=(index/perSheet)*perSheet
     val sheetEnd=minOf(pages.size,sheetStart+perSheet)
     return (sheetStart until sheetEnd).mapNotNull{i->
-        runCatching{SheetLayout.placement(pages,i,system).correction}.getOrNull()?.let{SheetCorrection(i+1,it)}
+        runCatching{SheetLayout.placement(pages,i,system).correction}.getOrNull()?.let{SheetCorrection(displayPageNumber(pages,i,multiple),it)}
     }
 }
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun SheetCorrectionNotice(corrections:List<SheetCorrection>){
+private fun SheetCorrectionNotice(corrections:List<SheetCorrection>,multiple:Boolean){
     Column(Modifier.fillMaxWidth().testTag("output-corrected"),verticalArrangement=Arrangement.spacedBy(2.dp)){
-        Text(stringResource(R.string.output_corrected_sheet_title),style=MaterialTheme.typography.bodySmall)
+        Text(stringResource(if(multiple)R.string.output_corrected_sheet_title_merged else R.string.output_corrected_sheet_title),style=MaterialTheme.typography.bodySmall)
         FlowRow(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(12.dp),verticalArrangement=Arrangement.spacedBy(2.dp)){
             corrections.forEach{item->
                 Text(stringResource(R.string.output_corrected_page_ratio,item.pageNumber,item.correction*100),
