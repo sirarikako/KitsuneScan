@@ -691,4 +691,16 @@
     <string name="output_dividers">分隔线</string>
     <string name="output_nup_dpi_note">拼版时每页按其放置尺寸以 300 DPI 渲染，减小 PDF 体积。</string>
     <string name="output_per_sheet_summary">每张 %1$d 页</string>
+    <string name="output_progress_export_pdf">正在导出 PDF</string>
+    <string name="output_progress_export_image">正在导出图片</string>
+    <string name="output_progress_export_zip">正在导出 ZIP</string>
+    <string name="output_progress_prepare_share">正在准备分享</string>
+    <string name="output_progress_save_images">正在保存图片</string>
+    <string name="output_progress_preparing">正在准备…</string>
+    <string name="output_progress_page">正在处理第 %1$d / %2$d 页</string>
+    <string name="output_progress_finalizing_pdf">正在完成 PDF…</string>
+    <string name="output_progress_finalizing_zip">正在完成 ZIP…</string>
+    <string name="output_progress_saving_file">正在保存文件…</string>
+    <string name="output_progress_cancelling">正在取消…</string>
+    <string name="output_progress_elapsed">已用时 %1$s</string>
 </resources>

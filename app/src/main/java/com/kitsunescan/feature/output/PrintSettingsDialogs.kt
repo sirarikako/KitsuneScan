@@ -126,10 +126,6 @@ internal fun CalibrationForm(prefs:OutputPreferences,initial:LayoutRules,work:Ca
         }
         error?.let{Text(it,color=MaterialTheme.colorScheme.error)}
         status?.let{Text(it)}
-        if(work.outputBusy){
-            LinearProgressIndicator(Modifier.fillMaxWidth())
-            TextButton(onClick=cancelOutput){Text(stringResource(R.string.cancel))}
-        }
         Row{
             TextButton(modifier=Modifier.testTag("calibration-pdf"),enabled=canPrint&&ready,onClick={rules?.let(export)}){Text(stringResource(R.string.output_pdf))}
             TextButton(modifier=Modifier.testTag("calibration-print"),enabled=canPrint&&ready,onClick={rules?.let(print)}){Text(stringResource(R.string.output_print))}

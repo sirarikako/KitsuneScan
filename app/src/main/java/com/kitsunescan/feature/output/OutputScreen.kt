@@ -41,6 +41,10 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.core.content.FileProvider
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.viewmodel.compose.viewModel
 import com.kitsunescan.R
 import com.kitsunescan.core.designsystem.*
 import com.kitsunescan.core.data.*
@@ -64,8 +68,10 @@ internal fun problemLabel(problem:LayoutProblem)=when(problem){
     LayoutProblem.TOO_LARGE->R.string.output_too_large
     LayoutProblem.PAPER_CHANGED->R.string.output_paper_changed
 }
-private enum class ExportType(val mime:String,val extension:String){
-    PDF("application/pdf","pdf"), PNG("image/png","png"), ZIP("application/zip","zip")
+private enum class ExportType(val mime:String,val extension:String,val titleRes:Int){
+    PDF("application/pdf","pdf",R.string.output_progress_export_pdf),
+    PNG("image/png","png",R.string.output_progress_export_image),
+    ZIP("application/zip","zip",R.string.output_progress_export_zip)
 }
 
 // The keyboard overlaps the bottom bar. Reserve only the portion above Scaffold's padding.
@@ -81,11 +87,13 @@ fun OutputScreen(activity:Activity,data:ScanData,document:DocumentRow,selected:S
     val exporter=remember(data){NativePdfExporter(data.renderer)}
     var snapshots by remember{mutableStateOf<List<RenderSnapshot>>(emptyList())}
     var loading by remember{mutableStateOf(true)}
-    var working by remember{mutableStateOf(false)}
+    val controller:OutputExportController=viewModel(key="output-export-${document.id}")
+    val exportState by controller.state.collectAsStateWithLifecycle()
+    val lifecycleState by LocalLifecycleOwner.current.lifecycle.currentStateFlow.collectAsStateWithLifecycle()
+    var savingMetadata by remember{mutableStateOf(false)}
+    val working=savingMetadata||exportState.busy
     var error by remember{mutableStateOf<String?>(null)}
     var status by remember{mutableStateOf<String?>(null)}
-    var progress by remember{mutableFloatStateOf(0f)}
-    var exportJob by remember{mutableStateOf<Job?>(null)}
     var rulesJson by rememberSaveable{mutableStateOf(OutputPreferences.encode(
         prefs.presets().firstOrNull{it.name==prefs.defaultPreset()}?.rules?:LayoutRules(basis=CustomBasis.LONG_EDGE)))}
     val rules=remember(rulesJson){OutputPreferences.decode(rulesJson)}
@@ -123,7 +131,6 @@ fun OutputScreen(activity:Activity,data:ScanData,document:DocumentRow,selected:S
     var prefsVersion by remember{mutableIntStateOf(0)}
     var stagedPath by rememberSaveable{mutableStateOf<String?>(null)}
     val failed=stringResource(R.string.output_failed)
-    val saved=stringResource(R.string.output_saved)
     val cancelled=stringResource(R.string.output_cancelled)
     val mockError=stringResource(R.string.output_mock_error)
     val invalidFields=stringResource(R.string.output_invalid_fields)
@@ -173,78 +180,84 @@ fun OutputScreen(activity:Activity,data:ScanData,document:DocumentRow,selected:S
         if(nup>1&&tab==1)try{sheetBitmaps=snapshots.drop(sheetStart).take(nup).map{data.renderer.render(it,RenderSpec(maxEdge=640))}}
         catch(e:CancellationException){throw e}catch(_:Exception){error=failed}
     }
-    val createPdf=rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/pdf")){uri->
-        // handled by shared copy function via a launch below
+    LaunchedEffect(exportState.status,exportState.error){
+        val (nextStatus,nextError)=controller.consumeMessages()
+        if(nextStatus!=null)status=nextStatus
+        if(nextError!=null)error=nextError
+    }
+    fun handleSaveResult(uri:Uri?,type:ExportType){
         val path=stagedPath
         stagedPath=null
         if(uri!=null&&path!=null){
-            working=true
-            exportJob=scope.launch{
-                try{copyToUri(activity,File(path),uri);status=saved}
-                catch(e:CancellationException){throw e}catch(e:Exception){error=if(isNoSpaceError(e))activity.getString(R.string.output_no_space) else e.message?:failed}
-                finally{File(path).delete();working=false}
-            }
-        }else path?.let{File(it).delete()}
+            error=null;status=null
+            controller.startSafCopy(activity,File(path),uri,type.titleRes)
+        }else if(path!=null){
+            File(path).delete()
+            status=cancelled
+        }
+    }
+    val createPdf=rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/pdf")){uri->
+        handleSaveResult(uri,ExportType.PDF)
     }
     val createPng=rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("image/png")){uri->
-        val path=stagedPath;stagedPath=null
-        if(uri!=null&&path!=null){
-            working=true;exportJob=scope.launch{
-                try{copyToUri(activity,File(path),uri);status=saved}
-                catch(e:CancellationException){throw e}catch(e:Exception){error=if(isNoSpaceError(e))activity.getString(R.string.output_no_space) else e.message?:failed}
-                finally{File(path).delete();working=false}
-            }
-        }else path?.let{File(it).delete()}
+        handleSaveResult(uri,ExportType.PNG)
     }
     val createZip=rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/zip")){uri->
-        val path=stagedPath;stagedPath=null
-        if(uri!=null&&path!=null){
-            working=true;exportJob=scope.launch{
-                try{copyToUri(activity,File(path),uri);status=saved}
-                catch(e:CancellationException){throw e}catch(e:Exception){error=if(isNoSpaceError(e))activity.getString(R.string.output_no_space) else e.message?:failed}
-                finally{File(path).delete();working=false}
-            }
-        }else path?.let{File(it).delete()}
+        handleSaveResult(uri,ExportType.ZIP)
     }
-    fun prepare(type:ExportType,share:Boolean=false){
-        if(working||stagedPath!=null||mock||snapshots.isEmpty()||(type==ExportType.PDF&&!canLayout))return
-        working=true;error=null;status=null;progress=0f
-        exportJob=scope.launch{
-            var file:File?=null
-            var handedOff=false
-            try{
-                val safeName=safeOutputName(filename)
-                file=withContext(Dispatchers.IO){
-                    File(createExportFolder(activity.cacheDir),safeName+"."+type.extension)
-                }
-                val target=checkNotNull(file)
-                val updateProgress:(Int,Int)->Unit={a,b->scope.launch{progress=a.toFloat()/b}}
-                if(type==ExportType.PDF)exporter.write(pages,target,progress=updateProgress)
-                else ImageExporter(data.renderer).write(snapshots,target,updateProgress)
-                ensureActive()
-                if(share){
-                    val uri=FileProvider.getUriForFile(activity,activity.packageName+".camera",target)
+    LaunchedEffect(exportState.pendingHandoff,lifecycleState){
+        if(lifecycleState!=Lifecycle.State.RESUMED)return@LaunchedEffect
+        val handoff=controller.consumeHandoff()?:return@LaunchedEffect
+        when(handoff){
+            is OutputHandoff.ShareFile->{
+                try{
+                    val uri=FileProvider.getUriForFile(activity,activity.packageName+".camera",handoff.file)
                     val intent=Intent(Intent.ACTION_SEND).apply{
-                        setType(type.mime);putExtra(Intent.EXTRA_STREAM,uri)
-                        clipData=android.content.ClipData.newRawUri(target.name,uri)
+                        setType(handoff.mime);putExtra(Intent.EXTRA_STREAM,uri)
+                        clipData=android.content.ClipData.newRawUri(handoff.file.name,uri)
                         addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
                     }
                     activity.startShareChooser(intent)
-                    handedOff=true
-                }else{
-                    stagedPath=target.absolutePath
-                    when(type){
-                        ExportType.PDF->createPdf.launch(target.name)
-                        ExportType.PNG->createPng.launch(target.name)
-                        ExportType.ZIP->createZip.launch(target.name)
-                    }
-                    handedOff=true
+                }catch(e:Exception){
+                    handoff.file.delete()
+                    error=e.message?:failed
                 }
-            }catch(e:CancellationException){status=cancelled;throw e}
-            catch(e:PdfExportException){error=pdfExportMessage(activity,e,pages,multiple);stagedPath=null}
-            catch(e:Exception){error=if(isNoSpaceError(e))activity.getString(R.string.output_no_space) else e.message?:failed;stagedPath=null}
-            finally{if(!handedOff)file?.delete();working=false}
+            }
+            is OutputHandoff.SavePicker->{
+                stagedPath=handoff.file.absolutePath
+                try{
+                    when(handoff.extension){
+                        ExportType.PDF.extension->createPdf.launch(handoff.file.name)
+                        ExportType.PNG.extension->createPng.launch(handoff.file.name)
+                        ExportType.ZIP.extension->createZip.launch(handoff.file.name)
+                        else->error("Unsupported export extension: ${handoff.extension}")
+                    }
+                }catch(e:Exception){
+                    stagedPath=null
+                    handoff.file.delete()
+                    error=e.message?:failed
+                }
+            }
         }
+    }
+    fun prepare(type:ExportType,share:Boolean=false){
+        if(working||stagedPath!=null||mock||snapshots.isEmpty()||(type==ExportType.PDF&&!canLayout))return
+        error=null;status=null
+        val safeName=safeOutputName(filename)
+        val exportPages=if(type==ExportType.PDF) pages else snapshots.map{OutputPage(it,validRules?:LayoutRules())}
+        val titleRes=if(share)R.string.output_progress_prepare_share else type.titleRes
+        controller.startDocumentExport(
+            appContext=activity,
+            renderer=data.renderer,
+            titleRes=titleRes,
+            safeName=safeName,
+            mime=type.mime,
+            extension=type.extension,
+            isPdf=type==ExportType.PDF,
+            pages=exportPages,
+            multiple=multiple,
+            share=share
+        )
     }
     fun print(){
         if(!canLayout||stagedPath!=null)return
@@ -253,31 +266,41 @@ fun OutputScreen(activity:Activity,data:ScanData,document:DocumentRow,selected:S
             startPrint(activity,if(multiple)"KitsuneScan" else document.name,exporter,actual,pages)
         }catch(e:Exception){error=e.message?:failed}
     }
-    fun back(){if(!working&&stagedPath==null){if(tab==1&&!printFirst)tab=0 else close()}}
+    fun back(){
+        if(!working&&stagedPath==null){
+            if(tab==1&&!printFirst)tab=0 else {
+                controller.clearIfIdle()
+                close()
+            }
+        }
+    }
     BackHandler{back()}
+    exportState.progress?.let{progressState->
+        OutputProgressDialog(state=progressState,onCancel=controller::cancel)
+    }
     if(showSize && page!=null) PhysicalSizeDialog(
         page.geometry.physicalWidthMm?.let{MmSize(it,checkNotNull(page.geometry.physicalHeightMm))},
         page.geometry.width.toDouble()/page.geometry.height,stringResource(R.string.output_original_size),{showSize=false}){size->
-        showSize=false;working=true;error=null
-        exportJob=scope.launch{
+        showSize=false;savingMetadata=true;error=null
+        scope.launch{
             try{
                 data.documents.setPhysicalSizes(page.page.documentId,mapOf(page.page.id to page.revision.id),size,false)
                 snapshots=if(documentIds==null)data.documents.outputSnapshots(document.id,selected) else data.documents.outputDocumentSnapshots(documentIds)
             }catch(e:CancellationException){throw e}catch(e:Exception){error=e.message?:failed}
-            finally{working=false}
+            finally{savingMetadata=false}
         }
     }
     if(showBatchSize)PhysicalSizeDialog(null,null,stringResource(R.string.output_batch_size),{showBatchSize=false},
         snapshots.filter{!batchUnknownOnly||it.geometry.physicalWidthMm==null}.map{it.geometry.width.toDouble()/it.geometry.height}){size->
         showBatchSize=false
-        working=true;error=null
+        savingMetadata=true;error=null
         val expected=snapshots.associate{it.page.id to it.revision.id}
-        exportJob=scope.launch{
+        scope.launch{
             try{
                 data.documents.setPhysicalSizes(document.id,expected,size,batchUnknownOnly)
                 snapshots=data.documents.outputSnapshots(document.id,selected)
             }catch(e:CancellationException){throw e}catch(e:Exception){error=e.message?:failed}
-            finally{working=false}
+            finally{savingMetadata=false}
         }
     }
     if(showDefault)PhysicalSizeDialog(prefs.documentDefault(document.id),null,
@@ -346,10 +369,6 @@ fun OutputScreen(activity:Activity,data:ScanData,document:DocumentRow,selected:S
                     if(printing&&!pinPreview)previewPanel()
                     error?.let{Text(it,color=MaterialTheme.colorScheme.error)}
                     status?.let{Text(it)}
-                    if(working){
-                        LinearProgressIndicator(progress={progress},modifier=Modifier.fillMaxWidth())
-                        TextButton(onClick={exportJob?.cancel()}){Text(stringResource(R.string.cancel))}
-                    }
                     if(!printing) Text(if(multiple) "KitsuneScan" else document.name,style=MaterialTheme.typography.titleLarge)
                     if(!printing || page==null)Text(stringResource(R.string.output_scope,snapshots.size),style=MaterialTheme.typography.titleMedium)
                     if(mock)Text(mockError,color=MaterialTheme.colorScheme.error)
@@ -632,14 +651,8 @@ internal fun startPrint(activity:Activity,name:String,exporter:PdfExporter,rules
         if(pages.isEmpty())rules else null,::problemLabel),ScanPrintAdapter.attributes(rules.paper))
 }
 
-internal suspend fun copyToUri(activity:Activity,file:File,uri:Uri)=withContext(Dispatchers.IO){
-    require(file.isFile)
-    // The generated file is complete before opening the external destination. SAF provider writes are not atomic.
-    file.inputStream().use{input->checkNotNull(activity.contentResolver.openOutputStream(uri,"wt")).use{out->
-        val buffer=ByteArray(64*1024)
-        while(true){ensureActive();val count=input.read(buffer);if(count<0)break;out.write(buffer,0,count)}
-    }}
-}
+internal suspend fun copyToUri(activity:Activity,file:File,uri:Uri)=
+    copyFileToUriSafely(activity,file,uri)
 
 @Composable private fun LayoutPreview(bitmap:Bitmap?,paper:MmSize,placement:Placement?,guide:Boolean,height:Dp){
     val image=bitmap?.asImageBitmap()

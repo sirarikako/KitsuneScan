@@ -84,9 +84,17 @@ internal fun pdfExportMessage(
     }
 }
 
+internal sealed interface ExportProgressEvent {
+    data object Preparing : ExportProgressEvent
+    data class ProcessingPage(val activePage: Int, val completedPages: Int, val totalPages: Int) : ExportProgressEvent
+    data object FinalizingPdf : ExportProgressEvent
+    data object FinalizingZip : ExportProgressEvent
+}
+
 internal inline fun writeFileAtomically(
     target: File,
     checkActive: () -> Unit = {},
+    noinline onCommitNanos: ((Long) -> Unit)? = null,
     write: (BufferedOutputStream) -> Unit
 ) {
     val parent = target.absoluteFile.parentFile ?: throw PdfExportException(PdfExportProblem.WRITE_FAILED)
@@ -101,14 +109,18 @@ internal inline fun writeFileAtomically(
         throw PdfExportException(if (isNoSpaceError(e)) PdfExportProblem.NO_SPACE else PdfExportProblem.WRITE_FAILED, cause = e)
     }
     var committed = false
+    var commitNanos = 0L
+    val measureCommit = onCommitNanos != null
     try {
         FileOutputStream(temp).use { fos ->
             val buffered = BufferedOutputStream(fos, 64 * 1024)
             write(buffered)
             checkActive()
             try {
+                val t0 = if (measureCommit) PrintPerfLog.nowNanos() else 0L
                 buffered.flush()
                 fos.fd.sync()
+                if (measureCommit) commitNanos += (PrintPerfLog.nowNanos() - t0).coerceAtLeast(0L)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: PdfExportException) {
@@ -119,11 +131,13 @@ internal inline fun writeFileAtomically(
         }
         checkActive()
         try {
+            val t0 = if (measureCommit) PrintPerfLog.nowNanos() else 0L
             try {
                 Files.move(temp.toPath(), target.toPath(), StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE)
             } catch (_: AtomicMoveNotSupportedException) {
                 Files.move(temp.toPath(), target.toPath(), StandardCopyOption.REPLACE_EXISTING)
             }
+            if (measureCommit) commitNanos += (PrintPerfLog.nowNanos() - t0).coerceAtLeast(0L)
             committed = true
         } catch (e: CancellationException) {
             throw e
@@ -131,6 +145,7 @@ internal inline fun writeFileAtomically(
             throw PdfExportException(if (isNoSpaceError(e)) PdfExportProblem.NO_SPACE else PdfExportProblem.WRITE_FAILED, cause = e)
         }
     } finally {
+        if (measureCommit) onCommitNanos.invoke(commitNanos)
         if (!committed) temp.delete()
     }
 }
@@ -141,18 +156,40 @@ internal inline fun writeFileAtomically(
  * Keeps calibration() on Android's vector [PdfDocument].
  */
 class NativePdfExporter(private val renderer:PageRenderer):PdfExporter {
-    override suspend fun write(pages:List<OutputPage>,target:File,systemMargins:Margins,progress:(Int,Int)->Unit)=withContext(Dispatchers.IO){
+    override suspend fun write(pages:List<OutputPage>,target:File,systemMargins:Margins,progress:(Int,Int)->Unit)=
+        writeTracked(pages, target, systemMargins, progress, onEvent = null, perfSink = null)
+
+    internal suspend fun writeTracked(
+        pages: List<OutputPage>,
+        target: File,
+        systemMargins: Margins = Margins(0.0, 0.0, 0.0, 0.0),
+        progress: (Int, Int) -> Unit = { _, _ -> },
+        onEvent: ((ExportProgressEvent) -> Unit)? = null,
+        perfSink: PrintWritePerfSink? = null
+    ) = withContext(Dispatchers.IO) {
         require(pages.isNotEmpty())
         require(pages.none{it.snapshot.restoration?.actualBackend=="MOCK"}){"Mock results cannot be exported"}
+        onEvent?.invoke(ExportProgressEvent.Preparing)
         val placements=pages.indices.map{SheetLayout.placement(pages,it,systemMargins)}
         val rules=pages.first().rules
         val per=rules.perSheet.count
         val sheets=SheetLayout.sheetCount(pages.size,rules)
         val grid=if(per>1)SheetLayout.grid(rules,systemMargins) else null
         val ctx=coroutineContext
-        writeFileAtomically(target, checkActive = { ctx.ensureActive() }) { buffered ->
+        val measurePerf=perfSink!=null
+        var finalizeNanos=0L
+        try {
+            writeFileAtomically(
+                target,
+                checkActive = { ctx.ensureActive() },
+                onCommitNanos = if (measurePerf) { nanos -> finalizeNanos += nanos } else null
+            ) { buffered ->
             val pdf=StreamingPdfWriter(buffered)
-            try { pdf.begin() }
+            try {
+                val t0=if(measurePerf) PrintPerfLog.nowNanos() else 0L
+                pdf.begin()
+                if(measurePerf) finalizeNanos+=(PrintPerfLog.nowNanos()-t0).coerceAtLeast(0L)
+            }
             catch (e: CancellationException) { throw e }
             catch (e: PdfExportException) { throw e }
             catch (e: Exception) {
@@ -168,10 +205,12 @@ class NativePdfExporter(private val renderer:PageRenderer):PdfExporter {
                     val spec=if(per>1)RenderSpec(maxEdge=(maxOf(placement.image.width,placement.image.height)/25.4*300.0).roundToInt().coerceAtLeast(64)) else RenderSpec()
                     val g=pages[i].snapshot.geometry
                     val pageNo=i+1
+                    onEvent?.invoke(ExportProgressEvent.ProcessingPage(activePage=pageNo,completedPages=i,totalPages=pages.size))
                     try { spec.size(g.width,g.height) }
                     catch (e: IllegalArgumentException) {
                         throw PdfExportException(PdfExportProblem.PAGE_TOO_LARGE,pageNumber=pageNo,cause=e)
                     }
+                    val renderStart=if(measurePerf) PrintPerfLog.nowNanos() else 0L
                     val bmp=try {
                         renderer.render(pages[i].snapshot,spec)
                     } catch (e: CancellationException) { throw e }
@@ -182,6 +221,10 @@ class NativePdfExporter(private val renderer:PageRenderer):PdfExporter {
                     } catch (e: Exception) {
                         throw PdfExportException(if(isNoSpaceError(e)) PdfExportProblem.NO_SPACE else PdfExportProblem.PAGE_FAILED,pageNumber=pageNo,cause=e)
                     }
+                    val renderEnd=if(measurePerf) PrintPerfLog.nowNanos() else 0L
+                    val bmpW=bmp.width
+                    val bmpH=bmp.height
+                    val encodeStart=if(measurePerf) PrintPerfLog.nowNanos() else 0L
                     try {
                         val imageRect=pdfRect(placement.image)
                         val clipRect=if(placement.clip) pdfRect(placement.safe) else null
@@ -193,13 +236,26 @@ class NativePdfExporter(private val renderer:PageRenderer):PdfExporter {
                     catch (e: Exception) {
                         throw PdfExportException(if(isNoSpaceError(e)) PdfExportProblem.NO_SPACE else PdfExportProblem.WRITE_FAILED,pageNumber=pageNo,cause=e)
                     } finally { bmp.recycle() }
+                    if(measurePerf){
+                        val encodeEnd=PrintPerfLog.nowNanos()
+                        perfSink?.onPage(
+                            subsetIndex=i,
+                            widthPx=bmpW,
+                            heightPx=bmpH,
+                            renderMs=(renderEnd-renderStart).coerceAtLeast(0L)/1_000_000L,
+                            encodeMs=(encodeEnd-encodeStart).coerceAtLeast(0L)/1_000_000L
+                        )
+                    }
                     progress(pageNo,pages.size)
+                    if(pageNo==pages.size) onEvent?.invoke(ExportProgressEvent.FinalizingPdf)
                 }
                 try {
+                    val t0=if(measurePerf) PrintPerfLog.nowNanos() else 0L
                     if(rules.dividers&&grid!=null){
                         sheet.drawDividers(grid.dividers.map{PdfLine(pt(it.left),pt(it.top),pt(it.right),pt(it.bottom))})
                     }
                     sheet.finishSheet()
+                    if(measurePerf) finalizeNanos+=(PrintPerfLog.nowNanos()-t0).coerceAtLeast(0L)
                 } catch (e: CancellationException) { throw e }
                 catch (e: PdfExportException) { throw e }
                 catch (e: Exception) {
@@ -207,39 +263,59 @@ class NativePdfExporter(private val renderer:PageRenderer):PdfExporter {
                 }
             }
             ctx.ensureActive()
-            try { pdf.finish() }
+            onEvent?.invoke(ExportProgressEvent.FinalizingPdf)
+            try {
+                val t0=if(measurePerf) PrintPerfLog.nowNanos() else 0L
+                pdf.finish()
+                if(measurePerf) finalizeNanos+=(PrintPerfLog.nowNanos()-t0).coerceAtLeast(0L)
+            }
             catch (e: CancellationException) { throw e }
             catch (e: PdfExportException) { throw e }
             catch (e: Exception) {
                 throw PdfExportException(if(isNoSpaceError(e)) PdfExportProblem.NO_SPACE else PdfExportProblem.WRITE_FAILED, cause=e)
             }
+            }
+        } finally {
+            if (measurePerf) perfSink?.onFinalize(finalizeNanos / 1_000_000L)
         }
     }
 
-    override suspend fun calibration(rules:LayoutRules,target:File,systemMargins:Margins)=withContext(Dispatchers.IO){
+    override suspend fun calibration(rules:LayoutRules,target:File,systemMargins:Margins)=
+        calibrationTracked(rules, target, systemMargins, onEvent = null, perfSink = null)
+
+    internal suspend fun calibrationTracked(
+        rules: LayoutRules,
+        target: File,
+        systemMargins: Margins = Margins(0.0, 0.0, 0.0, 0.0),
+        onEvent: ((ExportProgressEvent) -> Unit)? = null,
+        perfSink: PrintWritePerfSink? = null
+    ) = withContext(Dispatchers.IO) {
         val layout=CalibrationLayout(rules,systemMargins)
         require(layout.canDraw){"Calibration needs a 115 × 115 mm safe area"}
+        onEvent?.invoke(ExportProgressEvent.FinalizingPdf)
+        val measurePerf=perfSink!=null
         val pdf=PdfDocument()
         try {
-            val page=pdf.startPage(PdfDocument.PageInfo.Builder(PrintLayout.points(rules.paper.width).roundToInt(),
-                PrintLayout.points(rules.paper.height).roundToInt(),1).create())
+            val wPt=PrintLayout.points(rules.paper.width).roundToInt()
+            val hPt=PrintLayout.points(rules.paper.height).roundToInt()
+            val drawStart=if(measurePerf) PrintPerfLog.nowNanos() else 0L
+            val page=pdf.startPage(PdfDocument.PageInfo.Builder(wPt,hPt,1).create())
             try {
                 CalibrationArtwork.draw(page.canvas,layout)
             }finally{pdf.finishPage(page)}
+            val drawEnd=if(measurePerf) PrintPerfLog.nowNanos() else 0L
+            val writeStart=if(measurePerf) PrintPerfLog.nowNanos() else 0L
             FileOutputStream(target).use{pdf.writeTo(it);it.fd.sync()}
+            if(measurePerf){
+                val writeEnd=PrintPerfLog.nowNanos()
+                perfSink?.onPage(0,wPt,hPt,0L,(drawEnd-drawStart).coerceAtLeast(0L)/1_000_000L)
+                perfSink?.onFinalize((writeEnd-writeStart).coerceAtLeast(0L)/1_000_000L)
+            }
         }catch(e:Throwable){target.delete();throw e}
         finally{pdf.close()}
     }
     private fun pt(mm:Double)=PrintLayout.points(mm)
     private fun pdfRect(r:MmRect)=PdfRect(pt(r.left),pt(r.top),pt(r.right),pt(r.bottom))
-
-    private fun replaceAtomically(source:File,target:File){
-        try {
-            Files.move(source.toPath(),target.toPath(),StandardCopyOption.REPLACE_EXISTING,StandardCopyOption.ATOMIC_MOVE)
-        } catch (_:AtomicMoveNotSupportedException) {
-            Files.move(source.toPath(),target.toPath(),StandardCopyOption.REPLACE_EXISTING)
-        }
-    }
 
     private class BitmapRgbRaster(private val bitmap:Bitmap):RgbRaster{
         override val width:Int get()=bitmap.width
@@ -252,13 +328,28 @@ class NativePdfExporter(private val renderer:PageRenderer):PdfExporter {
 
 class ImageExporter(private val renderer:PageRenderer) {
     /** Single PNG or ordered ZIP of PNGs; no JPEG recompression. */
-    suspend fun write(pages:List<RenderSnapshot>,target:File,progress:(Int,Int)->Unit={_,_->})=withContext(Dispatchers.IO){
+    suspend fun write(pages:List<RenderSnapshot>,target:File,progress:(Int,Int)->Unit={_,_->})=
+        writeTracked(pages, target, progress, onEvent = null)
+
+    internal suspend fun writeTracked(
+        pages: List<RenderSnapshot>,
+        target: File,
+        progress: (Int, Int) -> Unit = { _, _ -> },
+        onEvent: ((ExportProgressEvent) -> Unit)? = null
+    ) = withContext(Dispatchers.IO) {
         require(pages.isNotEmpty())
         require(pages.none{it.restoration?.actualBackend=="MOCK"}){"Mock results cannot be exported"}
+        onEvent?.invoke(ExportProgressEvent.Preparing)
         try {
             if(pages.size==1){
+                onEvent?.invoke(ExportProgressEvent.ProcessingPage(activePage=1,completedPages=0,totalPages=1))
                 val bmp=renderer.render(pages.single(),RenderSpec())
-                try{FileOutputStream(target).use{check(bmp.compress(Bitmap.CompressFormat.PNG,100,it));it.fd.sync()}}
+                try{
+                    FileOutputStream(target).use{
+                        check(bmp.compress(Bitmap.CompressFormat.PNG,100,it))
+                        it.fd.sync()
+                    }
+                }
                 finally{bmp.recycle()}
                 progress(1,1)
             }else{
@@ -266,6 +357,7 @@ class ImageExporter(private val renderer:PageRenderer) {
                     ZipOutputStream(file).use{zip->
                         pages.forEachIndexed{i,snap->
                             coroutineContext.ensureActive()
+                            onEvent?.invoke(ExportProgressEvent.ProcessingPage(activePage=i+1,completedPages=i,totalPages=pages.size))
                             val bmp=renderer.render(snap,RenderSpec())
                             try{
                                 zip.putNextEntry(ZipEntry("page-%04d.png".format(java.util.Locale.ROOT,i+1)))
@@ -274,6 +366,7 @@ class ImageExporter(private val renderer:PageRenderer) {
                             }finally{bmp.recycle()}
                             progress(i+1,pages.size)
                         }
+                        onEvent?.invoke(ExportProgressEvent.FinalizingZip)
                         zip.finish();file.fd.sync()
                     }
                 }

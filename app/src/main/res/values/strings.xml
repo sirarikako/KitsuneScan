@@ -698,4 +698,17 @@
     <string name="output_dividers">Cut lines</string>
     <string name="output_nup_dpi_note">Each page is rendered at 300 DPI of its placed size to keep the PDF small.</string>
     <string name="output_per_sheet_summary">%1$d per sheet</string>
+    <string name="output_progress_export_pdf">Exporting PDF</string>
+    <string name="output_progress_export_image">Exporting image</string>
+    <string name="output_progress_export_zip">Exporting ZIP</string>
+    <string name="output_progress_prepare_share">Preparing to share</string>
+    <string name="output_progress_save_images">Saving images</string>
+    <string name="output_progress_preparing">Preparing…</string>
+    <string name="output_progress_page">Processing page %1$d / %2$d</string>
+    <string name="output_progress_finalizing_pdf">Finalizing PDF…</string>
+    <string name="output_progress_finalizing_zip">Finalizing ZIP…</string>
+    <string name="output_progress_saving_file">Saving file…</string>
+    <string name="output_progress_cancelling">Cancelling…</string>
+    <string name="output_progress_elapsed">Elapsed %1$s</string>
+    <string name="output_progress_percent" translatable="false">%1$d%%</string>
 </resources>
