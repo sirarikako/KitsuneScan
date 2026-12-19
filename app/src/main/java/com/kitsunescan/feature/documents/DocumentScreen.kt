@@ -4,6 +4,7 @@ import com.kitsunescan.engine.ai.ProcessingChoice
 import android.app.Activity
 import android.net.Uri
 import androidx.activity.compose.BackHandler
+import androidx.navigation3.runtime.NavEntry
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.IntentSenderRequest
 import androidx.activity.result.PickVisualMediaRequest
@@ -32,6 +33,9 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.lazy.grid.LazyGridState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
@@ -79,6 +83,8 @@ import com.kitsunescan.feature.editor.EditorScreen
 import com.kitsunescan.feature.editor.EditorViewModel
 import com.kitsunescan.feature.idcard.CardLayoutScreen
 import com.kitsunescan.feature.idcard.CardSession
+import com.kitsunescan.feature.idcard.CardOutputState
+import com.kitsunescan.feature.idcard.Faces
 import com.kitsunescan.feature.idcard.initialIds
 import com.kitsunescan.feature.output.OutputScreen
 import com.kitsunescan.feature.output.ShareContent
@@ -385,9 +391,15 @@ fun DocumentScreen(
     }
     val grid = prefs.settings.homeGrid
     val sortName = prefs.settings.homeSortByName
+    // Keep both home layouts across the editor/output early returns as well as
+    // across a detail pop. Never serialize thumbnail pixels in saved state.
+    val homeGrid = rememberLazyGridState()
+    val homeList = rememberLazyListState()
+    val homePreviews = remember(source) { DocumentPreviews() }
     val editorInterface = rememberSaveableStateHolder()
     val activeSettingsStart = settingsStart?.let { SettingsStart.valueOf(it) }
-    if (activeSettingsStart != null) {
+    val homeSettings = activeSettingsStart == SettingsStart.HOME
+    if (activeSettingsStart != null && !homeSettings) {
         SettingsScreen(activity, start = activeSettingsStart) { settingsStart = null }
         return
     }
@@ -401,10 +413,6 @@ fun DocumentScreen(
             onQueued = { bannerJobId = it },
             onResultConfirmed = { acknowledgeResult(viewingBatchJob) }
         )
-        return
-    }
-    if (cardSession != null) {
-        CardLayoutScreen(activity, source, cardSession, cardPdf) { vm.cardSession.value = null }
         return
     }
     val outputDocument = if (outputDocuments.isEmpty()) document
@@ -489,7 +497,7 @@ fun DocumentScreen(
     } else null
     if (detailGrid != null && returnViewport != null) {
         SideEffect {
-            if (detailViewport == returnViewport && editorPage == null) detailViewport = null
+            if (detailViewport == returnViewport && editorPage == null && cardSession == null) detailViewport = null
         }
     }
     fun captureDetailViewport(documentId: String, pageId: String) {
@@ -730,7 +738,7 @@ fun DocumentScreen(
         renameText = TextFieldValue(doc.name, selection = TextRange(0, doc.name.length))
         renameId = doc.id
     }
-    BackHandler(enabled = selecting || (document == null && searchOpen) || selected != null) {
+    fun documentBack() {
         // The page click updates navigation before Compose replaces this callback.
         // Forward that back to the editor session instead of clearing the detail.
         if (vm.cardSession.value != null) {
@@ -769,11 +777,44 @@ fun DocumentScreen(
         }
     }
     val searchFocus = remember { FocusRequester() }
-    LaunchedEffect(searchOpen, selecting, document?.id) {
-        if (searchOpen && !selecting && document == null) searchFocus.requestFocus()
+    val cardWork = remember(cardSession, cardPdf) { CardOutputState(cardPdf) }
+    fun closeCards(session: CardSession) {
+        if (vm.cardSession.value === session) vm.cardSession.value = null
     }
-    Scaffold(
-        topBar = {
+    DocumentScaffold(
+        document = document,
+        homePreviews = homePreviews,
+        child = when {
+            homeSettings -> "settings"
+            cardSession != null -> "cards"
+            else -> null
+        },
+        onBack = {
+            if (cardSession != null) cardWork.back { closeCards(cardSession) }
+            else if (homeSettings) settingsStart = null
+            else documentBack()
+        },
+        childContent = { route ->
+            if (route == "settings") {
+                SettingsScreen(activity, handleRootBack = false) { settingsStart = null }
+            } else {
+                // Keep the outgoing entry intact until its last frame. A recreated
+                // Activity still owns the same session and must retain its images.
+                val session = remember { checkNotNull(cardSession) }
+                val work = remember { cardWork }
+                DisposableEffect(session) {
+                    onDispose {
+                        if (vm.cardSession.value !== session) session.replace(Faces())
+                    }
+                }
+                CardLayoutScreen(activity, source, session, work) { closeCards(session) }
+            }
+        },
+        topBar = { document ->
+            // A search field in a predictive preview must not take focus or open the IME.
+            LaunchedEffect(searchOpen, selecting, selected) {
+                if (searchOpen && !selecting && document == null && selected == null) searchFocus.requestFocus()
+            }
             when {
                 selecting -> ScanTopBar(
                     title = {
@@ -849,7 +890,7 @@ fun DocumentScreen(
             }
         },
         snackbarHost = { SnackbarHost(snack) },
-        bottomBar = {
+        bottomBar = { document ->
             if (document != null) {
                 val canOutput = !blocked && pages.isNotEmpty() && (!selecting || active.isNotEmpty())
                 val ownBatch = runningBatchJob?.takeIf { it.documentId == document.id }
@@ -922,7 +963,7 @@ fun DocumentScreen(
                 }
             }
         },
-        floatingActionButton = {
+        floatingActionButton = { document ->
             val fabProgress = -homeControls.value
             if (!blocked && document == null && fabProgress > 0f) {
                 Row(
@@ -948,7 +989,7 @@ fun DocumentScreen(
                 }
             }
         }
-    ) { padding ->
+    ) { document, padding ->
         Column(Modifier.fillMaxSize().padding(padding).padding(horizontal = ScanSpacing.page)) {
             if (blocked) LinearProgressIndicator(Modifier.fillMaxWidth())
             pausedExternalRequests.firstOrNull()?.let { request ->
@@ -966,15 +1007,15 @@ fun DocumentScreen(
                     onOpen = { activeBatchJobId = bannerJob.id },
                     onDismiss = { acknowledgeResult(bannerJob.id) })
             }
-            val totalRecoverableCount = recoverableScope.size + recoverableJobsScope.size
+            val totalRecoverableCount = recoverable.size + actionableBatchJobs.size
             if (document == null && totalRecoverableCount > 0 && !selecting) {
                 FilledTonalButton(onClick = { showRecovery = true }, enabled = !blocked,
                     modifier = Modifier.fillMaxWidth().testTag("recover-drafts")) {
                     Text(
-                        if (recoverableJobsScope.isNotEmpty()) {
+                        if (actionableBatchJobs.isNotEmpty()) {
                             stringResource(R.string.recover_center_count, totalRecoverableCount)
                         } else {
-                            stringResource(R.string.recover_drafts_count, recoverableScope.size)
+                            stringResource(R.string.recover_drafts_count, recoverable.size)
                         }
                     )
                 }
@@ -1013,7 +1054,7 @@ fun DocumentScreen(
                         }
                     }
                 }
-                DocumentList(source, visibleDocuments, blocked, search, grid, contentPadding, selecting, active, menuId, { menuId = it },
+                DocumentList(source, visibleDocuments, blocked, search, grid, homeGrid, homeList, contentPadding, selecting, active, menuId, { menuId = it },
                     select = { if (selecting) toggle(it) else vm.select(it) }, toggle = toggle,
                     rename = ::beginRename, share = { openShare(listOf(it.id)) }, delete = { askDelete(setOf(it.id), true) })
             } else {
@@ -1054,6 +1095,13 @@ fun DocumentScreen(
                 }
             }
         }
+    }
+    // Only intercept local modes. A normal detail pop belongs to ScanPageDisplay.
+    BackHandler(enabled = cardSession == null && !homeSettings &&
+        (selecting || (document == null && (searchOpen || selected != null)) ||
+            (document != null && blocked))) { documentBack() }
+    BackHandler(enabled = cardSession != null && cardWork.busy) {
+        cardWork.back {}
     }
     // A restored selection must never temporarily become an all-pages operation.
     if (batchSheetOpen && document != null &&
@@ -1105,6 +1153,70 @@ fun DocumentScreen(
     }
 }
 
+// Only the document scaffold and its full-page children share this stack.
+// Editor, batch and sheet deep links keep their existing owners.
+@Composable
+private fun DocumentScaffold(
+    document: DocumentRow?,
+    homePreviews: DocumentPreviews,
+    child: String?,
+    onBack: () -> Unit,
+    childContent: @Composable (String) -> Unit,
+    topBar: @Composable (DocumentRow?) -> Unit,
+    snackbarHost: @Composable () -> Unit,
+    bottomBar: @Composable (DocumentRow?) -> Unit,
+    floatingActionButton: @Composable (DocumentRow?) -> Unit,
+    content: @Composable (DocumentRow?, PaddingValues) -> Unit
+) {
+    val detailPreviews = remember(document?.id) { DocumentPreviews() }
+    // A retained NavEntry must see Room updates (e.g. a rename) without
+    // switching its outgoing frame to another document on pop.
+    val detailRow = key(document?.id) { rememberUpdatedState(document) }
+    val detailKey = document?.let { "detail:" + it.id }
+    val pages = listOfNotNull("home", detailKey, child)
+    SideEffect {
+        homePreviews.updateCoverage(pages.size > 1)
+        detailPreviews.updateCoverage(child != null)
+    }
+    Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surface)) {
+        ScanPageDisplay(pages, onBack) { key ->
+            NavEntry(key) {
+                if (key == "home" || key.startsWith("detail:")) {
+                    val row = if (key == "home") null else detailRow.value
+                    val previews = if (key == "home") homePreviews else detailPreviews
+                    CompositionLocalProvider(LocalDocumentPreviews provides previews) {
+                        Scaffold(
+                            topBar = { topBar(row) },
+                            snackbarHost = { if (key == pages.last()) snackbarHost() },
+                            bottomBar = { bottomBar(row) },
+                            floatingActionButton = { floatingActionButton(row) }
+                        ) { padding -> content(row, padding) }
+                    }
+                } else childContent(key)
+            }
+        }
+    }
+}
+
+// Capture only items disposed while entering a child. No bitmaps in saved state.
+// On return Room resumes ownership and a different head invalidates the borrowed raster.
+private class DocumentPreviews {
+    var covered = false
+        private set
+
+    fun updateCoverage(value: Boolean) {
+        if (!covered && value) {
+            covers.clear()
+            rasters.clear()
+        }
+        covered = value
+    }
+    val covers = mutableMapOf<String, List<PageRow>>()
+    val rasters = mutableMapOf<String, PageThumbnailRaster>()
+}
+
+private val LocalDocumentPreviews = staticCompositionLocalOf<DocumentPreviews?> { null }
+
 private fun formatSize(value: Double) = java.text.DecimalFormat("0.##").format(value)
 
 private fun paperLabel(width: Double, height: Double): String {
@@ -1139,7 +1251,8 @@ private fun DocumentMenu(blocked: Boolean, open: Boolean, setOpen: (Boolean) -> 
 
 @Composable
 private fun DocumentList(data: ScanData, documents: List<DocumentRow>, blocked: Boolean,
-    search: String, grid: Boolean, contentPadding: PaddingValues, selecting: Boolean, active: Set<String>, menuId: String?, setMenu: (String?) -> Unit,
+    search: String, grid: Boolean, gridState: LazyGridState, listState: LazyListState,
+    contentPadding: PaddingValues, selecting: Boolean, active: Set<String>, menuId: String?, setMenu: (String?) -> Unit,
     select: (String) -> Unit, toggle: (String) -> Unit, rename: (DocumentRow) -> Unit, share: (DocumentRow) -> Unit, delete: (DocumentRow) -> Unit) {
     if (documents.isEmpty()) {
         Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
@@ -1149,13 +1262,13 @@ private fun DocumentList(data: ScanData, documents: List<DocumentRow>, blocked: 
             }
         }
     } else if (grid) {
-        LazyVerticalGrid(columns = GridCells.Adaptive(144.dp), contentPadding = contentPadding,
+        LazyVerticalGrid(columns = GridCells.Adaptive(144.dp), state = gridState, contentPadding = contentPadding,
             horizontalArrangement = Arrangement.spacedBy(ScanSpacing.grid), verticalArrangement = Arrangement.spacedBy(ScanSpacing.grid),
             modifier = Modifier.testTag("documents-grid")) {
             items(documents, key = { it.id }) { doc -> DocumentCard(data, doc, blocked, doc.id in active, selecting, true, menuId == doc.id, { open -> setMenu(doc.id.takeIf { open }) }, { select(doc.id) }, { toggle(doc.id) }, { rename(doc) }, { share(doc) }, { delete(doc) }) }
         }
     } else {
-        LazyColumn(contentPadding = contentPadding, verticalArrangement = Arrangement.spacedBy(ScanSpacing.small), modifier = Modifier.testTag("documents-list")) {
+        LazyColumn(state = listState, contentPadding = contentPadding, verticalArrangement = Arrangement.spacedBy(ScanSpacing.small), modifier = Modifier.testTag("documents-list")) {
             items(documents, key = { it.id }) { doc -> DocumentCard(data, doc, blocked, doc.id in active, selecting, false, menuId == doc.id, { open -> setMenu(doc.id.takeIf { open }) }, { select(doc.id) }, { toggle(doc.id) }, { rename(doc) }, { share(doc) }, { delete(doc) }) }
         }
     }
@@ -1165,7 +1278,13 @@ private fun DocumentList(data: ScanData, documents: List<DocumentRow>, blocked: 
 @Composable
 private fun DocumentCard(data: ScanData, doc: DocumentRow, blocked: Boolean, checked: Boolean,
     selecting: Boolean, grid: Boolean, menuOpen: Boolean, setMenuOpen: (Boolean) -> Unit, click: () -> Unit, longClick: () -> Unit, rename: () -> Unit, share: () -> Unit, delete: () -> Unit) {
-    val pages by remember(data, doc.id) { data.documents.observePages(doc.id) }.collectAsStateWithLifecycle(emptyList())
+    val previews = LocalDocumentPreviews.current
+    val pages by remember(data, doc.id) { data.documents.observePages(doc.id) }
+        .collectAsStateWithLifecycle(previews?.covers?.get(doc.id).orEmpty())
+    DisposableEffect(previews, doc.id) {
+        previews?.covers?.remove(doc.id)
+        onDispose { if (previews?.covered == true) previews.covers[doc.id] = pages }
+    }
     Card(modifier = Modifier.fillMaxWidth().testTag("document-" + doc.id)
         .semantics { if (selecting) selected = checked }
         .combinedClickable(enabled = !blocked, onClick = click, onLongClick = longClick),
@@ -1211,11 +1330,21 @@ internal data class PageThumbnailState(val raster: PageThumbnailRaster? = null, 
 
 @Composable
 internal fun rememberPageThumbnail(data: ScanData, page: PageRow): PageThumbnailState {
-    val head by remember(data, page.id) { data.documents.observeHead(page.id) }.collectAsStateWithLifecycle(null)
+    val previews = LocalDocumentPreviews.current
+    val seed = remember(data, page.id) { previews?.rasters?.get(page.id)?.takeIf { it.page == page } }
+    val head by remember(data, page.id) { data.documents.observeHead(page.id) }.collectAsStateWithLifecycle(seed?.head)
     val expected = head
-    var thumbnail by remember(data, page.id, expected) { mutableStateOf(PageThumbnailState()) }
+    var thumbnail by remember(data, page.id, expected) {
+        mutableStateOf(PageThumbnailState(seed?.takeIf { it.head == expected }))
+    }
+    DisposableEffect(previews, page.id, expected) {
+        previews?.rasters?.remove(page.id)
+        onDispose {
+            if (previews?.covered == true) thumbnail.raster?.let { previews.rasters[page.id] = it }
+        }
+    }
     LaunchedEffect(data, page.id, expected) {
-        if (expected == null) return@LaunchedEffect
+        if (expected == null || thumbnail.raster != null) return@LaunchedEffect
         try {
             val snapshot = data.documents.renderSnapshot(page.id, expected.revisionId)
             val image = data.renderer.render(snapshot, RenderSpec(maxEdge = 512))
