@@ -1,7 +1,6 @@
 package com.kitsunescan.feature.editor
 
 import android.graphics.Bitmap
-import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -62,7 +61,6 @@ internal fun VersionHistoryScreen(
         }
     }
 
-    BackHandler { onClose() }
 
     val detailEntry = inspecting
     if (detailEntry != null) {

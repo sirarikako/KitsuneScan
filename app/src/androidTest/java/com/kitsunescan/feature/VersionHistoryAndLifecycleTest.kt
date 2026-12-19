@@ -1,5 +1,6 @@
 package com.kitsunescan.feature
 
+import androidx.activity.BackEventCompat
 import android.content.ComponentCallbacks2
 import android.graphics.Bitmap
 import android.graphics.Color
@@ -728,6 +729,19 @@ class VersionHistoryAndLifecycleTest {
         awaitTag("history-empty-notice")
         ui.onNodeWithTag("history-item-$initialRevId").assertExists()
         ui.onNodeWithTag("history-delete-$initialRevId").assertDoesNotExist()
+
+        val dispatcher = ui.activity.onBackPressedDispatcher
+        val arrow = ui.onNodeWithTag("history-back")
+        val origin = arrow.fetchSemanticsNode().positionInRoot.x
+        ui.runOnIdle { dispatcher.dispatchOnBackStarted(BackEventCompat(0f, 120f, 0f, BackEventCompat.EDGE_LEFT)) }
+        ui.runOnIdle { dispatcher.dispatchOnBackProgressed(BackEventCompat(160f, 120f, 0.5f, BackEventCompat.EDGE_LEFT)) }
+        assertTrue(arrow.fetchSemanticsNode().positionInRoot.x > origin)
+        ui.onNodeWithTag("editor-done").assertExists()
+        ui.runOnIdle { dispatcher.dispatchOnBackCancelled() }
+        assertEquals(origin, arrow.fetchSemanticsNode().positionInRoot.x, 1f)
+        ui.onNodeWithTag("history-item-$initialRevId").assertExists()
+        ui.runOnIdle { dispatcher.onBackPressed() }
+        awaitEnabled("editor-done")
 
         // Repository guard must reject deleting the committed/only revision.
         var rejected = false
