@@ -558,6 +558,7 @@ class DocumentHomeDetailTest {
         ui.onNodeWithTag("output-layout-error").performScrollTo()
             .assertTextEquals(ui.activity.getString(R.string.output_unknown_error))
         ui.onNodeWithText(ui.activity.getString(R.string.output_mode_custom)).performScrollTo().performClick()
+        ui.onNodeWithTag("output-basis-BOTH").performScrollTo().performClick()
         // Unlock explicitly to isolate the size limit from an aspect mismatch.
         ui.onNodeWithTag("output-aspect").performScrollTo()
         if(ui.onNodeWithTag("output-aspect").fetchSemanticsNode().config[SemanticsProperties.ToggleableState]==ToggleableState.On){
@@ -613,6 +614,11 @@ class DocumentHomeDetailTest {
         ui.onNodeWithTag("output-more").performScrollTo().performClick()
         ui.onNodeWithTag("output-guides").assertDoesNotExist()
         ui.onNodeWithTag("output-mode-CUSTOM_SIZE").performScrollTo().performClick()
+        // New default basis is the long edge: one length, the other edge derived per page.
+        ui.onNodeWithTag("output-custom-length").performScrollTo().assertExists()
+        ui.onNodeWithTag("output-custom-width").assertDoesNotExist()
+        ui.onNodeWithTag("output-print").assertIsEnabled()
+        ui.onNodeWithTag("output-basis-BOTH").performScrollTo().performClick()
         val width = ui.onNodeWithTag("output-custom-width")
         val height = ui.onNodeWithTag("output-custom-height")
         width.performScrollTo().assertTextContains("66.67")
