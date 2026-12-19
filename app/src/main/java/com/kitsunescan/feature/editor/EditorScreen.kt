@@ -320,8 +320,12 @@ internal fun EditorScreen(
     // The outgoing entry retains its last state and bitmap leases until the
     // transition ends. Never publish preview-only state back into the session.
     val childState = key(child) { rememberUpdatedState(displayState) }
-    val draftState = if (child == null) displayState else displayState.copy(
-        workspace = EditorWorkspace.main, candidateSession = null, tool = null
+    // Navigation 3 retains entry content for a stable route. Read the live
+    // draft inside the entry, including opening, page turns and tool changes.
+    val draftState by rememberUpdatedState(
+        if (child == null) displayState else displayState.copy(
+            workspace = EditorWorkspace.main, candidateSession = null, tool = null
+        )
     )
     val render: @Composable (EditorState, EditorWorkspaceHost) -> Unit = { displayState, workspaceHost ->
         val workspace = displayState.workspace
@@ -453,15 +457,17 @@ internal fun EditorScreen(
         }
     }
 
-    ScanPageDisplay(listOfNotNull("draft", child), ::popEditorPage) { route ->
+    val currentRenderer by rememberUpdatedState(render)
+    val pop by rememberUpdatedState { popEditorPage() }
+    ScanPageDisplay(listOfNotNull("draft", child), { pop() }) { route ->
         NavEntry(route) {
             when (route) {
                 "draft" -> {
                     DisposableEffect(workspaceHost) { onDispose { workspaceHost.dispose() } }
-                    render(draftState, workspaceHost)
+                    currentRenderer(draftState, workspaceHost)
                 }
-                "compare" -> render(childState.value, rememberEditorWorkspaceHost(snack))
-                else -> render(childState.value, workspaceHost)
+                "compare" -> currentRenderer(childState.value, rememberEditorWorkspaceHost(snack))
+                else -> currentRenderer(childState.value, workspaceHost)
             }
         }
     }
