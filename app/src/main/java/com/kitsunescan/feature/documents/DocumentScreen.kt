@@ -1169,6 +1169,9 @@ private fun DocumentScaffold(
     content: @Composable (DocumentRow?, PaddingValues) -> Unit
 ) {
     val detailPreviews = remember(document?.id) { DocumentPreviews() }
+    // A retained NavEntry must see Room updates (e.g. a rename) without
+    // switching its outgoing frame to another document on pop.
+    val detailRow = key(document?.id) { rememberUpdatedState(document) }
     val detailKey = document?.let { "detail:" + it.id }
     val pages = listOfNotNull("home", detailKey, child)
     SideEffect {
@@ -1177,10 +1180,9 @@ private fun DocumentScaffold(
     }
     Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surface)) {
         ScanPageDisplay(pages, onBack) { key ->
-            // Bind each entry to its own row: both pages are drawn during a gesture.
-            val row = if (key == "home") null else document
             NavEntry(key) {
                 if (key == "home" || key.startsWith("detail:")) {
+                    val row = if (key == "home") null else detailRow.value
                     val previews = if (key == "home") homePreviews else detailPreviews
                     CompositionLocalProvider(LocalDocumentPreviews provides previews) {
                         Scaffold(
