@@ -69,7 +69,7 @@ internal enum class SettingsPage(
 }
 
 @Composable
-fun SettingsScreen(activity: Activity, start: SettingsStart = SettingsStart.HOME, close: () -> Unit) {
+fun SettingsScreen(activity: Activity, start: SettingsStart = SettingsStart.HOME, handleRootBack: Boolean = true, close: () -> Unit) {
     val scope = rememberCoroutineScope()
     val snackbarHostState = remember { SnackbarHostState() }
     val initialPage = when (start) {
@@ -97,7 +97,7 @@ fun SettingsScreen(activity: Activity, start: SettingsStart = SettingsStart.HOME
         if (stack.size == 1) close() else stack = ArrayList(stack.dropLast(1))
     }
 
-    BackHandler(enabled = stack.size == 1) { back() }
+    BackHandler(enabled = handleRootBack && stack.size == 1) { back() }
     Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surface)) {
         ScanPageDisplay(
             backStack = stack,

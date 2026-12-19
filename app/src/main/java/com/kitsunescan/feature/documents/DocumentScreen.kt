@@ -4,6 +4,7 @@ import com.kitsunescan.engine.ai.ProcessingChoice
 import android.app.Activity
 import android.net.Uri
 import androidx.activity.compose.BackHandler
+import androidx.navigation3.runtime.NavEntry
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.IntentSenderRequest
 import androidx.activity.result.PickVisualMediaRequest
@@ -387,7 +388,8 @@ fun DocumentScreen(
     val sortName = prefs.settings.homeSortByName
     val editorInterface = rememberSaveableStateHolder()
     val activeSettingsStart = settingsStart?.let { SettingsStart.valueOf(it) }
-    if (activeSettingsStart != null) {
+    val homeSettings = activeSettingsStart == SettingsStart.HOME
+    if (activeSettingsStart != null && !homeSettings) {
         SettingsScreen(activity, start = activeSettingsStart) { settingsStart = null }
         return
     }
@@ -772,7 +774,12 @@ fun DocumentScreen(
     LaunchedEffect(searchOpen, selecting, document?.id) {
         if (searchOpen && !selecting && document == null) searchFocus.requestFocus()
     }
-    Scaffold(
+    DocumentScaffold(
+        child = if (homeSettings) "settings" else null,
+        onBack = { settingsStart = null },
+        childContent = {
+            SettingsScreen(activity, handleRootBack = false) { settingsStart = null }
+        },
         topBar = {
             when {
                 selecting -> ScanTopBar(
@@ -1105,6 +1112,52 @@ fun DocumentScreen(
     }
 }
 
+// Only the document scaffold and its full-page children share this stack.
+// Editor, batch and sheet deep links keep their existing owners.
+@Composable
+private fun DocumentScaffold(
+    child: String?,
+    onBack: () -> Unit,
+    childContent: @Composable (String) -> Unit,
+    topBar: @Composable () -> Unit,
+    snackbarHost: @Composable () -> Unit,
+    bottomBar: @Composable () -> Unit,
+    floatingActionButton: @Composable () -> Unit,
+    content: @Composable (PaddingValues) -> Unit
+) {
+    val previews = remember { DocumentPreviews() }
+    SideEffect {
+        if (!previews.covered && child != null) {
+            previews.covers.clear()
+            previews.rasters.clear()
+        }
+        previews.covered = child != null
+    }
+    val pages = if (child == null) listOf("documents") else listOf("documents", child)
+    Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surface)) {
+        ScanPageDisplay(pages, onBack) { key ->
+            NavEntry(key) {
+                if (key == "documents") {
+                    CompositionLocalProvider(LocalDocumentPreviews provides previews) {
+                        Scaffold(topBar = topBar, snackbarHost = snackbarHost, bottomBar = bottomBar,
+                            floatingActionButton = floatingActionButton, content = content)
+                    }
+                } else childContent(key)
+            }
+        }
+    }
+}
+
+// Capture only items disposed while entering a child. No bitmaps in saved state.
+// On return Room resumes ownership and a different head invalidates the borrowed raster.
+private class DocumentPreviews {
+    var covered = false
+    val covers = mutableMapOf<String, List<PageRow>>()
+    val rasters = mutableMapOf<String, PageThumbnailRaster>()
+}
+
+private val LocalDocumentPreviews = staticCompositionLocalOf<DocumentPreviews?> { null }
+
 private fun formatSize(value: Double) = java.text.DecimalFormat("0.##").format(value)
 
 private fun paperLabel(width: Double, height: Double): String {
@@ -1165,7 +1218,13 @@ private fun DocumentList(data: ScanData, documents: List<DocumentRow>, blocked: 
 @Composable
 private fun DocumentCard(data: ScanData, doc: DocumentRow, blocked: Boolean, checked: Boolean,
     selecting: Boolean, grid: Boolean, menuOpen: Boolean, setMenuOpen: (Boolean) -> Unit, click: () -> Unit, longClick: () -> Unit, rename: () -> Unit, share: () -> Unit, delete: () -> Unit) {
-    val pages by remember(data, doc.id) { data.documents.observePages(doc.id) }.collectAsStateWithLifecycle(emptyList())
+    val previews = LocalDocumentPreviews.current
+    val pages by remember(data, doc.id) { data.documents.observePages(doc.id) }
+        .collectAsStateWithLifecycle(previews?.covers?.get(doc.id).orEmpty())
+    DisposableEffect(previews, doc.id) {
+        previews?.covers?.remove(doc.id)
+        onDispose { if (previews?.covered == true) previews.covers[doc.id] = pages }
+    }
     Card(modifier = Modifier.fillMaxWidth().testTag("document-" + doc.id)
         .semantics { if (selecting) selected = checked }
         .combinedClickable(enabled = !blocked, onClick = click, onLongClick = longClick),
@@ -1211,11 +1270,21 @@ internal data class PageThumbnailState(val raster: PageThumbnailRaster? = null, 
 
 @Composable
 internal fun rememberPageThumbnail(data: ScanData, page: PageRow): PageThumbnailState {
-    val head by remember(data, page.id) { data.documents.observeHead(page.id) }.collectAsStateWithLifecycle(null)
+    val previews = LocalDocumentPreviews.current
+    val seed = remember(data, page.id) { previews?.rasters?.get(page.id)?.takeIf { it.page == page } }
+    val head by remember(data, page.id) { data.documents.observeHead(page.id) }.collectAsStateWithLifecycle(seed?.head)
     val expected = head
-    var thumbnail by remember(data, page.id, expected) { mutableStateOf(PageThumbnailState()) }
+    var thumbnail by remember(data, page.id, expected) {
+        mutableStateOf(PageThumbnailState(seed?.takeIf { it.head == expected }))
+    }
+    DisposableEffect(previews, page.id, expected) {
+        previews?.rasters?.remove(page.id)
+        onDispose {
+            if (previews?.covered == true) thumbnail.raster?.let { previews.rasters[page.id] = it }
+        }
+    }
     LaunchedEffect(data, page.id, expected) {
-        if (expected == null) return@LaunchedEffect
+        if (expected == null || thumbnail.raster != null) return@LaunchedEffect
         try {
             val snapshot = data.documents.renderSnapshot(page.id, expected.revisionId)
             val image = data.renderer.render(snapshot, RenderSpec(maxEdge = 512))
