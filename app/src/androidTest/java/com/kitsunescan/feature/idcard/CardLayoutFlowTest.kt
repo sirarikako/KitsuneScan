@@ -1,6 +1,7 @@
 package com.kitsunescan.feature.idcard
 
 import android.app.Activity
+import androidx.activity.BackEventCompat
 import android.app.Instrumentation
 import android.content.Intent
 import android.content.IntentFilter
@@ -170,6 +171,17 @@ class CardLayoutFlowTest {
         click("card-pick-" + ids[2])
         await("card-save")
         checkPage(Side.FRONT, 3)
+        val dispatcher = ui.activity.onBackPressedDispatcher
+        val arrow = ui.onNodeWithTag("card-back")
+        val startX = arrow.fetchSemanticsNode().positionInRoot.x
+        ui.runOnIdle { dispatcher.dispatchOnBackStarted(BackEventCompat(0f, 100f, 0f, BackEventCompat.EDGE_LEFT)) }
+        ui.runOnIdle { dispatcher.dispatchOnBackProgressed(BackEventCompat(150f, 100f, 0.5f, BackEventCompat.EDGE_LEFT)) }
+        assertTrue(arrow.fetchSemanticsNode().positionInRoot.x > startX)
+        ui.onNodeWithTag("selection-close").assertExists()
+        ui.runOnIdle { dispatcher.dispatchOnBackCancelled() }
+        assertEquals(startX, arrow.fetchSemanticsNode().positionInRoot.x, 1f)
+        checkPage(Side.FRONT, 3)
+        ui.onNodeWithTag("card-save").assertIsEnabled()
         click("card-back")
         await("selection-close")
         assertEquals(before, runBlocking { data.documents.outputSnapshots(doc) })

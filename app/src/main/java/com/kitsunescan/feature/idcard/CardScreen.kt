@@ -2,7 +2,6 @@ package com.kitsunescan.feature.idcard
 
 import android.app.Activity
 import android.graphics.Bitmap
-import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.grid.*
@@ -86,9 +85,21 @@ private enum class CardMenu(val tag: String, val image: Int, val pdf: Int) {
     SHARE("card-share", R.string.card_share_image, R.string.card_share_pdf)
 }
 
+// Shared by the toolbar and the outer navigation host. Check live state even when
+// the user starts output and presses Back before the next recomposition.
+internal class CardOutputState(val pdf: CardPdfSave) {
+    var job by mutableStateOf<Job?>(null)
+    val busy get() = job != null || pdf.busy
+
+    fun back(close: () -> Unit) {
+        if (pdf.busy) pdf.cancel() else job?.cancel() ?: close()
+    }
+}
+
 @Composable
 internal fun CardLayoutScreen(activity: Activity, data: ScanData, session: CardSession,
-                              pdfSave: CardPdfSave, close: () -> Unit) {
+                              work: CardOutputState, close: () -> Unit) {
+    val pdfSave = work.pdf
     val flow = remember(session) { data.documents.observePages(session.documentId) }
     val pages by flow.collectAsStateWithLifecycle(emptyList())
     var picking by remember { mutableStateOf<Side?>(null) }
@@ -98,13 +109,12 @@ internal fun CardLayoutScreen(activity: Activity, data: ScanData, session: CardS
     var replacing by remember(session) { mutableStateOf(false) }
     var generation by remember(session) { mutableIntStateOf(0) }
     var attempt by remember { mutableIntStateOf(0) }
-    var output by remember { mutableStateOf<Job?>(null) }
     val scope = rememberCoroutineScope()
     val snackbar = remember { SnackbarHostState() }
     LaunchedEffect(pdfSave.notice) {
         pdfSave.notice?.let { snackbar.showSnackbar(activity.getString(it), withDismissAction = true); pdfSave.notice = null }
     }
-    val busy = output != null || pdfSave.busy
+    val busy = work.busy
     val spec = session.spec
     val pending = session.pendingInitial.filterKeys { it == Side.FRONT || spec.doubleSided }
     val initialError = pending.keys.firstNotNullOfOrNull { initialErrors[it] }
@@ -184,7 +194,7 @@ internal fun CardLayoutScreen(activity: Activity, data: ScanData, session: CardS
     }
 
     fun deliver(action: CardAction, saveFile: Boolean = false) {
-        if (output != null || pdfSave.busy || !canOutput) return
+        if (work.busy || !canOutput) return
         val actual = plan.copy(lines = mark.lines(LocalDate.now()))
         val selected = activeSources
         if (saveFile) {
@@ -209,20 +219,14 @@ internal fun CardLayoutScreen(activity: Activity, data: ScanData, session: CardS
             finally {
                 // Cancelling the dispatcher handoff cannot undo a published MediaStore row.
                 if (saved.get()) message = R.string.card_saved
-                output = null
+                work.job = null
                 message?.let { id -> scope.launch { snackbar.showSnackbar(activity.getString(id), withDismissAction = true) } }
             }
         }
-        output = job
+        work.job = job
         job.start()
     }
-    val back: () -> Unit = {
-        if (pdfSave.busy) pdfSave.cancel() else output?.cancel() ?: run {
-            session.replace(Faces())
-            close()
-        }
-    }
-    BackHandler(onBack = back)
+    val back: () -> Unit = { work.back(close) }
     Scaffold(
         modifier = Modifier.fillMaxSize(),
         containerColor = MaterialTheme.colorScheme.surface,

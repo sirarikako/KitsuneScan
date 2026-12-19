@@ -6,17 +6,7 @@ import android.content.Intent
 import android.net.Uri
 import android.os.LocaleList
 import androidx.activity.compose.BackHandler
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.slideInHorizontally
-import androidx.compose.animation.slideOutHorizontally
-import androidx.compose.animation.togetherWith
-import androidx.compose.animation.core.FastOutSlowInEasing
-import androidx.compose.animation.core.LinearEasing
-import androidx.compose.animation.core.tween
-import androidx.navigationevent.NavigationEvent
 import androidx.navigation3.runtime.NavEntry
-import androidx.navigation3.ui.NavDisplay
 import com.kitsunescan.feature.output.CalibrationWork
 import androidx.annotation.StringRes
 import androidx.compose.foundation.background
@@ -79,7 +69,7 @@ internal enum class SettingsPage(
 }
 
 @Composable
-fun SettingsScreen(activity: Activity, start: SettingsStart = SettingsStart.HOME, close: () -> Unit) {
+fun SettingsScreen(activity: Activity, start: SettingsStart = SettingsStart.HOME, handleRootBack: Boolean = true, close: () -> Unit) {
     val scope = rememberCoroutineScope()
     val snackbarHostState = remember { SnackbarHostState() }
     val initialPage = when (start) {
@@ -107,23 +97,11 @@ fun SettingsScreen(activity: Activity, start: SettingsStart = SettingsStart.HOME
         if (stack.size == 1) close() else stack = ArrayList(stack.dropLast(1))
     }
 
-    BackHandler(enabled = stack.size == 1) { back() }
+    BackHandler(enabled = handleRootBack && stack.size == 1) { back() }
     Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surface)) {
-        NavDisplay(
+        ScanPageDisplay(
             backStack = stack,
             onBack = ::back,
-            transitionSpec = { settingsSlide(forward = true) },
-            popTransitionSpec = { settingsSlide(forward = false) },
-            predictivePopTransitionSpec = { edge ->
-                // Three-button navigation can deliver progress with EDGE_NONE.
-                if (edge == NavigationEvent.EDGE_LEFT || edge == NavigationEvent.EDGE_RIGHT) {
-                    val direction = if (edge == NavigationEvent.EDGE_RIGHT) -1 else 1
-                    slideInHorizontally(tween(220, easing = LinearEasing)) { -direction * it / 4 } togetherWith
-                        slideOutHorizontally(tween(220, easing = LinearEasing)) { direction * it }
-                } else {
-                    settingsSlide(forward = false)
-                }
-            },
             entryProvider = { name ->
                 NavEntry(name) {
                     val page = SettingsPage.restore(name, initialPage)
@@ -150,17 +128,6 @@ fun SettingsScreen(activity: Activity, start: SettingsStart = SettingsStart.HOME
     }
     // Consume before NavDisplay starts an interactive pop while the picker is open.
     BackHandler(enabled = stack.last() == SettingsPage.CALIBRATION.name && calibrationWork.busy) {}
-}
-
-private fun settingsSlide(forward: Boolean): androidx.compose.animation.ContentTransform {
-    val duration = if (forward) 280 else 220
-    val enter = slideInHorizontally(tween(duration, easing = FastOutSlowInEasing)) {
-        if (forward) it / 5 else -it / 10
-    } + fadeIn(tween(duration))
-    val exit = slideOutHorizontally(tween(duration, easing = FastOutSlowInEasing)) {
-        if (forward) -it / 10 else it / 5
-    } + fadeOut(tween(duration))
-    return enter togetherWith exit
 }
 
 @Composable
