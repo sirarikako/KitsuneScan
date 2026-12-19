@@ -4,6 +4,7 @@ import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.IOException
+import java.util.zip.Deflater
 import java.util.zip.InflaterInputStream
 import kotlinx.coroutines.CancellationException
 import org.junit.Assert.assertArrayEquals
@@ -119,6 +120,38 @@ class StreamingPdfWriterTest {
             }
         }
         assertArrayEquals(expected, decoded)
+    }
+
+    @Test fun fastCompressionPreservesPixelsAcrossStripsAndPartialLastRowGroup() {
+        // Cross multiple strip boundaries with channel wraparound and mixed transparency.
+        val width = 2051
+        val height = 137
+        val random = java.util.Random(89)
+        val pixels = IntArray(width * height) { i ->
+            if (i % 3 == 0) random.nextInt() else random.nextInt() or 0xff000000.toInt()
+        }
+        val raster = PatternRaster(width, height) { x, y -> pixels[y * width + x] }
+        val expected = ByteArray(pixels.size * 3) { index ->
+            val pixel = pixels[index / 3]
+            val alpha = pixel ushr 24
+            val channel = (pixel ushr (16 - 8 * (index % 3))) and 255
+            ((channel * alpha + 255 * (255 - alpha) + 127) / 255).toByte()
+        }
+        for (level in listOf(null, Deflater.DEFAULT_COMPRESSION, 3)) {
+            val out = ByteArrayOutputStream()
+            val writer = if (level == null) StreamingPdfWriter(out) else StreamingPdfWriter(out, level)
+            writer.begin()
+            val sheet = writer.startSheet(210.0, 297.0)
+            var chunks = 0
+            sheet.drawImage(raster, PdfRect(0.0, 0.0, 500.0, 60.0)) { chunks++ }
+            sheet.finishSheet()
+            writer.finish()
+            assertTrue(chunks > 1)
+            val (w, h, decoded) = parseImageStream(out.toByteArray(), 3)
+            assertEquals(width, w)
+            assertEquals(height, h)
+            assertArrayEquals("level=$level", expected, decoded)
+        }
     }
 
     @Test fun xrefOffsetsAreExactTwentyByteEntriesAndCancellationStopsEarly() {

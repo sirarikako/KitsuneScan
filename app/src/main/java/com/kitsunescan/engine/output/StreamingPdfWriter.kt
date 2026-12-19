@@ -37,7 +37,8 @@ internal interface RgbRaster {
  */
 internal class StreamingPdfWriter(
     output: OutputStream,
-    private val compressionLevel: Int = Deflater.DEFAULT_COMPRESSION
+    // Favor faster print previews and exports. Compression level affects size, never pixels.
+    private val compressionLevel: Int = Deflater.BEST_SPEED
 ) {
     private val out = CountingOutputStream(output)
     private var offsets = LongArray(64)
