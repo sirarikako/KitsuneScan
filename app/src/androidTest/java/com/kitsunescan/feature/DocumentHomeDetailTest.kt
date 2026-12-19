@@ -524,6 +524,26 @@ class DocumentHomeDetailTest {
         ui.onNodeWithText(ui.activity.getString(R.string.output_scope, 3)).assertDoesNotExist()
     }
 
+    @Test fun nUpSelectorNavigatesBySheetAndStrictCellsBlockOversize() {
+        val (doc, _) = seed("NUp-"+UUID.randomUUID(), 5)
+        click("document-$doc")
+        click("document-print")
+        await("paper-selector")
+        ui.onNodeWithTag("output-nup-FOUR").performScrollTo().performClick()
+        ui.onNodeWithTag("output-gutter").performScrollTo().assertExists()
+        ui.onNodeWithTag("output-order-COLUMNS").performScrollTo().assertExists()
+        ui.onNodeWithText("1 / 2").assertExists()
+        ui.onNodeWithContentDescription(ui.activity.getString(R.string.action_next)).performScrollTo().performClick()
+        ui.onNodeWithText("2 / 2").assertExists()
+        ui.onNodeWithTag("output-print").assertIsEnabled()
+        // A 100 mm-wide strict size cannot fit a 4-up A4 cell (95 mm): blocked, never shrunk.
+        ui.onNodeWithTag("output-mode-CUSTOM_SIZE").performScrollTo().performClick()
+        ui.onNodeWithTag("output-print").assertIsNotEnabled()
+        ui.onNodeWithTag("output-nup-ONE").performScrollTo().performClick()
+        ui.onNodeWithTag("output-print").assertIsEnabled()
+        ui.onNodeWithTag("output-gutter").assertDoesNotExist()
+    }
+
     @Test fun outputLayoutRoundTripAndStrictModeValidation() {
         val (doc, _) = seed("Output-"+UUID.randomUUID(), 1)
         click("document-$doc")
