@@ -39,12 +39,39 @@ class PrintLayoutTest {
         reject(LayoutProblem.TOO_LARGE){PrintLayout.solve(rules.copy(mode=PrintMode.CUSTOM_SIZE,custom=Paper.A4.mm),2100,2970,null,allowPaperCrop=true)}
     }
 
-    @Test fun oneUpAlwaysChecksOriginalEvenAfterUnlockedCustomMode(){
+    @Test fun oneUpFitsInsideOriginalWithoutStretchingOrFittingToPaper(){
         val r=LayoutRules(mode=PrintMode.ORIGINAL_SIZE,keepAspect=false)
-        val corrected=PrintLayout.solve(r,3000,4200,Paper.A4.mm,trustedOriginal=true)
-        assertEquals(-0.0101010101,corrected.correction!!,1e-9)
-        reject(LayoutProblem.ASPECT_MISMATCH){PrintLayout.solve(r,3000,4200,Paper.A4.mm)}
-        reject(LayoutProblem.ASPECT_MISMATCH){PrintLayout.solve(r,3000,3000,Paper.A4.mm,trustedOriginal=true,allowPaperCrop=true)}
+        for(trusted in listOf(false,true)){
+            val p=PrintLayout.solve(r,1536,2048,Paper.A4.mm,trustedOriginal=trusted)
+            assertEquals(MmRect(0.0,8.5,210.0,288.5),p.image)
+            assertNull(p.correction)
+            assertFalse(p.clip)
+            assertEquals(209.0,PrintLayout.solve(r,2090,2970,Paper.A4.mm,trustedOriginal=trusted).image.width,1e-8)
+            assertEquals(210.0,PrintLayout.solve(r,3000,3000,Paper.A4.mm,trustedOriginal=trusted).image.height,1e-8)
+        }
+        reject(LayoutProblem.PAPER_OVERFLOW){PrintLayout.solve(r,1536,2048,Paper.A3.mm)}
+        val cropped=PrintLayout.solve(r,1536,2048,Paper.A3.mm,allowPaperCrop=true)
+        assertTrue(cropped.clip)
+        assertEquals(297.0,cropped.image.width,1e-8)
+        assertEquals(396.0,cropped.image.height,1e-8)
+    }
+
+    @Test fun onlyMissingSizesUseFitAfterConsent(){
+        val rules=LayoutRules(mode=PrintMode.ORIGINAL_SIZE,keepAspect=false,horizontal=0.0)
+        val row=com.kitsunescan.core.data.PageRow("p","d",0,"a")
+        val rev=com.kitsunescan.core.data.EditRevisionRow("r","p","g",null,null,null,0)
+        val geo=com.kitsunescan.core.data.GeometryRow("g","p",1536,2048,"{}",null,null,"UNKNOWN")
+        val snapshot=com.kitsunescan.core.data.RenderSnapshot(row,rev,geo,null,null,null)
+        val missing=OutputPage(snapshot,rules)
+        reject(LayoutProblem.UNKNOWN_SIZE){missing.placement()}
+        val known=snapshot.copy(geometry=geo.copy(physicalWidthMm=210.0,physicalHeightMm=297.0,physicalSource="PDF"))
+        val pages=listOf(OutputPage(known,rules,allowFitMissing=true),missing.copy(allowFitMissing=true))
+        val system=Margins(12.0,2.0,7.0,6.0)
+        assertEquals(MmRect(0.0,8.5,210.0,288.5),SheetLayout.placement(pages,0,system).image)
+        assertEquals(PrintLayout.solve(rules.copy(mode=PrintMode.FIT,keepAspect=true),1536,2048,null,system),
+            SheetLayout.placement(pages,1,system))
+        assertNull(pages[1].snapshot.geometry.physicalWidthMm)
+        reject(LayoutProblem.UNKNOWN_SIZE){pages[1].copy(rules=rules.copy(perSheet=PagesPerSheet.TWO)).placement()}
     }
 
     @Test fun customDoesNotSilentlyStretchOrShrink(){
@@ -92,7 +119,7 @@ class PrintLayoutTest {
         assertEquals(1.0/3/2-1,off.deviation!!,1e-9)
     }
     @Test fun trustedOriginalAbsorbsSmallEstimationError(){
-        val r=LayoutRules(paper=Paper.A3.mm,mode=PrintMode.ORIGINAL_SIZE)
+        val r=LayoutRules(paper=Paper.A3.mm,mode=PrintMode.ORIGINAL_SIZE,perSheet=PagesPerSheet.TWO)
         val a4=MmSize(210.0,297.0)
         // Pixel ratio 0.7 vs A4 0.7071 → +1.0 %.
         val trusted=PrintLayout.solve(r,2100,3000,a4,trustedOriginal=true)
@@ -119,7 +146,7 @@ class PrintLayoutTest {
         reject(LayoutProblem.TOO_LARGE){PrintLayout.solve(r.copy(length=1500.0),1000,100000,null)}
     }
     @Test fun trustedAndStrictToleranceBoundariesHandleFloatingPointDrift(){
-        val orig=LayoutRules(paper=Paper.A3.mm,mode=PrintMode.ORIGINAL_SIZE)
+        val orig=LayoutRules(paper=Paper.A3.mm,mode=PrintMode.ORIGINAL_SIZE,perSheet=PagesPerSheet.TWO)
         val customBoth=LayoutRules(paper=Paper.A3.mm,mode=PrintMode.CUSTOM_SIZE,basis=CustomBasis.BOTH)
 
         // Exact ±5% repro cases where IEEE-754 produces |dev| = 0.050000000000000044.
@@ -174,7 +201,7 @@ class PrintLayoutTest {
         }
     }
     @Test fun pdfAndUserDefaultSourcesHonorBoundaryRules(){
-        val rules=LayoutRules(paper=Paper.A3.mm,mode=PrintMode.ORIGINAL_SIZE)
+        val rules=LayoutRules(paper=Paper.A3.mm,mode=PrintMode.ORIGINAL_SIZE,perSheet=PagesPerSheet.TWO)
         fun page(source:String,size:MmSize):OutputPage{
             val page=com.kitsunescan.core.data.PageRow("p","d",0,"a")
             val rev=com.kitsunescan.core.data.EditRevisionRow("r","p","g",null,null,null,0)

@@ -582,11 +582,11 @@ class DocumentHomeDetailTest {
         ui.onNodeWithTag("output-mode-ORIGINAL_SIZE").performScrollTo().performClick()
         ui.onNodeWithTag("output-print").assertIsEnabled()
 
-        // 1-up keeps original single-page message.
-        ui.onNodeWithTag("output-corrected").assertDoesNotExist()
+        // One-up reports the mismatch without stretching.
+        ui.onNodeWithTag("output-original-deviation").assertDoesNotExist()
         ui.onNodeWithContentDescription(ui.activity.getString(R.string.action_next)).performScrollTo().performClick()
-        ui.onNodeWithTag("output-corrected").performScrollTo()
-            .assertTextEquals(ui.activity.getString(R.string.output_corrected_ratio, 5.0))
+        ui.onNodeWithTag("output-original-deviation").performScrollTo()
+            .assertTextEquals(ui.activity.getString(R.string.output_original_deviation, 5.0))
         ui.onNodeWithContentDescription(ui.activity.getString(R.string.action_previous)).performScrollTo().performClick()
 
         // 2-up: sheet 1 has correction only on cell 2; sheet 2 has -5.0% on cell 1; sheet 3 has -2.0% on cell 2.
@@ -725,14 +725,19 @@ class DocumentHomeDetailTest {
         val original=ui.activity.getString(R.string.output_mode_original)
         ui.onNodeWithText(original).performScrollTo().performClick()
         ui.onNodeWithTag("output-original").assertExists()
-        ui.onNodeWithTag("output-fix-original").assertExists()
+        ui.onNodeWithTag("output-fit-note").assertExists()
         ui.onNodeWithTag("output-manage-sizes").performScrollTo().performClick()
         ui.onNodeWithText(ui.activity.getString(R.string.output_batch_size)).assertExists()
         ui.onNodeWithTag("output-manage-sizes").performScrollTo().performClick()
-        ui.onNodeWithTag("output-print").assertIsNotEnabled()
-        ui.onNodeWithTag("output-save-pdf").assertIsNotEnabled()
-        ui.onNodeWithTag("output-layout-error").performScrollTo()
-            .assertTextEquals(ui.activity.getString(R.string.output_unknown_error))
+        ui.onNodeWithTag("output-layout-error").assertDoesNotExist()
+        for ((tag,label) in listOf("output-print" to R.string.output_continue_print,
+            "output-save-pdf" to R.string.output_continue_export)){
+            ui.onNodeWithTag(tag).assertIsEnabled().performClick()
+            ui.onNodeWithTag("output-fit-confirm").assertTextEquals(ui.activity.getString(label))
+            if(tag=="output-print")captureLayout("s10-fit-confirm")
+            ui.onNodeWithTag("output-fit-cancel").performClick()
+            ui.onNodeWithTag("output-fit-confirm").assertDoesNotExist()
+        }
         ui.onNodeWithText(ui.activity.getString(R.string.output_mode_custom)).performScrollTo().performClick()
         ui.onNodeWithTag("output-basis-BOTH").performScrollTo().performClick()
         // Unlock explicitly to isolate the size limit from an aspect mismatch.

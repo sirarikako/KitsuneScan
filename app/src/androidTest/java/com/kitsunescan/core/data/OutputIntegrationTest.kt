@@ -48,7 +48,7 @@ class OutputIntegrationTest {
         repeat(2){ImportCoordinator(db,store,repo).import(doc.id,"IMAGE"){ByteArrayInputStream(png())}}
         return doc
     }
-    @Test fun confirmingSameDefaultPromotesTrustOnceAndPrintsFullBleed()=runBlocking{
+    @Test fun confirmingSameDefaultPromotesTrustOnceAndPreservesAspect()=runBlocking{
         val size=MmSize(102.0,150.0)
         val documents=DocumentRepository(db){size}
         val doc=documents.createDocument("original")
@@ -56,8 +56,7 @@ class OutputIntegrationTest {
         val before=documents.outputSnapshots(doc.id).single()
         val rules=LayoutRules(paper=size,mode=PrintMode.ORIGINAL_SIZE)
         assertEquals("USER_DEFAULT",before.geometry.physicalSource)
-        try{OutputPage(before,rules).placement();fail("Unconfirmed 2% drift")}
-        catch(e:LayoutException){assertEquals(LayoutProblem.ASPECT_MISMATCH,e.problem)}
+        assertEquals(100.0,OutputPage(before,rules).placement().image.width,1e-8)
         documents.setPhysicalSizes(doc.id,mapOf(before.page.id to before.revision.id),size,false)
         val after=documents.outputSnapshots(doc.id).single()
         assertEquals("USER_CONFIRMED",after.geometry.physicalSource)
@@ -65,7 +64,7 @@ class OutputIntegrationTest {
         assertEquals(after.revision.id,documents.outputSnapshots(doc.id).single().revision.id)
         val page=OutputPage(after,rules)
         val system=Margins(3.0,5.0,7.0,2.0)
-        assertEquals(.02,page.placement(system).correction!!,1e-9)
+        assertEquals(.02,page.placement(system).originalDeviation!!,1e-9)
         val file=File(root,"original.pdf")
         NativePdfExporter(renderer).write(listOf(page),file,system)
         assertPdfMediaBoxMm(file,size.width,size.height)
@@ -74,8 +73,8 @@ class OutputIntegrationTest {
                 val bitmap=Bitmap.createBitmap(sheet.width,sheet.height,Bitmap.Config.ARGB_8888)
                 try {
                     sheet.render(bitmap,null,null,PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
-                    assertEquals(Color.RED,bitmap.getPixel(2,2))
-                    assertEquals(Color.RED,bitmap.getPixel(bitmap.width-3,bitmap.height-3))
+                    assertEquals(Color.RED,bitmap.getPixel(bitmap.width/2,2))
+                    assertEquals(Color.RED,bitmap.getPixel(bitmap.width/2,bitmap.height-3))
                 }finally{bitmap.recycle()}
             }
         }
@@ -334,7 +333,7 @@ class OutputIntegrationTest {
             }
         }
     }
-    @Test fun trustedOriginalSizeCorrectsSmallRatioDriftInPdf()=runBlocking{
+    @Test fun oneUpPreservesAspectAcrossSizeSources()=runBlocking{
         val doc=doc();val page=repo.observePages(doc.id).first().first()
         val inherited=repo.renderSnapshot(page.id)
         val rules=LayoutRules(paper=Paper.A4.mm,mode=PrintMode.ORIGINAL_SIZE)
@@ -345,13 +344,12 @@ class OutputIntegrationTest {
         val confirmed=repo.renderSnapshot(page.id)
         assertEquals("USER_CONFIRMED",confirmed.geometry.physicalSource)
         val placement=OutputPage(confirmed,rules).placement()
-        assertEquals(102.0,placement.image.width,1e-6)
+        assertEquals(100.0,placement.image.width,1e-6)
         assertEquals(150.0,placement.image.height,1e-6)
-        assertEquals(0.02,checkNotNull(placement.correction),1e-6)
-        // An unconfirmed USER_DEFAULT with the same drift must still be rejected.
+        assertEquals(0.02,checkNotNull(placement.originalDeviation),1e-6)
+        // Inherited sizes use the same proportional placement.
         val drifted=inherited.copy(geometry=inherited.geometry.copy(physicalWidthMm=102.0,physicalHeightMm=150.0))
-        try{OutputPage(drifted,rules).placement();fail("Expected ASPECT_MISMATCH")}
-        catch(e:LayoutException){assertEquals(LayoutProblem.ASPECT_MISMATCH,e.problem)}
+        assertEquals(placement,OutputPage(drifted,rules).placement())
     }
 
     private fun solidPng(w:Int,h:Int,color:Int,markerColor:Int=color):ByteArray{

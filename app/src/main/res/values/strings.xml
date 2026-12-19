@@ -129,7 +129,7 @@
     <string name="output_mode_fit">Fit paper</string>
     <string name="output_mode_original">Original 1:1</string>
     <string name="output_preview_invalid">Check the page size and layout below to preview this page.</string>
-    <string name="output_original_paper_note" formatted="false">1:1 uses the full sheet without layout margins. Confirmed sizes correct ratio differences up to 5%. The printer may clip edges or rescale the page.</string>
+    <string name="output_original_paper_note">Pages with a known size fit proportionally within the original dimensions, ignoring layout margins. The printer may crop or scale the page.</string>
     <string name="output_crop_warning">%1$d page(s) extend beyond the paper, starting at page %2$d. Orange areas in the print preview will be cut off.</string>
     <string name="output_review_crop">Preview cropping</string>
     <string name="output_allow_crop">Allow cropping on all affected pages for this layout</string>
@@ -160,6 +160,10 @@
     <string name="output_title">Export &amp; print</string>
     <string name="output_too_large">Requested dimensions exceed the safe printable area. Use larger paper or adjust the margins; no automatic shrinking.</string>
     <string name="output_top">Top (mm)</string>
+    <string name="output_missing_title">Original size missing</string>
+    <string name="output_missing_message">Pages without an original size (%1$d) will use Fit to paper. Actual size cannot be guaranteed for these pages.</string>
+    <string name="output_continue_print">Continue printing</string>
+    <string name="output_continue_export">Continue export</string>
     <string name="output_unknown">Unknown</string>
     <string name="output_unknown_error">Confirm original physical size for every selected page before 1:1 output.</string>
     <string name="output_vertical">Vertical</string>
@@ -685,7 +689,7 @@
     <string name="output_basis_long">Long edge</string>
     <string name="output_basis_both">Width × height</string>
     <string name="output_derived_size">Page size: %1$s × %2$s mm</string>
-    <string name="output_corrected_ratio">Original size applied: image ratio corrected by %1$+.1f%% to the confirmed size.</string>
+    <string name="output_original_deviation">Aspect ratio difference: %1$+.1f%%. Image fits within the original size without stretching.</string>
     <string name="output_corrected_sheet_title">Original size applied (image ratio corrected):</string>
     <string name="output_corrected_sheet_title_merged">Original size applied (merged output order):</string>
     <string name="output_corrected_page_ratio">Page %1$d: %2$+.1f%%</string>

@@ -23,9 +23,13 @@ import kotlin.coroutines.coroutineContext
 import kotlin.math.roundToInt
 
 // Consent belongs to this output job only. Presets and quick share never inherit it.
-data class OutputPage(val snapshot:RenderSnapshot,val rules:LayoutRules,val allowPaperCrop:Boolean=false) {
+data class OutputPage(val snapshot:RenderSnapshot,val rules:LayoutRules,val allowPaperCrop:Boolean=false,
+    val allowFitMissing:Boolean=false) {
+    // Quick-share presets have no confirmation step and must not silently change scale.
+    val usesFit get()=allowFitMissing && rules.originalOnPaper && snapshot.geometry.physicalWidthMm==null
     fun placement(system:Margins=Margins(0.0,0.0,0.0,0.0),region:MmRect?=null):Placement {
         val g=snapshot.geometry
+        if(usesFit)return PrintLayout.solve(rules.copy(mode=PrintMode.FIT,keepAspect=true),g.width,g.height,null,system)
         val original=if(rules.mode==PrintMode.ORIGINAL_SIZE)g.physicalWidthMm?.let { MmSize(it,checkNotNull(g.physicalHeightMm)) } else null
         val trusted=g.physicalSource=="USER_CONFIRMED"||g.physicalSource=="PDF"
         return PrintLayout.solve(rules,g.width,g.height,original,system,trusted,region,allowPaperCrop)

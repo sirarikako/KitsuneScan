@@ -29,7 +29,7 @@ class ScanPrintAdapter(
     private val rules get()=calibrationRules?:pages.first().rules
 
     private fun layoutKey(system: Margins): PrintLayoutKey {
-        val effective = if (calibrationRules == null && rules.originalOnPaper) Margins(0.0,0.0,0.0,0.0) else system
+        val effective = if (calibrationRules == null && rules.originalOnPaper && pages.none { it.usesFit }) Margins(0.0,0.0,0.0,0.0) else system
         return buildLayoutKey(rules, effective, if (calibrationRules != null) 1 else pages.size, count)
     }
 

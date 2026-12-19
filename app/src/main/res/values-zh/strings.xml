@@ -129,7 +129,7 @@
     <string name="output_mode_fit">适合纸张</string>
     <string name="output_mode_original">原件 1:1</string>
     <string name="output_preview_invalid">请检查下方的尺寸和排版设置后再预览。</string>
-    <string name="output_original_paper_note" formatted="false">1:1 按整张纸定位，忽略布局边距。已确认尺寸可校正 5% 以内的比例偏差。打印机可能裁去边缘或缩放页面。</string>
+    <string name="output_original_paper_note">已设置尺寸的页面在原件范围内等比排版，忽略布局边距。打印机可能裁边或缩放。</string>
     <string name="output_crop_warning">共 %1$d 页超出纸张，从第 %2$d 页开始。打印预览中橙色部分将被裁掉。</string>
     <string name="output_review_crop">查看裁切预览</string>
     <string name="output_allow_crop">允许裁切当前版式下所有超出纸张的部分</string>
@@ -160,6 +160,10 @@
     <string name="output_title">导出与打印</string>
     <string name="output_too_large">指定尺寸超出安全打印区域，请选择更大纸张或调整边距，不会自动缩小。</string>
     <string name="output_top">上边距（mm）</string>
+    <string name="output_missing_title">未设置原件尺寸</string>
+    <string name="output_missing_message">有 %1$d 页未设置原件尺寸，将按「适合纸张」排版，无法保证这些页面的实际大小。</string>
+    <string name="output_continue_print">继续打印</string>
+    <string name="output_continue_export">继续导出</string>
     <string name="output_unknown">未知</string>
     <string name="output_unknown_error">请先确认所选所有页面的原件物理尺寸，再进行 1:1 输出。</string>
     <string name="output_vertical">垂直位置</string>
@@ -678,7 +682,7 @@
     <string name="output_basis_long">长边</string>
     <string name="output_basis_both">宽 × 高</string>
     <string name="output_derived_size">本页尺寸：%1$s × %2$s mm</string>
-    <string name="output_corrected_ratio">已按原件尺寸校正比例 %1$+.1f%%。</string>
+    <string name="output_original_deviation">图像与原件的宽高比相差 %1$+.1f%%，已等比放入原件范围。</string>
     <string name="output_corrected_sheet_title">已按原件尺寸校正比例：</string>
     <string name="output_corrected_sheet_title_merged">已按原件尺寸校正比例（合并输出序号）：</string>
     <string name="output_corrected_page_ratio">第 %1$d 页：%2$+.1f%%</string>

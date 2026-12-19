@@ -69,6 +69,8 @@ internal fun problemLabel(problem:LayoutProblem)=when(problem){
     LayoutProblem.PAPER_OVERFLOW->R.string.output_share_crop
     LayoutProblem.PAPER_CHANGED->R.string.output_paper_changed
 }
+private enum class PdfAction { PRINT, SAVE, SHARE }
+
 private enum class ExportType(val mime:String,val extension:String,val titleRes:Int){
     PDF("application/pdf","pdf",R.string.output_progress_export_pdf),
     PNG("image/png","png",R.string.output_progress_export_image),
@@ -145,13 +147,15 @@ fun OutputScreen(activity:Activity,data:ScanData,document:DocumentRow,selected:S
         left=value.margins.left.toString();top=value.margins.top.toString();right=value.margins.right.toString();bottom=value.margins.bottom.toString()
     }
     val onPaper=rules.originalOnPaper
+    val missingCount=if(onPaper)snapshots.count{it.geometry.physicalWidthMm==null} else 0
+    val useMargins=!onPaper || missingCount>0
     val validRules=runCatching{
         rules.copy(paper=MmSize(paperW.toDouble(),paperH.toDouble()),
             custom=if(rules.mode==PrintMode.CUSTOM_SIZE&&rules.basis==CustomBasis.BOTH)MmSize(customW.toDouble(),customH.toDouble())else rules.custom,
             length=if(rules.mode==PrintMode.CUSTOM_SIZE&&rules.basis!=CustomBasis.BOTH)customLen.toDouble()else rules.length,
             gutter=if(rules.perSheet!=PagesPerSheet.ONE)gutter.toDouble()else rules.gutter,
             margins=runCatching{Margins(left.toDouble(),top.toDouble(),right.toDouble(),bottom.toDouble())}
-                .getOrElse{if(onPaper)rules.margins else throw it})
+                .getOrElse{if(!useMargins)rules.margins else throw it})
     }.getOrNull()
 
     val multiple = documentIds != null && documentIds.size > 1
@@ -166,7 +170,8 @@ fun OutputScreen(activity:Activity,data:ScanData,document:DocumentRow,selected:S
     // for the exact layout and snapshots that the user reviewed.
     var cropConfirmed by remember(validRules,snapshots){mutableStateOf(false)}
     val pages=validRules?.let{r->snapshots.map{OutputPage(it,r,allowPaperCrop=cropConfirmed)}}.orEmpty()
-    val previewPages=if(onPaper&&!cropConfirmed)pages.map{it.copy(allowPaperCrop=true)} else pages
+    val previewPages=if(onPaper)pages.map{it.copy(allowPaperCrop=true,allowFitMissing=true)} else pages
+    var pending by remember(pages){mutableStateOf<PdfAction?>(null)}
     val clippedPages=mutableListOf<Int>()
     val failure=previewPages.indices.firstNotNullOfOrNull{i->
         try{
@@ -253,11 +258,11 @@ fun OutputScreen(activity:Activity,data:ScanData,document:DocumentRow,selected:S
             }
         }
     }
-    fun prepare(type:ExportType,share:Boolean=false){
+    fun prepare(type:ExportType,share:Boolean=false,output:List<OutputPage> = pages){
         if(working||stagedPath!=null||mock||snapshots.isEmpty()||(type==ExportType.PDF&&!canLayout))return
         error=null;status=null
         val safeName=safeOutputName(filename)
-        val exportPages=if(type==ExportType.PDF) pages else snapshots.map{OutputPage(it,validRules?:LayoutRules())}
+        val exportPages=if(type==ExportType.PDF) output else snapshots.map{OutputPage(it,validRules?:LayoutRules())}
         val titleRes=if(share)R.string.output_progress_prepare_share else type.titleRes
         controller.startDocumentExport(
             appContext=activity,
@@ -272,11 +277,20 @@ fun OutputScreen(activity:Activity,data:ScanData,document:DocumentRow,selected:S
             share=share
         )
     }
-    fun print(){
+    fun requestPdf(action:PdfAction,confirmed:Boolean=false){
         if(!canLayout||stagedPath!=null)return
         val actual=validRules?:return
+        if(missingCount>0 && !confirmed){
+            pending=action
+            return
+        }
+        val output=if(confirmed)pages.map{it.copy(allowFitMissing=true)} else pages
+        if(action!=PdfAction.PRINT){
+            prepare(ExportType.PDF,action==PdfAction.SHARE,output)
+            return
+        }
         try{
-            startPrint(activity,if(multiple)"KitsuneScan" else document.name,exporter,actual,pages)
+            startPrint(activity,if(multiple)"KitsuneScan" else document.name,exporter,actual,output)
         }catch(e:Exception){error=e.message?:failed}
     }
     fun back(){
@@ -288,6 +302,22 @@ fun OutputScreen(activity:Activity,data:ScanData,document:DocumentRow,selected:S
         }
     }
     BackHandler{back()}
+    pending?.let { action ->
+        AlertDialog(
+            onDismissRequest={pending=null},
+            title={Text(stringResource(R.string.output_missing_title))},
+            text={Text(stringResource(R.string.output_missing_message,missingCount))},
+            dismissButton={TextButton(onClick={pending=null},modifier=Modifier.testTag("output-fit-cancel")){
+                Text(stringResource(R.string.cancel))
+            }},
+            confirmButton={TextButton(enabled=canLayout && stagedPath==null,onClick={
+                pending=null
+                requestPdf(action,confirmed=true)
+            },modifier=Modifier.testTag("output-fit-confirm")){
+                Text(stringResource(if(action==PdfAction.PRINT)R.string.output_continue_print else R.string.output_continue_export))
+            }}
+        )
+    }
     exportState.progress?.let{progressState->
         OutputProgressDialog(state=progressState,onCancel=controller::cancel)
     }
@@ -337,11 +367,11 @@ fun OutputScreen(activity:Activity,data:ScanData,document:DocumentRow,selected:S
         Surface(tonalElevation=3.dp){
             Row(Modifier.fillMaxWidth().navigationBarsPadding().padding(16.dp),horizontalArrangement=Arrangement.spacedBy(12.dp)){
                 if(tab==0){
-                    OutlinedButton(onClick={prepare(currentType,true)},enabled=canExport,modifier=Modifier.weight(1f).testTag("output-share")){Text(stringResource(R.string.output_share))}
-                    Button(onClick={prepare(currentType)},enabled=canExport,modifier=Modifier.weight(1f).testTag("output-save")){Text(stringResource(R.string.save))}
+                    OutlinedButton(onClick={if(currentType==ExportType.PDF)requestPdf(PdfAction.SHARE) else prepare(currentType,true)},enabled=canExport,modifier=Modifier.weight(1f).testTag("output-share")){Text(stringResource(R.string.output_share))}
+                    Button(onClick={if(currentType==ExportType.PDF)requestPdf(PdfAction.SAVE) else prepare(currentType)},enabled=canExport,modifier=Modifier.weight(1f).testTag("output-save")){Text(stringResource(R.string.save))}
                 }else{
-                    OutlinedButton(onClick={prepare(ExportType.PDF)},enabled=canLayout&&stagedPath==null,modifier=Modifier.weight(1f).testTag("output-save-pdf")){Text(stringResource(R.string.output_pdf))}
-                    Button(onClick={print()},enabled=canLayout&&stagedPath==null,modifier=Modifier.weight(1f).testTag("output-print")){ScanGlyph(ScanIcon.PRINT);Spacer(Modifier.width(8.dp));Text(stringResource(R.string.output_print))}
+                    OutlinedButton(onClick={requestPdf(PdfAction.SAVE)},enabled=canLayout&&stagedPath==null,modifier=Modifier.weight(1f).testTag("output-save-pdf")){Text(stringResource(R.string.output_pdf))}
+                    Button(onClick={requestPdf(PdfAction.PRINT)},enabled=canLayout&&stagedPath==null,modifier=Modifier.weight(1f).testTag("output-print")){ScanGlyph(ScanIcon.PRINT);Spacer(Modifier.width(8.dp));Text(stringResource(R.string.output_print))}
                 }
             }
         }
@@ -358,7 +388,7 @@ fun OutputScreen(activity:Activity,data:ScanData,document:DocumentRow,selected:S
                         if(nup>1)SheetPreview(validRules.paper,
                             (sheetStart until minOf(pages.size,sheetStart+nup)).map{i->PreviewItem(sheetBitmaps.getOrNull(i-sheetStart),runCatching{SheetLayout.placement(pages,i)}.getOrNull())},
                             runCatching{SheetLayout.grid(validRules)}.getOrNull(),validRules.dividers,guide,previewHeight)
-                        else if(placement!=null)LayoutPreview(preview,validRules.paper,placement,guide&&!onPaper,previewHeight,onPaper&&placement.clip)
+                        else if(placement!=null)LayoutPreview(preview,validRules.paper,placement,guide&&(!onPaper||previewPages[index].usesFit),previewHeight,onPaper&&placement.clip)
                         else Box(Modifier.fillMaxWidth().height(previewHeight).testTag("output-preview"),
                             contentAlignment=Alignment.Center){
                             Text(stringResource(R.string.output_preview_invalid),color=MaterialTheme.colorScheme.error)
@@ -392,7 +422,9 @@ fun OutputScreen(activity:Activity,data:ScanData,document:DocumentRow,selected:S
                             }
                         }
                         if(onPaper && (printing || type==ExportType.PDF)){
-                            if(printing)Text(stringResource(R.string.output_original_paper_note),
+                            if(missingCount>0)Text(stringResource(R.string.output_missing_message,missingCount),
+                                style=MaterialTheme.typography.bodySmall,modifier=Modifier.testTag("output-fit-note"))
+                            if(printing && missingCount<snapshots.size)Text(stringResource(R.string.output_original_paper_note),
                                 style=MaterialTheme.typography.bodySmall,modifier=Modifier.testTag("output-paper-note"))
                             if(needsCrop){
                                 val first=clippedPages.first()
@@ -413,7 +445,7 @@ fun OutputScreen(activity:Activity,data:ScanData,document:DocumentRow,selected:S
                             val corrections=sheetCorrections(pages,index,multiple)
                             if(corrections.isNotEmpty())SheetCorrectionNotice(corrections,multiple)
                         }else{
-                            pagePlacement?.correction?.let{Text(stringResource(R.string.output_corrected_ratio,it*100),style=MaterialTheme.typography.bodySmall,modifier=Modifier.testTag("output-corrected"))}
+                            pagePlacement?.originalDeviation?.let{Text(stringResource(R.string.output_original_deviation,it*100),style=MaterialTheme.typography.bodySmall,modifier=Modifier.testTag("output-original-deviation"))}
                         }
                         val sheetTotal=(snapshots.size+nup-1)/nup
                         if(!printing||snapshots.size>1)Row(Modifier.fillMaxWidth().testTag("output-pages"),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.Center){
@@ -526,7 +558,7 @@ fun OutputScreen(activity:Activity,data:ScanData,document:DocumentRow,selected:S
                             HorizontalDivider()
                             val position=if(manual)stringResource(R.string.output_manual) else stringResource(R.string.output_center)
                             val marginSummary=if(separate)stringResource(R.string.output_individual) else "$left mm"
-                            Disclosure(stringResource(R.string.output_more),more,available,"output-more",if(onPaper)position else "$position · $marginSummary"){more=!more}
+                            Disclosure(stringResource(R.string.output_more),more,available,"output-more",if(!useMargins)position else "$position · $marginSummary"){more=!more}
                             if(more){
                                 PrintSwitch(stringResource(R.string.output_manual),manual,available,"output-manual"){
                                     manual=it
@@ -539,7 +571,7 @@ fun OutputScreen(activity:Activity,data:ScanData,document:DocumentRow,selected:S
                                     Text(stringResource(R.string.output_vertical)+" ${(rules.vertical*100).roundToInt()}%")
                                     Slider(rules.vertical.toFloat(),{update(rules.copy(vertical=it.toDouble()))},enabled=available)
                                 }
-                                if(!onPaper){
+                                if(useMargins){
                                     PrintSwitch(stringResource(R.string.output_individual),separate,available,"output-separate"){
                                         separate=it
                                         if(!it){right=left;top=left;bottom=left}

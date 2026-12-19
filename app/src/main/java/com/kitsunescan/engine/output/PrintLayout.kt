@@ -37,7 +37,8 @@ data class MmRect(val left:Double,val top:Double,val right:Double,val bottom:Dou
     val height get()=bottom-top
 }
 /** [correction] is the signed aspect deviation absorbed by a trusted original size (null when none). */
-data class Placement(val safe:MmRect,val image:MmRect,val clip:Boolean,val correction:Double?=null)
+data class Placement(val safe:MmRect,val image:MmRect,val clip:Boolean,val correction:Double?=null,
+    val originalDeviation:Double?=null)
 enum class LayoutProblem { MARGINS, UNKNOWN_SIZE, ASPECT_MISMATCH, TOO_LARGE, PAPER_OVERFLOW, PAPER_CHANGED }
 /** [pixelAspect]/[targetAspect] are width÷height and only set for ASPECT_MISMATCH. */
 class LayoutException(val problem:LayoutProblem,val pixelAspect:Double?=null,val targetAspect:Double?=null):IllegalArgumentException(problem.name){
@@ -83,7 +84,7 @@ object SizeOrientation {
 object PrintLayout {
     fun points(mm:Double)=mm*72.0/25.4
     fun millimeters(points:Double)=points*25.4/72.0
-    /** Largest deviation a user-confirmed original size may absorb by mapping the image onto the confirmed rectangle. */
+    /** Largest deviation a user-confirmed N-up original size may absorb by mapping the image onto the confirmed rectangle. */
     const val CORRECTION_LIMIT=.05
     /** Per-page target of CUSTOM_SIZE; null when the derived edge leaves the supported range. */
     fun customTarget(rules:LayoutRules,pixelWidth:Int,pixelHeight:Int):MmSize?{
@@ -117,11 +118,18 @@ object PrintLayout {
         }
         val derived=rules.mode==PrintMode.CUSTOM_SIZE&&rules.basis!=CustomBasis.BOTH
         var correction:Double?=null
-        val (w,h)=if(strict) {
+        var originalDeviation:Double?=null
+        val (w,h)=if(onPaper) {
+            // Fit inside the original, never inside the paper. Paper overflow still needs consent.
+            val size=checkNotNull(original)
+            originalDeviation=SizeOrientation.deviation(size,aspect).takeIf { SizeOrientation.exceedsTolerance(it) }
+            val scale=min(size.width/pixelWidth,size.height/pixelHeight)
+            pixelWidth*scale to pixelHeight*scale
+        } else if(strict) {
             val size=checkNotNull(target)
             // Strict modes must preserve both requested dimensions, never silently shrink.
             val dev=SizeOrientation.deviation(size,aspect)
-            if(!derived && (onPaper || rules.keepAspect) && SizeOrientation.exceedsTolerance(dev)){
+            if(!derived && rules.keepAspect && SizeOrientation.exceedsTolerance(dev)){
                 // A user-confirmed/PDF original is the truth; small pixel-ratio estimation errors are absorbed.
                 if(rules.mode==PrintMode.ORIGINAL_SIZE&&trustedOriginal&&SizeOrientation.withinCorrectionLimit(dev))correction=dev
                 else throw LayoutException(LayoutProblem.ASPECT_MISMATCH,aspect,size.aspect)
@@ -138,6 +146,6 @@ object PrintLayout {
         if(overflow && !allowPaperCrop)throw LayoutException(LayoutProblem.PAPER_OVERFLOW)
         val x=safe.left+(safe.width-w)*rules.horizontal
         val y=safe.top+(safe.height-h)*rules.vertical
-        return Placement(safe,MmRect(x,y,x+w,y+h),rules.mode==PrintMode.FILL || overflow,correction)
+        return Placement(safe,MmRect(x,y,x+w,y+h),rules.mode==PrintMode.FILL || overflow,correction,originalDeviation)
     }
 }
