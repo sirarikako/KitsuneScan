@@ -2,6 +2,7 @@ package com.kitsunescan.feature.documents
 
 import com.kitsunescan.engine.ai.ProcessingChoice
 import android.app.Activity
+import android.graphics.BitmapFactory
 import android.net.Uri
 import androidx.activity.compose.BackHandler
 import androidx.navigation3.runtime.NavEntry
@@ -12,6 +13,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Image
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.LocalWindowInfo
@@ -104,7 +106,9 @@ import com.kitsunescan.core.data.DocumentRow
 import com.kitsunescan.core.data.PageRow
 import com.kitsunescan.core.data.ScanData
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.io.File
 import java.util.UUID
 import kotlin.math.roundToInt
@@ -1198,6 +1202,14 @@ private fun DocumentScaffold(
     floatingActionButton: @Composable (DocumentRow?) -> Unit,
     content: @Composable (DocumentRow?, PaddingValues) -> Unit
 ) {
+    // Keep the sampled artwork across detail navigation and predictive back.
+    val resources = LocalContext.current.resources
+    val homeArtwork by produceState<androidx.compose.ui.graphics.ImageBitmap?>(null, resources) {
+        value = withContext(Dispatchers.Default) {
+            BitmapFactory.decodeResource(resources, R.drawable.home_artwork,
+                BitmapFactory.Options().apply { inSampleSize = 2 })?.asImageBitmap()
+        }
+    }
     val detailPreviews = remember(document?.id) { DocumentPreviews() }
     // A retained NavEntry must see Room updates (e.g. a rename) without
     // switching its outgoing frame to another document on pop.
@@ -1220,7 +1232,24 @@ private fun DocumentScaffold(
                             snackbarHost = { if (key == pages.last()) snackbarHost() },
                             bottomBar = { bottomBar(row) },
                             floatingActionButton = { floatingActionButton(row) }
-                        ) { padding -> content(row, padding) }
+                        ) { padding ->
+                            if (key == "home") {
+                                Box(Modifier.fillMaxSize()) {
+                                    homeArtwork?.let { artwork ->
+                                        Image(
+                                            bitmap = artwork,
+                                            contentDescription = null,
+                                            modifier = Modifier.align(Alignment.Center).fillMaxWidth(.95f).fillMaxHeight(),
+                                            contentScale = ContentScale.Fit,
+                                            alpha = .35f
+                                        )
+                                    }
+                                    content(row, padding)
+                                }
+                            } else {
+                                content(row, padding)
+                            }
+                        }
                     }
                 } else childContent(key)
             }
@@ -1319,7 +1348,12 @@ private fun DocumentCard(data: ScanData, doc: DocumentRow, blocked: Boolean, che
         .semantics { if (selecting) selected = checked }
         .combinedClickable(enabled = !blocked, onClick = click, onLongClick = longClick),
         shape = MaterialTheme.shapes.medium,
-        colors = CardDefaults.cardColors(containerColor = if (checked) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.surfaceContainer)) {
+        colors = CardDefaults.cardColors(
+            containerColor = if (checked) MaterialTheme.colorScheme.secondaryContainer
+                else MaterialTheme.colorScheme.surfaceContainer.copy(alpha = .80f),
+            contentColor = if (checked) MaterialTheme.colorScheme.onSecondaryContainer
+                else MaterialTheme.colorScheme.onSurface
+        )) {
         val cover: @Composable (Modifier) -> Unit = { modifier ->
             val first = pages.firstOrNull()
             if (first != null) PageThumbnail(data, first, modifier)
