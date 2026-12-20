@@ -368,8 +368,7 @@ internal fun OutputScreen(activity:Activity,data:ScanData,session:OutputSession,
     val canExport=available&&!mock&&snapshots.isNotEmpty()&&filename.isNotBlank()&&
         (type!=ExportType.PDF||canLayout)
     val currentType=if(type==ExportType.PDF)type else imageType
-    @Composable
-    fun OutputContent(printing: Boolean) {
+    val render: @Composable (Boolean) -> Unit = { printing ->
         val sheetStart=(index/nup)*nup
         var sheetBitmaps by remember{mutableStateOf<List<Bitmap?>>(emptyList())}
         val sheetKey=snapshots.drop(sheetStart).take(nup).map{it.revision.id}
@@ -626,11 +625,14 @@ internal fun OutputScreen(activity:Activity,data:ScanData,session:OutputSession,
         tab == 1 -> listOf("export", "print")
         else -> listOf("export")
     }
-    ScanPageDisplay(stack, ::back) { route ->
-        NavEntry(route) { OutputContent(printing = route == "print") }
+    // A retained NavEntry may have been created before snapshots were loaded.
+    // Read the latest page, layout and enabled flags without recreating the entry.
+    val currentRenderer by rememberUpdatedState(render)
+    val pop by rememberUpdatedState { back() }
+    ScanPageDisplay(stack, { pop() }) { route ->
+        NavEntry(route) { currentRenderer(route == "print") }
     }
     BackHandler(enabled = working || stagedPath != null) { }
-
 }
 
 /** Names the failing page and the real deviation; offers jump/swap/fix shortcuts for aspect mismatches. */
