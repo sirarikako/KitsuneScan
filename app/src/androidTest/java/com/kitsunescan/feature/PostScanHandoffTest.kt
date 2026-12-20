@@ -246,6 +246,44 @@ class PostScanHandoffTest {
         awaitEnabled("document-ai")
     }
 
+    private fun openProcessingSettings(entry: String) {
+        val title = hasText(context.getString(R.string.settings_local_ai)) and
+            hasAnyAncestor(hasTestTag("sheet-settings"))
+        val body = hasTestTag("settings-gaussian")
+        val samples = mutableListOf<Pair<Float, Float>>()
+        ui.onNodeWithTag(entry).performScrollTo()
+        ui.mainClock.autoAdvance = false
+        try {
+            ui.onNodeWithTag(entry).performClick()
+            repeat(24) {
+                ui.mainClock.advanceTimeByFrame()
+                val heading = ui.onAllNodes(title).fetchSemanticsNodes().singleOrNull()
+                val row = ui.onAllNodes(body).fetchSemanticsNodes().singleOrNull()
+                if (heading != null && row != null) {
+                    samples += heading.positionInRoot.y to row.positionInRoot.y
+                }
+            }
+        } finally {
+            ui.mainClock.autoAdvance = true
+        }
+        awaitEnabled("settings-gaussian")
+        val titleY = ui.onNode(title).fetchSemanticsNode().positionInRoot.y
+        val bodyY = ui.onNode(body).fetchSemanticsNode().positionInRoot.y
+        assertTrue("Missing settings entry frames", samples.size >= 2)
+        for ((heading, row) in samples) {
+            assertEquals("Title moved vertically", titleY, heading, 1f)
+            assertEquals("Settings row moved vertically", bodyY, row, 1f)
+        }
+        ui.runOnIdle {
+            val decor = WindowInspector.getGlobalWindowViews().first { it.hasWindowFocus() }
+            val params = decor.layoutParams as android.view.WindowManager.LayoutParams
+            assertEquals(0, params.windowAnimations)
+            val xy = IntArray(2)
+            decor.getLocationOnScreen(xy)
+            assertEquals(0, xy[1])
+        }
+    }
+
     private fun previewSheetSettings(edge: Int, cancel: Boolean) {
         if (android.os.Build.VERSION.SDK_INT < 29) {
             if (!cancel) back()
@@ -285,7 +323,8 @@ class PostScanHandoffTest {
 
         for (entry in listOf("ai-open-settings", "ai-import-model")) {
             awaitEnabled(entry)
-            ui.onNodeWithTag(entry).performScrollTo().performClick()
+            if (entry == "ai-open-settings") openProcessingSettings(entry)
+            else ui.onNodeWithTag(entry).performScrollTo().performClick()
             awaitEnabled("settings-back")
             previewSheetSettings(BackEventCompat.EDGE_LEFT, cancel = true)
             ui.onNodeWithTag("settings-back").performClick()
@@ -312,8 +351,7 @@ class PostScanHandoffTest {
         assertBatchScope(2)
         assertMode(R.string.paper_binary)
         selectMode("NONE")
-        ui.onNodeWithTag("batch-ai-open-settings").performScrollTo().performClick()
-        awaitEnabled("settings-gaussian")
+        openProcessingSettings("batch-ai-open-settings")
         ui.onNodeWithTag("settings-gaussian").performScrollTo().performClick()
         awaitEnabled("quality-window")
         ui.onNodeWithTag("settings-back").performClick()
