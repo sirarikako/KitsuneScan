@@ -1,6 +1,8 @@
 package com.kitsunescan.feature
 
 import android.content.pm.ActivityInfo
+import androidx.activity.BackEventCompat
+import com.kitsunescan.feature.editor.MotionImageBounds
 import android.content.res.Configuration
 import android.graphics.Bitmap
 import androidx.compose.foundation.lazy.grid.LazyGridState
@@ -252,6 +254,55 @@ class DetailGridReturnTest {
             appendLine("semanticsOnly=${semanticIds - viewport.bounds.keys}")
             semantics.forEach { appendLine(it.third) }
         })
+    }
+
+    @Test fun imageTracksBothEdgesAndCancellationKeepsDraft() {
+        val (doc, ids) = seed(8)
+        click("document-$doc")
+        clickReadyGrid()
+        val id = ids.first()
+        openPage(id)
+        val vm = editor()
+        val draft = checkNotNull(vm.state.value.draft)
+        val dispatcher = ui.activity.onBackPressedDispatcher
+        fun progress(edge: Int, value: Float) {
+            ui.runOnIdle { dispatcher.dispatchOnBackProgressed(BackEventCompat(100f, 120f, value, edge)) }
+        }
+        fun bounds() = ui.onAllNodesWithTag("editor-image-motion").fetchSemanticsNodes()
+            .singleOrNull()?.config?.getOrNull(MotionImageBounds)?.invoke()
+        fun capture(name: String) {
+            val dir = evidenceDir() ?: return
+            val image = ui.onRoot().captureToImage().asAndroidBitmap()
+            try {
+                File(dir, "$name.png").outputStream().use { check(image.compress(Bitmap.CompressFormat.PNG, 100, it)) }
+            } finally {
+                image.recycle()
+            }
+        }
+        ui.runOnIdle { dispatcher.dispatchOnBackStarted(BackEventCompat(0f, 0f, 0f, BackEventCompat.EDGE_NONE)) }
+        progress(BackEventCompat.EDGE_NONE, .5f)
+        ui.onNodeWithTag("editor-image-motion").assertDoesNotExist()
+        ui.runOnIdle { dispatcher.dispatchOnBackCancelled() }
+        for (edge in listOf(BackEventCompat.EDGE_LEFT, BackEventCompat.EDGE_RIGHT)) {
+            ui.runOnIdle { dispatcher.dispatchOnBackStarted(BackEventCompat(0f, 120f, 0f, edge)) }
+            progress(edge, .2f)
+            ui.waitUntil(10_000) { bounds() != null }
+            val large = checkNotNull(bounds())
+            if (edge == BackEventCompat.EDGE_LEFT) capture("editor-back-20")
+            progress(edge, .75f)
+            ui.waitUntil(10_000) { bounds()?.let { it.width < large.width && it.height < large.height } == true }
+            if (edge == BackEventCompat.EDGE_LEFT) capture("editor-back-75")
+            ui.runOnIdle { dispatcher.dispatchOnBackCancelled() }
+            ui.waitUntil(10_000) { ui.onAllNodesWithTag("editor-image-motion").fetchSemanticsNodes().isEmpty() }
+            assertEquals(draft, vm.state.value.draft)
+            ui.onNodeWithTag("editor-done").assertIsEnabled()
+        }
+        ui.runOnIdle { dispatcher.dispatchOnBackStarted(BackEventCompat(0f, 120f, 0f, BackEventCompat.EDGE_LEFT)) }
+        progress(BackEventCompat.EDGE_LEFT, .5f)
+        ui.waitUntil(10_000) { bounds() != null }
+        systemBack()
+        ui.waitUntil(30_000) { ui.onAllNodesWithTag("page-$id").fetchSemanticsNodes().isNotEmpty() }
+        assertFalse(runBlocking { data().documents.hasActiveDraft(id) })
     }
 
     @Test fun sameAndFarPageReturnFromFirstLayout() {
