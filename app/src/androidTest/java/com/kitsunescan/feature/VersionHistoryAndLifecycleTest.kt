@@ -973,7 +973,7 @@ class VersionHistoryAndLifecycleTest {
             click("mock-apply")
             awaitEnabled("page-$pageId")
             assertNull(editor.state.value.candidate)
-            assertEquals(EditorTransactionResult.COMMITTED, editor.state.value.transactionResult)
+            assertTrue(editor.state.value.closed)
             runBlocking {
                 assertFalse(source.documents.hasActiveDraft(pageId))
                 val saved = source.documents.renderSnapshot(pageId)

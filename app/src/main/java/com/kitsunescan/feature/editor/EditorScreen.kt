@@ -92,7 +92,6 @@ internal fun EditorScreen(
         }
         if (vm.takeClose(session, pageId)) latestClose(destination)
     }
-    if (displayState.closed && displayState.snapshot == null && destination == null) return
     var askExit by rememberSaveable(session) { mutableStateOf(false) }
     val workspace = displayState.workspace
     var sizeOpen by rememberSaveable(session) { mutableStateOf(false) }
