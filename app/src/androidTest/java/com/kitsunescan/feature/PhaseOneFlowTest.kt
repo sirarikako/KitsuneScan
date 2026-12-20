@@ -208,7 +208,8 @@ class PhaseOneFlowTest {
     }
 
     @Test fun mockFailureIsVisibleInSheetAndRetryClearsIt() {
-        open(seedPage())
+        val page = seedPage()
+        open(page)
         click("editor-tab-3")
         click("mock-fail")
         awaitEnabled("mock-run")
@@ -218,6 +219,7 @@ class PhaseOneFlowTest {
         awaitEnabled("mock-apply")
         ui.onNodeWithTag("ai-feedback").assertDoesNotExist()
         click("mock-apply")
+        click("page-$page")
         awaitEnabled("editor-tab-3")
         click("editor-tab-3")
         awaitEnabled("mock-run")
@@ -290,24 +292,15 @@ class PhaseOneFlowTest {
         click("editor-tab-3")
         click("mock-run")
         click("mock-apply")
-        awaitEnabled("editor-undo")
-        val saved = checkNotNull(editor().state.value.snapshot)
-        assertEquals(saved.revision, runBlocking { data().documents.current(page) })
-        assertFalse(editor().state.value.dirty)
+        awaitEnabled("page-$page")
+        ui.onNodeWithTag("editor-done").assertDoesNotExist()
+        assertFalse(runBlocking { data().documents.hasActiveDraft(page) })
+        val saved = runBlocking { data().documents.renderSnapshot(page) }
         assertEquals("MOCK", saved.restoration?.actualBackend)
+        click("page-$page")
         awaitEnabled("editor-tab-4")
         listOf(4, 1, 2).forEach { ui.onNodeWithTag("editor-tab-$it").assertIsEnabled() }
-        click("editor-undo")
-        awaitEnabled("editor-redo")
-        assertTrue(editor().state.value.dirty)
-        assertEquals(saved.revision, runBlocking { data().documents.current(page) })
-        awaitEnabled("editor-tab-0")
-        ui.onNodeWithTag("editor-tab-4").assertIsNotEnabled()
-        listOf(1, 2).forEach { ui.onNodeWithTag("editor-tab-$it").assertIsEnabled() }
-        click("editor-redo")
-        awaitEnabled("editor-undo")
-        awaitEnabled("editor-tab-4")
-        listOf(4, 1, 2).forEach { ui.onNodeWithTag("editor-tab-$it").assertIsEnabled() }
+        ui.onNodeWithTag("editor-undo").assertIsNotEnabled()
         assertFalse(editor().state.value.dirty)
         click("editor-tab-2")
         click("filter-GRAYSCALE")

@@ -134,15 +134,12 @@ class EditorLocalAiAndTouchUpTest {
             editor.applyCandidate()
             editor.applyCandidate()
         }
-        awaitEnabled("editor-done")
+        awaitEnabled("page-$page")
+        ui.onNodeWithTag("editor-done").assertDoesNotExist()
         assertNull(editor.state.value.candidate)
-        val next = checkNotNull(editor.state.value.draft)
-        assertEquals(before.generation + 1, next.baseGeneration)
-        assertTrue(candidate.draft.token != next.token)
-        assertFalse(editor.state.value.dirty)
-        assertEquals(next.workingRevisionId, runBlocking { data().documents.current(page).id })
+        assertFalse(runBlocking { data().documents.hasActiveDraft(page) })
+        assertEquals(before.generation + 1, runBlocking { data().documents.head(page).generation })
         assertEquals(candidate.row.id, runBlocking { data().documents.renderSnapshot(page).restoration?.id })
-        assertEquals(candidate.row.id, editor.state.value.snapshot?.restoration?.id)
         message.assertDoesNotExist()
     }
 
@@ -389,8 +386,6 @@ class EditorLocalAiAndTouchUpTest {
         click("compare-reprocess")
         click("compare-continue")
         click("mock-apply")
-        awaitEnabled("editor-done")
-        click("editor-done")
         awaitEnabled("page-$pageId")
         val snapshot = runBlocking { data().documents.renderSnapshot(pageId) }
         val row = checkNotNull(snapshot.restoration)
@@ -570,20 +565,14 @@ class EditorLocalAiAndTouchUpTest {
         ui.onNodeWithText(context.getString(R.string.compare_reprocess_title)).assertIsDisplayed()
         click("compare-continue")
         click("mock-apply")
-        awaitEnabled("editor-undo")
-        assertEquals(finalQuality.row.outputAssetId, editor.state.value.snapshot?.restoration?.outputAssetId)
-        val applied = checkNotNull(editor.state.value.snapshot)
-        assertEquals(applied.revision, runBlocking { data().documents.current(pageId) })
-        assertFalse(editor.state.value.dirty)
-        click("editor-undo")
-        awaitEnabled("editor-redo")
-        assertEquals(draftBeforeBrush, editor.state.value.draft?.workingRevisionId)
-        assertTrue(editor.state.value.dirty)
-        assertEquals(applied.revision, runBlocking { data().documents.current(pageId) })
-        click("editor-redo")
-        awaitEnabled("editor-undo")
-        assertEquals(applied.revision.id, editor.state.value.snapshot?.revision?.id)
+        awaitEnabled("page-$pageId")
+        assertFalse(runBlocking { data().documents.hasActiveDraft(pageId) })
+        val applied = runBlocking { data().documents.renderSnapshot(pageId) }
+        assertEquals(finalQuality.row.outputAssetId, applied.restoration?.outputAssetId)
         assertEquals(finalQuality.row.id, applied.restoration?.id)
+        click("page-$pageId")
+        awaitEnabled("editor-tab-3")
+        assertEquals(applied.revision.id, editor.state.value.snapshot?.revision?.id)
         assertFalse(editor.state.value.dirty)
 
         click("editor-tab-3")
@@ -721,7 +710,6 @@ class EditorLocalAiAndTouchUpTest {
         ui.onNodeWithTag("compare-brush-reason").assertDoesNotExist()
         ui.onNodeWithTag("brush-canvas").assertDoesNotExist()
         click("mock-apply")
-        click("editor-done")
         awaitEnabled("page-$pageId")
         val saved = runBlocking { data().documents.renderSnapshot(pageId) }
         assertEquals("MOCK", saved.restoration?.actualBackend)
@@ -920,8 +908,6 @@ class EditorLocalAiAndTouchUpTest {
         ui.onNodeWithText(context.getString(R.string.compare_reprocess_title)).assertIsDisplayed()
         click("compare-continue")
         click("mock-apply")
-        awaitEnabled("editor-done")
-        click("editor-done")
         awaitEnabled("page-$pageId")
         val committed = runBlocking { data().documents.renderSnapshot(pageId) }
         assertNotNull(committed.mask?.strokesJson)
@@ -1082,7 +1068,7 @@ class EditorLocalAiAndTouchUpTest {
         assertEquals(clampedPosition.x, center().x - bounds().left, 2f)
         assertEquals(clampedSplit, split(), .001f)
         click("mock-apply")
-        awaitEnabled("editor-done")
+        awaitEnabled("page-$pageId")
     }
 
     @Test
@@ -1726,11 +1712,12 @@ class EditorLocalAiAndTouchUpTest {
         assertFalse(editor.state.value.canUndo)
         assertEquals(starting, runBlocking { data().documents.beginDraft(page) })
         click("mock-apply")
-        awaitEnabled("editor-undo")
-        assertEquals(starting.baseGeneration + 1, editor.state.value.draft?.baseGeneration)
-        assertFalse(editor.state.value.dirty)
-        assertEquals(candidateId, runBlocking { data().documents.renderSnapshot(page).restoration?.id })
-        assertEquals(2, BrushStrokes.parse(editor.state.value.snapshot?.mask?.strokesJson).size)
+        awaitEnabled("page-$page")
+        assertFalse(runBlocking { data().documents.hasActiveDraft(page) })
+        assertEquals(starting.baseGeneration + 1, runBlocking { data().documents.head(page).generation })
+        val saved = runBlocking { data().documents.renderSnapshot(page) }
+        assertEquals(candidateId, saved.restoration?.id)
+        assertEquals(2, BrushStrokes.parse(saved.mask?.strokesJson).size)
     }
 
     @Test

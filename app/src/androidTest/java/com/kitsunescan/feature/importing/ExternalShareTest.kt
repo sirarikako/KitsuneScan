@@ -273,11 +273,8 @@ class ExternalShareTest {
 
         press("settings-back")
         awaitTag("paper-mode")
-        // A filter requires an applied result; pending shares must still wait for the draft save.
-        awaitTag("mock-run")
-        ui.onNodeWithTag("mock-run").performScrollTo()
-        press("mock-run")
-        press("mock-apply")
+        // Keep the draft open while the pending shares wait.
+        dismissEditorHandwriting()
         press("editor-tab-2")
         press("filter-GRAYSCALE")
         ui.waitUntil(30_000) {

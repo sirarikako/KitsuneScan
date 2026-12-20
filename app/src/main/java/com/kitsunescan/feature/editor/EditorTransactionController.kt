@@ -143,11 +143,11 @@ internal class EditorTransactionController(
         }
     }
 
-    fun applyCandidate(candidate: RestorationCandidate, mask: MaskRow?, clearCandidate: () -> Unit) {
+    fun applyCandidate(candidate: RestorationCandidate, mask: MaskRow?, stopObservers: () -> Unit, clearCandidate: () -> Unit) {
         operation(candidate.row.id) { source, active ->
-            val saved = try {
+            try {
                 if (active != candidate.draft) throw EditConflictException()
-                source.documents.commitRestorationAndContinue(active, candidate.inputRevisionId, candidate.row, mask)
+                source.documents.commitRestoration(active, candidate.inputRevisionId, candidate.row, mask)
             } catch (e: EditConflictException) {
                 // The candidate is tied to a draft that can no longer accept this result.
                 currentCoroutineContext().ensureActive()
@@ -167,7 +167,9 @@ internal class EditorTransactionController(
                 }
                 throw e
             }
-            publish(active, saved, complete = clearCandidate)
+            currentCoroutineContext().ensureActive()
+            clearCandidate()
+            closeSession(active, stopObservers, applied = true)
         }
     }
 
@@ -237,21 +239,30 @@ internal class EditorTransactionController(
             if (save && active.workingRevisionId != active.baseRevisionId) source.documents.commitDraft(active.pageId, active.token, active.generation)
             else source.documents.discardDraft(active.pageId, active.token, active.generation)
             currentCoroutineContext().ensureActive()
-            stopObservers()
-            previews.clear()
-            clear()
-            editor.saveAutoChoice(editor.id, null)
-            val latest = editor.current
-            editor.current = EditorState(
-                sessionId = editor.id,
-                pageId = active.pageId,
-                busy = false,
-                snapshot = latest.snapshot,
-                bitmap = latest.bitmap,
-                previewFailed = latest.previewFailed,
-                closed = true,
-                closedEntryRevisionId = active.workingRevisionId.takeIf { interruptedPreview },
-                pageIds = latest.pageIds
-            )
+            closeSession(active, stopObservers, interruptedPreview)
         }
+
+    private fun closeSession(
+        active: EditDraftRow,
+        stopObservers: () -> Unit,
+        interruptedPreview: Boolean = false,
+        applied: Boolean = false
+    ) {
+        stopObservers()
+        previews.clear()
+        clear()
+        editor.saveAutoChoice(editor.id, null)
+        val latest = editor.current
+        editor.current = EditorState(
+            sessionId = editor.id,
+            pageId = active.pageId,
+            busy = false,
+            snapshot = latest.snapshot.takeUnless { applied },
+            bitmap = latest.bitmap.takeUnless { applied },
+            previewFailed = latest.previewFailed,
+            closed = true,
+            closedEntryRevisionId = active.workingRevisionId.takeIf { interruptedPreview },
+            pageIds = latest.pageIds
+        )
+    }
 }

@@ -422,9 +422,8 @@ class PostScanHandoffTest {
                 click("ai-run")
                 awaitEnabled("mock-apply")
                 ui.onNodeWithTag("mock-apply").performClick()
-                awaitEnabled("editor-done")
-                ui.onNodeWithTag("editor-done").performClick()
                 awaitEnabled("page-${targets.single()}")
+                ui.onNodeWithTag("editor-done").assertDoesNotExist()
             }
             for (id in targets) {
                 verifyResult(checkNotNull(runBlocking { source.documents.renderSnapshot(id).restoration }))
