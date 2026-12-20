@@ -92,6 +92,7 @@ import com.kitsunescan.feature.idcard.CardOutputState
 import com.kitsunescan.feature.idcard.Faces
 import com.kitsunescan.feature.idcard.initialIds
 import com.kitsunescan.feature.output.OutputScreen
+import com.kitsunescan.feature.output.OutputSession
 import com.kitsunescan.feature.output.ShareContent
 import com.kitsunescan.feature.output.ShareController
 import com.kitsunescan.feature.output.ShareSheet
@@ -397,7 +398,7 @@ fun DocumentScreen(
     }
     val grid = prefs.settings.homeGrid
     val sortName = prefs.settings.homeSortByName
-    // Keep both home layouts across the editor/output early returns as well as
+    // Keep both home layouts across the editor early returns as well as
     // across a detail pop. Never serialize thumbnail pixels in saved state.
     val homeGrid = rememberLazyGridState()
     val homeList = rememberLazyListState()
@@ -411,14 +412,12 @@ fun DocumentScreen(
     }
     val outputDocument = if (outputDocuments.isEmpty()) document
         else documents.firstOrNull { it.id == outputDocuments.first() }
-    if (outputMode >= 0 && outputDocument != null) {
-        OutputScreen(activity, source, outputDocument, outputSelection.toSet().takeIf { it.isNotEmpty() },
-            outputMode == 1, documentIds = outputDocuments.toList().takeIf { it.isNotEmpty() }) {
-            outputMode = -1
-            outputDocuments = arrayListOf()
+    val output = if (outputMode >= 0 && outputDocument != null) {
+        remember(outputMode, outputDocument.id, outputSelection, outputDocuments) {
+            OutputSession(outputDocument, outputSelection.toSet().takeIf { it.isNotEmpty() },
+                outputMode == 1, outputDocuments.toList().takeIf { it.isNotEmpty() })
         }
-        return
-    }
+    } else null
     val editing = editorPage
     var motion by remember { mutableStateOf<EditorImageMotion?>(null) }
     @Composable
@@ -739,19 +738,30 @@ fun DocumentScreen(
             document = document,
             homePreviews = homePreviews,
             child = when {
+                output != null -> "output:$outputMode:${output.document.id}"
                 activeBatchJobId != null -> "batch:$activeBatchJobId"
                 homeSettings -> "settings"
                 cardSession != null -> "cards"
                 else -> null
             },
             onBack = {
-                if (activeBatchJobId != null) activeBatchJobId = null
+                if (output != null) output.back()
+                else if (activeBatchJobId != null) activeBatchJobId = null
                 else if (cardSession != null) cardWork.back { closeCards(cardSession) }
                 else if (homeSettings) settingsStart = null
                 else documentBack()
             },
             childContent = { route ->
-                if (route.startsWith("batch:")) {
+                if (route.startsWith("output:")) {
+                    // Keep the selection and source documents stable during the outgoing animation.
+                    val session = remember { checkNotNull(output) }
+                    OutputScreen(activity, source, session) {
+                        if (session === output) {
+                            outputMode = -1
+                            outputDocuments = arrayListOf()
+                        }
+                    }
+                } else if (route.startsWith("batch:")) {
                     // The outgoing entry still needs its own job after pop or a new notification.
                     val jobId = route.removePrefix("batch:")
                     BatchProgressScreen(
@@ -1068,7 +1078,7 @@ fun DocumentScreen(
             }
         }
         // Only intercept local modes. A normal detail pop belongs to ScanPageDisplay.
-        BackHandler(enabled = activeBatchJobId == null && cardSession == null && !homeSettings &&
+        BackHandler(enabled = output == null && activeBatchJobId == null && cardSession == null && !homeSettings &&
             (selecting || (document == null && (searchOpen || selected != null)) ||
                 (document != null && blocked))) { documentBack() }
         BackHandler(enabled = cardSession != null && cardWork.busy) {
