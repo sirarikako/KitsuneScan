@@ -29,6 +29,7 @@ import com.kitsunescan.engine.ai.LocalBackendChoice
 import com.kitsunescan.engine.ai.LocalRestorationParameters
 import com.kitsunescan.engine.ai.RestorationScalePlanner
 import com.kitsunescan.feature.quality.QualitySheetControls
+import com.kitsunescan.feature.settings.HandwritingSheet
 import com.kitsunescan.feature.settings.SettingsStart
 import kotlinx.coroutines.launch
 import java.text.DateFormat
@@ -47,7 +48,6 @@ internal fun BatchAiSheet(
     importChoice: ProcessingChoice?,
     onChoiceChanged: (ProcessingChoice) -> Unit,
     onDismiss: () -> Unit,
-    onOpenSettings: (SettingsStart) -> Unit,
     onStartBatch: (LocalRestorationParameters) -> Unit
 ) {
     val models by remember(source) { source.models.observeModels() }.collectAsStateWithLifecycle(emptyList())
@@ -60,7 +60,7 @@ internal fun BatchAiSheet(
         LocalBackendChoice.CPU -> stringResource(R.string.ai_backend_cpu)
     }
 
-    ScanSheet(onDismissRequest = onDismiss, skipPartiallyExpanded = true) {
+    HandwritingSheet(onDismiss) { onOpenSettings ->
         Column(
             Modifier
                 .fillMaxWidth()

@@ -19,7 +19,6 @@ import com.kitsunescan.R
 import com.kitsunescan.core.designsystem.*
 import com.kitsunescan.engine.output.MmSize
 import com.kitsunescan.feature.output.PhysicalSizeDialog
-import com.kitsunescan.feature.settings.SettingsStart
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 
@@ -34,7 +33,6 @@ internal fun EditorScreen(
     pageId: String,
     session: String,
     close: (String?) -> Unit,
-    openSettings: (SettingsStart) -> Unit = {},
     vm: EditorViewModel,
     initialImportChoice: ProcessingChoice? = null,
     hasActiveBatchJob: Boolean = false,
@@ -495,8 +493,6 @@ internal fun EditorScreen(
                         onDismiss = { vm.setPanel(EditorPanel.MAIN) },
                         onStartLocalAi = { vm.startLocalAi(it) },
                         onChoiceChanged = vm::setSheetChoice,
-                        onOpenModels = { openSettings(SettingsStart.MODELS) },
-                        onOpenLocalAiSettings = { openSettings(SettingsStart.LOCAL_AI) },
                         onStartMock = { fail -> vm.startMock(fail) }
                     )
                 }

@@ -8,6 +8,9 @@ import android.graphics.pdf.PdfDocument
 import android.net.Uri
 import android.os.Bundle
 import android.view.KeyEvent
+import android.view.inspector.WindowInspector
+import androidx.activity.BackEventCompat
+import androidx.activity.findViewTreeOnBackPressedDispatcherOwner
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.lifecycle.ViewModelProvider
@@ -243,6 +246,72 @@ class PostScanHandoffTest {
         awaitEnabled("document-ai")
     }
 
+    private fun openProcessingSettings(entry: String) {
+        val title = hasText(context.getString(R.string.settings_local_ai)) and
+            hasAnyAncestor(hasTestTag("sheet-settings"))
+        val body = hasTestTag("settings-gaussian")
+        val samples = mutableListOf<Pair<Float, Float>>()
+        ui.onNodeWithTag(entry).performScrollTo()
+        ui.mainClock.autoAdvance = false
+        try {
+            ui.onNodeWithTag(entry).performClick()
+            repeat(24) {
+                ui.mainClock.advanceTimeByFrame()
+                val heading = ui.onAllNodes(title).fetchSemanticsNodes().singleOrNull()
+                val row = ui.onAllNodes(body).fetchSemanticsNodes().singleOrNull()
+                if (heading != null && row != null) {
+                    samples += heading.positionInRoot.y to row.positionInRoot.y
+                }
+            }
+        } finally {
+            ui.mainClock.autoAdvance = true
+        }
+        awaitEnabled("settings-gaussian")
+        val titleY = ui.onNode(title).fetchSemanticsNode().positionInRoot.y
+        val bodyY = ui.onNode(body).fetchSemanticsNode().positionInRoot.y
+        assertTrue("Missing settings entry frames", samples.size >= 2)
+        for ((heading, row) in samples) {
+            assertEquals("Title moved vertically", titleY, heading, 1f)
+            assertEquals("Settings row moved vertically", bodyY, row, 1f)
+        }
+        ui.runOnIdle {
+            val decor = WindowInspector.getGlobalWindowViews().first { it.hasWindowFocus() }
+            val params = decor.layoutParams as android.view.WindowManager.LayoutParams
+            assertEquals(0, params.windowAnimations)
+            val xy = IntArray(2)
+            decor.getLocationOnScreen(xy)
+            assertEquals(0, xy[1])
+        }
+    }
+
+    private fun previewSheetSettings(edge: Int, cancel: Boolean) {
+        if (android.os.Build.VERSION.SDK_INT < 29) {
+            if (!cancel) back()
+            return
+        }
+        val page = ui.onNodeWithTag("sheet-settings")
+        val origin = page.fetchSemanticsNode().positionInRoot.x
+        // Dispatch to the focused window, never to the activity underneath the sheet.
+        val dispatcher = ui.runOnIdle {
+            val decor = WindowInspector.getGlobalWindowViews().first { it.hasWindowFocus() }
+            checkNotNull(decor.findViewTreeOnBackPressedDispatcherOwner()).onBackPressedDispatcher
+        }
+        val left = edge == BackEventCompat.EDGE_LEFT
+        ui.runOnIdle { dispatcher.dispatchOnBackStarted(BackEventCompat(if (left) 0f else 900f, 120f, 0f, edge)) }
+        ui.runOnIdle { dispatcher.dispatchOnBackProgressed(BackEventCompat(if (left) 180f else 720f, 120f, 0.5f, edge)) }
+        val x = page.fetchSemanticsNode().positionInRoot.x
+        assertTrue(if (left) x > origin else x < origin)
+        ui.onNodeWithTag("paper-mode").assertExists()
+        if (cancel) {
+            ui.runOnIdle { dispatcher.dispatchOnBackCancelled() }
+            assertEquals(origin, page.fetchSemanticsNode().positionInRoot.x, 1f)
+            ui.onNodeWithTag("settings-back").assertIsDisplayed()
+        } else {
+            ui.runOnIdle { dispatcher.onBackPressed() }
+            page.assertDoesNotExist()
+        }
+    }
+
     @Test fun automaticSingleChoiceSurvivesSettingsAndModelManagement() {
         noModels()
         data().aiPreferences.setBinarizationEnabled(true)
@@ -254,9 +323,12 @@ class PostScanHandoffTest {
 
         for (entry in listOf("ai-open-settings", "ai-import-model")) {
             awaitEnabled(entry)
-            ui.onNodeWithTag(entry).performScrollTo().performClick()
+            if (entry == "ai-open-settings") openProcessingSettings(entry)
+            else ui.onNodeWithTag(entry).performScrollTo().performClick()
             awaitEnabled("settings-back")
+            previewSheetSettings(BackEventCompat.EDGE_LEFT, cancel = true)
             ui.onNodeWithTag("settings-back").performClick()
+            ui.onNodeWithTag("sheet-settings").assertDoesNotExist()
             assertMode(R.string.paper_none)
             assertTrue(data().aiPreferences.current.binarizationEnabled)
             ui.activityRule.scenario.onActivity { activity ->
@@ -279,13 +351,13 @@ class PostScanHandoffTest {
         assertBatchScope(2)
         assertMode(R.string.paper_binary)
         selectMode("NONE")
-        ui.onNodeWithTag("batch-ai-open-settings").performScrollTo().performClick()
-        awaitEnabled("settings-gaussian")
+        openProcessingSettings("batch-ai-open-settings")
         ui.onNodeWithTag("settings-gaussian").performScrollTo().performClick()
         awaitEnabled("quality-window")
         ui.onNodeWithTag("settings-back").performClick()
         awaitEnabled("settings-paper-mode")
-        ui.onNodeWithTag("settings-back").performClick()
+        previewSheetSettings(BackEventCompat.EDGE_RIGHT, cancel = true)
+        previewSheetSettings(BackEventCompat.EDGE_LEFT, cancel = false)
         assertBatchScope(2)
         assertMode(R.string.paper_none)
         ui.onNodeWithTag("batch-ai-import-model").performScrollTo().performClick()
