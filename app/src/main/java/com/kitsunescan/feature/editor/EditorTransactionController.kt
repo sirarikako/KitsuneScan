@@ -37,6 +37,7 @@ internal class EditorTransactionController(
         candidateId: String? = null,
         @androidx.annotation.StringRes failureText: Int = R.string.editor_error,
         interruptedPreview: Boolean = false,
+        finishingDraft: Boolean = false,
         action: suspend (ScanData, EditDraftRow) -> Unit
     ) {
         val source = editor.data ?: return
@@ -45,7 +46,7 @@ internal class EditorTransactionController(
         if (editor.current.busy || editor.current.closed || editor.current.geometryPreparing || editor.current.candidate?.row?.id != candidateId) return
         previews.cancelPreview()
         editor.current = editor.current.copy(
-            busy = true, error = false, message = null, exitFailed = false, brushExitPending = false,
+            busy = true, finishingDraft = finishingDraft, error = false, message = null, exitFailed = false, brushExitPending = false,
             transientPreview = false, parameterPreviewFailed = false, transactionResult = null
         )
         scope.launch {
@@ -75,7 +76,7 @@ internal class EditorTransactionController(
                     )
                 }
             } finally {
-                if (scope === editor.scope) editor.current = editor.current.copy(busy = false)
+                if (scope === editor.scope) editor.current = editor.current.copy(busy = false, finishingDraft = false)
             }
         }
     }
@@ -143,11 +144,11 @@ internal class EditorTransactionController(
         }
     }
 
-    fun applyCandidate(candidate: RestorationCandidate, mask: MaskRow?, clearCandidate: () -> Unit) {
+    fun applyCandidate(candidate: RestorationCandidate, mask: MaskRow?, stopObservers: () -> Unit, clearCandidate: () -> Unit) {
         operation(candidate.row.id) { source, active ->
-            val saved = try {
+            try {
                 if (active != candidate.draft) throw EditConflictException()
-                source.documents.commitRestorationAndContinue(active, candidate.inputRevisionId, candidate.row, mask)
+                source.documents.commitRestoration(active, candidate.inputRevisionId, candidate.row, mask)
             } catch (e: EditConflictException) {
                 // The candidate is tied to a draft that can no longer accept this result.
                 currentCoroutineContext().ensureActive()
@@ -167,7 +168,9 @@ internal class EditorTransactionController(
                 }
                 throw e
             }
-            publish(active, saved, complete = clearCandidate)
+            currentCoroutineContext().ensureActive()
+            clearCandidate()
+            closeSession(active, stopObservers, applied = true)
         }
     }
 
@@ -233,25 +236,34 @@ internal class EditorTransactionController(
     }
 
     fun finish(save: Boolean, stopObservers: () -> Unit, interruptedPreview: Boolean = false) =
-        operation(interruptedPreview = interruptedPreview) { source, active ->
+        operation(interruptedPreview = interruptedPreview, finishingDraft = true) { source, active ->
             if (save && active.workingRevisionId != active.baseRevisionId) source.documents.commitDraft(active.pageId, active.token, active.generation)
             else source.documents.discardDraft(active.pageId, active.token, active.generation)
             currentCoroutineContext().ensureActive()
-            stopObservers()
-            previews.clear()
-            clear()
-            editor.saveAutoChoice(editor.id, null)
-            val latest = editor.current
-            editor.current = EditorState(
-                sessionId = editor.id,
-                pageId = active.pageId,
-                busy = false,
-                snapshot = latest.snapshot,
-                bitmap = latest.bitmap,
-                previewFailed = latest.previewFailed,
-                closed = true,
-                closedEntryRevisionId = active.workingRevisionId.takeIf { interruptedPreview },
-                pageIds = latest.pageIds
-            )
+            closeSession(active, stopObservers, interruptedPreview)
         }
+
+    private fun closeSession(
+        active: EditDraftRow,
+        stopObservers: () -> Unit,
+        interruptedPreview: Boolean = false,
+        applied: Boolean = false
+    ) {
+        stopObservers()
+        previews.clear()
+        clear()
+        editor.saveAutoChoice(editor.id, null)
+        val latest = editor.current
+        editor.current = EditorState(
+            sessionId = editor.id,
+            pageId = active.pageId,
+            busy = false,
+            snapshot = latest.snapshot.takeUnless { applied },
+            bitmap = latest.bitmap.takeUnless { applied },
+            previewFailed = latest.previewFailed,
+            closed = true,
+            closedEntryRevisionId = active.workingRevisionId.takeIf { interruptedPreview },
+            pageIds = latest.pageIds
+        )
+    }
 }

@@ -313,6 +313,6 @@ internal class EditorRestorationController(
         val session = current.candidateSession ?: return
         if (current.workspace.mode != WorkspaceMode.COMPARE || session.preview != CandidatePreview.READY) return
         val mask = BrushStrokes.mask(session.result.row.geometryId, session.strokes)
-        transactions.applyCandidate(session.result, mask) { clearCandidate(EditorWorkspace.main) }
+        transactions.applyCandidate(session.result, mask, ::stopObservers) { clearCandidate(EditorWorkspace.main) }
     }
 }

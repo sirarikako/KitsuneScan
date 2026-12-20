@@ -81,6 +81,9 @@ import com.kitsunescan.feature.settings.SettingsScreen
 import com.kitsunescan.feature.settings.SettingsStart
 import com.kitsunescan.feature.editor.EditorEntryPreview
 import com.kitsunescan.feature.editor.PageThumbnailRaster
+import com.kitsunescan.feature.editor.EditorImageMotion
+import com.kitsunescan.feature.editor.EditorLayer
+import com.kitsunescan.feature.editor.LocalEditorMotion
 import com.kitsunescan.feature.editor.EditorScreen
 import com.kitsunescan.feature.editor.EditorViewModel
 import com.kitsunescan.feature.idcard.CardLayoutScreen
@@ -429,733 +432,752 @@ fun DocumentScreen(
         return
     }
     val editing = editorPage
-    if (editing != null) {
-        val activeSession = editorSession
-        val editorVm: EditorViewModel = viewModel(key = "page-editor")
-        editorInterface.SaveableStateProvider("page-editor") {
-            EditorScreen(
-                pageId = editing,
-                session = activeSession,
-                entryPreview = editorEntryPreview?.takeIf { it.session == activeSession },
-                openedByPageTurn = editorOpenedByPageTurn,
-                detailBackRequested = detailBackSession == activeSession,
-                onDetailBackConsumed = {
-                    if (detailBackSession == activeSession) detailBackSession = null
-                },
-                initialImportChoice = editorImportChoice,
-                initialPageIds = editorPageIds,
-                initialPagePosition = editorPagePosition,
-                initialPageTotal = editorPageTotal,
-                onInitialHandwritingConsumed = { editorImportChoice = null },
-                hasActiveBatchJob = runningBatchJob != null,
-                close = closeEditor@{ target ->
-                    if (editorSession != activeSession || editorPage != editing) return@closeEditor
-                    if (detailBackSession == activeSession) detailBackSession = null
-                    editorEntryPreview?.clear()
-                    editorEntryPreview = null
-                    editorImportChoice = null
-                    if (target != null) {
-                        val latestPages = editorVm.state.value.pageIds
-                        val knownPages = latestPages.takeIf { target in it } ?: editorPageIds.takeIf { target in it }.orEmpty()
-                        setEditorPageHint(knownPages, target)
-                        editorSession = UUID.randomUUID().toString()
-                    } else {
-                        // Internal page turns leave the entry viewport untouched.
-                        detailViewport = detailViewport?.copy(targetPageId = editing)
-                        editorInterface.removeState("page-editor")
-                        clearEditorPageHint()
-                    }
-                    editorOpenedByPageTurn = target != null
-                    editorPage = target
-                },
-                openSettings = { start -> settingsStart = start.name },
-                vm = editorVm
+    var motion by remember { mutableStateOf<EditorImageMotion?>(null) }
+    @Composable
+    fun DocumentLayer() {
+        // Null is the collector's initial value; an emitted empty list is an
+        // authoritative Room query result. Never create/consume a returning grid on
+        // the synthetic initial empty list.
+        val loadedPages = key(document?.id) {
+            val current: List<PageRow>? by remember(source, document?.id) {
+                document?.let { doc ->
+                    val room = source.documents.observePages(doc.id)
+                    DetailGridTestHooks.pageFlow?.invoke(doc.id, room) ?: room
+                } ?: flowOf(emptyList<PageRow>())
+            }.collectAsStateWithLifecycle(null)
+            current
+        }
+        val pages = loadedPages.orEmpty()
+        val configuration = LocalConfiguration.current
+        val density = LocalDensity.current
+        val detailLayoutKey = "${configuration.screenWidthDp}:${configuration.screenHeightDp}:" +
+            "${density.density}:${density.fontScale}"
+        val returnViewport = detailViewport?.takeIf { it.documentId == document?.id }?.let {
+            if (editing != null) it.copy(targetPageId = editing) else it
+        }
+        val detailGrid = if (document != null && loadedPages != null) key(document.id) {
+            val initial = returnViewport?.initialPosition(pages.map { it.id }, detailLayoutKey) ?: (0 to 0)
+            // The seed is installed before the first layout with data, not by a
+            // delayed scroll coroutine. Subsequent Room emissions cannot replay it.
+            rememberLazyGridState(initial.first, initial.second)
+        } else null
+        if (detailGrid != null && returnViewport != null) {
+            SideEffect {
+                if (detailViewport == returnViewport && editorPage == null && cardSession == null) detailViewport = null
+            }
+        }
+        fun captureDetailViewport(documentId: String, pageId: String) {
+            detailViewport = DetailGridViewport.capture(
+                documentId, detailGrid.takeIf { document?.id == documentId },
+                if (document?.id == documentId) pages.map { it.id } else emptyList(), detailLayoutKey, pageId
             )
         }
-        return
-    }
-    // Null is the collector's initial value; an emitted empty list is an
-    // authoritative Room query result. Never create/consume a returning grid on
-    // the synthetic initial empty list.
-    val loadedPages = key(document?.id) {
-        val current: List<PageRow>? by remember(source, document?.id) {
-            document?.let { doc ->
-                val room = source.documents.observePages(doc.id)
-                DetailGridTestHooks.pageFlow?.invoke(doc.id, room) ?: room
-            } ?: flowOf(emptyList<PageRow>())
-        }.collectAsStateWithLifecycle(null)
-        current
-    }
-    val pages = loadedPages.orEmpty()
-    val configuration = LocalConfiguration.current
-    val density = LocalDensity.current
-    val detailLayoutKey = "${configuration.screenWidthDp}:${configuration.screenHeightDp}:" +
-        "${density.density}:${density.fontScale}"
-    val returnViewport = detailViewport?.takeIf { it.documentId == document?.id }
-    val detailGrid = if (document != null && loadedPages != null) key(document.id) {
-        val initial = returnViewport?.initialPosition(pages.map { it.id }, detailLayoutKey) ?: (0 to 0)
-        // The seed is installed before the first layout with data, not by a
-        // delayed scroll coroutine. Subsequent Room emissions cannot replay it.
-        rememberLazyGridState(initial.first, initial.second)
-    } else null
-    if (detailGrid != null && returnViewport != null) {
-        SideEffect {
-            if (detailViewport == returnViewport && editorPage == null && cardSession == null) detailViewport = null
+        val recoverableScope = recoverable.filter { document == null || it.documentId == document.id }
+        val recoverableJobsScope = actionableBatchJobs.filter { document == null || it.documentId == document.id }
+        if (showRecovery && recoverableScope.isEmpty() && recoverableJobsScope.isEmpty()) {
+            LaunchedEffect(Unit) { showRecovery = false }
         }
-    }
-    fun captureDetailViewport(documentId: String, pageId: String) {
-        detailViewport = DetailGridViewport.capture(
-            documentId, detailGrid.takeIf { document?.id == documentId },
-            if (document?.id == documentId) pages.map { it.id } else emptyList(), detailLayoutKey, pageId
-        )
-    }
-    val recoverableScope = recoverable.filter { document == null || it.documentId == document.id }
-    val recoverableJobsScope = actionableBatchJobs.filter { document == null || it.documentId == document.id }
-    if (showRecovery && recoverableScope.isEmpty() && recoverableJobsScope.isEmpty()) {
-        LaunchedEffect(Unit) { showRecovery = false }
-    }
-    if (showRecovery && (recoverableScope.isNotEmpty() || recoverableJobsScope.isNotEmpty())) {
-        RecoveryCenterDialog(
-            drafts = recoverableScope,
-            jobs = recoverableJobsScope,
-            onDismiss = { showRecovery = false },
-            onOpenDraft = { item ->
-                captureDetailViewport(item.documentId, item.pageId)
-                vm.select(item.documentId)
-                showRecovery = false
-                clearEditorPageHint()
-                editorImportChoice = null
-                editorSession = UUID.randomUUID().toString()
-                editorPage = item.pageId
-            },
-            onOpenJob = { job ->
-                showRecovery = false
-                activeBatchJobId = job.id
-            },
-            onResumeJob = { job ->
-                showRecovery = false
-                scope.launch {
-                    if (prepareTrackedBatch(job.id, source.batch::prepareResume) { bannerJobId = it }) {
-                        val launched = source.batch.launchJobInForeground(activity, job.id)
-                        if (launched.isFailure) {
-                            snack.showSnackbar(fgsStartFailedText, withDismissAction = true)
-                        }
-                    }
+        if (showRecovery && (recoverableScope.isNotEmpty() || recoverableJobsScope.isNotEmpty())) {
+            RecoveryCenterDialog(
+                drafts = recoverableScope,
+                jobs = recoverableJobsScope,
+                onDismiss = { showRecovery = false },
+                onOpenDraft = { item ->
+                    captureDetailViewport(item.documentId, item.pageId)
+                    vm.select(item.documentId)
+                    showRecovery = false
+                    clearEditorPageHint()
+                    editorImportChoice = null
+                    editorSession = UUID.randomUUID().toString()
+                    editorPage = item.pageId
+                },
+                onOpenJob = { job ->
+                    showRecovery = false
                     activeBatchJobId = job.id
+                },
+                onResumeJob = { job ->
+                    showRecovery = false
+                    scope.launch {
+                        if (prepareTrackedBatch(job.id, source.batch::prepareResume) { bannerJobId = it }) {
+                            val launched = source.batch.launchJobInForeground(activity, job.id)
+                            if (launched.isFailure) {
+                                snack.showSnackbar(fgsStartFailedText, withDismissAction = true)
+                            }
+                        }
+                        activeBatchJobId = job.id
+                    }
+                },
+                onCancelJob = { job ->
+                    scope.launch {
+                        source.batch.cancelJob(job.id)
+                    }
+                },
+                onDismissJob = { job ->
+                    scope.launch {
+                        source.batch.dismissJob(job.id)
+                    }
                 }
-            },
-            onCancelJob = { job ->
-                scope.launch {
-                    source.batch.cancelJob(job.id)
-                }
-            },
-            onDismissJob = { job ->
-                scope.launch {
-                    source.batch.dismissJob(job.id)
-                }
-            }
-        )
-    }
-    if (renameId != null) {
-        ScanDialog(onDismissRequest = { renameId = null },
-            title = { Text(stringResource(R.string.rename)) },
-            text = {
-                val focus = remember { FocusRequester() }
-                val window = LocalWindowInfo.current
-                val keyboard = LocalSoftwareKeyboardController.current
-                OutlinedTextField(renameText, { renameText = it }, singleLine = true,
-                    modifier = Modifier.focusRequester(focus).testTag("rename-input"))
-                LaunchedEffect(renameId) {
-                    // Wait for this dialog's window, not the outgoing dropdown, to own the IME.
-                    snapshotFlow { window.isWindowFocused }.first { it }
-                    focus.requestFocus()
-                    withFrameNanos { }
-                    keyboard?.show()
-                }
-            },
-            confirmButton = { ScanDialogAction(ScanDialogActionRole.Primary, enabled = renameText.text.isNotBlank(), onClick = {
-                renameId?.let { vm.rename(it, renameText.text) }; renameId = null
-            }) { Text(stringResource(R.string.save)) } },
-            dismissButton = { ScanDialogAction(ScanDialogActionRole.Neutral, onClick = { renameId = null }) { Text(stringResource(R.string.cancel)) } })
-    }
+            )
+        }
+        if (renameId != null) {
+            ScanDialog(onDismissRequest = { renameId = null },
+                title = { Text(stringResource(R.string.rename)) },
+                text = {
+                    val focus = remember { FocusRequester() }
+                    val window = LocalWindowInfo.current
+                    val keyboard = LocalSoftwareKeyboardController.current
+                    OutlinedTextField(renameText, { renameText = it }, singleLine = true,
+                        modifier = Modifier.focusRequester(focus).testTag("rename-input"))
+                    LaunchedEffect(renameId) {
+                        // Wait for this dialog's window, not the outgoing dropdown, to own the IME.
+                        snapshotFlow { window.isWindowFocused }.first { it }
+                        focus.requestFocus()
+                        withFrameNanos { }
+                        keyboard?.show()
+                    }
+                },
+                confirmButton = { ScanDialogAction(ScanDialogActionRole.Primary, enabled = renameText.text.isNotBlank(), onClick = {
+                    renameId?.let { vm.rename(it, renameText.text) }; renameId = null
+                }) { Text(stringResource(R.string.save)) } },
+                dismissButton = { ScanDialogAction(ScanDialogActionRole.Neutral, onClick = { renameId = null }) { Text(stringResource(R.string.cancel)) } })
+        }
 
-    LaunchedEffect(postScanHandoff, document?.id, pages, lifecycleState) {
-        if (lifecycleState != Lifecycle.State.RESUMED) return@LaunchedEffect
-        val handoff = postScanHandoff ?: return@LaunchedEffect
-        // Room may deliver the document and its pages in separate emissions.
-        if (document?.id != handoff.documentId || !handoff.pageIds.all { id -> pages.any { it.id == id } }) {
-            return@LaunchedEffect
-        }
-        if (!vm.consumePostScanHandoff(handoff)) return@LaunchedEffect
-        if (handoff.pageIds.size == 1) {
-            val pageId = handoff.pageIds.single()
-            captureDetailViewport(handoff.documentId, pageId)
-            setEditorPageHint(pages.map { it.id }, pageId)
-            editorImportChoice = handoff.choice
-            editorSession = UUID.randomUUID().toString()
-            editorPage = pageId
-        } else {
-            chosen = ArrayList(handoff.pageIds)
-            batchSheetSelection = ArrayList(handoff.pageIds)
-            batchImportChoice = handoff.choice
-            batchSheetOpen = true
-        }
-    }
-    val active = chosen.orEmpty().filter { id ->
-        if (document == null) documents.any { it.id == id } else pages.any { it.id == id }
-    }.toSet()
-    val selecting = chosen != null
-    val sortedDocuments = if (sortName) documents.sortedBy { it.name.lowercase() }
-        else documents.sortedByDescending { it.modifiedAt }
-    val visibleDocuments = sortedDocuments.filter { it.name.contains(search, ignoreCase = true) }
-    val selectableIds = if (document == null) visibleDocuments.map { it.id } else pages.map { it.id }
-    val allSelected = selectableIds.isNotEmpty() && active.containsAll(selectableIds)
-    val homeControls = remember(document?.id, scope) { HomeSelectionMotion(scope, selecting) }
-    DisposableEffect(homeControls) { onDispose(homeControls::cancel) }
-    LaunchedEffect(document?.id, selecting) {
-        if (document == null) homeControls.setSelecting(selecting)
-    }
-    fun updateSelection(ids: Collection<String>) {
-        if (document == null) homeControls.setSelecting(true)
-        chosen = ArrayList(ids)
-    }
-    fun exitSelection() {
-        if (document == null) homeControls.setSelecting(false)
-        chosen = null
-    }
-    // A lazy item can retain its click handler across selection changes. Read
-    // the current saved selection on every tap, including consecutive taps.
-    val toggle: (String) -> Unit = { id ->
-        val current = chosen.orEmpty()
-        updateSelection(if (id in current) current - id else current + id)
-    }
-
-    fun openShare(documentIds: List<String>, pageIds: Set<String> = emptySet()) {
-        vm.share.reset()
-        focusManager.clearFocus()
-        shareSelection = ArrayList(pageIds)
-        shareDocuments = ArrayList(documentIds)
-    }
-    fun closeShare() {
-        shareDocuments = arrayListOf()
-        shareSelection = arrayListOf()
-        vm.share.reset()
-    }
-    val galleryNotice by vm.share.notice.collectAsStateWithLifecycle()
-    val galleryMessage = galleryNotice?.let {
-        if (it.error == null) pluralStringResource(R.plurals.share_gallery_saved, it.saved, it.saved)
-        else stringResource(R.string.share_gallery_partial, it.saved, it.total, it.error.text())
-    }
-    LaunchedEffect(galleryNotice, lifecycleState, shareDocuments.isEmpty()) {
-        val notice = galleryNotice
-        if (shareDocuments.isEmpty() && notice != null && galleryMessage != null &&
-            lifecycleState == Lifecycle.State.RESUMED) {
-            snack.showSnackbar(galleryMessage, withDismissAction = true)
-            vm.share.acknowledgeNotice(notice)
-        }
-    }
-    val shareState by vm.share.state.collectAsStateWithLifecycle()
-    LaunchedEffect(shareState.handoff, shareState.close, lifecycleState) {
-        if (lifecycleState != Lifecycle.State.RESUMED || shareDocuments.isEmpty()) return@LaunchedEffect
-        if (shareState.close) closeShare()
-        vm.share.takeHandoff()?.let { handoff ->
-            try {
-                activity.startShareChooser(handoff.intent)
-                closeShare()
-            } catch (error: Exception) {
-                vm.share.launchFailed(handoff, error)
-            }
-        }
-    }
-    if (shareDocuments.isNotEmpty()) {
-        val targets = shareDocuments.mapNotNull { id -> documents.firstOrNull { it.id == id } }
-        var shareContent by remember(source, shareDocuments, shareSelection, targets) { mutableStateOf<ShareContent?>(null) }
-        var loadError by remember(source, shareDocuments, shareSelection) {
-            mutableStateOf<ShareController.Error?>(null)
-        }
-        LaunchedEffect(source, shareDocuments, shareSelection, targets, loadedDocuments != null) {
-            if (targets.size != shareDocuments.size) {
-                if (loadedDocuments != null) loadError = ShareController.Error(R.string.output_failed)
+        LaunchedEffect(postScanHandoff, document?.id, pages, lifecycleState) {
+            if (lifecycleState != Lifecycle.State.RESUMED) return@LaunchedEffect
+            val handoff = postScanHandoff ?: return@LaunchedEffect
+            // Room may deliver the document and its pages in separate emissions.
+            if (document?.id != handoff.documentId || !handoff.pageIds.all { id -> pages.any { it.id == id } }) {
                 return@LaunchedEffect
             }
-            try {
-                shareContent = loadShareContent(source, targets, shareSelection.toSet().takeIf { it.isNotEmpty() })
-                loadError = null
-            } catch (error: CancellationException) {
-                throw error
-            } catch (error: Exception) {
-                shareContent = null
-                loadError = ShareController.Error(R.string.output_failed, error.localizedMessage)
+            if (!vm.consumePostScanHandoff(handoff)) return@LaunchedEffect
+            if (handoff.pageIds.size == 1) {
+                val pageId = handoff.pageIds.single()
+                captureDetailViewport(handoff.documentId, pageId)
+                setEditorPageHint(pages.map { it.id }, pageId)
+                editorImportChoice = handoff.choice
+                editorSession = UUID.randomUUID().toString()
+                editorPage = pageId
+            } else {
+                chosen = ArrayList(handoff.pageIds)
+                batchSheetSelection = ArrayList(handoff.pageIds)
+                batchImportChoice = handoff.choice
+                batchSheetOpen = true
             }
         }
-        ShareSheet(
-            content = shareContent, loadError = loadError, state = shareState,
-            onDismiss = {
-                if (vm.share.state.value.progress != null) vm.share.cancel() else closeShare()
-            },
-            onAction = { action -> shareContent?.let { vm.share.start(source, action, it) } },
-            onSaveToFiles = {
-                val content = shareContent
-                if (content != null && content.pages.isNotEmpty() && !content.containsMock &&
-                    vm.share.state.value.progress == null && vm.share.state.value.handoff == null) {
-                    outputDocuments = content.documents.mapTo(arrayListOf()) { it.id }
-                    outputSelection = ArrayList(shareSelection)
-                    // Selected pages use the single-document output path, which preserves the page filter.
-                    if (outputSelection.isNotEmpty()) outputDocuments = arrayListOf()
-                    outputMode = 0
+        val active = chosen.orEmpty().filter { id ->
+            if (document == null) documents.any { it.id == id } else pages.any { it.id == id }
+        }.toSet()
+        val selecting = chosen != null
+        val sortedDocuments = if (sortName) documents.sortedBy { it.name.lowercase() }
+            else documents.sortedByDescending { it.modifiedAt }
+        val visibleDocuments = sortedDocuments.filter { it.name.contains(search, ignoreCase = true) }
+        val selectableIds = if (document == null) visibleDocuments.map { it.id } else pages.map { it.id }
+        val allSelected = selectableIds.isNotEmpty() && active.containsAll(selectableIds)
+        val homeControls = remember(document?.id, scope) { HomeSelectionMotion(scope, selecting) }
+        DisposableEffect(homeControls) { onDispose(homeControls::cancel) }
+        LaunchedEffect(document?.id, selecting) {
+            if (document == null) homeControls.setSelecting(selecting)
+        }
+        fun updateSelection(ids: Collection<String>) {
+            if (document == null) homeControls.setSelecting(true)
+            chosen = ArrayList(ids)
+        }
+        fun exitSelection() {
+            if (document == null) homeControls.setSelecting(false)
+            chosen = null
+        }
+        // A lazy item can retain its click handler across selection changes. Read
+        // the current saved selection on every tap, including consecutive taps.
+        val toggle: (String) -> Unit = { id ->
+            val current = chosen.orEmpty()
+            updateSelection(if (id in current) current - id else current + id)
+        }
+
+        fun openShare(documentIds: List<String>, pageIds: Set<String> = emptySet()) {
+            vm.share.reset()
+            focusManager.clearFocus()
+            shareSelection = ArrayList(pageIds)
+            shareDocuments = ArrayList(documentIds)
+        }
+        fun closeShare() {
+            shareDocuments = arrayListOf()
+            shareSelection = arrayListOf()
+            vm.share.reset()
+        }
+        val galleryNotice by vm.share.notice.collectAsStateWithLifecycle()
+        val galleryMessage = galleryNotice?.let {
+            if (it.error == null) pluralStringResource(R.plurals.share_gallery_saved, it.saved, it.saved)
+            else stringResource(R.string.share_gallery_partial, it.saved, it.total, it.error.text())
+        }
+        LaunchedEffect(galleryNotice, lifecycleState, shareDocuments.isEmpty()) {
+            val notice = galleryNotice
+            if (shareDocuments.isEmpty() && notice != null && galleryMessage != null &&
+                lifecycleState == Lifecycle.State.RESUMED) {
+                snack.showSnackbar(galleryMessage, withDismissAction = true)
+                vm.share.acknowledgeNotice(notice)
+            }
+        }
+        val shareState by vm.share.state.collectAsStateWithLifecycle()
+        LaunchedEffect(shareState.handoff, shareState.close, lifecycleState) {
+            if (lifecycleState != Lifecycle.State.RESUMED || shareDocuments.isEmpty()) return@LaunchedEffect
+            if (shareState.close) closeShare()
+            vm.share.takeHandoff()?.let { handoff ->
+                try {
+                    activity.startShareChooser(handoff.intent)
                     closeShare()
+                } catch (error: Exception) {
+                    vm.share.launchFailed(handoff, error)
                 }
             }
-        )
-    }
-    val pageInfo = pages.map { page ->
-        key(page.id) {
-            val head by remember(source, page.id) { source.documents.observeHead(page.id) }.collectAsStateWithLifecycle(null)
-            val snapshot by produceState<RenderSnapshot?>(null, source, page.id, head?.revisionId) {
-                value = null
-                val revision = head?.revisionId ?: return@produceState
-                try { value = source.documents.renderSnapshot(page.id, revision) }
-                catch (e: CancellationException) { throw e }
-                catch (_: Exception) { value = null }
+        }
+        if (shareDocuments.isNotEmpty()) {
+            val targets = shareDocuments.mapNotNull { id -> documents.firstOrNull { it.id == id } }
+            var shareContent by remember(source, shareDocuments, shareSelection, targets) { mutableStateOf<ShareContent?>(null) }
+            var loadError by remember(source, shareDocuments, shareSelection) {
+                mutableStateOf<ShareController.Error?>(null)
             }
-            snapshot
-        }
-    }
-    fun openCards() {
-        val doc = document ?: return
-        val ids = initialIds(pages.map { it.id }, active.takeIf { selecting })
-        if (ids.isEmpty() || blocked) return
-        pages.getOrNull(detailGrid?.firstVisibleItemIndex ?: 0)?.let { captureDetailViewport(doc.id, it.id) }
-        vm.cardSession.value = CardSession(doc.id, ids)
-    }
-    fun openPrint(ids: Set<String>) {
-        outputDocuments = arrayListOf()
-        outputSelection = ArrayList(ids)
-        outputMode = 1
-    }
-    fun askDelete(ids: Set<String>, docs: Boolean) {
-        deleteIds = ArrayList(ids); deleteDocument = docs
-    }
-    fun beginRename(doc: DocumentRow) {
-        // Select only on explicit entry. Recomposition and recreation retain edits and selection.
-        renameText = TextFieldValue(doc.name, selection = TextRange(0, doc.name.length))
-        renameId = doc.id
-    }
-    fun documentBack() {
-        // The page click updates navigation before Compose replaces this callback.
-        // Forward that back to the editor session instead of clearing the detail.
-        if (vm.cardSession.value != null) {
-            vm.cardSession.value = null
-        } else if (editorPage != null) {
-            if (!editorOpenedByPageTurn && editorImportChoice == null) detailBackSession = editorSession
-        } else if (!blocked) when {
-            selecting -> exitSelection()
-            document == null && searchOpen -> { searchOpen = false; searchField.clearText() }
-            else -> vm.select(null)
-        }
-    }
-    if (deleteIds.isNotEmpty()) DeleteConfirmation(deleteIds.size, { deleteIds = arrayListOf() }, {
-        if (deleteDocument) vm.deleteDocuments(deleteIds.toSet())
-        else document?.let { vm.deletePages(it.id, deleteIds.toSet()) }
-        if (selecting) updateSelection(emptyList())
-        deleteIds = arrayListOf()
-    })
-    if (sizeOpen && document != null && pageInfo.all { it != null }) {
-        val expected = pageInfo.filterNotNull().filter { !selecting || it.page.id in active }
-            .associate { it.page.id to it.revision.id }
-        ScanDialog(onDismissRequest = { sizeOpen = false }, title = { Text(stringResource(R.string.output_original_size)) },
-            text = { Column {
-                Text(stringResource(R.string.output_batch_notice))
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Checkbox(onlyUnknown, { onlyUnknown = it })
-                    Text(stringResource(R.string.output_unknown_only))
+            LaunchedEffect(source, shareDocuments, shareSelection, targets, loadedDocuments != null) {
+                if (targets.size != shareDocuments.size) {
+                    if (loadedDocuments != null) loadError = ShareController.Error(R.string.output_failed)
+                    return@LaunchedEffect
                 }
-            } }, confirmButton = { ScanDialogAction(ScanDialogActionRole.Primary, enabled = expected.isNotEmpty(), onClick = { sizeOpen = false; vm.sizeRequest = SizeRequest(document.id, expected, onlyUnknown) }) { Text(stringResource(R.string.editor_apply)) } },
-            dismissButton = { ScanDialogAction(ScanDialogActionRole.Neutral, onClick = { sizeOpen = false }) { Text(stringResource(R.string.cancel)) } })
-    }
-    sizeRequest?.let { request ->
-        PhysicalSizeDialog(null, null, stringResource(R.string.output_original_size), { vm.sizeRequest = null }) { size ->
-            vm.sizeRequest = null
-            vm.setSizes(request, size)
-        }
-    }
-    val searchFocus = remember { FocusRequester() }
-    val cardWork = remember(cardSession, cardPdf) { CardOutputState(cardPdf) }
-    fun closeCards(session: CardSession) {
-        if (vm.cardSession.value === session) vm.cardSession.value = null
-    }
-    DocumentScaffold(
-        document = document,
-        homePreviews = homePreviews,
-        child = when {
-            homeSettings -> "settings"
-            cardSession != null -> "cards"
-            else -> null
-        },
-        onBack = {
-            if (cardSession != null) cardWork.back { closeCards(cardSession) }
-            else if (homeSettings) settingsStart = null
-            else documentBack()
-        },
-        childContent = { route ->
-            if (route == "settings") {
-                SettingsScreen(activity, handleRootBack = false) { settingsStart = null }
-            } else {
-                // Keep the outgoing entry intact until its last frame. A recreated
-                // Activity still owns the same session and must retain its images.
-                val session = remember { checkNotNull(cardSession) }
-                val work = remember { cardWork }
-                DisposableEffect(session) {
-                    onDispose {
-                        if (vm.cardSession.value !== session) session.replace(Faces())
+                try {
+                    shareContent = loadShareContent(source, targets, shareSelection.toSet().takeIf { it.isNotEmpty() })
+                    loadError = null
+                } catch (error: CancellationException) {
+                    throw error
+                } catch (error: Exception) {
+                    shareContent = null
+                    loadError = ShareController.Error(R.string.output_failed, error.localizedMessage)
+                }
+            }
+            ShareSheet(
+                content = shareContent, loadError = loadError, state = shareState,
+                onDismiss = {
+                    if (vm.share.state.value.progress != null) vm.share.cancel() else closeShare()
+                },
+                onAction = { action -> shareContent?.let { vm.share.start(source, action, it) } },
+                onSaveToFiles = {
+                    val content = shareContent
+                    if (content != null && content.pages.isNotEmpty() && !content.containsMock &&
+                        vm.share.state.value.progress == null && vm.share.state.value.handoff == null) {
+                        outputDocuments = content.documents.mapTo(arrayListOf()) { it.id }
+                        outputSelection = ArrayList(shareSelection)
+                        // Selected pages use the single-document output path, which preserves the page filter.
+                        if (outputSelection.isNotEmpty()) outputDocuments = arrayListOf()
+                        outputMode = 0
+                        closeShare()
                     }
                 }
-                CardLayoutScreen(activity, source, session, work) { closeCards(session) }
-            }
-        },
-        topBar = { document ->
-            // A search field in a predictive preview must not take focus or open the IME.
-            LaunchedEffect(searchOpen, selecting, selected) {
-                if (searchOpen && !selecting && document == null && selected == null) {
-                    searchField.edit { selection = TextRange(length) }
-                    searchFocus.requestFocus()
+            )
+        }
+        val pageInfo = pages.map { page ->
+            key(page.id) {
+                val head by remember(source, page.id) { source.documents.observeHead(page.id) }.collectAsStateWithLifecycle(null)
+                val snapshot by produceState<RenderSnapshot?>(null, source, page.id, head?.revisionId) {
+                    value = null
+                    val revision = head?.revisionId ?: return@produceState
+                    try { value = source.documents.renderSnapshot(page.id, revision) }
+                    catch (e: CancellationException) { throw e }
+                    catch (_: Exception) { value = null }
                 }
+                snapshot
             }
-            when {
-                selecting -> ScanTopBar(
-                    title = {
-                        val count = if (document == null) R.plurals.selected_documents else R.plurals.selected_pages
-                        Text(pluralStringResource(count, active.size, active.size),
-                            maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    },
-                    navigationIcon = {
-                        ScanIconButton(ScanIcon.CLOSE, stringResource(R.string.cancel),
-                            { exitSelection() }, Modifier.testTag("selection-close"), !blocked)
-                    },
-                    actions = {
-                        ScanIconButton(
-                            if (allSelected) ScanIcon.DESELECT else ScanIcon.SELECT_ALL,
-                            stringResource(if (allSelected) R.string.selection_clear_all else R.string.selection_select_all),
-                            onClick = {
-                                updateSelection(if (allSelected) active - selectableIds.toSet() else active + selectableIds)
-                            },
-                            modifier = Modifier.testTag("selection-all"),
-                            enabled = !blocked && selectableIds.isNotEmpty()
-                        )
-                        if (document != null) Box {
-                            ScanIconButton(ScanIcon.MORE, stringResource(R.string.more_actions),
-                                { menuId = document.id }, Modifier.testTag("selection-more"), !blocked)
-                            DropdownMenu(expanded = menuId == document.id, onDismissRequest = { menuId = null }) {
-                                CardMenuItem(active.isNotEmpty() && !blocked) { menuId = null; openCards() }
-                            }
+        }
+        fun openCards() {
+            val doc = document ?: return
+            val ids = initialIds(pages.map { it.id }, active.takeIf { selecting })
+            if (ids.isEmpty() || blocked) return
+            pages.getOrNull(detailGrid?.firstVisibleItemIndex ?: 0)?.let { captureDetailViewport(doc.id, it.id) }
+            vm.cardSession.value = CardSession(doc.id, ids)
+        }
+        fun openPrint(ids: Set<String>) {
+            outputDocuments = arrayListOf()
+            outputSelection = ArrayList(ids)
+            outputMode = 1
+        }
+        fun askDelete(ids: Set<String>, docs: Boolean) {
+            deleteIds = ArrayList(ids); deleteDocument = docs
+        }
+        fun beginRename(doc: DocumentRow) {
+            // Select only on explicit entry. Recomposition and recreation retain edits and selection.
+            renameText = TextFieldValue(doc.name, selection = TextRange(0, doc.name.length))
+            renameId = doc.id
+        }
+        fun documentBack() {
+            // The page click updates navigation before Compose replaces this callback.
+            // Forward that back to the editor session instead of clearing the detail.
+            if (vm.cardSession.value != null) {
+                vm.cardSession.value = null
+            } else if (editorPage != null) {
+                if (!editorOpenedByPageTurn && editorImportChoice == null) detailBackSession = editorSession
+            } else if (!blocked) when {
+                selecting -> exitSelection()
+                document == null && searchOpen -> { searchOpen = false; searchField.clearText() }
+                else -> vm.select(null)
+            }
+        }
+        if (deleteIds.isNotEmpty()) DeleteConfirmation(deleteIds.size, { deleteIds = arrayListOf() }, {
+            if (deleteDocument) vm.deleteDocuments(deleteIds.toSet())
+            else document?.let { vm.deletePages(it.id, deleteIds.toSet()) }
+            if (selecting) updateSelection(emptyList())
+            deleteIds = arrayListOf()
+        })
+        if (sizeOpen && document != null && pageInfo.all { it != null }) {
+            val expected = pageInfo.filterNotNull().filter { !selecting || it.page.id in active }
+                .associate { it.page.id to it.revision.id }
+            ScanDialog(onDismissRequest = { sizeOpen = false }, title = { Text(stringResource(R.string.output_original_size)) },
+                text = { Column {
+                    Text(stringResource(R.string.output_batch_notice))
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Checkbox(onlyUnknown, { onlyUnknown = it })
+                        Text(stringResource(R.string.output_unknown_only))
+                    }
+                } }, confirmButton = { ScanDialogAction(ScanDialogActionRole.Primary, enabled = expected.isNotEmpty(), onClick = { sizeOpen = false; vm.sizeRequest = SizeRequest(document.id, expected, onlyUnknown) }) { Text(stringResource(R.string.editor_apply)) } },
+                dismissButton = { ScanDialogAction(ScanDialogActionRole.Neutral, onClick = { sizeOpen = false }) { Text(stringResource(R.string.cancel)) } })
+        }
+        sizeRequest?.let { request ->
+            PhysicalSizeDialog(null, null, stringResource(R.string.output_original_size), { vm.sizeRequest = null }) { size ->
+                vm.sizeRequest = null
+                vm.setSizes(request, size)
+            }
+        }
+        val searchFocus = remember { FocusRequester() }
+        val cardWork = remember(cardSession, cardPdf) { CardOutputState(cardPdf) }
+        fun closeCards(session: CardSession) {
+            if (vm.cardSession.value === session) vm.cardSession.value = null
+        }
+        DocumentScaffold(
+            document = document,
+            homePreviews = homePreviews,
+            child = when {
+                homeSettings -> "settings"
+                cardSession != null -> "cards"
+                else -> null
+            },
+            onBack = {
+                if (cardSession != null) cardWork.back { closeCards(cardSession) }
+                else if (homeSettings) settingsStart = null
+                else documentBack()
+            },
+            childContent = { route ->
+                if (route == "settings") {
+                    SettingsScreen(activity, handleRootBack = false) { settingsStart = null }
+                } else {
+                    // Keep the outgoing entry intact until its last frame. A recreated
+                    // Activity still owns the same session and must retain its images.
+                    val session = remember { checkNotNull(cardSession) }
+                    val work = remember { cardWork }
+                    DisposableEffect(session) {
+                        onDispose {
+                            if (vm.cardSession.value !== session) session.replace(Faces())
                         }
-                    })
-                document == null && searchOpen -> SearchBar(
-                    inputField = {
-                        SearchBarDefaults.InputField(state = searchField,
-                            onSearch = { focusManager.clearFocus() }, expanded = false, onExpandedChange = {},
-                            placeholder = { Text(stringResource(R.string.search)) },
-                            leadingIcon = { ScanIconButton(ScanIcon.BACK, stringResource(R.string.back), { searchOpen = false; searchField.clearText() }, Modifier.testTag("search-close")) },
-                            trailingIcon = { if (search.isNotEmpty()) ScanIconButton(ScanIcon.CLOSE, stringResource(R.string.clear_search), { searchField.clearText() }) },
-                            modifier = Modifier.focusRequester(searchFocus).testTag("document-search-input"))
-                    }, expanded = false, onExpandedChange = {},
-                    modifier = Modifier.statusBarsPadding().fillMaxWidth().padding(horizontal = ScanSpacing.page)) {}
-                else -> ScanTopBar(
-                    title = {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(ScanSpacing.small)
-                        ) {
-                            if (document == null) {
-                                Box(
-                                    Modifier.size(36.dp).testTag("home-brand-icon"),
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    Image(
-                                        painter = painterResource(R.drawable.ic_home_brand_foreground),
-                                        contentDescription = null,
-                                        modifier = Modifier.requiredSize(67.2.dp)
-                                    )
+                    }
+                    CardLayoutScreen(activity, source, session, work) { closeCards(session) }
+                }
+            },
+            topBar = { document ->
+                // A search field in a predictive preview must not take focus or open the IME.
+                LaunchedEffect(searchOpen, selecting, selected) {
+                    if (searchOpen && !selecting && document == null && selected == null) {
+                        searchField.edit { selection = TextRange(length) }
+                        searchFocus.requestFocus()
+                    }
+                }
+                when {
+                    selecting -> ScanTopBar(
+                        title = {
+                            val count = if (document == null) R.plurals.selected_documents else R.plurals.selected_pages
+                            Text(pluralStringResource(count, active.size, active.size),
+                                maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        },
+                        navigationIcon = {
+                            ScanIconButton(ScanIcon.CLOSE, stringResource(R.string.cancel),
+                                { exitSelection() }, Modifier.testTag("selection-close"), !blocked)
+                        },
+                        actions = {
+                            ScanIconButton(
+                                if (allSelected) ScanIcon.DESELECT else ScanIcon.SELECT_ALL,
+                                stringResource(if (allSelected) R.string.selection_clear_all else R.string.selection_select_all),
+                                onClick = {
+                                    updateSelection(if (allSelected) active - selectableIds.toSet() else active + selectableIds)
+                                },
+                                modifier = Modifier.testTag("selection-all"),
+                                enabled = !blocked && selectableIds.isNotEmpty()
+                            )
+                            if (document != null) Box {
+                                ScanIconButton(ScanIcon.MORE, stringResource(R.string.more_actions),
+                                    { menuId = document.id }, Modifier.testTag("selection-more"), !blocked)
+                                DropdownMenu(expanded = menuId == document.id, onDismissRequest = { menuId = null }) {
+                                    CardMenuItem(active.isNotEmpty() && !blocked) { menuId = null; openCards() }
                                 }
                             }
-                            Text(document?.name ?: stringResource(R.string.app_name), maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        }
-                    },
-                    navigationIcon = { if (document != null) ScanIconButton(ScanIcon.BACK, stringResource(R.string.back), { vm.select(null) }, Modifier.testTag("document-back"), !blocked) },
-                    actions = {
-                        if (document != null) DocumentMenu(blocked, menuId == document.id, { open -> menuId = document.id.takeIf { open } },
-                            { beginRename(document) }, { askDelete(setOf(document.id), true) },
-                            cards = ::openCards, cardsEnabled = pages.isNotEmpty(),
-                            modifier = Modifier.testTag("document-more"),
-                            size = if (pages.isNotEmpty() && pageInfo.all { it != null }) ({ onlyUnknown = true; sizeOpen = true }) else null)
-                        else {
-                            ScanIconButton(ScanIcon.SEARCH, stringResource(R.string.search), { searchOpen = true }, Modifier.testTag("search-open"), !blocked)
-                            ScanIconButton(ScanIcon.SETTINGS, stringResource(R.string.settings), { settingsStart = SettingsStart.HOME.name }, Modifier.testTag("settings-open"), !blocked)
-                        }
-                    })
-            }
-        },
-        snackbarHost = { SnackbarHost(snack) },
-        bottomBar = { document ->
-            if (document != null) {
-                val canOutput = !blocked && pages.isNotEmpty() && (!selecting || active.isNotEmpty())
-                val ownBatch = runningBatchJob?.takeIf { it.documentId == document.id }
-                val conflict = if (canOutput && runningBatchJob != null && ownBatch == null)
-                    stringResource(R.string.batch_other_document) else null
-                val onConflict: (() -> Unit)? = if (conflict != null) key(document.id, runningBatchJob?.id) {
-                    // Leaving this document or finishing the task cancels even a queued hint.
-                    var requested by remember { mutableStateOf(false) }
-                    if (requested) LaunchedEffect(conflict) {
-                        snack.showSnackbar(conflict, withDismissAction = true, duration = SnackbarDuration.Short)
-                        requested = false
-                    }
-                    val request = { requested = true }
-                    request
-                } else null
-                BottomAppBar {
-                    ScanTool(
-                        ScanIcon.AI,
-                        stringResource(R.string.editor_tool_ai),
-                        {
-                            if (ownBatch != null) {
-                                activeBatchJobId = ownBatch.id
-                            } else if (runningBatchJob == null) {
-                                batchSheetSelection = ArrayList(active)
-                                batchImportChoice = null
-                                batchSheetOpen = true
+                        })
+                    document == null && searchOpen -> SearchBar(
+                        inputField = {
+                            SearchBarDefaults.InputField(state = searchField,
+                                onSearch = { focusManager.clearFocus() }, expanded = false, onExpandedChange = {},
+                                placeholder = { Text(stringResource(R.string.search)) },
+                                leadingIcon = { ScanIconButton(ScanIcon.BACK, stringResource(R.string.back), { searchOpen = false; searchField.clearText() }, Modifier.testTag("search-close")) },
+                                trailingIcon = { if (search.isNotEmpty()) ScanIconButton(ScanIcon.CLOSE, stringResource(R.string.clear_search), { searchField.clearText() }) },
+                                modifier = Modifier.focusRequester(searchFocus).testTag("document-search-input"))
+                        }, expanded = false, onExpandedChange = {},
+                        modifier = Modifier.statusBarsPadding().fillMaxWidth().padding(horizontal = ScanSpacing.page)) {}
+                    else -> ScanTopBar(
+                        title = {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(ScanSpacing.small)
+                            ) {
+                                if (document == null) {
+                                    Box(
+                                        Modifier.size(36.dp).testTag("home-brand-icon"),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Image(
+                                            painter = painterResource(R.drawable.ic_home_brand_foreground),
+                                            contentDescription = null,
+                                            modifier = Modifier.requiredSize(67.2.dp)
+                                        )
+                                    }
+                                }
+                                Text(document?.name ?: stringResource(R.string.app_name), maxLines = 1, overflow = TextOverflow.Ellipsis)
                             }
                         },
-                        Modifier.weight(1f).testTag("document-ai").semantics {
-                            if (conflict != null) stateDescription = conflict
-                        },
-                        enabled = if (ownBatch != null) !blocked else canOutput && runningBatchJob == null,
-                        onDisabledClick = onConflict
-                    )
-                    ScanTool(ScanIcon.SHARE, stringResource(R.string.output_share),
-                        { openShare(listOf(document.id), active) }, Modifier.weight(1f).testTag("document-share"), canOutput)
-                    ScanTool(ScanIcon.PRINT, stringResource(R.string.output_print), { openPrint(active) },
-                        Modifier.weight(1f).testTag("document-print"), canOutput)
-                    if (selecting) {
-                        ScanTool(ScanIcon.DELETE, stringResource(R.string.delete), { askDelete(active, false) },
-                            Modifier.weight(1f).testTag("selection-delete"), canOutput)
-                    } else {
-                        ScanTool(ScanIcon.ADD, stringResource(R.string.document_add_pages),
-                            { requestTarget = document.id; showAdd = true },
-                            Modifier.weight(1f).testTag("document-add"), !blocked, iconTint = MaterialTheme.colorScheme.primary,
-                            compactLabel = stringResource(R.string.document_add_compact))
-                    }
+                        navigationIcon = { if (document != null) ScanIconButton(ScanIcon.BACK, stringResource(R.string.back), { vm.select(null) }, Modifier.testTag("document-back"), !blocked) },
+                        actions = {
+                            if (document != null) DocumentMenu(blocked, menuId == document.id, { open -> menuId = document.id.takeIf { open } },
+                                { beginRename(document) }, { askDelete(setOf(document.id), true) },
+                                cards = ::openCards, cardsEnabled = pages.isNotEmpty(),
+                                modifier = Modifier.testTag("document-more"),
+                                size = if (pages.isNotEmpty() && pageInfo.all { it != null }) ({ onlyUnknown = true; sizeOpen = true }) else null)
+                            else {
+                                ScanIconButton(ScanIcon.SEARCH, stringResource(R.string.search), { searchOpen = true }, Modifier.testTag("search-open"), !blocked)
+                                ScanIconButton(ScanIcon.SETTINGS, stringResource(R.string.settings), { settingsStart = SettingsStart.HOME.name }, Modifier.testTag("settings-open"), !blocked)
+                            }
+                        })
                 }
-            } else {
-                val toolbarProgress = homeControls.value.coerceAtLeast(0f)
-                Box(Modifier.fillMaxWidth().windowInsetsPadding(
-                    BottomAppBarDefaults.windowInsets.only(WindowInsetsSides.Bottom)
-                )) {
-                    if (toolbarProgress > 0f) {
-                        BottomAppBar(
-                            modifier = Modifier.testTag("home-selection-toolbar").clipToBounds().layout { measurable, constraints ->
-                                val bar = measurable.measure(constraints)
-                                val height = (bar.height * toolbarProgress).roundToInt()
-                                layout(bar.width, height) { bar.placeRelative(0, 0) }
+            },
+            snackbarHost = { SnackbarHost(snack) },
+            bottomBar = { document ->
+                if (document != null) {
+                    val canOutput = !blocked && pages.isNotEmpty() && (!selecting || active.isNotEmpty())
+                    val ownBatch = runningBatchJob?.takeIf { it.documentId == document.id }
+                    val conflict = if (canOutput && runningBatchJob != null && ownBatch == null)
+                        stringResource(R.string.batch_other_document) else null
+                    val onConflict: (() -> Unit)? = if (conflict != null) key(document.id, runningBatchJob?.id) {
+                        // Leaving this document or finishing the task cancels even a queued hint.
+                        var requested by remember { mutableStateOf(false) }
+                        if (requested) LaunchedEffect(conflict) {
+                            snack.showSnackbar(conflict, withDismissAction = true, duration = SnackbarDuration.Short)
+                            requested = false
+                        }
+                        val request = { requested = true }
+                        request
+                    } else null
+                    BottomAppBar {
+                        ScanTool(
+                            ScanIcon.AI,
+                            stringResource(R.string.editor_tool_ai),
+                            {
+                                if (ownBatch != null) {
+                                    activeBatchJobId = ownBatch.id
+                                } else if (runningBatchJob == null) {
+                                    batchSheetSelection = ArrayList(active)
+                                    batchImportChoice = null
+                                    batchSheetOpen = true
+                                }
                             },
-                            windowInsets = BottomAppBarDefaults.windowInsets.only(WindowInsetsSides.Horizontal)
-                        ) {
-                            ScanTool(ScanIcon.SHARE, stringResource(R.string.output_share),
-                                { openShare(sortedDocuments.filter { it.id in active }.map { it.id }) },
-                                Modifier.weight(1f).testTag("home-selection-share"), selecting && active.isNotEmpty() && !blocked)
-                            ScanTool(ScanIcon.DELETE, stringResource(R.string.delete), { askDelete(active, true) },
-                                Modifier.weight(1f).testTag("selection-delete"), selecting && active.isNotEmpty() && !blocked)
-                        }
-                    }
-                }
-            }
-        },
-        floatingActionButton = { document ->
-            val fabProgress = -homeControls.value
-            if (!blocked && document == null && fabProgress > 0f) {
-                Row(
-                    modifier = Modifier.graphicsLayer {
-                        alpha = fabProgress
-                        scaleX = fabProgress
-                        scaleY = fabProgress
-                    }.testTag("home-fabs"),
-                    horizontalArrangement = Arrangement.spacedBy(ScanSpacing.small),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    SmallFloatingActionButton(onClick = {
-                        if (!selecting) { requestTarget = null; showAdd = true }
-                    }, modifier = Modifier.minimumInteractiveComponentSize().testTag("import-sources")) {
-                        ScanGlyph(ScanIcon.IMAGES, stringResource(R.string.import_sources))
-                    }
-                    ExtendedFloatingActionButton(onClick = {
-                        if (!selecting) {
-                            requestTarget = null
-                            if (prefs.settings.scanner == ScannerChoice.GOOGLE) startScanner() else startCamera()
-                        }
-                    }, text = { Text(stringResource(R.string.scan)) }, icon = { ScanGlyph(ScanIcon.SCAN) })
-                }
-            }
-        }
-    ) { document, padding ->
-        Column(Modifier.fillMaxSize().padding(padding).padding(horizontal = ScanSpacing.page)) {
-            if (blocked) LinearProgressIndicator(Modifier.fillMaxWidth())
-            pausedExternalRequests.firstOrNull()?.let { request ->
-                TextButton(
-                    onClick = { vm.externalImports.retry(request) },
-                    modifier = Modifier.testTag("retry-external-import")
-                ) {
-                    Text(stringResource(R.string.external_import_retry_paused, pausedExternalRequests.size))
-                }
-            }
-            if (failedCount > 0) Text(stringResource(R.string.failed_imports, failedCount),
-                color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(vertical = ScanSpacing.small))
-            if (bannerJob != null && !selecting) {
-                BatchStatusBanner(bannerJob, source.batch.liveProgress,
-                    onOpen = { activeBatchJobId = bannerJob.id },
-                    onDismiss = { acknowledgeResult(bannerJob.id) })
-            }
-            val totalRecoverableCount = recoverable.size + actionableBatchJobs.size
-            if (document == null && totalRecoverableCount > 0 && !selecting) {
-                FilledTonalButton(onClick = { showRecovery = true }, enabled = !blocked,
-                    modifier = Modifier.fillMaxWidth().testTag("recover-drafts")) {
-                    Text(
-                        if (actionableBatchJobs.isNotEmpty()) {
-                            stringResource(R.string.recover_center_count, totalRecoverableCount)
+                            Modifier.weight(1f).testTag("document-ai").semantics {
+                                if (conflict != null) stateDescription = conflict
+                            },
+                            enabled = if (ownBatch != null) !blocked else canOutput && runningBatchJob == null,
+                            onDisabledClick = onConflict
+                        )
+                        ScanTool(ScanIcon.SHARE, stringResource(R.string.output_share),
+                            { openShare(listOf(document.id), active) }, Modifier.weight(1f).testTag("document-share"), canOutput)
+                        ScanTool(ScanIcon.PRINT, stringResource(R.string.output_print), { openPrint(active) },
+                            Modifier.weight(1f).testTag("document-print"), canOutput)
+                        if (selecting) {
+                            ScanTool(ScanIcon.DELETE, stringResource(R.string.delete), { askDelete(active, false) },
+                                Modifier.weight(1f).testTag("selection-delete"), canOutput)
                         } else {
-                            stringResource(R.string.recover_drafts_count, recoverable.size)
+                            ScanTool(ScanIcon.ADD, stringResource(R.string.document_add_pages),
+                                { requestTarget = document.id; showAdd = true },
+                                Modifier.weight(1f).testTag("document-add"), !blocked, iconTint = MaterialTheme.colorScheme.primary,
+                                compactLabel = stringResource(R.string.document_add_compact))
                         }
-                    )
-                }
-            }
-            if (document == null) {
-                Row(Modifier.fillMaxWidth().heightIn(min = ScanSpacing.touch), horizontalArrangement = Arrangement.End) {
-                    if (!selecting) {
-                        Box {
-                            ScanIconButton(ScanIcon.SORT, stringResource(R.string.sort_documents), { sortOpen = true }, Modifier.testTag("sort-open"))
-                            DropdownMenu(expanded = sortOpen, onDismissRequest = { sortOpen = false }) {
-                                listOf(false to R.string.sort_recent, true to R.string.sort_name).forEach { (byName, label) ->
-                                    DropdownMenuItem(text = { Text(stringResource(label)) }, onClick = {
-                                        prefs.update { it.copy(homeSortByName = byName) }
-                                        sortOpen = false
-                                    },
-                                        leadingIcon = { if (sortName == byName) ScanGlyph(ScanIcon.CHECK) })
-                                }
+                    }
+                } else {
+                    val toolbarProgress = homeControls.value.coerceAtLeast(0f)
+                    Box(Modifier.fillMaxWidth().windowInsetsPadding(
+                        BottomAppBarDefaults.windowInsets.only(WindowInsetsSides.Bottom)
+                    )) {
+                        if (toolbarProgress > 0f) {
+                            BottomAppBar(
+                                modifier = Modifier.testTag("home-selection-toolbar").clipToBounds().layout { measurable, constraints ->
+                                    val bar = measurable.measure(constraints)
+                                    val height = (bar.height * toolbarProgress).roundToInt()
+                                    layout(bar.width, height) { bar.placeRelative(0, 0) }
+                                },
+                                windowInsets = BottomAppBarDefaults.windowInsets.only(WindowInsetsSides.Horizontal)
+                            ) {
+                                ScanTool(ScanIcon.SHARE, stringResource(R.string.output_share),
+                                    { openShare(sortedDocuments.filter { it.id in active }.map { it.id }) },
+                                    Modifier.weight(1f).testTag("home-selection-share"), selecting && active.isNotEmpty() && !blocked)
+                                ScanTool(ScanIcon.DELETE, stringResource(R.string.delete), { askDelete(active, true) },
+                                    Modifier.weight(1f).testTag("selection-delete"), selecting && active.isNotEmpty() && !blocked)
                             }
                         }
-                        ScanIconButton(
-                            if (grid) ScanIcon.LIST else ScanIcon.GRID,
-                            stringResource(if (grid) R.string.list_view else R.string.grid_view),
-                            { prefs.update { it.copy(homeGrid = !it.homeGrid) } },
-                            Modifier.testTag("layout-toggle")
+                    }
+                }
+            },
+            floatingActionButton = { document ->
+                val fabProgress = -homeControls.value
+                if (!blocked && document == null && fabProgress > 0f) {
+                    Row(
+                        modifier = Modifier.graphicsLayer {
+                            alpha = fabProgress
+                            scaleX = fabProgress
+                            scaleY = fabProgress
+                        }.testTag("home-fabs"),
+                        horizontalArrangement = Arrangement.spacedBy(ScanSpacing.small),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        SmallFloatingActionButton(onClick = {
+                            if (!selecting) { requestTarget = null; showAdd = true }
+                        }, modifier = Modifier.minimumInteractiveComponentSize().testTag("import-sources")) {
+                            ScanGlyph(ScanIcon.IMAGES, stringResource(R.string.import_sources))
+                        }
+                        ExtendedFloatingActionButton(onClick = {
+                            if (!selecting) {
+                                requestTarget = null
+                                if (prefs.settings.scanner == ScannerChoice.GOOGLE) startScanner() else startCamera()
+                            }
+                        }, text = { Text(stringResource(R.string.scan)) }, icon = { ScanGlyph(ScanIcon.SCAN) })
+                    }
+                }
+            }
+        ) { document, padding ->
+            Column(Modifier.fillMaxSize().padding(padding).padding(horizontal = ScanSpacing.page)) {
+                if (blocked) LinearProgressIndicator(Modifier.fillMaxWidth())
+                pausedExternalRequests.firstOrNull()?.let { request ->
+                    TextButton(
+                        onClick = { vm.externalImports.retry(request) },
+                        modifier = Modifier.testTag("retry-external-import")
+                    ) {
+                        Text(stringResource(R.string.external_import_retry_paused, pausedExternalRequests.size))
+                    }
+                }
+                if (failedCount > 0) Text(stringResource(R.string.failed_imports, failedCount),
+                    color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(vertical = ScanSpacing.small))
+                if (bannerJob != null && !selecting) {
+                    BatchStatusBanner(bannerJob, source.batch.liveProgress,
+                        onOpen = { activeBatchJobId = bannerJob.id },
+                        onDismiss = { acknowledgeResult(bannerJob.id) })
+                }
+                val totalRecoverableCount = recoverable.size + actionableBatchJobs.size
+                if (document == null && totalRecoverableCount > 0 && !selecting) {
+                    FilledTonalButton(onClick = { showRecovery = true }, enabled = !blocked,
+                        modifier = Modifier.fillMaxWidth().testTag("recover-drafts")) {
+                        Text(
+                            if (actionableBatchJobs.isNotEmpty()) {
+                                stringResource(R.string.recover_center_count, totalRecoverableCount)
+                            } else {
+                                stringResource(R.string.recover_drafts_count, recoverable.size)
+                            }
                         )
                     }
                 }
-                val navigation = BottomAppBarDefaults.windowInsets.asPaddingValues()
-                val contentPadding = remember(padding, navigation) {
-                    // Read Scaffold's measured inset during lazy layout. The bar takes over
-                    // the FAB space only as it rises, including when motion reverses.
-                    object : PaddingValues by PaddingValues(0.dp) {
-                        override fun calculateBottomPadding(): Dp {
-                            val bar = padding.calculateBottomPadding() - navigation.calculateBottomPadding()
-                            return (96.dp - bar.coerceAtLeast(0.dp)).coerceAtLeast(ScanSpacing.page)
-                        }
-                    }
-                }
-                DocumentList(source, visibleDocuments, blocked, search, grid, homeGrid, homeList, contentPadding, selecting, active, menuId, { menuId = it },
-                    select = { if (selecting) toggle(it) else vm.select(it) }, toggle = toggle,
-                    rename = ::beginRename, share = { openShare(listOf(it.id)) }, delete = { askDelete(setOf(it.id), true) })
-            } else {
-                val sizes = pageInfo.filterNotNull().map { it.geometry.physicalWidthMm to it.geometry.physicalHeightMm }.distinct()
-                val count = stringResource(R.string.page_count, pages.size)
-                val sizeText = when {
-                    pageInfo.any { it == null } -> null
-                    sizes.size > 1 -> stringResource(R.string.mixed_sizes)
-                    else -> sizes.singleOrNull()?.let { (w, h) -> if (w != null && h != null) paperLabel(w, h) else null }
-                }
-                Row(Modifier.fillMaxWidth().padding(vertical = ScanSpacing.small), verticalAlignment = Alignment.CenterVertically) {
-                    Text(if (sizeText == null) count else "$count · $sizeText",
-                        Modifier.weight(1f).testTag("detail-summary"), style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    if (recoverableScope.isNotEmpty() || recoverableJobsScope.isNotEmpty() || document.draft) {
-                        TextButton(
-                            onClick = { showRecovery = true },
-                            enabled = recoverableScope.isNotEmpty() || recoverableJobsScope.isNotEmpty(),
-                            modifier = Modifier.testTag("detail-recover")
-                        ) {
-                            Text(
-                                if (recoverableJobsScope.isNotEmpty()) stringResource(R.string.recover_center_count, totalRecoverableCount)
-                                else stringResource(R.string.import_draft)
+                if (document == null) {
+                    Row(Modifier.fillMaxWidth().heightIn(min = ScanSpacing.touch), horizontalArrangement = Arrangement.End) {
+                        if (!selecting) {
+                            Box {
+                                ScanIconButton(ScanIcon.SORT, stringResource(R.string.sort_documents), { sortOpen = true }, Modifier.testTag("sort-open"))
+                                DropdownMenu(expanded = sortOpen, onDismissRequest = { sortOpen = false }) {
+                                    listOf(false to R.string.sort_recent, true to R.string.sort_name).forEach { (byName, label) ->
+                                        DropdownMenuItem(text = { Text(stringResource(label)) }, onClick = {
+                                            prefs.update { it.copy(homeSortByName = byName) }
+                                            sortOpen = false
+                                        },
+                                            leadingIcon = { if (sortName == byName) ScanGlyph(ScanIcon.CHECK) })
+                                    }
+                                }
+                            }
+                            ScanIconButton(
+                                if (grid) ScanIcon.LIST else ScanIcon.GRID,
+                                stringResource(if (grid) R.string.list_view else R.string.grid_view),
+                                { prefs.update { it.copy(homeGrid = !it.homeGrid) } },
+                                Modifier.testTag("layout-toggle")
                             )
                         }
                     }
-                }
-                val editorVm: EditorViewModel = viewModel(key = "page-editor")
-                if (detailGrid != null) PageList(source, document, pages, pageInfo, blocked, selecting, active, vm, detailGrid, toggle) { pageId, thumbnail ->
-                    captureDetailViewport(document.id, pageId)
-                    setEditorPageHint(pages.map { it.id }, pageId)
-                    editorImportChoice = null
-                    editorSession = UUID.randomUUID().toString()
-                    val entry = thumbnail?.let { EditorEntryPreview(editorSession, it) }
-                    editorEntryPreview = entry
-                    editorPage = pageId
-                    if (entry != null) editorVm.open(pageId, editorSession, initialPageIds = editorPageIds, entryPreview = entry)
-                }
-            }
-        }
-    }
-    // Only intercept local modes. A normal detail pop belongs to ScanPageDisplay.
-    BackHandler(enabled = cardSession == null && !homeSettings &&
-        (selecting || (document == null && (searchOpen || selected != null)) ||
-            (document != null && blocked))) { documentBack() }
-    BackHandler(enabled = cardSession != null && cardWork.busy) {
-        cardWork.back {}
-    }
-    // A restored selection must never temporarily become an all-pages operation.
-    if (batchSheetOpen && document != null &&
-        batchSheetSelection.all { id -> pages.any { it.id == id } }) {
-        val selectedIds = batchSheetSelection.filter { id -> pages.any { it.id == id } }.toSet()
-        val targetPages = if (selectedIds.isEmpty()) pages else pages.filter { it.id in selectedIds }
-        val draftIdsInScope = recoverable.filter { it.documentId == document.id }.map { it.pageId }.toSet()
-        val draftCountInScope = targetPages.count { it.id in draftIdsInScope }
-        val batchStartFailedText = stringResource(R.string.batch_start_failed)
-        val batchScaleLimitText = stringResource(R.string.quality_pixel_limit)
-        BatchAiSheet(
-            source = source,
-            totalTargetPages = targetPages.size,
-            isSelectionScope = selectedIds.isNotEmpty(),
-            draftCountInScope = draftCountInScope,
-            hasActiveBatchJob = runningBatchJob != null,
-            importChoice = batchImportChoice,
-            onChoiceChanged = { choice ->
-                if (batchImportChoice != null) batchImportChoice = choice
-                else source.aiPreferences.setChoice(choice)
-            },
-            onDismiss = { batchSheetOpen = false; batchImportChoice = null },
-            onOpenSettings = { start -> settingsStart = start.name },
-            onStartBatch = { params ->
-                batchSheetOpen = false
-                batchImportChoice = null
-                exitSelection()
-                scope.launch {
-                    try {
-                        val job = source.batch.createJob(
-                            documentId = document.id,
-                            selectedPageIds = selectedIds.takeIf { it.isNotEmpty() },
-                            parameters = params
-                        )
-                        bannerJobId = job.id
-                        val launched = source.batch.launchJobInForeground(activity, job.id)
-                        activeBatchJobId = job.id
-                        if (launched.isFailure) {
-                            snack.showSnackbar(fgsStartFailedText, withDismissAction = true)
+                    val navigation = BottomAppBarDefaults.windowInsets.asPaddingValues()
+                    val contentPadding = remember(padding, navigation) {
+                        // Read Scaffold's measured inset during lazy layout. The bar takes over
+                        // the FAB space only as it rises, including when motion reverses.
+                        object : PaddingValues by PaddingValues(0.dp) {
+                            override fun calculateBottomPadding(): Dp {
+                                val bar = padding.calculateBottomPadding() - navigation.calculateBottomPadding()
+                                return (96.dp - bar.coerceAtLeast(0.dp)).coerceAtLeast(ScanSpacing.page)
+                            }
                         }
-                    } catch (error: com.kitsunescan.engine.ai.InferencePixelLimitException) {
-                        snack.showSnackbar(batchScaleLimitText, withDismissAction = true)
-                    } catch (_: Exception) {
-                        snack.showSnackbar(batchStartFailedText, withDismissAction = true)
+                    }
+                    DocumentList(source, visibleDocuments, blocked, search, grid, homeGrid, homeList, contentPadding, selecting, active, menuId, { menuId = it },
+                        select = { if (selecting) toggle(it) else vm.select(it) }, toggle = toggle,
+                        rename = ::beginRename, share = { openShare(listOf(it.id)) }, delete = { askDelete(setOf(it.id), true) })
+                } else {
+                    val sizes = pageInfo.filterNotNull().map { it.geometry.physicalWidthMm to it.geometry.physicalHeightMm }.distinct()
+                    val count = stringResource(R.string.page_count, pages.size)
+                    val sizeText = when {
+                        pageInfo.any { it == null } -> null
+                        sizes.size > 1 -> stringResource(R.string.mixed_sizes)
+                        else -> sizes.singleOrNull()?.let { (w, h) -> if (w != null && h != null) paperLabel(w, h) else null }
+                    }
+                    Row(Modifier.fillMaxWidth().padding(vertical = ScanSpacing.small), verticalAlignment = Alignment.CenterVertically) {
+                        Text(if (sizeText == null) count else "$count · $sizeText",
+                            Modifier.weight(1f).testTag("detail-summary"), style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        if (recoverableScope.isNotEmpty() || recoverableJobsScope.isNotEmpty() || document.draft) {
+                            TextButton(
+                                onClick = { showRecovery = true },
+                                enabled = recoverableScope.isNotEmpty() || recoverableJobsScope.isNotEmpty(),
+                                modifier = Modifier.testTag("detail-recover")
+                            ) {
+                                Text(
+                                    if (recoverableJobsScope.isNotEmpty()) stringResource(R.string.recover_center_count, totalRecoverableCount)
+                                    else stringResource(R.string.import_draft)
+                                )
+                            }
+                        }
+                    }
+                    val editorVm: EditorViewModel = viewModel(key = "page-editor")
+                    if (detailGrid != null) PageList(source, document, pages, pageInfo, blocked, selecting, active, vm, detailGrid, toggle) { pageId, thumbnail ->
+                        captureDetailViewport(document.id, pageId)
+                        setEditorPageHint(pages.map { it.id }, pageId)
+                        editorImportChoice = null
+                        editorSession = UUID.randomUUID().toString()
+                        val entry = thumbnail?.let { EditorEntryPreview(editorSession, it) }
+                        if (entry != null) motion = EditorImageMotion(pageId, entering = true)
+                        editorEntryPreview = entry
+                        editorPage = pageId
+                        if (entry != null) editorVm.open(pageId, editorSession, initialPageIds = editorPageIds, entryPreview = entry)
                     }
                 }
             }
-        )
+        }
+        // Only intercept local modes. A normal detail pop belongs to ScanPageDisplay.
+        BackHandler(enabled = cardSession == null && !homeSettings &&
+            (selecting || (document == null && (searchOpen || selected != null)) ||
+                (document != null && blocked))) { documentBack() }
+        BackHandler(enabled = cardSession != null && cardWork.busy) {
+            cardWork.back {}
+        }
+        // A restored selection must never temporarily become an all-pages operation.
+        if (batchSheetOpen && document != null &&
+            batchSheetSelection.all { id -> pages.any { it.id == id } }) {
+            val selectedIds = batchSheetSelection.filter { id -> pages.any { it.id == id } }.toSet()
+            val targetPages = if (selectedIds.isEmpty()) pages else pages.filter { it.id in selectedIds }
+            val draftIdsInScope = recoverable.filter { it.documentId == document.id }.map { it.pageId }.toSet()
+            val draftCountInScope = targetPages.count { it.id in draftIdsInScope }
+            val batchStartFailedText = stringResource(R.string.batch_start_failed)
+            val batchScaleLimitText = stringResource(R.string.quality_pixel_limit)
+            BatchAiSheet(
+                source = source,
+                totalTargetPages = targetPages.size,
+                isSelectionScope = selectedIds.isNotEmpty(),
+                draftCountInScope = draftCountInScope,
+                hasActiveBatchJob = runningBatchJob != null,
+                importChoice = batchImportChoice,
+                onChoiceChanged = { choice ->
+                    if (batchImportChoice != null) batchImportChoice = choice
+                    else source.aiPreferences.setChoice(choice)
+                },
+                onDismiss = { batchSheetOpen = false; batchImportChoice = null },
+                onOpenSettings = { start -> settingsStart = start.name },
+                onStartBatch = { params ->
+                    batchSheetOpen = false
+                    batchImportChoice = null
+                    exitSelection()
+                    scope.launch {
+                        try {
+                            val job = source.batch.createJob(
+                                documentId = document.id,
+                                selectedPageIds = selectedIds.takeIf { it.isNotEmpty() },
+                                parameters = params
+                            )
+                            bannerJobId = job.id
+                            val launched = source.batch.launchJobInForeground(activity, job.id)
+                            activeBatchJobId = job.id
+                            if (launched.isFailure) {
+                                snack.showSnackbar(fgsStartFailedText, withDismissAction = true)
+                            }
+                        } catch (error: com.kitsunescan.engine.ai.InferencePixelLimitException) {
+                            snack.showSnackbar(batchScaleLimitText, withDismissAction = true)
+                        } catch (_: Exception) {
+                            snack.showSnackbar(batchStartFailedText, withDismissAction = true)
+                        }
+                    }
+                }
+            )
+        }
+    }
+
+    // Keep the editor in the same slot during preview and cancellation.
+    CompositionLocalProvider(LocalEditorMotion provides motion) {
+        Box(Modifier.fillMaxSize()) {
+            if (editing == null || motion != null) {
+                Box(if (editing == null) Modifier else Modifier.clearAndSetSemantics {}) { DocumentLayer() }
+            }
+            if (editing != null) {
+                val activeSession = editorSession
+                val editorVm: EditorViewModel = viewModel(key = "page-editor")
+                EditorLayer(motion) {
+                    editorInterface.SaveableStateProvider("page-editor") {
+                        EditorScreen(
+                            pageId = editing,
+                            onMotion = { motion = it },
+                            session = activeSession,
+                            entryPreview = editorEntryPreview?.takeIf { it.session == activeSession },
+                            openedByPageTurn = editorOpenedByPageTurn,
+                            detailBackRequested = detailBackSession == activeSession,
+                            onDetailBackConsumed = {
+                                if (detailBackSession == activeSession) detailBackSession = null
+                            },
+                            initialImportChoice = editorImportChoice,
+                            initialPageIds = editorPageIds,
+                            initialPagePosition = editorPagePosition,
+                            initialPageTotal = editorPageTotal,
+                            onInitialHandwritingConsumed = { editorImportChoice = null },
+                            hasActiveBatchJob = runningBatchJob != null,
+                            close = closeEditor@{ target ->
+                                if (editorSession != activeSession || editorPage != editing) return@closeEditor
+                                if (detailBackSession == activeSession) detailBackSession = null
+                                editorEntryPreview?.clear()
+                                editorEntryPreview = null
+                                editorImportChoice = null
+                                if (target != null) {
+                                    val latestPages = editorVm.state.value.pageIds
+                                    val knownPages = latestPages.takeIf { target in it } ?: editorPageIds.takeIf { target in it }.orEmpty()
+                                    setEditorPageHint(knownPages, target)
+                                    editorSession = UUID.randomUUID().toString()
+                                } else {
+                                    // Internal page turns leave the entry viewport untouched.
+                                    detailViewport = detailViewport?.copy(targetPageId = editing)
+                                    editorInterface.removeState("page-editor")
+                                    clearEditorPageHint()
+                                }
+                                editorOpenedByPageTurn = target != null
+                                motion = null
+                                editorPage = target
+                            },
+                            openSettings = { start -> settingsStart = start.name },
+                            vm = editorVm
+                        )
+                    }
+                }
+            }
+        }
     }
 }
 

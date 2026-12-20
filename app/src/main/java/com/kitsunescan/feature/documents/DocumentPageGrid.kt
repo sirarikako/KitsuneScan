@@ -30,6 +30,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.toOffset
 import androidx.compose.ui.zIndex
 import com.kitsunescan.R
+import com.kitsunescan.feature.editor.thumbnailMotion
 import com.kitsunescan.core.data.*
 import com.kitsunescan.core.designsystem.ScanIcon
 import com.kitsunescan.core.designsystem.ScanSpacing
@@ -299,7 +300,7 @@ internal fun ColumnScope.PageList(
                             }
                         }
                     } ?: Modifier
-                    PageThumbnail(thumbnail, Modifier.fillMaxSize().then(thumbnailProbe))
+                    PageThumbnail(thumbnail, Modifier.fillMaxSize().thumbnailMotion(page.id).then(thumbnailProbe))
                     val badge = Modifier.padding(ScanSpacing.small)
                         .background(MaterialTheme.colorScheme.surface.copy(alpha = .9f), CircleShape)
                     Box(Modifier.align(Alignment.BottomStart).then(badge).defaultMinSize(24.dp, 24.dp),

@@ -2,6 +2,10 @@ package com.kitsunescan.feature.editor
 
 import com.kitsunescan.engine.ai.ProcessingChoice
 import androidx.activity.compose.BackHandler
+import androidx.activity.BackEventCompat
+import androidx.activity.compose.PredictiveBackHandler
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.flow.first
 import androidx.navigation3.runtime.NavEntry
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -41,7 +45,8 @@ internal fun EditorScreen(
     entryPreview: EditorEntryPreview? = null,
     openedByPageTurn: Boolean = false,
     detailBackRequested: Boolean = false,
-    onDetailBackConsumed: () -> Unit = {}
+    onDetailBackConsumed: () -> Unit = {},
+    onMotion: (EditorImageMotion?) -> Unit = {}
 ) {
     val state by vm.state.collectAsStateWithLifecycle()
     val compareState = rememberSaveableStateHolder()
@@ -68,10 +73,24 @@ internal fun EditorScreen(
         }
     }
     var destination by rememberSaveable(session) { mutableStateOf<String?>(null) }
-    LaunchedEffect(session, sessionReady, displayState.closed) {
-        if (sessionReady && displayState.closed && vm.takeClose(session, pageId)) {
-            close(destination)
+    val motion = LocalEditorMotion.current
+    val latestMotion by rememberUpdatedState(motion)
+    val latestClose by rememberUpdatedState(close)
+    LaunchedEffect(session, motion) {
+        if (motion?.entering == true) {
+            motion.settle(1f)
+            if (latestMotion === motion) onMotion(null)
         }
+    }
+    // S13 leaves directly without first popping Compare to the draft entry.
+    LaunchedEffect(session, pageId) {
+        val finished = vm.state.first { it.sessionId == session && it.pageId == pageId && it.closed }
+        if (destination == null && finished.bitmap != null && !finished.previewFailed) {
+            val exit = latestMotion?.takeUnless { it.entering } ?: EditorImageMotion(pageId, false)
+            onMotion(exit)
+            exit.settle(0f)
+        }
+        if (vm.takeClose(session, pageId)) latestClose(destination)
     }
     var askExit by rememberSaveable(session) { mutableStateOf(false) }
     val workspace = displayState.workspace
@@ -235,8 +254,36 @@ internal fun EditorScreen(
         }
     }
 
-    BackHandler(enabled = displayState.handlesDraftBack) {
-        back()
+    val predictive = sessionReady && displayState.canNavigateDraft && !displayState.dirty &&
+        workspace == EditorWorkspace.main && displayState.bitmap != null && !displayState.previewFailed &&
+        !askExit && !sizeOpen && pageTurn == null && motion?.entering != true
+    BackHandler(enabled = displayState.handlesDraftBack && !predictive) { back() }
+    val currentBack by rememberUpdatedState { back() }
+    PredictiveBackHandler(enabled = predictive) { events ->
+        var gesture: EditorImageMotion? = null
+        try {
+            events.collect { event ->
+                if (event.swipeEdge == BackEventCompat.EDGE_LEFT || event.swipeEdge == BackEventCompat.EDGE_RIGHT) {
+                    val preview = gesture ?: EditorImageMotion(pageId, false).also {
+                        gesture = it
+                        onMotion(it)
+                    }
+                    preview.seek(event.progress)
+                }
+            }
+            currentBack()
+        } catch (cancelled: CancellationException) {
+            gesture?.let { preview ->
+                snackScope.launch {
+                    preview.settle(1f)
+                    if (latestMotion === preview) onMotion(null)
+                }
+            }
+            throw cancelled
+        }
+    }
+    LaunchedEffect(displayState.errorNonce) {
+        if (displayState.error && !displayState.closed && motion?.entering == false) onMotion(null)
     }
 
     displayState.run?.let { run ->

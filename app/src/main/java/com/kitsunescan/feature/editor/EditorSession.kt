@@ -123,7 +123,8 @@ internal data class EditorState(
     val candidateSession: CandidateSession? = null,
     val pendingImportChoice: ProcessingChoice? = null,
     val initialHandwritingHandledSession: String? = null,
-    val importChoice: ProcessingChoice? = null
+    val importChoice: ProcessingChoice? = null,
+    val finishingDraft: Boolean = false
 ) {
     val parameters get() = tool as? ParameterEditSession
     val renderInput get() = snapshot?.let { parameters?.snapshot(it) ?: it }

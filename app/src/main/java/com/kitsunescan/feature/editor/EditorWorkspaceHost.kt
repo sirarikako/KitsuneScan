@@ -161,6 +161,7 @@ internal class WorkspaceVisit(
     private var sourceUse by mutableStateOf(SourceUse.WAITING)
     val prefersSourceDetail get() = sourceUse == SourceUse.DETAIL
     val canReleaseSource get() = sourceUse == SourceUse.FINISHED
+    var navigation by mutableStateOf<EditorImageMotion?>(null)
     var paintedImage: Rect? = null
     var paintedIdentity: PreviewIdentity? = null
     var paintedRasterId: Int? = null
@@ -221,7 +222,9 @@ internal class WorkspaceVisit(
             guides != null -> target.copy(layers = target.layers + guides.layers)
             else -> target
         }
-        with(scope) {
+        val motion = navigation
+        if (recordForTransition || motion?.entering == true) motion?.capture(visible)
+        if (motion?.moving != true) with(scope) {
             translate(-frame.viewport.left, -frame.viewport.top) { visible.draw(this) }
         }
         paintedIdentity = visible.identity
@@ -425,7 +428,9 @@ private fun WorkspaceShell(scene: WorkspaceScene, slots: WorkspaceSlots, snackba
     }
     val layers = if (visit.interactive) listOf(Chrome(slots, 1f)) else
         outgoingChrome.map { it.copy(alpha = it.alpha * (1f - progress)) } + Chrome(slots, progress)
+    val motion = LocalEditorMotion.current
     SideEffect {
+        visit.navigation = motion.takeIf { visit.mode == WorkspaceVisualMode.EDITOR }
         scene.previousMode = slots.mode
         if (visit.interactive && outgoingChrome.isNotEmpty()) outgoingChrome = emptyList()
         visit.identity = slots.identity
