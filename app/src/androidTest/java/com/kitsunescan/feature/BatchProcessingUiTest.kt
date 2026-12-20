@@ -2,6 +2,7 @@ package com.kitsunescan.feature
 
 import android.graphics.Bitmap
 import android.graphics.Color
+import androidx.activity.BackEventCompat
 import androidx.compose.ui.test.*
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
@@ -329,7 +330,29 @@ class BatchProcessingUiTest {
         awaitResult(R.string.batch_status_completed)
         click("batch-status-banner")
         awaitEnabled("batch-close")
-        click("batch-back")
+        val dispatcher = ui.activity.onBackPressedDispatcher
+        val arrow = ui.onNodeWithTag("batch-back")
+        val origin = arrow.fetchSemanticsNode().positionInRoot.x
+        for (edge in listOf(BackEventCompat.EDGE_LEFT, BackEventCompat.EDGE_RIGHT)) {
+            val left = edge == BackEventCompat.EDGE_LEFT
+            ui.runOnIdle {
+                dispatcher.dispatchOnBackStarted(BackEventCompat(if (left) 0f else 900f, 120f, 0f, edge))
+            }
+            ui.runOnIdle {
+                dispatcher.dispatchOnBackProgressed(BackEventCompat(if (left) 200f else 700f, 120f, 0.5f, edge))
+            }
+            val x = arrow.fetchSemanticsNode().positionInRoot.x
+            assertTrue(if (left) x > origin else x < origin)
+            ui.onNodeWithTag("batch-status-banner").assertExists()
+            if (left) {
+                ui.runOnIdle { dispatcher.dispatchOnBackCancelled() }
+                assertEquals(origin, arrow.fetchSemanticsNode().positionInRoot.x, 1f)
+                ui.onNodeWithTag("batch-close").assertIsDisplayed()
+            } else {
+                ui.runOnIdle { dispatcher.onBackPressed() }
+            }
+        }
+        arrow.assertDoesNotExist()
         awaitResult(R.string.batch_status_completed)
         ui.activityRule.scenario.recreate()
         awaitResult(R.string.batch_status_completed)

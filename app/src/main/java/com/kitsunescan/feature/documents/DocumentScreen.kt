@@ -409,18 +409,6 @@ fun DocumentScreen(
         SettingsScreen(activity, start = activeSettingsStart) { settingsStart = null }
         return
     }
-    val viewingBatchJob = activeBatchJobId
-    if (viewingBatchJob != null) {
-        BatchProgressScreen(
-            activity = activity,
-            source = source,
-            jobId = viewingBatchJob,
-            onClose = { activeBatchJobId = null },
-            onQueued = { bannerJobId = it },
-            onResultConfirmed = { acknowledgeResult(viewingBatchJob) }
-        )
-        return
-    }
     val outputDocument = if (outputDocuments.isEmpty()) document
         else documents.firstOrNull { it.id == outputDocuments.first() }
     if (outputMode >= 0 && outputDocument != null) {
@@ -751,17 +739,30 @@ fun DocumentScreen(
             document = document,
             homePreviews = homePreviews,
             child = when {
+                activeBatchJobId != null -> "batch:$activeBatchJobId"
                 homeSettings -> "settings"
                 cardSession != null -> "cards"
                 else -> null
             },
             onBack = {
-                if (cardSession != null) cardWork.back { closeCards(cardSession) }
+                if (activeBatchJobId != null) activeBatchJobId = null
+                else if (cardSession != null) cardWork.back { closeCards(cardSession) }
                 else if (homeSettings) settingsStart = null
                 else documentBack()
             },
             childContent = { route ->
-                if (route == "settings") {
+                if (route.startsWith("batch:")) {
+                    // The outgoing entry still needs its own job after pop or a new notification.
+                    val jobId = route.removePrefix("batch:")
+                    BatchProgressScreen(
+                        activity = activity,
+                        source = source,
+                        jobId = jobId,
+                        onClose = { if (activeBatchJobId == jobId) activeBatchJobId = null },
+                        onQueued = { bannerJobId = it },
+                        onResultConfirmed = { acknowledgeResult(jobId) }
+                    )
+                } else if (route == "settings") {
                     SettingsScreen(activity, handleRootBack = false) { settingsStart = null }
                 } else {
                     // Keep the outgoing entry intact until its last frame. A recreated
@@ -1067,7 +1068,7 @@ fun DocumentScreen(
             }
         }
         // Only intercept local modes. A normal detail pop belongs to ScanPageDisplay.
-        BackHandler(enabled = cardSession == null && !homeSettings &&
+        BackHandler(enabled = activeBatchJobId == null && cardSession == null && !homeSettings &&
             (selecting || (document == null && (searchOpen || selected != null)) ||
                 (document != null && blocked))) { documentBack() }
         BackHandler(enabled = cardSession != null && cardWork.busy) {
