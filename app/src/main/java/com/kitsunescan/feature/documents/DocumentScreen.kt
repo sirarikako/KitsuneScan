@@ -78,7 +78,6 @@ import com.kitsunescan.feature.batch.BatchProgressScreen
 import com.kitsunescan.feature.batch.prepareTrackedBatch
 import com.kitsunescan.feature.batch.RecoveryCenterDialog
 import com.kitsunescan.feature.settings.SettingsScreen
-import com.kitsunescan.feature.settings.SettingsStart
 import com.kitsunescan.feature.editor.EditorEntryPreview
 import com.kitsunescan.feature.editor.PageThumbnailRaster
 import com.kitsunescan.feature.editor.EditorImageMotion
@@ -129,7 +128,7 @@ fun DocumentScreen(
     val prefs = LocalUiPreferences.current
     val scope = rememberCoroutineScope()
     val focusManager = LocalFocusManager.current
-    var settingsStart by rememberSaveable { mutableStateOf<String?>(null) }
+    var homeSettings by rememberSaveable { mutableStateOf(false) }
     var requestTarget by rememberSaveable { mutableStateOf<String?>(null) }
     var cameraPath by rememberSaveable { mutableStateOf<String?>(null) }
     var pdfDpi by rememberSaveable { mutableIntStateOf(prefs.settings.pdfDpi) }
@@ -375,7 +374,7 @@ fun DocumentScreen(
     var menuId by remember { mutableStateOf<String?>(null) }
     val sizeRequest by vm.pendingSize.collectAsStateWithLifecycle()
     fun canNavigate() = lifecycleState == Lifecycle.State.RESUMED && !busy && !externalBusy &&
-        vm.cardSession.value == null && settingsStart == null && editorPage == null && activeBatchJobId == null && outputMode < 0 && shareDocuments.isEmpty() &&
+        vm.cardSession.value == null && !homeSettings && editorPage == null && activeBatchJobId == null && outputMode < 0 && shareDocuments.isEmpty() &&
         !showAdd && !showDpi && !scannerFailed && !showRecovery && !batchSheetOpen &&
         renameId == null && deleteIds.isEmpty() && !sizeOpen && sizeRequest == null && !sortOpen &&
         menuId == null && postScanHandoff == null && message == null
@@ -404,12 +403,6 @@ fun DocumentScreen(
     val homeList = rememberLazyListState()
     val homePreviews = remember(source) { DocumentPreviews() }
     val editorInterface = rememberSaveableStateHolder()
-    val activeSettingsStart = settingsStart?.let { SettingsStart.valueOf(it) }
-    val homeSettings = activeSettingsStart == SettingsStart.HOME
-    if (activeSettingsStart != null && !homeSettings) {
-        SettingsScreen(activity, start = activeSettingsStart) { settingsStart = null }
-        return
-    }
     val outputDocument = if (outputDocuments.isEmpty()) document
         else documents.firstOrNull { it.id == outputDocuments.first() }
     val output = if (outputMode >= 0 && outputDocument != null) {
@@ -748,7 +741,7 @@ fun DocumentScreen(
                 if (output != null) output.back()
                 else if (activeBatchJobId != null) activeBatchJobId = null
                 else if (cardSession != null) cardWork.back { closeCards(cardSession) }
-                else if (homeSettings) settingsStart = null
+                else if (homeSettings) homeSettings = false
                 else documentBack()
             },
             childContent = { route ->
@@ -773,7 +766,7 @@ fun DocumentScreen(
                         onResultConfirmed = { acknowledgeResult(jobId) }
                     )
                 } else if (route == "settings") {
-                    SettingsScreen(activity, handleRootBack = false) { settingsStart = null }
+                    SettingsScreen(activity, handleRootBack = false) { homeSettings = false }
                 } else {
                     // Keep the outgoing entry intact until its last frame. A recreated
                     // Activity still owns the same session and must retain its images.
@@ -864,7 +857,7 @@ fun DocumentScreen(
                                 size = if (pages.isNotEmpty() && pageInfo.all { it != null }) ({ onlyUnknown = true; sizeOpen = true }) else null)
                             else {
                                 ScanIconButton(ScanIcon.SEARCH, stringResource(R.string.search), { searchOpen = true }, Modifier.testTag("search-open"), !blocked)
-                                ScanIconButton(ScanIcon.SETTINGS, stringResource(R.string.settings), { settingsStart = SettingsStart.HOME.name }, Modifier.testTag("settings-open"), !blocked)
+                                ScanIconButton(ScanIcon.SETTINGS, stringResource(R.string.settings), { homeSettings = true }, Modifier.testTag("settings-open"), !blocked)
                             }
                         })
                 }
@@ -1105,7 +1098,6 @@ fun DocumentScreen(
                     else source.aiPreferences.setChoice(choice)
                 },
                 onDismiss = { batchSheetOpen = false; batchImportChoice = null },
-                onOpenSettings = { start -> settingsStart = start.name },
                 onStartBatch = { params ->
                     batchSheetOpen = false
                     batchImportChoice = null
@@ -1182,7 +1174,6 @@ fun DocumentScreen(
                                 motion = null
                                 editorPage = target
                             },
-                            openSettings = { start -> settingsStart = start.name },
                             vm = editorVm
                         )
                     }

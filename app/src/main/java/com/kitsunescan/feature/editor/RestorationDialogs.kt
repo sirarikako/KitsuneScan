@@ -22,6 +22,8 @@ import com.kitsunescan.engine.ai.LocalBackendChoice
 import com.kitsunescan.engine.ai.LocalRestorationParameters
 import com.kitsunescan.engine.ai.RestorationScalePlanner
 import com.kitsunescan.feature.quality.QualitySheetControls
+import com.kitsunescan.feature.settings.HandwritingSheet
+import com.kitsunescan.feature.settings.SettingsStart
 import com.kitsunescan.engine.ai.RestorationEvent
 import com.kitsunescan.engine.renderer.*
 
@@ -37,8 +39,6 @@ internal fun AiMethodSheet(
     onDismiss: () -> Unit,
     onStartLocalAi: (LocalRestorationParameters) -> Unit,
     onChoiceChanged: (ProcessingChoice) -> Unit,
-    onOpenModels: () -> Unit,
-    onOpenLocalAiSettings: () -> Unit,
     onStartMock: (Boolean) -> Unit
 ) {
     val defaultModel = state.defaultModel
@@ -47,7 +47,7 @@ internal fun AiMethodSheet(
         LocalBackendChoice.NPU -> stringResource(R.string.ai_backend_npu)
         LocalBackendChoice.CPU -> stringResource(R.string.ai_backend_cpu)
     }
-    ScanSheet(onDismissRequest = onDismiss, skipPartiallyExpanded = true) {
+    HandwritingSheet(onDismiss) { onOpenSettings ->
         Column(
             Modifier
                 .fillMaxWidth()
@@ -116,7 +116,7 @@ internal fun AiMethodSheet(
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                         FilledTonalButton(
-                            onClick = onOpenModels,
+                            onClick = { onOpenSettings(SettingsStart.MODELS) },
                             enabled = enabled,
                             modifier = Modifier.testTag("ai-import-model")
                         ) {
@@ -136,7 +136,7 @@ internal fun AiMethodSheet(
                 icon = ScanIcon.SETTINGS,
                 title = stringResource(R.string.ai_processing_settings),
                 summary = stringResource(R.string.ai_processing_summary, backendLabel),
-                onClick = onOpenLocalAiSettings,
+                onClick = { onOpenSettings(SettingsStart.LOCAL_AI) },
                 modifier = Modifier.testTag("ai-open-settings")
             )
 
