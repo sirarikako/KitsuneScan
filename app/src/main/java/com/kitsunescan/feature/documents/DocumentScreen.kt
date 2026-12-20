@@ -56,6 +56,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
@@ -1204,7 +1205,7 @@ private fun DocumentScaffold(
 ) {
     // Keep the sampled artwork across detail navigation and predictive back.
     val resources = LocalContext.current.resources
-    val homeArtwork by produceState<androidx.compose.ui.graphics.ImageBitmap?>(null, resources) {
+    val documentArtwork by produceState<androidx.compose.ui.graphics.ImageBitmap?>(null, resources) {
         value = withContext(Dispatchers.Default) {
             BitmapFactory.decodeResource(resources, R.drawable.home_artwork,
                 BitmapFactory.Options().apply { inSampleSize = 2 })?.asImageBitmap()
@@ -1233,20 +1234,18 @@ private fun DocumentScaffold(
                             bottomBar = { bottomBar(row) },
                             floatingActionButton = { floatingActionButton(row) }
                         ) { padding ->
-                            if (key == "home") {
-                                Box(Modifier.fillMaxSize()) {
-                                    homeArtwork?.let { artwork ->
-                                        Image(
-                                            bitmap = artwork,
-                                            contentDescription = null,
-                                            modifier = Modifier.align(Alignment.Center).fillMaxWidth(.95f).fillMaxHeight(),
-                                            contentScale = ContentScale.Fit,
-                                            alpha = .35f
-                                        )
-                                    }
-                                    content(row, padding)
+                            // Both routes use the full viewport, before applying their different bar insets.
+                            Box(Modifier.fillMaxSize()) {
+                                documentArtwork?.let { artwork ->
+                                    Image(
+                                        bitmap = artwork,
+                                        contentDescription = null,
+                                        modifier = Modifier.align(Alignment.Center).fillMaxWidth(.95f).fillMaxHeight()
+                                            .testTag("document-artwork"),
+                                        contentScale = ContentScale.Fit,
+                                        alpha = .35f
+                                    )
                                 }
-                            } else {
                                 content(row, padding)
                             }
                         }
@@ -1334,6 +1333,8 @@ private fun DocumentList(data: ScanData, documents: List<DocumentRow>, blocked: 
 }
 
 @OptIn(ExperimentalFoundationApi::class)
+internal const val DocumentCardOpacity = .80f
+
 @Composable
 private fun DocumentCard(data: ScanData, doc: DocumentRow, blocked: Boolean, checked: Boolean,
     selecting: Boolean, grid: Boolean, menuOpen: Boolean, setMenuOpen: (Boolean) -> Unit, click: () -> Unit, longClick: () -> Unit, rename: () -> Unit, share: () -> Unit, delete: () -> Unit) {
@@ -1350,7 +1351,7 @@ private fun DocumentCard(data: ScanData, doc: DocumentRow, blocked: Boolean, che
         shape = MaterialTheme.shapes.medium,
         colors = CardDefaults.cardColors(
             containerColor = if (checked) MaterialTheme.colorScheme.secondaryContainer
-                else MaterialTheme.colorScheme.surfaceContainer.copy(alpha = .80f),
+                else MaterialTheme.colorScheme.surfaceContainer.copy(alpha = DocumentCardOpacity),
             contentColor = if (checked) MaterialTheme.colorScheme.onSecondaryContainer
                 else MaterialTheme.colorScheme.onSurface
         )) {
@@ -1429,8 +1430,11 @@ internal fun PageThumbnail(data: ScanData, page: PageRow, modifier: Modifier) =
     PageThumbnail(rememberPageThumbnail(data, page), modifier)
 
 @Composable
-internal fun PageThumbnail(thumbnail: PageThumbnailState, modifier: Modifier) {
-    Box(modifier.background(MaterialTheme.colorScheme.surfaceContainerHigh), contentAlignment = Alignment.Center) {
+internal fun PageThumbnail(
+    thumbnail: PageThumbnailState, modifier: Modifier,
+    background: Color = MaterialTheme.colorScheme.surfaceContainerHigh
+) {
+    Box(modifier.background(background), contentAlignment = Alignment.Center) {
         val image = thumbnail.raster
         if (image != null) Image(image.bitmap.asImageBitmap(), contentDescription = stringResource(R.string.preview),
             modifier = Modifier.fillMaxSize().padding(6.dp).drawWithContent {
