@@ -1184,6 +1184,30 @@ class PhaseOneFlowTest {
         documents.saveEditorChange(documents.beginDraft(page), GeometryEdits.rotateRight(original.geometry), null)
     }
 
+    @Test fun editorBackDelaysProgressWhileClosingPaintedDraft() {
+        val page = seedPage(color = entryColor)
+        awaitGridPixels(page)
+        click("page-$page")
+        awaitEnabled("editor-done")
+        val editor = editor()
+        val release = CompletableDeferred<Unit>()
+        editor.beforeWrite = { release.await() }
+        try {
+            ui.mainClock.autoAdvance = false
+            ui.onNodeWithTag("editor-back").performClick()
+            ui.mainClock.advanceTimeBy(96L)
+            assertTrue(editor.state.value.finishingDraft)
+            ui.onNodeWithTag("editor-preview-progress").assertDoesNotExist()
+            ui.mainClock.advanceTimeBy(320L)
+            ui.onNodeWithTag("editor-preview-progress").assertIsDisplayed()
+        } finally {
+            ui.mainClock.autoAdvance = true
+            editor.beforeWrite = {}
+            release.complete(Unit)
+        }
+        assertDetailAfterLoadingBack(page)
+    }
+
     @Test fun loadingBackBeforeScreenOpenWaitsForDraftIdentity() {
         val page = seedPage()
         val dirty = seedDirtyDraft(page)

@@ -37,6 +37,7 @@ internal class EditorTransactionController(
         candidateId: String? = null,
         @androidx.annotation.StringRes failureText: Int = R.string.editor_error,
         interruptedPreview: Boolean = false,
+        finishingDraft: Boolean = false,
         action: suspend (ScanData, EditDraftRow) -> Unit
     ) {
         val source = editor.data ?: return
@@ -45,7 +46,7 @@ internal class EditorTransactionController(
         if (editor.current.busy || editor.current.closed || editor.current.geometryPreparing || editor.current.candidate?.row?.id != candidateId) return
         previews.cancelPreview()
         editor.current = editor.current.copy(
-            busy = true, error = false, message = null, exitFailed = false, brushExitPending = false,
+            busy = true, finishingDraft = finishingDraft, error = false, message = null, exitFailed = false, brushExitPending = false,
             transientPreview = false, parameterPreviewFailed = false, transactionResult = null
         )
         scope.launch {
@@ -75,7 +76,7 @@ internal class EditorTransactionController(
                     )
                 }
             } finally {
-                if (scope === editor.scope) editor.current = editor.current.copy(busy = false)
+                if (scope === editor.scope) editor.current = editor.current.copy(busy = false, finishingDraft = false)
             }
         }
     }
@@ -235,7 +236,7 @@ internal class EditorTransactionController(
     }
 
     fun finish(save: Boolean, stopObservers: () -> Unit, interruptedPreview: Boolean = false) =
-        operation(interruptedPreview = interruptedPreview) { source, active ->
+        operation(interruptedPreview = interruptedPreview, finishingDraft = true) { source, active ->
             if (save && active.workingRevisionId != active.baseRevisionId) source.documents.commitDraft(active.pageId, active.token, active.generation)
             else source.documents.discardDraft(active.pageId, active.token, active.generation)
             currentCoroutineContext().ensureActive()

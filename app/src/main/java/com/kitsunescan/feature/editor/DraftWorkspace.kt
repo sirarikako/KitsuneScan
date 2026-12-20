@@ -74,6 +74,21 @@ internal fun DraftWorkspace(
             showEntryProgress = true
         }
     }
+    // Closing an already painted draft normally takes only a frame or two.
+    val pendingExit = state.finishingDraft && state.busy && editorBitmap != null && pageTurn == null
+    var showExitProgress by remember(state.sessionId, pendingExit) { mutableStateOf(false) }
+    LaunchedEffect(state.sessionId, pendingExit) {
+        if (pendingExit) {
+            delay(ENTRY_PREVIEW_PROGRESS_DELAY_MS)
+            showExitProgress = true
+        }
+    }
+    val canvasProgress = when {
+        pageTurn != null -> showTurnProgress
+        pendingExit -> showExitProgress
+        thumbnail != null -> !state.closed && editorBitmap == null && showEntryProgress
+        else -> state.busy || state.parameterExitPending
+    }
     val enabled = pageTurn == null && state.toolsEnabled && !state.parameterExitPending
     val canNavigateDraft = pageTurn == null && state.canNavigateDraft
     val mainEditor = state.workspace == EditorWorkspace.main
@@ -160,11 +175,7 @@ internal fun DraftWorkspace(
                     modifier = Modifier.fillMaxSize(),
                     entryPreview = thumbnail?.bitmap,
                     showEmptyFailure = !state.closed,
-                    showProgress = when {
-                        pageTurn != null -> showTurnProgress
-                        thumbnail != null -> !state.closed && editorBitmap == null && showEntryProgress
-                        else -> state.busy || state.parameterExitPending
-                    },
+                    showProgress = canvasProgress,
                     heldPageFrame = heldPage?.frame,
                     pageTurnPending = pageTurn != null,
                     onPageTurnDraw = {
@@ -309,9 +320,7 @@ internal fun DraftWorkspace(
                     SystemClock.uptimeMillis(), state.sessionId, state.pageId, state.closed, pageTurn?.target,
                     visit.paintedIdentity?.page, visit.paintedRasterId, heldPage != null, visit.paintedImage,
                     visit.viewport, bottom,
-                    if (pageTurn != null) showTurnProgress
-                    else if (thumbnail != null) !state.closed && editorBitmap == null && showEntryProgress
-                    else state.busy || state.parameterExitPending
+                    canvasProgress
                 ))
             }
         }
