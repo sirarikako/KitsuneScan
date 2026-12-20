@@ -3,7 +3,6 @@ package com.kitsunescan.feature.batch
 import com.kitsunescan.engine.ai.choice
 import com.kitsunescan.engine.ai.ProcessingChoice
 import android.app.Activity
-import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -207,8 +206,6 @@ internal fun BatchProgressScreen(
     val liveProgress by remember(source) { source.batch.liveProgress }.collectAsStateWithLifecycle(null)
     var askCancel by remember(jobId) { mutableStateOf(false) }
     var actionBusy by remember(jobId) { mutableStateOf(false) }
-
-    BackHandler { onClose() }
 
     if (askCancel && job != null) {
         ScanDialog(
