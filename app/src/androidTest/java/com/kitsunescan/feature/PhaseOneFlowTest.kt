@@ -1,5 +1,6 @@
 package com.kitsunescan.feature
 
+import androidx.activity.BackEventCompat
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.Color
@@ -255,6 +256,24 @@ class PhaseOneFlowTest {
         ui.onNodeWithTag("compare-slide-toggle").assertIsOff().performClick()
         ui.onNodeWithTag("compare-handle").assertExists()
         ui.onNodeWithTag("compare-handle").performTouchInput { swipe(center, center + Offset(30f, 0f)) }
+        val dispatcher = ui.activity.onBackPressedDispatcher
+        val canvas = ui.onNodeWithTag("compare-canvas")
+        val origin = canvas.fetchSemanticsNode().positionInRoot.x
+        fun previewBack() {
+            ui.runOnIdle { dispatcher.dispatchOnBackStarted(BackEventCompat(900f, 120f, 0f, BackEventCompat.EDGE_RIGHT)) }
+            ui.runOnIdle { dispatcher.dispatchOnBackProgressed(BackEventCompat(650f, 120f, 0.5f, BackEventCompat.EDGE_RIGHT)) }
+            assertTrue(canvas.fetchSemanticsNode().positionInRoot.x < origin)
+        }
+        previewBack()
+        ui.runOnIdle { dispatcher.dispatchOnBackCancelled() }
+        assertEquals(origin, canvas.fetchSemanticsNode().positionInRoot.x, 1f)
+        ui.onNodeWithTag("compare-confirm-discard").assertDoesNotExist()
+        ui.onNodeWithTag("compare-slide-toggle").assertIsOn()
+        previewBack()
+        ui.runOnIdle { dispatcher.onBackPressed() }
+        click("compare-continue")
+        ui.onNodeWithTag("compare-slide-toggle").assertIsOn()
+        assertEquals(origin, canvas.fetchSemanticsNode().positionInRoot.x, 1f)
         click("compare-more")
         click("compare-reprocess")
         val discardTitle = InstrumentationRegistry.getInstrumentation().targetContext

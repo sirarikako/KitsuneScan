@@ -1,7 +1,6 @@
 package com.kitsunescan.feature.editor
 
 import android.graphics.Bitmap
-import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.*
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
@@ -43,6 +42,7 @@ private data class NativeComparison(val images: Pair<Bitmap, Bitmap>? = null, va
 internal fun CompareScreen(
     snapshot: RenderSnapshot,
     candidateSession: CandidateSession,
+    exitState: MutableState<CompareExit?>,
     busy: Boolean,
     previewUpdating: Boolean,
     previewFailed: Boolean,
@@ -88,7 +88,7 @@ internal fun CompareScreen(
     val beforeLabel = originalLabel
     val afterLabel = stringResource(R.string.brush_result)
     var moreOpen by remember { mutableStateOf(false) }
-    var pendingExit by rememberSaveable(candidate.row.id) { mutableStateOf<CompareExit?>(null) }
+    var pendingExit by exitState
 
     val actionsEnabled = editsEnabled && !busy && pendingExit == null
     val brushAvailability = brushAccess(snapshot.copy(restoration = candidate.row), vm)
@@ -97,7 +97,6 @@ internal fun CompareScreen(
     val showingOriginal = originalPreview.isShowing(actionsEnabled)
     val showSplit = sliding && !showingOriginal
 
-    BackHandler { if (!busy) pendingExit = CompareExit.DISCARD }
     pendingExit?.let { exit ->
         val reprocess = exit == CompareExit.REPROCESS && !isMock
         val title = when {
@@ -365,4 +364,4 @@ internal fun CompareScreen(
 
 }
 
-private enum class CompareExit { DISCARD, REPROCESS }
+internal enum class CompareExit { DISCARD, REPROCESS }

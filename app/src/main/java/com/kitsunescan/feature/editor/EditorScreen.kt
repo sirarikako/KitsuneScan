@@ -2,6 +2,7 @@ package com.kitsunescan.feature.editor
 
 import com.kitsunescan.engine.ai.ProcessingChoice
 import androidx.activity.compose.BackHandler
+import androidx.navigation3.runtime.NavEntry
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -76,11 +77,9 @@ internal fun EditorScreen(
     val workspace = displayState.workspace
     var sizeOpen by rememberSaveable(session) { mutableStateOf(false) }
     val snapshot = displayState.snapshot
-    val visualIdentity = displayState.previewIdentity
     val ordinaryAnchor = key(session) {
         rememberWorkspaceAnchor(pageId, snapshot?.geometry ?: entryPreview?.visible?.geometry)
     }
-    val separateFlow = workspace.mode == WorkspaceMode.HISTORY
     val snack = remember { SnackbarHostState() }
     val snackScope = rememberCoroutineScope()
     var hintJob by remember(session) { mutableStateOf<Job?>(null) }
@@ -133,7 +132,7 @@ internal fun EditorScreen(
             vm.clearClosedSession(session)
         }
     }
-    val workspaceHost = key(separateFlow) { rememberEditorWorkspaceHost(snack) }
+    val workspaceHost = remember(snack) { EditorWorkspaceHost(snack) }
     var pageTurn by remember { mutableStateOf<EditorPageTurn?>(null) }
     val turn = pageTurn
     val pageTurnClock = vm.pageTurnClock
@@ -300,127 +299,177 @@ internal fun EditorScreen(
         }
     }
 
-    val candidate = displayState.candidate
-    DisposableEffect(candidate?.beforeLease, candidate?.afterLease) {
-        val leases = listOfNotNull(candidate?.beforeLease, candidate?.afterLease).filter { it.acquire() }
-        onDispose { leases.forEach { it.release() } }
+    // Candidate brush stays in the same entry as Compare. All ordinary tools
+    // stay in the draft entry so their existing canvas handoff remains intact.
+    val child = when {
+        workspace.mode == WorkspaceMode.HISTORY -> "history"
+        displayState.candidate != null -> "compare"
+        else -> null
     }
-    val editorBitmap = displayState.bitmap
-    val brushSession = displayState.brushSession
-    val geometryEdit = displayState.geometryEdit
-    val comparisonViewport = rememberSaveable(session, candidate?.row?.id, stateSaver = BrushViewportSaver) {
-        mutableStateOf(BrushViewport(anchor = ordinaryAnchor.value))
-    }
-    val ordinaryBrushViewport = rememberSaveable(session, brushSession?.snapshot?.revision?.id, stateSaver = BrushViewportSaver) {
-        mutableStateOf(BrushViewport(anchor = ordinaryAnchor.value))
-    }
-    when (workspace.mode) {
-        WorkspaceMode.BRUSH -> {
-            checkNotNull(brushSession)
-            val ordinary = brushSession.candidateId == null
-            val shared = if (ordinary) ordinaryBrushViewport else comparisonViewport
-            val fallback = if (ordinary) editorBitmap else candidate?.after
-            val fallbackLease = if (ordinary) null else candidate?.afterLease
-            BrushEditorScreen(displayState, vm, shared, workspaceHost, fallback, fallbackLease, visualIdentity) { anchor ->
-                if (ordinary) ordinaryAnchor.value = anchor
-            }
+    val compareExit = rememberSaveable(displayState.candidate?.row?.id) { mutableStateOf<CompareExit?>(null) }
+    fun popEditorPage() {
+        val live = vm.state.value
+        if (live.sessionId != session || live.workspace != workspace) return
+        when (workspace.mode) {
+            WorkspaceMode.HISTORY -> vm.setPanel(EditorPanel.MAIN)
+            WorkspaceMode.COMPARE -> if (!live.busy) compareExit.value = CompareExit.DISCARD
+            else -> Unit
         }
-        WorkspaceMode.COMPARE -> {
-            checkNotNull(candidate)
-            checkNotNull(snapshot)
-            compareState.SaveableStateProvider(candidate.row.id) {
-                CompareScreen(
-                    snapshot = snapshot,
-                    candidateSession = checkNotNull(displayState.candidateSession),
-                    busy = displayState.busy,
-                    previewUpdating = displayState.candidatePreviewUpdating,
-                    previewFailed = displayState.candidatePreviewFailed,
-                    vm = vm,
-                    viewportState = comparisonViewport,
-                    host = workspaceHost,
-                    visualIdentity = visualIdentity,
-                    reject = vm::rejectCandidate,
-                    openBrush = vm::openWorkspaceBrush,
-                    retryPreview = vm::retryCandidatePreview,
-                    apply = {
-                        ordinaryAnchor.value = comparisonViewport.value.anchor
-                        vm.applyCandidate()
-                    }
-                )
-            }
+    }
+
+    // The outgoing entry retains its last state and bitmap leases until the
+    // transition ends. Never publish preview-only state back into the session.
+    val childState = key(child) { rememberUpdatedState(displayState) }
+    // Navigation 3 retains entry content for a stable route. Read the live
+    // draft inside the entry, including opening, page turns and tool changes.
+    val draftState by rememberUpdatedState(
+        if (child == null) displayState else displayState.copy(
+            workspace = EditorWorkspace.main, candidateSession = null, tool = null
+        )
+    )
+    val render: @Composable (EditorState, EditorWorkspaceHost) -> Unit = { displayState, workspaceHost ->
+        val workspace = displayState.workspace
+        val snapshot = displayState.snapshot
+        val visualIdentity = displayState.previewIdentity
+        val candidate = displayState.candidate
+        DisposableEffect(candidate?.beforeLease, candidate?.afterLease) {
+            val leases = listOfNotNull(candidate?.beforeLease, candidate?.afterLease).filter { it.acquire() }
+            onDispose { leases.forEach { it.release() } }
         }
-        WorkspaceMode.HISTORY -> {
-            checkNotNull(snapshot)
-            VersionHistoryScreen(
-                snapshot = snapshot,
-                busy = displayState.busy,
-                historyGeneration = displayState.historyGeneration,
-                snackbarHostState = snack,
-                vm = vm,
-                onClose = { vm.setPanel(EditorPanel.MAIN) },
-                onSwitchRevision = { revisionId ->
-                    vm.setPanel(EditorPanel.MAIN)
-                    vm.switchToRevision(revisionId)
+        val editorBitmap = displayState.bitmap
+        val brushSession = displayState.brushSession
+        val geometryEdit = displayState.geometryEdit
+        val comparisonViewport = rememberSaveable(session, candidate?.row?.id, stateSaver = BrushViewportSaver) {
+            mutableStateOf(BrushViewport(anchor = ordinaryAnchor.value))
+        }
+        val ordinaryBrushViewport = rememberSaveable(session, brushSession?.snapshot?.revision?.id, stateSaver = BrushViewportSaver) {
+            mutableStateOf(BrushViewport(anchor = ordinaryAnchor.value))
+        }
+        when (workspace.mode) {
+            WorkspaceMode.BRUSH -> {
+                checkNotNull(brushSession)
+                val ordinary = brushSession.candidateId == null
+                val shared = if (ordinary) ordinaryBrushViewport else comparisonViewport
+                val fallback = if (ordinary) editorBitmap else candidate?.after
+                val fallbackLease = if (ordinary) null else candidate?.afterLease
+                BrushEditorScreen(displayState, vm, shared, workspaceHost, fallback, fallbackLease, visualIdentity) { anchor ->
+                    if (ordinary) ordinaryAnchor.value = anchor
                 }
-            )
-        }
-        WorkspaceMode.GEOMETRY -> {
-            checkNotNull(geometryEdit)
-            GeometryScreen(geometryEdit, displayState.busy, displayState.exitFailed, vm::continueEditing, vm::closeGeometry, workspaceHost, visualIdentity) { geometry ->
-                vm.applyWorkspaceGeometry(geometryEdit, geometry)
             }
-        }
-        WorkspaceMode.EDIT, WorkspaceMode.ADJUST, WorkspaceMode.FILTER -> {
-            DraftWorkspace(
-                displayState,
-                vm,
-                workspaceHost,
-                ordinaryAnchor,
-                visualIdentity,
-                entryPreview = entryPreview,
-                pageTurn = turn.takeUnless { targetFailed },
-                heldPage = turn?.takeIf { waitingForImage && it.frame != null },
-                showTurnProgress = waitingForImage && delayedProgress,
-                retryOpen = if (openedByPageTurn && displayState.error && displayState.draft == null) {
-                    { vm.retryPageTurnOpen(pageId, session, initialPageIds) }
-                } else null,
-                onTargetDraw = {
-                    if (openingTarget && turn === pageTurn) pageTurn = null
-                },
-                initialPagePosition = initialPagePosition,
-                initialPageTotal = initialPageTotal,
-                onUnavailableBrushClick = ::showBrushHint,
-                onBrushHintAvailabilityChanged = ::dismissBrushHintIfNot,
-                leave = ::leave,
-                back = ::back,
-                backWhileOpening = allowLoadingBack && displayState.opening != null &&
-                    !displayState.openingBackRequested && !backBeforeOpen,
-                onDone = {
-                    if (pageTurn == null && vm.state.value.sessionId == session && vm.state.value.pageId == pageId) {
-                        destination = null
-                        vm.finish(true)
-                    }
-                },
-                onSize = { sizeOpen = true }
-            )
-            if (workspace.overlay == WorkspaceOverlay.HANDWRITING && snapshot != null) {
-                val feedback = remember(session, message) { vm.pendingMessage(displayState)?.takeIf { it.inSheet } }
-                AiMethodSheet(
-                    feedback = feedback,
-                    onShown = vm::messageShown,
-                    state = displayState,
+            WorkspaceMode.COMPARE -> {
+                checkNotNull(candidate)
+                checkNotNull(snapshot)
+                compareState.SaveableStateProvider(candidate.row.id) {
+                    CompareScreen(
+                        snapshot = snapshot,
+                        candidateSession = checkNotNull(displayState.candidateSession),
+                        exitState = compareExit,
+                        busy = displayState.busy,
+                        previewUpdating = displayState.candidatePreviewUpdating,
+                        previewFailed = displayState.candidatePreviewFailed,
+                        vm = vm,
+                        viewportState = comparisonViewport,
+                        host = workspaceHost,
+                        visualIdentity = visualIdentity,
+                        reject = vm::rejectCandidate,
+                        openBrush = vm::openWorkspaceBrush,
+                        retryPreview = vm::retryCandidatePreview,
+                        apply = {
+                            ordinaryAnchor.value = comparisonViewport.value.anchor
+                            vm.applyCandidate()
+                        }
+                    )
+                }
+            }
+            WorkspaceMode.HISTORY -> {
+                checkNotNull(snapshot)
+                VersionHistoryScreen(
                     snapshot = snapshot,
-                    enabled = enabled,
-                    mockAvailable = vm.mockAvailable,
-                    hasActiveBatchJob = hasActiveBatchJob,
-                    onDismiss = { vm.setPanel(EditorPanel.MAIN) },
-                    onStartLocalAi = { vm.startLocalAi(it) },
-                    onChoiceChanged = vm::setSheetChoice,
-                    onOpenModels = { openSettings(SettingsStart.MODELS) },
-                    onOpenLocalAiSettings = { openSettings(SettingsStart.LOCAL_AI) },
-                    onStartMock = { fail -> vm.startMock(fail) }
+                    busy = displayState.busy,
+                    historyGeneration = displayState.historyGeneration,
+                    snackbarHostState = snack,
+                    vm = vm,
+                    onClose = { vm.setPanel(EditorPanel.MAIN) },
+                    onSwitchRevision = { revisionId ->
+                        vm.setPanel(EditorPanel.MAIN)
+                        vm.switchToRevision(revisionId)
+                    }
                 )
+            }
+            WorkspaceMode.GEOMETRY -> {
+                checkNotNull(geometryEdit)
+                GeometryScreen(geometryEdit, displayState.busy, displayState.exitFailed, vm::continueEditing, vm::closeGeometry, workspaceHost, visualIdentity) { geometry ->
+                    vm.applyWorkspaceGeometry(geometryEdit, geometry)
+                }
+            }
+            WorkspaceMode.EDIT, WorkspaceMode.ADJUST, WorkspaceMode.FILTER -> {
+                DraftWorkspace(
+                    displayState,
+                    vm,
+                    workspaceHost,
+                    ordinaryAnchor,
+                    visualIdentity,
+                    entryPreview = entryPreview,
+                    pageTurn = turn.takeUnless { targetFailed },
+                    heldPage = turn?.takeIf { waitingForImage && it.frame != null },
+                    showTurnProgress = waitingForImage && delayedProgress,
+                    retryOpen = if (openedByPageTurn && displayState.error && displayState.draft == null) {
+                        { vm.retryPageTurnOpen(pageId, session, initialPageIds) }
+                    } else null,
+                    onTargetDraw = {
+                        if (openingTarget && turn === pageTurn) pageTurn = null
+                    },
+                    initialPagePosition = initialPagePosition,
+                    initialPageTotal = initialPageTotal,
+                    onUnavailableBrushClick = ::showBrushHint,
+                    onBrushHintAvailabilityChanged = ::dismissBrushHintIfNot,
+                    leave = ::leave,
+                    back = ::back,
+                    backWhileOpening = allowLoadingBack && displayState.opening != null &&
+                        !displayState.openingBackRequested && !backBeforeOpen,
+                    onDone = {
+                        if (pageTurn == null && vm.state.value.sessionId == session && vm.state.value.pageId == pageId) {
+                            destination = null
+                            vm.finish(true)
+                        }
+                    },
+                    onSize = { sizeOpen = true }
+                )
+                if (workspace.overlay == WorkspaceOverlay.HANDWRITING && snapshot != null) {
+                    val feedback = remember(session, message) { vm.pendingMessage(displayState)?.takeIf { it.inSheet } }
+                    AiMethodSheet(
+                        feedback = feedback,
+                        onShown = vm::messageShown,
+                        state = displayState,
+                        snapshot = snapshot,
+                        enabled = enabled,
+                        mockAvailable = vm.mockAvailable,
+                        hasActiveBatchJob = hasActiveBatchJob,
+                        onDismiss = { vm.setPanel(EditorPanel.MAIN) },
+                        onStartLocalAi = { vm.startLocalAi(it) },
+                        onChoiceChanged = vm::setSheetChoice,
+                        onOpenModels = { openSettings(SettingsStart.MODELS) },
+                        onOpenLocalAiSettings = { openSettings(SettingsStart.LOCAL_AI) },
+                        onStartMock = { fail -> vm.startMock(fail) }
+                    )
+                }
             }
         }
     }
+
+    val currentRenderer by rememberUpdatedState(render)
+    val pop by rememberUpdatedState { popEditorPage() }
+    ScanPageDisplay(listOfNotNull("draft", child), { pop() }) { route ->
+        NavEntry(route) {
+            when (route) {
+                "draft" -> {
+                    DisposableEffect(workspaceHost) { onDispose { workspaceHost.dispose() } }
+                    currentRenderer(draftState, workspaceHost)
+                }
+                "compare" -> currentRenderer(childState.value, rememberEditorWorkspaceHost(snack))
+                else -> currentRenderer(childState.value, workspaceHost)
+            }
+        }
+    }
+    BackHandler(enabled = workspace.mode == WorkspaceMode.COMPARE && displayState.busy) {}
 }

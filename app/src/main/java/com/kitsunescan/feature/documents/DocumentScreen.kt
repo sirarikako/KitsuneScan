@@ -15,6 +15,8 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.LocalWindowInfo
+import androidx.compose.foundation.text.input.rememberTextFieldState
+import androidx.compose.foundation.text.input.clearText
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.TextFieldValue
 import kotlinx.coroutines.flow.first
@@ -357,7 +359,8 @@ fun DocumentScreen(
     // null is browse mode. An empty list keeps selection mode active with zero targets.
     var chosen by rememberSaveable(selected) { mutableStateOf<ArrayList<String>?>(null) }
     var searchOpen by rememberSaveable { mutableStateOf(false) }
-    var search by rememberSaveable { mutableStateOf("") }
+    val searchField = rememberTextFieldState()
+    val search = searchField.text.toString()
     var renameId by rememberSaveable { mutableStateOf<String?>(null) }
     var renameText by rememberSaveable(stateSaver = TextFieldValue.Saver) { mutableStateOf(TextFieldValue()) }
     var deleteIds by rememberSaveable { mutableStateOf(arrayListOf<String>()) }
@@ -384,7 +387,7 @@ fun DocumentScreen(
                 onPendingJobConsumed()
             } else if (nextExternal != null) {
                 searchOpen = false
-                search = ""
+                searchField.clearText()
                 vm.importExternal(nextExternal)
             }
         }
@@ -747,7 +750,7 @@ fun DocumentScreen(
             if (!editorOpenedByPageTurn && editorImportChoice == null) detailBackSession = editorSession
         } else if (!blocked) when {
             selecting -> exitSelection()
-            document == null && searchOpen -> { searchOpen = false; search = "" }
+            document == null && searchOpen -> { searchOpen = false; searchField.clearText() }
             else -> vm.select(null)
         }
     }
@@ -813,7 +816,10 @@ fun DocumentScreen(
         topBar = { document ->
             // A search field in a predictive preview must not take focus or open the IME.
             LaunchedEffect(searchOpen, selecting, selected) {
-                if (searchOpen && !selecting && document == null && selected == null) searchFocus.requestFocus()
+                if (searchOpen && !selecting && document == null && selected == null) {
+                    searchField.edit { selection = TextRange(length) }
+                    searchFocus.requestFocus()
+                }
             }
             when {
                 selecting -> ScanTopBar(
@@ -846,11 +852,11 @@ fun DocumentScreen(
                     })
                 document == null && searchOpen -> SearchBar(
                     inputField = {
-                        SearchBarDefaults.InputField(query = search, onQueryChange = { search = it },
+                        SearchBarDefaults.InputField(state = searchField,
                             onSearch = { focusManager.clearFocus() }, expanded = false, onExpandedChange = {},
                             placeholder = { Text(stringResource(R.string.search)) },
-                            leadingIcon = { ScanIconButton(ScanIcon.BACK, stringResource(R.string.back), { searchOpen = false; search = "" }, Modifier.testTag("search-close")) },
-                            trailingIcon = { if (search.isNotEmpty()) ScanIconButton(ScanIcon.CLOSE, stringResource(R.string.clear_search), { search = "" }) },
+                            leadingIcon = { ScanIconButton(ScanIcon.BACK, stringResource(R.string.back), { searchOpen = false; searchField.clearText() }, Modifier.testTag("search-close")) },
+                            trailingIcon = { if (search.isNotEmpty()) ScanIconButton(ScanIcon.CLOSE, stringResource(R.string.clear_search), { searchField.clearText() }) },
                             modifier = Modifier.focusRequester(searchFocus).testTag("document-search-input"))
                     }, expanded = false, onExpandedChange = {},
                     modifier = Modifier.statusBarsPadding().fillMaxWidth().padding(horizontal = ScanSpacing.page)) {}
