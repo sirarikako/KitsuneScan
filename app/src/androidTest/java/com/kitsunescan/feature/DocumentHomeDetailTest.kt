@@ -6,6 +6,7 @@ import android.graphics.Bitmap
 import android.graphics.Color
 import android.graphics.Insets
 import android.view.WindowInsets
+import androidx.activity.BackEventCompat
 import androidx.compose.ui.MotionDurationScale
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.toPixelMap
@@ -699,6 +700,37 @@ class DocumentHomeDetailTest {
         ui.onNodeWithTag("output-print").assertIsNotEnabled()
     }
 
+    private fun previewOutputBack(tag: String, destination: String, edge: Int, cancel: Boolean) {
+        val dispatcher = ui.activity.onBackPressedDispatcher
+        val page = ui.onNodeWithTag(tag)
+        val start = page.fetchSemanticsNode().positionInRoot.x
+        val left = edge == BackEventCompat.EDGE_LEFT
+        ui.runOnIdle { dispatcher.dispatchOnBackStarted(BackEventCompat(if (left) 0f else 900f, 120f, 0f, edge)) }
+        ui.runOnIdle { dispatcher.dispatchOnBackProgressed(BackEventCompat(if (left) 180f else 720f, 120f, 0.5f, edge)) }
+        val x = page.fetchSemanticsNode().positionInRoot.x
+        assertTrue(if (left) x > start else x < start)
+        ui.onNodeWithTag(destination).assertExists()
+        if (cancel) {
+            ui.runOnIdle { dispatcher.dispatchOnBackCancelled() }
+            assertEquals(start, page.fetchSemanticsNode().positionInRoot.x, 1f)
+            ui.onNodeWithTag(destination).assertDoesNotExist()
+        } else {
+            ui.runOnIdle { dispatcher.onBackPressed() }
+            page.assertDoesNotExist()
+            ui.onNodeWithTag(destination).assertIsDisplayed()
+        }
+    }
+
+    @Test fun directPrintReturnsToDetailWithoutExport() {
+        val (doc, _) = seed("PrintBack-"+UUID.randomUUID(), 1)
+        click("document-$doc")
+        click("document-print")
+        await("paper-selector")
+        previewOutputBack("print-content", "document-print", BackEventCompat.EDGE_LEFT, true)
+        previewOutputBack("print-content", "document-print", BackEventCompat.EDGE_RIGHT, false)
+        ui.onNodeWithTag("export-content").assertDoesNotExist()
+    }
+
     @Test fun outputLayoutRoundTripAndStrictModeValidation() {
         val (doc, _) = seed("Output-"+UUID.randomUUID(), 1)
         click("document-$doc")
@@ -709,6 +741,7 @@ class DocumentHomeDetailTest {
         ui.onNodeWithTag("output-paper-layout").performScrollTo()
         ui.onNodeWithTag("output-paper-layout").assertIsDisplayed().performClick()
         await("print-content")
+        previewOutputBack("print-content", "export-content", BackEventCompat.EDGE_RIGHT, true)
         ui.onNodeWithText(ui.activity.getString(R.string.output_scope,1)).assertIsDisplayed()
         ui.onNodeWithTag("output-print").assertIsDisplayed()
         ui.onNodeWithTag("output-save-pdf").assertIsDisplayed()
@@ -762,6 +795,7 @@ class DocumentHomeDetailTest {
         await("export-content")
         ui.onNodeWithTag("output-paper-layout").assertIsDisplayed()
         ui.onNodeWithTag("output-filename").assertTextContains("review-output")
+        previewOutputBack("export-content", "document-share", BackEventCompat.EDGE_LEFT, false)
     }
 
     @Test fun compactPrintLayoutAndAdvancedControls() {
