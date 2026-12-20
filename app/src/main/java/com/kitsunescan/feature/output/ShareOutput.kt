@@ -12,6 +12,7 @@ import com.kitsunescan.R
 import com.kitsunescan.core.data.DocumentRow
 import com.kitsunescan.core.data.RenderSnapshot
 import com.kitsunescan.core.data.ScanData
+import com.kitsunescan.engine.output.ExportProgressEvent
 import com.kitsunescan.engine.output.LayoutRules
 import com.kitsunescan.engine.output.NativePdfExporter
 import com.kitsunescan.engine.output.OutputPage
@@ -73,7 +74,8 @@ internal suspend fun prepareSharedFiles(
     action: ShareAction,
     content: ShareContent,
     folder: File,
-    progress: (Int) -> Unit
+    progress: (Int) -> Unit,
+    onEvent: ((ExportProgressEvent) -> Unit)? = null
 ): Intent {
     val files = when (action) {
         ShareAction.PDF -> {
@@ -81,14 +83,25 @@ internal suspend fun prepareSharedFiles(
             val default = prefs.defaultPreset()
             val rules = prefs.presets().firstOrNull { it.name == default }?.rules ?: LayoutRules()
             val target = File(folder, content.pdfName)
-            NativePdfExporter(data.renderer).write(content.pages.map { OutputPage(it.snapshot, rules) }, target) { done, _ ->
-                progress(done)
-            }
+            NativePdfExporter(data.renderer).writeTracked(
+                pages = content.pages.map { OutputPage(it.snapshot, rules) },
+                target = target,
+                progress = { done, _ -> progress(done) },
+                onEvent = onEvent
+            )
             listOf(target)
         }
         ShareAction.IMAGES -> {
+            onEvent?.invoke(ExportProgressEvent.Preparing)
             content.pages.mapIndexed { index, page ->
                 currentCoroutineContext().ensureActive()
+                onEvent?.invoke(
+                    ExportProgressEvent.ProcessingPage(
+                        activePage = index + 1,
+                        completedPages = index,
+                        totalPages = content.pages.size
+                    )
+                )
                 // Separate paths preserve filenames even for documents with identical safe names.
                 val parent = File(folder, index.toString()).also { check(it.mkdir()) }
                 File(parent, page.filename).also { file ->

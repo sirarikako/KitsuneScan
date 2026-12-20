@@ -31,6 +31,15 @@ internal fun ShareSheet(
     val progress = state.progress
     val canOutput = content != null && content.pages.isNotEmpty() && !content.containsMock && progress == null &&
         state.handoff == null && !state.close
+    if (progress != null) {
+        OutputProgressDialog(
+            state = progress,
+            onCancel = onDismiss,
+            dialogTag = "share-progress-dialog",
+            progressTag = "share-progress",
+            cancelTag = "share-cancel"
+        )
+    }
     ScanSheet(onDismiss, skipPartiallyExpanded = true) {
         Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState())
             .padding(horizontal = ScanSpacing.page).padding(bottom = ScanSpacing.page)
@@ -51,15 +60,6 @@ internal fun ShareSheet(
             if (content != null && content.skippedEmpty > 0) {
                 Text(stringResource(if (content.pages.isEmpty()) R.string.share_no_pages else R.string.share_skipped_empty),
                     style = MaterialTheme.typography.bodyMedium, modifier = Modifier.testTag("share-empty-notice"))
-            }
-            if (progress != null) {
-                Text(stringResource(R.string.share_progress, progress.completed, progress.total))
-                LinearProgressIndicator(
-                    progress = { progress.completed.toFloat() / progress.total },
-                    modifier = Modifier.fillMaxWidth().testTag("share-progress")
-                )
-                TextButton(onClick = onDismiss, enabled = !progress.cancelling,
-                    modifier = Modifier.testTag("share-cancel")) { Text(stringResource(R.string.cancel)) }
             }
             val error = when {
                 content?.containsMock == true -> ShareController.Error(R.string.output_mock_error)

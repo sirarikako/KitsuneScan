@@ -3,12 +3,16 @@ package com.kitsunescan.feature.output
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import com.kitsunescan.R
@@ -16,7 +20,6 @@ import com.kitsunescan.core.designsystem.ScanDialog
 import com.kitsunescan.core.designsystem.ScanDialogAction
 import com.kitsunescan.core.designsystem.ScanDialogActionRole
 import com.kitsunescan.engine.output.*
-import kotlin.math.abs
 
 @Composable
 internal fun NumberFieldPair(fields: @Composable (Modifier) -> Unit) {
@@ -32,9 +35,12 @@ internal fun NumberFieldPair(fields: @Composable (Modifier) -> Unit) {
 
 @Composable
 internal fun NumberField(value:String,change:(String)->Unit,label:String,modifier:Modifier=Modifier,min:Double=1.0,max:Double=2000.0,allowBlank:Boolean=false,enabled:Boolean=true){
+    val focus=LocalFocusManager.current
+    val keyboard=LocalSoftwareKeyboardController.current
     OutlinedTextField(value,change,modifier=modifier,label={Text(label)},singleLine=true,enabled=enabled,
         isError=!(allowBlank&&value.isBlank())&&(value.toDoubleOrNull()?.let{!it.isFinite()||it !in min..max}?:true),
-        keyboardOptions=KeyboardOptions(keyboardType=KeyboardType.Decimal))
+        keyboardOptions=KeyboardOptions(keyboardType=KeyboardType.Decimal,imeAction=ImeAction.Done),
+        keyboardActions=KeyboardActions(onDone={focus.clearFocus();keyboard?.hide()}))
 }
 @Composable
 internal fun SizeFields(width:String,height:String,change:(String,String)->Unit,
@@ -79,7 +85,7 @@ fun PhysicalSizeDialog(initial:MmSize?,aspect:Double?,title:String,dismiss:()->U
                     NumberField(w,{w=it},stringResource(R.string.output_width),Modifier.weight(1f))
                     NumberField(h,{h=it},stringResource(R.string.output_height),Modifier.weight(1f))
                 }
-                if(size!=null&&aspect!=null&&abs(SizeOrientation.deviation(size,aspect))>SizeOrientation.TOLERANCE){
+                if(size!=null&&aspect!=null&&SizeOrientation.exceedsTolerance(SizeOrientation.deviation(size,aspect))){
                     Text(stringResource(R.string.output_aspect_warning_percent,SizeOrientation.deviation(size,aspect)*100),color=MaterialTheme.colorScheme.error)
                     if(SizeOrientation.swapExplains(size,aspect)){
                         Text(stringResource(R.string.output_swap_hint))
@@ -87,7 +93,7 @@ fun PhysicalSizeDialog(initial:MmSize?,aspect:Double?,title:String,dismiss:()->U
                     }
                 }
                 if(size!=null&&batchAspects.isNotEmpty()){
-                    val off=batchAspects.count{abs(SizeOrientation.deviation(SizeOrientation.matching(size,it),it))>SizeOrientation.TOLERANCE}
+                    val off=batchAspects.count{SizeOrientation.exceedsTolerance(SizeOrientation.deviation(SizeOrientation.matching(size,it),it))}
                     Text(stringResource(R.string.output_batch_orientation_notice),style=MaterialTheme.typography.bodySmall)
                     if(off>0)Text(stringResource(R.string.output_batch_deviation,off,batchAspects.size),color=MaterialTheme.colorScheme.error)
                 }

@@ -259,7 +259,9 @@ class DocumentRepository internal constructor(private val db: ScanDatabase, priv
         val active=requireDraft(draft.pageId,draft.token,draft.generation)
         val snap=renderSnapshot(active.pageId,active.workingRevisionId)
         val g=snap.geometry
-        if(g.physicalWidthMm==size?.width && g.physicalHeightMm==size?.height)return@withTransaction active
+        // Confirming inherited dimensions changes their trust even when the numbers match.
+        val confirmDefault = size != null && g.physicalSource == "USER_DEFAULT"
+        if(!confirmDefault && g.physicalWidthMm==size?.width && g.physicalHeightMm==size?.height)return@withTransaction active
         val next=g.copy(id=id(),physicalWidthMm=size?.width,physicalHeightMm=size?.height,
             physicalSource=if(size==null)"UNKNOWN" else "USER_CONFIRMED",physicalMappingJson=null)
         addGeometry(next)
