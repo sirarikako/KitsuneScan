@@ -185,6 +185,7 @@
     <string name="settings_language">Language</string>
     <string name="settings_scanner">Scan &amp; import</string>
     <string name="settings_editor">Editor settings</string>
+    <string name="settings_about_title">About</string>
     <string name="settings_about">About KitsuneScan</string>
     <string name="settings_licenses">Design system licenses</string>
     <string name="settings_general">General</string>
@@ -211,7 +212,7 @@
     <string name="canvas_light">Light gray</string>
     <string name="canvas_black">Near black</string>
     <string name="settings_version">Version %1$s</string>
-    <string name="settings_project">Project repository</string>
+    <string name="settings_project">GitHub repository</string>
     <string name="action_undo">Undo</string>
     <string name="action_redo">Redo</string>
     <string name="action_rotate">Rotate right 90°</string>

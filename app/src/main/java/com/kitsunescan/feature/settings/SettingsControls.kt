@@ -73,7 +73,7 @@ internal fun SettingsSection(
 @Composable
 internal fun ListItemShapes.SettingsLink(
     title: String, onClick: () -> Unit, modifier: Modifier = Modifier,
-    summary: String? = null, icon: ScanIcon? = null
+    summary: String? = null, icon: ScanIcon? = null, trailingIcon: ScanIcon = ScanIcon.NEXT
 ) {
     val support: (@Composable () -> Unit)? = if (summary == null) null else { { Text(summary) } }
     val leading: (@Composable () -> Unit)? = if (icon == null) null else { { ScanGlyph(icon) } }
@@ -81,7 +81,7 @@ internal fun ListItemShapes.SettingsLink(
         verticalAlignment = Alignment.CenterVertically,
         onClick = onClick, shapes = this, colors = settingsSegmentColors(),
         modifier = modifier.fillMaxWidth().semantics { role = Role.Button },
-        leadingContent = leading, trailingContent = { ScanGlyph(ScanIcon.NEXT) },
+        leadingContent = leading, trailingContent = { ScanGlyph(trailingIcon) },
         supportingContent = support
     ) { Text(title) }
 }

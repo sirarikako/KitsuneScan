@@ -23,6 +23,8 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.kitsunescan.R
@@ -57,7 +59,7 @@ internal enum class SettingsPage(
     CLEANUP(R.string.settings_cleanup, "settings-cleanup", AiSettingsGroup.CLEANUP),
     MODELS(R.string.settings_models), MODEL_DETAIL(R.string.model_detail_title),
     CALIBRATION(R.string.output_calibration),
-    ABOUT(R.string.settings_about), LICENSES(R.string.settings_licenses);
+    ABOUT(R.string.settings_about_title), LICENSES(R.string.settings_licenses);
 
     companion object {
         // Activity state may have been written before the navigation changes.
@@ -313,27 +315,39 @@ private fun SettingsDestination(
                     }
                     SettingsPage.ABOUT -> {
                         val version = activity.packageManager.getPackageInfo(activity.packageName, 0).versionName.orEmpty()
-                        Row(
-                            modifier = Modifier.padding(16.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(ScanSpacing.small)
+                        Column(
+                            modifier = Modifier.fillMaxWidth().padding(top = ScanSpacing.section, bottom = ScanSpacing.page),
+                            horizontalAlignment = Alignment.CenterHorizontally
                         ) {
                             Image(
                                 painter = painterResource(R.drawable.ic_home_brand_foreground),
                                 contentDescription = null,
-                                modifier = Modifier.size(36.dp)
+                                modifier = Modifier.size(144.dp).testTag("about-logo")
                             )
-                            Text(stringResource(R.string.app_name), style = MaterialTheme.typography.headlineSmall)
+                            Spacer(Modifier.height(ScanSpacing.page))
+                            Text(
+                                stringResource(R.string.app_name),
+                                style = MaterialTheme.typography.headlineLarge,
+                                fontWeight = FontWeight.SemiBold,
+                                textAlign = TextAlign.Center
+                            )
+                            Spacer(Modifier.height(ScanSpacing.small))
+                            Text(
+                                stringResource(R.string.settings_version, version),
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                textAlign = TextAlign.Center
+                            )
                         }
-                        Text(stringResource(R.string.settings_version, version), modifier = Modifier.padding(horizontal = 16.dp))
                         SettingsSection {
                             item {
                                 SettingsLink(stringResource(R.string.settings_project), {
                                     runCatching { activity.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://github.com/sirarikako/KitsuneScan"))) }
-                                })
+                                }, Modifier.testTag("about-project"), icon = ScanIcon.CODE, trailingIcon = ScanIcon.OPEN_EXTERNAL)
                             }
                             item {
-                                SettingsLink(stringResource(R.string.settings_licenses), { navigate(SettingsPage.LICENSES) })
+                                SettingsLink(stringResource(R.string.settings_licenses), { navigate(SettingsPage.LICENSES) },
+                                    Modifier.testTag("about-licenses"), icon = ScanIcon.DOCUMENT)
                             }
                         }
                     }
