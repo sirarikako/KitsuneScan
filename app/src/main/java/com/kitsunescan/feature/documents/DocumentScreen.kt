@@ -1442,10 +1442,11 @@ internal fun rememberPageThumbnail(data: ScanData, page: PageRow): PageThumbnail
         previews.detail != null -> previews.detail.value?.heads?.get(page.id)
         else -> previews.covers.value[page.documentId]?.head?.takeIf { it.pageId == page.id }
     }
-    var thumbnail by remember(data, page, expected) {
-        mutableStateOf(PageThumbnailState(expected?.let { previews?.cache?.get(page, it) }))
+    val fromHome = previews != null && previews.detail == null
+    var thumbnail by remember(data, page, expected, fromHome) {
+        mutableStateOf(PageThumbnailState(expected?.let { previews?.cache?.get(page, it, fromHome) }))
     }
-    LaunchedEffect(data, page, expected) {
+    LaunchedEffect(data, page, expected, fromHome) {
         if (expected == null) return@LaunchedEffect
         if (thumbnail.raster != null) {
             ThumbnailTestHooks.onLoad?.invoke(page.id, true)
@@ -1457,7 +1458,7 @@ internal fun rememberPageThumbnail(data: ScanData, page: PageRow): PageThumbnail
             val raster = PageThumbnailRaster(
                 snapshot.page, expected, snapshot.geometry, snapshot.restoration?.actualBackend == "MOCK", image
             )
-            previews?.cache?.put(raster)
+            previews?.cache?.put(raster, fromHome)
             thumbnail = PageThumbnailState(raster)
             ThumbnailTestHooks.onLoad?.invoke(page.id, false)
         } catch (e: CancellationException) {

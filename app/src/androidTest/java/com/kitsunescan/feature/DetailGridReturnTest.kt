@@ -1,6 +1,8 @@
 package com.kitsunescan.feature
 
+import android.content.ComponentCallbacks2
 import android.content.pm.ActivityInfo
+import androidx.lifecycle.Lifecycle
 import androidx.activity.BackEventCompat
 import com.kitsunescan.feature.editor.MotionImageBounds
 import android.content.res.Configuration
@@ -352,6 +354,9 @@ class DetailGridReturnTest {
         val grid = ui.onNodeWithTag("pages-grid")
         grid.performScrollToIndex(39)
         ui.waitUntil(30_000) { drawnRevisions.containsKey(ids.last()) }
+        ui.activityRule.scenario.moveToState(Lifecycle.State.CREATED)
+        ui.activityRule.scenario.moveToState(Lifecycle.State.RESUMED)
+        ui.waitForIdle()
         loads.clear()
         grid.performScrollToIndex(0)
         ui.waitUntil(30_000) { loads.isNotEmpty() }
@@ -390,8 +395,57 @@ class DetailGridReturnTest {
         assertNull(cache.get(a.page, a.head))
         assertFalse(hit.bitmap.isRecycled)
         assertNotNull(cache.get(b.page, b.head))
-        cache.onTrimMemory(80)
+        cache.onTrimMemory(ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN)
+        assertNotNull(cache.get(b.page, b.head))
+        cache.onTrimMemory(ComponentCallbacks2.TRIM_MEMORY_BACKGROUND)
         assertNull(cache.get(b.page, b.head))
+    }
+
+    @Test fun recentHomeCoversSharePixelsAndOnlyReserveTheirActualBytes() {
+        val (_, ids) = seed(1)
+        val snapshot = runBlocking { data().documents.renderSnapshot(ids.first()) }
+        fun raster(id: String) = PageThumbnailRaster(
+            snapshot.page.copy(id = id, documentId = "doc-$id"), PageHeadRow(id, snapshot.revision.id),
+            snapshot.geometry, false, Bitmap.createBitmap(8, 8, Bitmap.Config.ARGB_8888)
+        )
+        val (a, b, c, d, e) = listOf("a", "b", "c", "d", "e").map { raster(it) }
+        val size = a.bitmap.allocationByteCount
+        val cache = ThumbnailCache(3 * size, homeBytes = 2 * size)
+        fun hit(item: PageThumbnailRaster, home: Boolean = false) = cache.get(item.page, item.head, home)
+
+        cache.put(a)
+        assertSame(a.bitmap, hit(a, home = true)?.bitmap)
+        cache.put(b)
+        cache.put(c)
+        // No fixed partition: both detail entries fit while just one cover is protected.
+        assertNotNull(hit(b))
+        assertNotNull(hit(c))
+        cache.put(d)
+        assertNull(hit(b))
+        assertSame(a.bitmap, hit(a)?.bitmap)
+        cache.put(b, fromHome = true)
+        assertNotNull(hit(a, home = true))
+        assertNotNull(hit(b))
+        cache.put(e, fromHome = true)
+        cache.put(d)
+        // Only a and e are protected. A detail read cannot renew b's home reservation.
+        assertNull(hit(b))
+        assertNotNull(hit(a))
+        assertNotNull(hit(e))
+        cache.onTrimMemory(ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN)
+        assertNotNull(hit(a))
+        assertNotNull(hit(e))
+        assertNotNull(hit(d))
+        cache.updateCovers(emptyMap())
+        cache.put(c)
+        assertNull(hit(a))
+        cache.onLowMemory()
+        assertNull(hit(e))
+        assertNull(hit(d))
+        assertNull(hit(c))
+        cache.put(a, fromHome = true)
+        cache.onTrimMemory(ComponentCallbacks2.TRIM_MEMORY_BACKGROUND)
+        assertNull(hit(a))
     }
 
     @Test fun sameAndFarPageReturnFromFirstLayout() {
