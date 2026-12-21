@@ -310,6 +310,31 @@ class DetailGridReturnTest {
         assertFalse(runBlocking { data().documents.hasActiveDraft(id) })
     }
 
+    @Test fun homeScrollReusesCoverAndReorderSelectsNewFirstPage() {
+        val repo = data().documents
+        val loads = CopyOnWriteArrayList<Pair<String, Boolean>>()
+        ThumbnailTestHooks.onLoad = { id, hit -> loads.add(id to hit) }
+        runBlocking {
+            repeat(32) { docs.add(repo.createDocument("ZZ-scroll-$it").id) }
+        }
+        val (doc, ids) = seed(2)
+        val first = ids.first()
+        ui.waitUntil(30_000) { loads.any { it.first == first } }
+        val home = ui.onNode(hasTestTag("documents-grid") or hasTestTag("documents-list"))
+        home.performScrollToIndex(32)
+        ui.waitForIdle()
+        ui.onNodeWithTag("document-$doc").assertDoesNotExist()
+        loads.clear()
+        home.performScrollToIndex(0)
+        ui.waitUntil(30_000) { loads.any { it.first == first } }
+        assertTrue(loads.contains(first to true))
+        runBlocking { repo.movePage(doc, ids.last(), -1) }
+        ui.waitUntil(30_000) { loads.any { it.first == ids.last() } }
+        val cover = runBlocking { repo.observeCovers().first().single { it.page.documentId == doc } }
+        assertEquals(ids.last(), cover.head.pageId)
+        assertEquals(2, cover.pageCount)
+    }
+
     @Test fun scrollBackReusesPixelsAndRefreshesOffscreenEdit() {
         val (doc, ids) = seed(40)
         val first = ids.first()
