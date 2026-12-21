@@ -102,7 +102,6 @@ import com.kitsunescan.feature.output.ShareSheet
 import com.kitsunescan.feature.output.loadShareContent
 import com.kitsunescan.feature.output.startShareChooser
 import com.kitsunescan.feature.output.text
-import com.kitsunescan.engine.renderer.RenderSpec
 import com.kitsunescan.core.data.BatchJobStatus
 import com.kitsunescan.core.data.DocumentRow
 import com.kitsunescan.core.data.PageRow
