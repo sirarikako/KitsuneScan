@@ -5,6 +5,22 @@ plugins {
     alias(libs.plugins.room)
 }
 val arm64Only = providers.gradleProperty("arm64Only").orNull == "true"
+val includeX86_64Release = providers.gradleProperty("includeX86_64Release").orNull == "true"
+val qnnHtpArchsRaw = providers.gradleProperty("qnnHtpArchs").orElse("V79").get().trim()
+val knownQnnHtpArchs = listOf("V68", "V69", "V73", "V75", "V79")
+val selectedQnnHtpArchs: Set<String>? = if (qnnHtpArchsRaw.equals("all", ignoreCase = true)) {
+    null
+} else {
+    qnnHtpArchsRaw.split(',')
+        .map { it.trim().uppercase() }
+        .filter { it.isNotEmpty() }
+        .toSet()
+        .also { selected ->
+            require(selected.isNotEmpty() && selected.all { it in knownQnnHtpArchs }) {
+                "Unsupported qnnHtpArchs='$qnnHtpArchsRaw'; expected 'all' or comma-separated values from $knownQnnHtpArchs"
+            }
+        }
+}
 val ciBuildNumber = providers.gradleProperty("ciBuildNumber").orNull?.toIntOrNull()?.takeIf { it > 0 }
 val ciBuildAttempt = providers.gradleProperty("ciBuildAttempt").orNull?.toIntOrNull()?.coerceAtLeast(1) ?: 1
 val ciGitSha = providers.gradleProperty("ciGitSha").orNull?.trim()?.take(7)?.takeIf { it.matches(Regex("[0-9a-fA-F]{7}")) }
@@ -31,6 +47,16 @@ android {
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         versionCode = resolvedVersionCode
         versionName = baseVersionName
+    }
+    buildTypes {
+        release {
+            isMinifyEnabled = true
+            isShrinkResources = true
+            proguardFiles(
+                getDefaultProguardFile("proguard-android-optimize.txt"),
+                "proguard-rules.pro"
+            )
+        }
     }
     flavorDimensions += "runtime"
     productFlavors {
@@ -59,9 +85,33 @@ android {
     }
 }
 androidComponents {
+    // Standard Release APKs target real ARM64 devices by default; pass -PincludeX86_64Release=true for x86_64 emulator upgrade checks.
+    onVariants(selector().withFlavor("runtime" to "standard").withBuildType("release")) { variant ->
+        if (!includeX86_64Release) {
+            variant.packaging.jniLibs.excludes.add("**/x86_64/**")
+        }
+    }
     // QNN requires physical backend libraries under nativeLibraryDir; standard keeps uncompressed 16 KiB ZIP alignment.
+    // Prune unused QNN GPU/legacy DSP libraries and non-target Hexagon HTP generations (defaults to V79 for S25).
     onVariants(selector().withFlavor("runtime" to "qnn")) { variant ->
         variant.packaging.jniLibs.useLegacyPackaging.set(true)
+        if (selectedQnnHtpArchs != null) {
+            variant.packaging.jniLibs.excludes.addAll(
+                listOf(
+                    "**/libQnnGpu.so",
+                    "**/libQnnDsp.so",
+                    "**/libQnnDspV66Skel.so",
+                    "**/libQnnDspV66Stub.so"
+                ) + knownQnnHtpArchs
+                    .filterNot { it in selectedQnnHtpArchs }
+                    .flatMap { arch ->
+                        listOf(
+                            "**/libQnnHtp${arch}Skel.so",
+                            "**/libQnnHtp${arch}Stub.so"
+                        )
+                    }
+            )
+        }
     }
 }
 kotlin {
