@@ -188,6 +188,18 @@ class SettingsScreenshotsTest {
         }
     }
 
+    @Test fun aboutLinksRemainReachable() {
+        node("settings-open").performClick()
+        open("settings-about")
+        node("about-logo").assertWidthIsEqualTo(144.dp).assertHeightIsEqualTo(144.dp)
+        node("about-project").performScrollTo().assertIsDisplayed().assertHasClickAction()
+        open("about-licenses")
+        ui.waitUntil(20_000) { ui.onAllNodesWithText("Material Icons (Google)").fetchSemanticsNodes().isNotEmpty() }
+        ui.onNodeWithText("Material Icons (Google)").assertIsDisplayed()
+        back()
+        node("about-licenses").performScrollTo().assertIsDisplayed()
+    }
+
     @Test fun allSettingsPages() = capturePages()
 
     @Test fun largeTextAndRotation() = capturePages()

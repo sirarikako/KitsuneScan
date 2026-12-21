@@ -79,6 +79,9 @@ enum class ScanIcon(@DrawableRes val drawable: Int) {
     DRAG(R.drawable.ic_scan_drag),
     BOOKMARK(R.drawable.ic_scan_bookmark),
     SELECT_ALL(R.drawable.ic_scan_select_all),
+    CODE(R.drawable.ic_scan_code),
+    DOCUMENT(R.drawable.ic_scan_document),
+    OPEN_EXTERNAL(R.drawable.ic_scan_open_external),
     DESELECT(R.drawable.ic_scan_deselect);
 }
 
