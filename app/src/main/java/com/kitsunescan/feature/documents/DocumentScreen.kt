@@ -569,18 +569,7 @@ fun DocumentScreen(
             chosen = ArrayList(ids)
         }
         fun exitSelection() {
-            if (document == null) {
-                // Restoring the summary reduces the viewport. Keep a scrolled end anchored.
-                val last = visibleDocuments.lastIndex
-                if (last >= 0) {
-                    if (grid && homeGrid.canScrollBackward && !homeGrid.canScrollForward) {
-                        homeGrid.requestScrollToItem(last)
-                    } else if (!grid && homeList.canScrollBackward && !homeList.canScrollForward) {
-                        homeList.requestScrollToItem(last)
-                    }
-                }
-                homeControls.setSelecting(false)
-            }
+            if (document == null) homeControls.setSelecting(false)
             chosen = null
         }
         // A lazy item can retain its click handler across selection changes. Read
@@ -1370,6 +1359,20 @@ private fun DocumentList(data: ScanData, documents: List<DocumentRow>, blocked: 
     search: String, grid: Boolean, gridState: LazyGridState, listState: LazyListState,
     contentPadding: PaddingValues, selecting: Boolean, active: Set<String>, menuId: String?, setMenu: (String?) -> Unit,
     select: (String) -> Unit, toggle: (String) -> Unit, rename: (DocumentRow) -> Unit, share: (DocumentRow) -> Unit, delete: (DocumentRow) -> Unit) {
+    // Request the end anchor when the summary actually returns to this scaffold.
+    // A request made by the close button can be consumed by the old, taller viewport.
+    val wasSelecting = remember { mutableStateOf(selecting) }
+    SideEffect {
+        val exited = wasSelecting.value && !selecting
+        wasSelecting.value = selecting
+        if (exited && documents.isNotEmpty()) {
+            if (grid && gridState.canScrollBackward && !gridState.canScrollForward) {
+                gridState.requestScrollToItem(documents.lastIndex)
+            } else if (!grid && listState.canScrollBackward && !listState.canScrollForward) {
+                listState.requestScrollToItem(documents.lastIndex)
+            }
+        }
+    }
     if (documents.isEmpty()) {
         Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
             Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(ScanSpacing.small)) {
