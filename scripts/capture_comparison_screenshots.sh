@@ -4,7 +4,7 @@ set -euo pipefail
 destination="$1"
 group="${2-all}"
 case "$group" in
-  all|layouts|motion) ;;
+  all|layouts|light|dark|large-text|motion) ;;
   *) echo "Unknown screenshot group: $group" >&2; exit 2 ;;
 esac
 
@@ -126,8 +126,10 @@ capture_portrait() {
   capture_print "$label"
 }
 
-if [[ "$group" == all || "$group" == layouts ]]; then
+if [[ "$group" == all || "$group" == layouts || "$group" == light ]]; then
   capture_portrait 720 1560 no en-US light-360dp-en
+fi
+if [[ "$group" == all || "$group" == layouts || "$group" == dark ]]; then
   capture_portrait 824 1760 yes zh-CN dark-412dp-zh
 fi
 
@@ -177,7 +179,7 @@ if [[ "$group" == all || "$group" == motion ]]; then
     w8-compare-brush-return-{0,1,2,3,4}.png
 fi
 
-if [[ "$group" == all || "$group" == layouts ]]; then
+if [[ "$group" == all || "$group" == layouts || "$group" == large-text ]]; then
   adb shell settings put system font_scale 2.0
   capture portrait-font-200 "$test_suite#comparisonActionsAndPanelsRemainReachable" s13-adaptive-layout.png s36-adaptive-layout.png
   capture_settings portrait-font-200 compact

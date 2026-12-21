@@ -22,6 +22,16 @@ class KitsuneScanCiScopeTest(unittest.TestCase):
         self.assertFalse(is_doc_path(""))
         self.assertFalse(is_doc_path("../AGENTS.md"))
 
+    def test_only_root_assets_and_docs_skip_android(self):
+        for paths in (["assets/image.png"], ["assets/素材/photo.jpg", "README.md"]):
+            scope = classify_scope("pull_request", paths)
+            self.assertTrue(scope["docs_only"])
+            self.assertFalse(scope["run_android"])
+            self.assertFalse(scope["capture_screenshots"])
+        for path in ("app/src/main/assets/image.png", "assets-old/photo.jpg", "app/Main.kt"):
+            self.assertTrue(classify_scope("pull_request", ["assets/image.png", path])["run_android"])
+        self.assertTrue(classify_scope("workflow_dispatch", ["assets/image.png"])["run_android"])
+
     def test_document_detail_requests_layout_screenshots(self):
         for name in ("DocumentScreen", "DocumentPageGrid"):
             path = f"app/src/main/java/com/kitsunescan/feature/documents/{name}.kt"
@@ -79,11 +89,14 @@ class KitsuneScanCiScopeTest(unittest.TestCase):
             git(repo, "init", "-q", "-b", "main")
             git(repo, "config", "user.name", "Test")
             git(repo, "config", "user.email", "test@example.invalid")
+            (repo / "Old.kt").write_text("class Old")
             (repo / "README.md").write_text("base\n")
             git(repo, "add", ".")
             git(repo, "commit", "-qm", "base")
 
             git(repo, "checkout", "-qb", "feat")
+            (repo / "assets").mkdir()
+            git(repo, "mv", "Old.kt", "assets/Old.kt")
             (repo / "app").mkdir()
             (repo / "app/Main.kt").write_text("class Main\n")
             git(repo, "add", ".")
@@ -97,7 +110,7 @@ class KitsuneScanCiScopeTest(unittest.TestCase):
             git(repo, "merge", "--no-ff", "-qm", "PR merge", "feat")
 
             files = git_changed_files_for_pr(repo)
-            self.assertEqual(sorted(files), ["AGENTS.md", "app/Main.kt"])
+            self.assertEqual(sorted(files), ["AGENTS.md", "Old.kt", "app/Main.kt", "assets/Old.kt"])
             self.assertTrue(classify_scope("pull_request", files)["run_android"])
 
     def test_evaluate_gate_strictly_enforces_same_repo_and_fork_rules(self):

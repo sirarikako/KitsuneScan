@@ -54,7 +54,7 @@ def git_changed_files_for_pr(repo_dir: Path) -> list[str]:
         if probe.returncode != 0:
             raise RuntimeError(f"Missing PR merge parent {rev}")
     raw = subprocess.check_output(
-        ["git", "-C", str(repo_dir), "diff", "--name-only", "-z", "HEAD^1", "HEAD"]
+        ["git", "-C", str(repo_dir), "diff", "--no-renames", "--name-only", "-z", "HEAD^1", "HEAD"]
     )
     return [item.decode("utf-8", errors="surrogateescape") for item in raw.split(b"\x00") if item]
 
@@ -91,12 +91,14 @@ def classify_scope(
             "reason": "fail_closed:empty_pr_diff",
             "changed_count": 0,
         }
-    if all(is_doc_path(path) for path in files):
+    # Keep the existing docs_only gate output for all non-build inputs.
+    docs_only = all(is_doc_path(path) for path in files)
+    if docs_only or all(is_doc_path(path) or path.startswith("assets/") for path in files):
         return {
             "docs_only": True,
             "run_android": False,
             "capture_screenshots": False,
-            "reason": "docs_only_pr",
+            "reason": "docs_only_pr" if docs_only else "assets_and_optional_docs_pr",
             "changed_count": len(files),
         }
     return {
@@ -133,8 +135,8 @@ def evaluate_gate(
             ("qnn-verify-and-private-release", qnn_result),
         ):
             if result not in ("skipped", "success"):
-                return False, f"Docs-only PR expected {name} to be skipped or success, got {result!r}."
-        return True, "Docs-only PR verified; Android CI skipped (Formal engine for main runs independently)."
+                return False, f"Docs/assets PR expected {name} to be skipped or success, got {result!r}."
+        return True, "Docs/assets PR verified; Android CI skipped (Formal engine for main runs independently)."
 
     failures: list[str] = []
     if engine_result != "success":

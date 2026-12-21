@@ -4,7 +4,7 @@ on:
     branches: [main]
   push:
     branches: [main]
-    paths-ignore: ['**/*.md', 'docs/ui-prototypes/**']
+    paths-ignore: ['**/*.md', 'docs/ui-prototypes/**', 'assets/**']
   workflow_dispatch:
     inputs:
       upgrade_baseline_run:
@@ -187,9 +187,13 @@ jobs:
         shard: [0, 1, 2, 3]
         include:
           - shard: 0
-            screenshots: layouts
-          - shard: 3
+            screenshots: light
+          - shard: 1
             screenshots: motion
+          - shard: 2
+            screenshots: large-text
+          - shard: 3
+            screenshots: dark
     runs-on: ubuntu-latest
     timeout-minutes: 25
     steps:
@@ -221,7 +225,7 @@ jobs:
             ~/.android/avd/*
             ~/.android/adb*
           key: avd-api36-google_apis-x86_64-pixel_2-v1
-      - name: Restore API 36 AVD snapshot (shard 1 reader)
+      - name: Restore API 36 AVD snapshot (shards 1–3 reader)
         if: matrix.shard != 0
         id: avd-cache-restore
         uses: actions/cache/restore@v4
