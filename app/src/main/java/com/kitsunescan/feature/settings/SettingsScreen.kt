@@ -9,6 +9,7 @@ import androidx.activity.compose.BackHandler
 import androidx.navigation3.runtime.NavEntry
 import com.kitsunescan.feature.output.CalibrationWork
 import androidx.annotation.StringRes
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
@@ -20,6 +21,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -311,8 +313,18 @@ private fun SettingsDestination(
                     }
                     SettingsPage.ABOUT -> {
                         val version = activity.packageManager.getPackageInfo(activity.packageName, 0).versionName.orEmpty()
-                        Text(stringResource(R.string.app_name), style = MaterialTheme.typography.headlineSmall,
-                            modifier = Modifier.padding(16.dp))
+                        Row(
+                            modifier = Modifier.padding(16.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(ScanSpacing.small)
+                        ) {
+                            Image(
+                                painter = painterResource(R.drawable.ic_home_brand_foreground),
+                                contentDescription = null,
+                                modifier = Modifier.size(36.dp)
+                            )
+                            Text(stringResource(R.string.app_name), style = MaterialTheme.typography.headlineSmall)
+                        }
                         Text(stringResource(R.string.settings_version, version), modifier = Modifier.padding(horizontal = 16.dp))
                         SettingsSection {
                             item {
