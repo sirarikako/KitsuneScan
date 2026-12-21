@@ -502,7 +502,7 @@ class PersistentThumbnailTest {
         }
     }
 
-    @Test fun benchmark24PageDocumentColdWarmMemoryAndSinglePageEdit() = runBlocking {
+    @Test fun benchmark24PageDocumentColdWarmMemoryAndSinglePageEdit(): Unit = runBlocking {
         // Turn off proactive generation during seeding so Scenario A measures true cold load (no disk, no memory).
         repo.thumbnailLifecycle = null
         val pageCount = 24
@@ -596,12 +596,12 @@ class PersistentThumbnailTest {
         assertEquals("Only the 1 modified page should invoke PageRenderer.render", 1, renderCount.get())
         assertEquals(pageCount - 1, events.count { it.third == ThumbnailLoadEvent.DISK_HIT })
 
-        Log.i(
-            "PersistentThumbnailBench",
-            "pages=$pageCount coldMs=$coldMs coldRenders=$coldRenders " +
-                "warmDiskMs=$warmMs warmRenders=$warmRenders warmDiskHits=$warmDiskHits " +
-                "memMs=$memMs memHits=$memHits singleEditMs=$singleEditMs " +
-                "diskFiles=${usage.fileCount} diskTotalBytes=${usage.totalBytes} diskAvgBytes=${usage.averageBytes}"
-        )
+        val summary = "pages=$pageCount coldMs=$coldMs coldRenders=$coldRenders " +
+            "warmDiskMs=$warmMs warmRenders=$warmRenders warmDiskHits=$warmDiskHits " +
+            "memMs=$memMs memHits=$memHits singleEditMs=$singleEditMs " +
+            "diskFiles=${usage.fileCount} diskTotalBytes=${usage.totalBytes} diskAvgBytes=${usage.averageBytes}"
+        Log.i("PersistentThumbnailBench", summary)
+        println("PersistentThumbnailBench: $summary")
+        Unit
     }
 }
