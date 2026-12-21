@@ -436,7 +436,7 @@ class PersistentThumbnailTest {
         assertFalse("Deleted document page thumbnail dir must be removed", thumbStore.pageDir(pB.id).exists())
     }
 
-    @Test fun concurrencyDeduplicationAndStaleWriteProtection() = runBlocking {
+    @Test fun concurrencyDeduplicationAndRapidCommitCoalescing(): Unit = runBlocking {
         repo.thumbnailLifecycle = null
         val doc = repo.createDocument("Concurrency")
         val page = importPage(doc.id, width = 800, height = 1000, style = 2)
@@ -451,27 +451,7 @@ class PersistentThumbnailTest {
         assertEquals("Concurrent requests for same version must deduplicate to 1 render", 1, renderCount.get())
         assertEquals(6, results.size)
 
-        // 2. Scenario A: Stale revision A tries to persist AFTER revision B is committed -> aborted, B preserved.
-        val staleBitmap = Bitmap.createBitmap(410, 512, Bitmap.Config.ARGB_8888)
-        try {
-            val draft = repo.beginDraft(page.id)
-            val saved = repo.saveEditorChange(draft, null, AdjustmentRow(UUID.randomUUID().toString(), page.id, Adjustment(contrast = 20).json()))
-            val revB = repo.commitDraft(page.id, saved.token, saved.generation)
-            val headB = repo.head(page.id)
-            coordinator.loadThumbnail(page, headB)
-            coordinator.awaitIdle()
-            assertTrue(thumbStore.exists(page.id, revB.id))
-
-            // Now late stale revision A attempts to write:
-            val publishedStale = coordinator.persistIfCurrentHead(page.id, headA.revisionId, staleBitmap)
-            assertFalse("Stale revision A must not publish over revision B", publishedStale)
-            assertFalse(thumbStore.exists(page.id, headA.revisionId))
-            assertTrue(thumbStore.exists(page.id, revB.id))
-        } finally {
-            staleBitmap.recycle()
-        }
-
-        // 3. Scenario C: Rapid consecutive commits coalesce so only latest revision survives on disk.
+        // 2. Rapid consecutive commits coalesce so only latest revision survives on disk.
         repo.thumbnailLifecycle = coordinator
         var lastRevId = repo.head(page.id).revisionId
         for (i in 1..4) {
@@ -483,22 +463,416 @@ class PersistentThumbnailTest {
         val filesAfterRapid = thumbStore.pageDir(page.id).listFiles()?.filter { it.name.endsWith(".webp") }.orEmpty()
         assertEquals(1, filesAfterRapid.size)
         assertEquals("$lastRevId.webp", filesAfterRapid.single().name)
+    }
 
-        // 4. Scenario B: Page deleted while a write is about to publish -> aborted, no orphan directory.
-        val pageDel = importPage(doc.id, width = 400, height = 500, style = 1)
-        val revDel = repo.head(pageDel.id).revisionId
-        coordinator.awaitIdle()
-        val gate = CompletableDeferred<Unit>()
-        val bmpDel = Bitmap.createBitmap(400, 500, Bitmap.Config.ARGB_8888)
+    @Test fun asyncWriteWindowReusesResultWithoutDuplicateRender(): Unit = runBlocking {
+        repo.thumbnailLifecycle = null
+        val encodeEntered = CompletableDeferred<Unit>()
+        val releaseEncode = CompletableDeferred<Unit>()
+        val gatedStore = ThumbnailStore(
+            root = File(root, "thumbnails-async-window"),
+            encoder = object : ThumbnailStore.ThumbnailEncoder {
+                override fun encode(bitmap: Bitmap, quality: Int, output: FileOutputStream): Boolean {
+                    encodeEntered.complete(Unit)
+                    runBlocking { releaseEncode.await() }
+                    return ThumbnailStore.AndroidWebpThumbnailEncoder.encode(bitmap, quality, output)
+                }
+            }
+        )
+        val scopeA = CoroutineScope(SupervisorJob() + Dispatchers.IO)
         try {
-            repo.deletePages(doc.id, setOf(pageDel.id))
-            coordinator.awaitIdle()
-            val wroteDeleted = coordinator.persistIfCurrentHead(pageDel.id, revDel, bmpDel)
-            assertFalse("Deleted page must not publish thumbnail", wroteDeleted)
-            assertFalse(thumbStore.pageDir(pageDel.id).exists())
+            val coordA = ThumbnailCoordinator(gatedStore, repo, renderer, scopeA)
+            val doc = repo.createDocument("Async-Window")
+            val page = importPage(doc.id, width = 800, height = 1000, style = 0)
+            val head = repo.head(page.id)
+
+            renderCount.set(0)
+            // First caller gets Bitmap immediately without waiting for WebP encode/publish.
+            val first = coordA.loadThumbnail(page, head)
+            encodeEntered.await()
+            assertFalse(first.fromDisk)
+            assertFalse(first.raster.bitmap.isRecycled)
+            assertFalse("Disk file must not be published while encode is paused", gatedStore.exists(page.id, head.revisionId))
+            assertEquals(1, renderCount.get())
+            assertEquals(1, coordA.pendingWriteCountForTest())
+
+            // Second foreground request during async write window reuses rendered Bitmap immediately.
+            val second = coordA.loadThumbnail(page, head)
+            assertFalse(second.raster.bitmap.isRecycled)
+            assertEquals(first.raster.bitmap.width, second.raster.bitmap.width)
+            assertEquals(first.raster.bitmap.height, second.raster.bitmap.height)
+            assertEquals("Duplicate render must NOT occur during async write window", 1, renderCount.get())
+
+            // Proactive commit notification for the same revision during async write must not re-render either.
+            coordA.onPageCommitted(page.id, head.revisionId)
+            assertEquals(1, renderCount.get())
+
+            // Release write -> file publishes and temporary pendingWrites state is released.
+            releaseEncode.complete(Unit)
+            coordA.awaitIdle()
+            assertTrue(gatedStore.exists(page.id, head.revisionId))
+            assertEquals(0, coordA.pendingWriteCountForTest())
+            assertEquals(1, renderCount.get())
         } finally {
-            bmpDel.recycle()
-            gate.complete(Unit)
+            releaseEncode.complete(Unit)
+            scopeA.cancel()
+        }
+    }
+
+    @Test fun fastScrollCancelsUnstartedWaitingTasksWithoutBlockingVisiblePage(): Unit = runBlocking {
+        repo.thumbnailLifecycle = null
+        val doc = repo.createDocument("Fast-Scroll")
+        val pages = (0 until 10).map { importPage(doc.id, width = 600, height = 800, style = it % 4) }
+        val heads = pages.associate { it.id to repo.head(it.id) }
+
+        val activeEntered = AtomicInteger(0)
+        val bothPermitsHeld = CompletableDeferred<Unit>()
+        val releasePermits = CompletableDeferred<Unit>()
+        val renderedPageIds = CopyOnWriteArrayList<String>()
+
+        coordinator.beforeFormalRender = { pageId, _ ->
+            renderedPageIds.add(pageId)
+            if (activeEntered.incrementAndGet() <= 2) {
+                if (activeEntered.get() == 2) bothPermitsHeld.complete(Unit)
+                releasePermits.await()
+            }
+        }
+        try {
+            // 1. Occupy both foreground render permits with pages 0 & 1.
+            val active0 = async(Dispatchers.IO) { coordinator.loadThumbnail(pages[0], heads.getValue(pages[0].id)) }
+            val active1 = async(Dispatchers.IO) { coordinator.loadThumbnail(pages[1], heads.getValue(pages[1].id)) }
+            bothPermitsHeld.await()
+
+            // 2. Enqueue 6 off-screen waiting requests (pages 2..7) and wait until all are registered in flight.
+            val offscreenJobs = (2..7).map { idx ->
+                async(Dispatchers.IO) { coordinator.loadThumbnail(pages[idx], heads.getValue(pages[idx].id)) }
+            }
+            while (coordinator.inFlightCountForTest() < 8) {
+                kotlinx.coroutines.yield()
+            }
+
+            // 3. Simulate fast scrolling off screen: cancel pages 2..7 before they start rendering.
+            offscreenJobs.forEach { it.cancel() }
+            offscreenJobs.forEach { runCatching { it.join() } }
+            assertEquals("Only the 2 active renders should remain in flight", 2, coordinator.inFlightCountForTest())
+
+            // 4. Submit currently visible pages 8 & 9, then release permits.
+            val visible8 = async(Dispatchers.IO) { coordinator.loadThumbnail(pages[8], heads.getValue(pages[8].id)) }
+            val visible9 = async(Dispatchers.IO) { coordinator.loadThumbnail(pages[9], heads.getValue(pages[9].id)) }
+            releasePermits.complete(Unit)
+
+            assertNotNull(active0.await().raster.bitmap)
+            assertNotNull(active1.await().raster.bitmap)
+            assertNotNull(visible8.await().raster.bitmap)
+            assertNotNull(visible9.await().raster.bitmap)
+            coordinator.awaitIdle()
+
+            // Off-screen cancelled pages 2..7 were skipped; only 0, 1, 8, 9 rendered.
+            assertEquals(4, renderedPageIds.size)
+            assertTrue(renderedPageIds.containsAll(listOf(pages[0].id, pages[1].id, pages[8].id, pages[9].id)))
+            for (idx in 2..7) {
+                assertFalse("Cancelled off-screen page $idx must not render", pages[idx].id in renderedPageIds)
+            }
+            assertEquals(0, coordinator.inFlightCountForTest())
+            assertEquals(0, coordinator.activeForegroundCountForTest())
+            assertEquals(0, coordinator.pendingWorkCountForTest())
+
+            // 5. Proactive preservation: if page 2 had a queued proactive task, foreground joins & cancels
+            // before render starts -> proactive task is re-enqueued and still persists to disk!
+            val p2 = pages[2]
+            val h2 = heads.getValue(p2.id)
+            val holdProactive = CompletableDeferred<Unit>()
+            val entered0 = CompletableDeferred<Unit>()
+            val entered1 = CompletableDeferred<Unit>()
+            val p3 = pages[3]
+            val h3 = heads.getValue(p3.id)
+            val p4 = pages[4]
+            val h4 = heads.getValue(p4.id)
+            coordinator.beforeFormalRender = { pid, _ ->
+                if (pid == p3.id) { entered0.complete(Unit); holdProactive.await() }
+                if (pid == p4.id) { entered1.complete(Unit); holdProactive.await() }
+            }
+            val hold3 = async(Dispatchers.IO) { coordinator.loadThumbnail(p3, h3) }
+            val hold4 = async(Dispatchers.IO) { coordinator.loadThumbnail(p4, h4) }
+            entered0.await(); entered1.await()
+            coordinator.onPageCommitted(p2.id, h2.revisionId)
+            val fg2 = async(Dispatchers.IO) { coordinator.loadThumbnail(p2, h2) }
+            while (coordinator.inFlightCountForTest() < 3) {
+                kotlinx.coroutines.yield()
+            }
+            fg2.cancel()
+            runCatching { fg2.join() }
+            holdProactive.complete(Unit)
+            hold3.await(); hold4.await()
+            coordinator.awaitIdle()
+            assertTrue("Proactive task must survive cancelled foreground waiter and persist to disk", thumbStore.exists(p2.id, h2.revisionId))
+        } finally {
+            coordinator.beforeFormalRender = null
+            releasePermits.complete(Unit)
+        }
+    }
+
+    @Test fun multipleWaitersCancellingOneStillDeliversResultWithSingleRender(): Unit = runBlocking {
+        repo.thumbnailLifecycle = null
+        val doc = repo.createDocument("Multi-Waiter")
+        val page = importPage(doc.id, width = 600, height = 800, style = 1)
+        val head = repo.head(page.id)
+
+        val renderEntered = CompletableDeferred<Unit>()
+        val releaseRender = CompletableDeferred<Unit>()
+        coordinator.beforeFormalRender = { _, _ ->
+            renderEntered.complete(Unit)
+            releaseRender.await()
+        }
+        try {
+            renderCount.set(0)
+            val caller1 = async(Dispatchers.IO) { coordinator.loadThumbnail(page, head) }
+            val caller2 = async(Dispatchers.IO) { coordinator.loadThumbnail(page, head) }
+            renderEntered.await()
+            // Cancel one waiter while the other remains active.
+            caller1.cancel()
+            runCatching { caller1.join() }
+
+            releaseRender.complete(Unit)
+            val result2 = caller2.await()
+            coordinator.awaitIdle()
+
+            assertNotNull(result2.raster.bitmap)
+            assertFalse(result2.raster.bitmap.isRecycled)
+            assertEquals("Single shared render must serve remaining waiter", 1, renderCount.get())
+            assertEquals(0, coordinator.inFlightCountForTest())
+            assertEquals(0, coordinator.activeForegroundCountForTest())
+        } finally {
+            coordinator.beforeFormalRender = null
+            releaseRender.complete(Unit)
+        }
+    }
+
+    @Test fun realWriteRacesAbortStalePublishOnDeleteCommitAndHistoryRestore(): Unit = runBlocking {
+        // Injectable encoder that pauses right after writing temp bytes, before beforePublish + atomic move.
+        var pauseNext = false
+        var tempWritten = CompletableDeferred<Unit>()
+        var allowPublish = CompletableDeferred<Unit>()
+        val raceStore = ThumbnailStore(
+            root = File(root, "thumbnails-race"),
+            encoder = object : ThumbnailStore.ThumbnailEncoder {
+                override fun encode(bitmap: Bitmap, quality: Int, output: FileOutputStream): Boolean {
+                    val ok = ThumbnailStore.AndroidWebpThumbnailEncoder.encode(bitmap, quality, output)
+                    if (pauseNext) {
+                        pauseNext = false
+                        tempWritten.complete(Unit)
+                        runBlocking { allowPublish.await() }
+                    }
+                    return ok
+                }
+            }
+        )
+        val raceScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        try {
+            val raceCoord = ThumbnailCoordinator(raceStore, repo, renderer, raceScope)
+            repo.thumbnailLifecycle = raceCoord
+
+            // Case D1: Permanent page delete while temp file is written and awaiting atomic publish.
+            val doc = repo.createDocument("Write-Races")
+            repo.thumbnailLifecycle = null
+            val pageDel = importPage(doc.id, width = 500, height = 700, style = 0)
+            val headDel = repo.head(pageDel.id)
+            repo.thumbnailLifecycle = raceCoord
+
+            pauseNext = true
+            tempWritten = CompletableDeferred()
+            allowPublish = CompletableDeferred()
+            raceCoord.loadThumbnail(pageDel, headDel)
+            tempWritten.await()
+
+            // Delete page while write is paused -> must not deadlock and must abort stale publish.
+            repo.deletePages(doc.id, setOf(pageDel.id))
+            allowPublish.complete(Unit)
+            raceCoord.awaitIdle()
+            assertFalse("Deleted page must not retain thumbnail directory", raceStore.pageDir(pageDel.id).exists())
+
+            // Case D2: New version B committed while rev A temp file is paused before publish.
+            repo.thumbnailLifecycle = null
+            val pageEdit = importPage(doc.id, width = 500, height = 700, style = 1)
+            val headA = repo.head(pageEdit.id)
+            repo.thumbnailLifecycle = raceCoord
+
+            pauseNext = true
+            tempWritten = CompletableDeferred()
+            allowPublish = CompletableDeferred()
+            raceCoord.loadThumbnail(pageEdit, headA)
+            tempWritten.await()
+
+            val draftB = repo.beginDraft(pageEdit.id)
+            val savedB = repo.saveEditorChange(draftB, null, AdjustmentRow(UUID.randomUUID().toString(), pageEdit.id, Adjustment(contrast = 25).json()))
+            val revB = repo.commitDraft(pageEdit.id, savedB.token, savedB.generation)
+            allowPublish.complete(Unit)
+            raceCoord.awaitIdle()
+
+            assertFalse("Stale rev A must not exist after rev B committed", raceStore.exists(pageEdit.id, headA.revisionId))
+            assertTrue("Current rev B must exist on disk", raceStore.exists(pageEdit.id, revB.id))
+
+            // Case D3: History restore back to rev A while rev C temp file is paused before publish.
+            repo.thumbnailLifecycle = null
+            val draftC = repo.beginDraft(pageEdit.id)
+            val savedC = repo.saveEditorChange(draftC, null, AdjustmentRow(UUID.randomUUID().toString(), pageEdit.id, Adjustment(filter = PageFilter.GRAYSCALE).json()))
+            val revC = repo.commitDraft(pageEdit.id, savedC.token, savedC.generation)
+            val headC = repo.head(pageEdit.id)
+            repo.thumbnailLifecycle = raceCoord
+
+            pauseNext = true
+            tempWritten = CompletableDeferred()
+            allowPublish = CompletableDeferred()
+            raceCoord.loadThumbnail(pageEdit, headC)
+            tempWritten.await()
+
+            repo.selectRevision(pageEdit.id, headA.revisionId, headC.generation)
+            allowPublish.complete(Unit)
+            raceCoord.awaitIdle()
+
+            assertFalse("Superseded rev C must not overwrite restored rev A", raceStore.exists(pageEdit.id, revC.id))
+            assertTrue("Restored historical rev A must exist on disk", raceStore.exists(pageEdit.id, headA.revisionId))
+        } finally {
+            allowPublish.complete(Unit)
+            raceScope.cancel()
+        }
+    }
+
+    @Test fun maintenanceIntervalFormatUpgradeClockRollbackAndConcurrentSafety(): Unit = runBlocking {
+        val state = InMemoryThumbnailMaintenanceState()
+        var nowMs = 1_700_000_000_000L
+        val maintScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        val visited = CopyOnWriteArrayList<String>()
+        try {
+            val maintCoord = ThumbnailCoordinator(
+                store = thumbStore,
+                documents = repo,
+                renderer = renderer,
+                scope = maintScope,
+                maintenanceState = state,
+                maintenanceIntervalMs = ThumbnailCoordinator.DEFAULT_MAINTENANCE_INTERVAL_MS,
+                clock = { nowMs }
+            )
+            maintCoord.onMaintenancePageVisit = { visited.add(it) }
+            repo.thumbnailLifecycle = maintCoord
+
+            val doc = repo.createDocument("Maint-Policy")
+            val page = importPage(doc.id, width = 500, height = 700, style = 0)
+            maintCoord.awaitIdle()
+            val head = repo.head(page.id)
+
+            // 1. First maintenance runs, cleans v0 & orphan, records success.
+            val v0Dir = File(root, "thumbnails/v0/old").apply { mkdirs() }
+            File(v0Dir, "a.webp").writeBytes(byteArrayOf(1, 2))
+            val orphanId = UUID.randomUUID().toString()
+            val orphanDir = thumbStore.pageDir(orphanId).apply { mkdirs() }
+            File(orphanDir, "${UUID.randomUUID()}.webp").writeBytes(byteArrayOf(3, 4))
+
+            assertTrue(maintCoord.runMaintenanceNow())
+            assertFalse(File(root, "thumbnails/v0").exists())
+            assertFalse(orphanDir.exists())
+            assertEquals(nowMs, state.lastSuccessAtMs)
+            assertEquals(ThumbnailStore.FORMAT_VERSION, state.lastFormatVersion)
+
+            // 2. Within 7 days -> skipped with 0 page visits and 0 directory scans.
+            visited.clear()
+            nowMs += 3L * 24 * 60 * 60 * 1000
+            assertFalse(maintCoord.shouldRunMaintenance())
+            maintCoord.scheduleMaintenance()
+            maintCoord.awaitIdle()
+            assertFalse(maintCoord.runMaintenanceNow())
+            assertEquals("Skipped maintenance must visit 0 directories", 0, visited.size)
+
+            // 3. Past 7 days -> executes again.
+            nowMs += 5L * 24 * 60 * 60 * 1000 // +8 days total
+            assertTrue(maintCoord.shouldRunMaintenance())
+            assertTrue(maintCoord.runMaintenanceNow())
+            assertEquals(nowMs, state.lastSuccessAtMs)
+            assertTrue(visited.contains(page.id))
+
+            // 4. System clock rollback -> self-heals and runs.
+            visited.clear()
+            nowMs -= 2L * 24 * 60 * 60 * 1000
+            assertTrue("Clock rollback must trigger maintenance self-heal", maintCoord.shouldRunMaintenance())
+            assertTrue(maintCoord.runMaintenanceNow())
+            assertEquals(nowMs, state.lastSuccessAtMs)
+
+            // 5. Maintenance failure -> does NOT record success; next attempt retries.
+            val beforeFailureTs = state.lastSuccessAtMs
+            nowMs += 8L * 24 * 60 * 60 * 1000
+            maintCoord.onMaintenancePageVisit = { throw IllegalStateException("Simulated IO failure") }
+            var failed = false
+            try {
+                maintCoord.runMaintenanceNow()
+            } catch (_: IllegalStateException) {
+                failed = true
+            }
+            assertTrue(failed)
+            assertEquals("Failed maintenance must not advance timestamp", beforeFailureTs, state.lastSuccessAtMs)
+            maintCoord.onMaintenancePageVisit = { visited.add(it) }
+            assertTrue("Retry after failure must succeed", maintCoord.runMaintenanceNow())
+            assertEquals(nowMs, state.lastSuccessAtMs)
+
+            // 6. Format version upgrade forces maintenance even within 7 days.
+            val v2Store = ThumbnailStore(File(root, "thumbnails"), formatVersion = 2)
+            val v2Coord = ThumbnailCoordinator(
+                store = v2Store,
+                documents = repo,
+                renderer = renderer,
+                scope = maintScope,
+                maintenanceState = state,
+                clock = { nowMs + 1_000L }
+            )
+            assertTrue("Format version upgrade must force maintenance", v2Coord.shouldRunMaintenance())
+            assertTrue(v2Coord.runMaintenanceNow())
+            assertEquals(2, state.lastFormatVersion)
+            assertFalse("Old v1 directory must be removed after format upgrade", File(root, "thumbnails/v1").exists())
+
+            // 7. Concurrent safety: edit existing page & add new page while maintenance is paused mid-pass.
+            val safeState = InMemoryThumbnailMaintenanceState()
+            val safeStore = ThumbnailStore(File(root, "thumbnails-safe"))
+            val safeCoord = ThumbnailCoordinator(safeStore, repo, renderer, maintScope, maintenanceState = safeState, clock = { nowMs })
+            repo.thumbnailLifecycle = safeCoord
+            val existingPage = importPage(doc.id, width = 400, height = 500, style = 0)
+            safeCoord.awaitIdle()
+            val existingRev1 = repo.head(existingPage.id).revisionId
+            // Plant a stale temp file so maintenance enters cleanup path for existingPage.
+            File(safeStore.pageDir(existingPage.id), ".$existingRev1.stale.tmp").writeBytes(byteArrayOf(9))
+
+            val visitEntered = CompletableDeferred<Unit>()
+            val resumeVisit = CompletableDeferred<Unit>()
+            safeCoord.onMaintenancePageVisit = { id ->
+                if (id == existingPage.id) {
+                    visitEntered.complete(Unit)
+                    resumeVisit.await()
+                }
+            }
+            val maintJob = async(Dispatchers.IO) { safeCoord.runMaintenanceNow() }
+            visitEntered.await()
+
+            // Edit existingPage and add a brand-new page while maintenance is mid-pass!
+            val editDraft = repo.beginDraft(existingPage.id)
+            val editSaved = repo.saveEditorChange(editDraft, null, AdjustmentRow(UUID.randomUUID().toString(), existingPage.id, Adjustment(brightness = 12).json()))
+            val existingRev2 = repo.commitDraft(existingPage.id, editSaved.token, editSaved.generation)
+            val addedPage = importPage(doc.id, width = 400, height = 500, style = 2)
+            safeCoord.awaitIdle()
+            val addedHead = repo.head(addedPage.id)
+
+            resumeVisit.complete(Unit)
+            assertTrue(maintJob.await())
+            assertTrue("Newly committed rev2 must NOT be mis-deleted by maintenance", safeStore.exists(existingPage.id, existingRev2.id))
+            assertTrue("Newly added page must NOT be mis-deleted by maintenance", safeStore.exists(addedPage.id, addedHead.revisionId))
+            assertTrue(head.revisionId.isNotEmpty())
+
+            // 8. SharedPrefsThumbnailMaintenanceState persists across instances.
+            val ctx = InstrumentationRegistry.getInstrumentation().targetContext
+            val prefs1 = SharedPrefsThumbnailMaintenanceState(ctx)
+            prefs1.recordSuccess(nowMs, ThumbnailStore.FORMAT_VERSION)
+            val prefs2 = SharedPrefsThumbnailMaintenanceState(ctx)
+            assertEquals(nowMs, prefs2.lastSuccessAtMs)
+            assertEquals(ThumbnailStore.FORMAT_VERSION, prefs2.lastFormatVersion)
+        } finally {
+            maintScope.cancel()
         }
     }
 
@@ -508,9 +882,23 @@ class PersistentThumbnailTest {
         val pageCount = 24
         val doc = repo.createDocument("Benchmark-24p")
         val pages = (0 until pageCount).map { idx ->
-            val p = importPage(doc.id, width = 1000, height = 1400, style = idx % 4)
-            if (idx % 3 == 0) {
-                // Add filter/adjustment edits to simulate real edited documents.
+            // Higher-resolution working images (1600x2200) with adjustments and AI restoration outputs.
+            val p = importPage(doc.id, width = 1600, height = 2200, style = idx % 4)
+            if (idx % 4 == 0) {
+                val geo = repo.renderSnapshot(p.id).geometry
+                val restAsset = assets.ingest("RESTORATION") { ByteArrayInputStream(pngBytes(geo.width, geo.height, 0)) }
+                val draft = repo.beginDraft(p.id)
+                val row = RestorationRow(
+                    id = UUID.randomUUID().toString(),
+                    geometryId = geo.id,
+                    inputAssetId = p.sourceAssetId,
+                    outputAssetId = restAsset.id,
+                    modelId = "bench-model", modelVersion = "1", modelSha256 = "0".repeat(64),
+                    configJson = "{}", actualBackend = "CPU",
+                    width = geo.width, height = geo.height, aligned = true
+                )
+                repo.commitRestoration(draft, draft.baseRevisionId, row, null)
+            } else if (idx % 3 == 0) {
                 val d = repo.beginDraft(p.id)
                 val s = repo.saveEditorChange(d, null, AdjustmentRow(UUID.randomUUID().toString(), p.id, Adjustment(contrast = 15, filter = PageFilter.ENHANCE).json()))
                 repo.commitDraft(p.id, s.token, s.generation)
@@ -593,15 +981,22 @@ class PersistentThumbnailTest {
         }
         val singleEditMs = SystemClock.elapsedRealtime() - singleEditStart
         coordinator.awaitIdle()
-        assertEquals("Only the 1 modified page should invoke PageRenderer.render", 1, renderCount.get())
-        assertEquals(pageCount - 1, events.count { it.third == ThumbnailLoadEvent.DISK_HIT })
+        val singleEditRenders = renderCount.get()
+        val singleEditDiskHits = events.count { it.third == ThumbnailLoadEvent.DISK_HIT }
+        assertEquals("Only the 1 modified page should invoke PageRenderer.render", 1, singleEditRenders)
+        assertEquals(pageCount - 1, singleEditDiskHits)
 
-        val summary = "pages=$pageCount coldMs=$coldMs coldRenders=$coldRenders " +
+        val summary = "pages=$pageCount sourceSize=1600x2200 restoredPages=6 " +
+            "coldMs=$coldMs coldRenders=$coldRenders coldWrites=$coldWrites " +
             "warmDiskMs=$warmMs warmRenders=$warmRenders warmDiskHits=$warmDiskHits " +
-            "memMs=$memMs memHits=$memHits singleEditMs=$singleEditMs " +
+            "memMs=$memMs memHits=$memHits " +
+            "singleEditMs=$singleEditMs singleEditRenders=$singleEditRenders singleEditDiskHits=$singleEditDiskHits " +
             "diskFiles=${usage.fileCount} diskTotalBytes=${usage.totalBytes} diskAvgBytes=${usage.averageBytes}"
         Log.i("PersistentThumbnailBench", summary)
-        println("PersistentThumbnailBench: $summary")
-        Unit
+        // Stream metrics directly into am instrument -r output so CI shard-*-raw.log artifacts capture them.
+        val bundle = android.os.Bundle().apply {
+            putString(android.app.Instrumentation.REPORT_KEY_STREAMRESULT, "\nPersistentThumbnailBench: $summary\n")
+        }
+        InstrumentationRegistry.getInstrumentation().sendStatus(0, bundle)
     }
 }

@@ -134,6 +134,27 @@ class ThumbnailStoreTest {
         assertEquals(listOf(pageB), s.storedPageIds())
     }
 
+    @Test fun needsPageCleanupDetectsCleanVersusDirtyDirectories() = runBlocking {
+        val pageId = UUID.randomUUID().toString()
+        val currentRev = UUID.randomUUID().toString()
+        val oldRev = UUID.randomUUID().toString()
+        val s = store()
+
+        val currentFile = s.fileFor(pageId, currentRev).apply { parentFile!!.mkdirs(); writeBytes(byteArrayOf(1, 2, 3)) }
+        assertFalse("Clean single-revision directory must not need cleanup", s.needsPageCleanup(pageId, currentRev))
+
+        val oldFile = s.fileFor(pageId, oldRev).apply { writeBytes(byteArrayOf(4, 5)) }
+        assertTrue("Superseded webp must trigger cleanup", s.needsPageCleanup(pageId, currentRev))
+        oldFile.delete()
+        assertFalse(s.needsPageCleanup(pageId, currentRev))
+
+        val staleTemp = File(s.pageDir(pageId), ".$currentRev.stale.tmp").apply { writeBytes(byteArrayOf(6)) }
+        assertTrue("Stale temp file must trigger cleanup", s.needsPageCleanup(pageId, currentRev))
+        staleTemp.delete()
+        currentFile.delete()
+        assertTrue("Empty page directory must trigger cleanup", s.needsPageCleanup(pageId, currentRev))
+    }
+
     private fun assertThrowsIllegalArgument(block: () -> Unit) {
         try {
             block()
