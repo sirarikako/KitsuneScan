@@ -36,6 +36,16 @@ esac
     def test_split_keeps_all_outputs_and_display_setup(self):
         full, _ = self.capture()
         layouts, layout_commands = self.capture("layouts")
+        split = {}
+        for group, prefixes in (("light", ("light-360dp-en/",)),
+                                ("dark", ("dark-412dp-zh/",)),
+                                ("large-text", ("portrait-font-200/", "landscape-font-200/"))):
+            files, _ = self.capture(group)
+            self.assertTrue(files)
+            self.assertTrue(all(path.startswith(prefixes) for path in files))
+            self.assertFalse(split.keys() & files.keys())
+            split.update(files)
+        self.assertEqual(layouts, split)
         motion, commands = self.capture("motion")
         self.assertFalse(layouts.keys() & motion.keys())
         self.assertEqual(full, {**layouts, **motion})
