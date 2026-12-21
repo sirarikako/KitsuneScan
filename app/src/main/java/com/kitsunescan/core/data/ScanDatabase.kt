@@ -74,6 +74,11 @@ data class RecoverableDraft(
     val pageId: String, val documentId: String, val name: String, val position: Int, val updatedAt: Long
 )
 
+internal data class PageWithHead(
+    @androidx.room.Embedded val page: PageRow,
+    @androidx.room.Embedded val head: PageHeadRow
+)
+
 internal data class DocumentCover(
     @androidx.room.Embedded val page: PageRow,
     @androidx.room.Embedded val head: PageHeadRow,
@@ -101,8 +106,8 @@ internal interface DocumentDao {
         JOIN page_heads h ON h.pageId = p.id
     """)
     fun observeCovers(): Flow<List<DocumentCover>>
-    @Query("SELECT h.* FROM page_heads h JOIN pages p ON p.id = h.pageId WHERE p.documentId = :documentId")
-    fun observePageHeads(documentId: String): Flow<List<PageHeadRow>>
+    @Query("SELECT p.*, h.* FROM pages p JOIN page_heads h ON p.id = h.pageId WHERE p.documentId = :documentId ORDER BY p.position")
+    fun observePagesWithHeads(documentId: String): Flow<List<PageWithHead>>
     @Query("SELECT * FROM pages WHERE documentId = :documentId ORDER BY position")
     fun observePages(documentId: String): Flow<List<PageRow>>
     @Query("SELECT * FROM documents WHERE id = :id") suspend fun document(id: String): DocumentRow?

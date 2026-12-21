@@ -17,7 +17,7 @@ class DocumentRepository internal constructor(private val db: ScanDatabase, priv
     private fun now() = System.currentTimeMillis()
 
     internal fun observeCovers() = dao.observeCovers()
-    internal fun observePageHeads(documentId: String) = dao.observePageHeads(documentId)
+    internal fun observePagesWithHeads(documentId: String) = dao.observePagesWithHeads(documentId)
     fun observeDocuments() = dao.observeDocuments()
     fun observePages(documentId: String) = dao.observePages(documentId)
     internal suspend fun pageDocumentId(pageId: String): String = checkNotNull(dao.page(pageId)).documentId

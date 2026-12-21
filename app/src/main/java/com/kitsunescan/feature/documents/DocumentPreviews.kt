@@ -34,10 +34,12 @@ internal class ThumbnailCache(bytes: Int = 32 * 1024 * 1024) : ComponentCallback
     override fun onTrimMemory(level: Int) = entries.evictAll()
 }
 
+internal data class DetailPages(val pages: List<PageRow>, val heads: Map<String, PageHeadRow>)
+
 internal class DocumentPreviews(
     val cache: ThumbnailCache,
     val covers: State<Map<String, DocumentCover>>,
-    val heads: State<Map<String, PageHeadRow>>? = null
+    val detail: State<DetailPages?>? = null
 )
 
 // Keep the observers above lazy items and the editor transition. Room owns the keys,
@@ -59,8 +61,10 @@ internal fun rememberDocumentPreviews(data: ScanData): DocumentPreviews {
 @Composable
 internal fun DocumentPreviews.forDetail(data: ScanData, documentId: String): DocumentPreviews = key(data, documentId) {
     val versions = remember {
-        data.documents.observePageHeads(documentId).map { rows -> rows.associateBy { it.pageId } }
-    }.collectAsStateWithLifecycle(emptyMap())
+        data.documents.observePagesWithHeads(documentId).map { rows ->
+            DetailPages(rows.map { it.page }, rows.associate { it.page.id to it.head })
+        }
+    }.collectAsStateWithLifecycle(null)
     remember(this, versions) { DocumentPreviews(cache, covers, versions) }
 }
 

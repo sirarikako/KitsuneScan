@@ -266,8 +266,14 @@ class DetailGridReturnTest {
         click("document-$doc")
         clickReadyGrid()
         val id = ids.first()
+        ui.waitUntil(30_000) { drawnRevisions.containsKey(id) }
         openPage(id)
         val vm = editor()
+        // Back gestures require the editor bitmap and a completed entry transition.
+        ui.waitUntil(30_000) {
+            vm.state.value.bitmap != null &&
+                ui.onAllNodesWithTag("editor-image-motion").fetchSemanticsNodes().isEmpty()
+        }
         val draft = checkNotNull(vm.state.value.draft)
         val dispatcher = ui.activity.onBackPressedDispatcher
         fun progress(edge: Int, value: Float) {

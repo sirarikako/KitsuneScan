@@ -25,7 +25,7 @@ import kotlinx.coroutines.flow.first
 import com.kitsunescan.engine.output.Paper
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.style.TextOverflow
-import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.filterNotNull
 import java.text.DateFormat
 import java.util.Date
 import com.kitsunescan.feature.output.PhysicalSizeDialog
@@ -425,14 +425,16 @@ fun DocumentScreen(
         // Null is the collector's initial value; an emitted empty list is an
         // authoritative Room query result. Never create/consume a returning grid on
         // the synthetic initial empty list.
+        // Room keeps the ordered rows and their heads together while editing. A returning
+        // gesture can lay out its target immediately, without a second database round trip.
         val loadedPages = key(document?.id) {
-            val current: List<PageRow>? by remember(source, document?.id) {
-                document?.let { doc ->
-                    val room = source.documents.observePages(doc.id)
-                    DetailGridTestHooks.pageFlow?.invoke(doc.id, room) ?: room
-                } ?: flowOf(emptyList<PageRow>())
-            }.collectAsStateWithLifecycle(null)
-            current
+            val detail = detailPreviews?.detail
+            val probe = DetailGridTestHooks.pageFlow
+            if (detail != null && document != null && probe != null) {
+                remember(detail, probe) {
+                    probe(document.id, snapshotFlow { detail.value?.pages }.filterNotNull())
+                }.collectAsStateWithLifecycle(null).value
+            } else detail?.value?.pages
         }
         val pages = loadedPages.orEmpty()
         val configuration = LocalConfiguration.current
@@ -1437,7 +1439,7 @@ internal fun rememberPageThumbnail(data: ScanData, page: PageRow): PageThumbnail
         previews == null -> remember(data, page.id) {
             data.documents.observeHead(page.id)
         }.collectAsStateWithLifecycle(null).value
-        previews.heads != null -> previews.heads.value[page.id]
+        previews.detail != null -> previews.detail.value?.heads?.get(page.id)
         else -> previews.covers.value[page.documentId]?.head?.takeIf { it.pageId == page.id }
     }
     var thumbnail by remember(data, page, expected) {
