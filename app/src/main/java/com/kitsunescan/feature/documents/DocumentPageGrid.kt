@@ -46,7 +46,7 @@ internal object DetailGridTestHooks {
     @Volatile var pageFlow: ((String, Flow<List<PageRow>>) -> Flow<List<PageRow>>)? = null
 }
 
-// Only the viewport, not page assets or the document's page list, survives an editor visit.
+// The saved viewport contains no page assets or page list.
 internal data class DetailGridViewport(
     val documentId: String,
     val anchorId: String?,

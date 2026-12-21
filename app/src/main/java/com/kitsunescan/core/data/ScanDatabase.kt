@@ -74,6 +74,17 @@ data class RecoverableDraft(
     val pageId: String, val documentId: String, val name: String, val position: Int, val updatedAt: Long
 )
 
+internal data class PageWithHead(
+    @androidx.room.Embedded val page: PageRow,
+    @androidx.room.Embedded val head: PageHeadRow
+)
+
+internal data class DocumentCover(
+    @androidx.room.Embedded val page: PageRow,
+    @androidx.room.Embedded val head: PageHeadRow,
+    val pageCount: Int
+)
+
 @Dao
 internal interface DocumentDao {
     @Insert suspend fun insertDocument(row: DocumentRow)
@@ -87,6 +98,16 @@ internal interface DocumentDao {
     @Insert suspend fun insertDraft(row: EditDraftRow)
     @Query("SELECT * FROM documents ORDER BY modifiedAt DESC, id")
     fun observeDocuments(): Flow<List<DocumentRow>>
+    @Query("""
+        SELECT p.*, h.*, summary.pageCount FROM
+            (SELECT documentId, MIN(position) AS firstPosition, COUNT(*) AS pageCount
+             FROM pages GROUP BY documentId) AS summary
+        JOIN pages p ON p.documentId = summary.documentId AND p.position = summary.firstPosition
+        JOIN page_heads h ON h.pageId = p.id
+    """)
+    fun observeCovers(): Flow<List<DocumentCover>>
+    @Query("SELECT p.*, h.* FROM pages p JOIN page_heads h ON p.id = h.pageId WHERE p.documentId = :documentId ORDER BY p.position")
+    fun observePagesWithHeads(documentId: String): Flow<List<PageWithHead>>
     @Query("SELECT * FROM pages WHERE documentId = :documentId ORDER BY position")
     fun observePages(documentId: String): Flow<List<PageRow>>
     @Query("SELECT * FROM documents WHERE id = :id") suspend fun document(id: String): DocumentRow?

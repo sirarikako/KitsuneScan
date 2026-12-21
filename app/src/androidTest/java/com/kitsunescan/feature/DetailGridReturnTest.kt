@@ -1,6 +1,8 @@
 package com.kitsunescan.feature
 
+import android.content.ComponentCallbacks2
 import android.content.pm.ActivityInfo
+import androidx.lifecycle.Lifecycle
 import androidx.activity.BackEventCompat
 import com.kitsunescan.feature.editor.MotionImageBounds
 import android.content.res.Configuration
@@ -22,6 +24,10 @@ import com.kitsunescan.core.data.ScanData
 import com.kitsunescan.R
 import com.kitsunescan.engine.output.MmSize
 import com.kitsunescan.feature.documents.DetailGridTestHooks
+import com.kitsunescan.feature.documents.ThumbnailTestHooks
+import com.kitsunescan.feature.documents.ThumbnailCache
+import com.kitsunescan.feature.editor.PageThumbnailRaster
+import com.kitsunescan.core.data.PageHeadRow
 import com.kitsunescan.feature.editor.EditorPreviewStage
 import com.kitsunescan.feature.editor.EditorViewModel
 import kotlinx.coroutines.CompletableDeferred
@@ -90,6 +96,7 @@ class DetailGridReturnTest {
     }
 
     @After fun clean() {
+        ThumbnailTestHooks.onLoad = null
         DetailGridTestHooks.onLayout = null
         DetailGridTestHooks.pageFlow = null
         DetailGridTestHooks.onThumbnailDrawn = null
@@ -261,8 +268,14 @@ class DetailGridReturnTest {
         click("document-$doc")
         clickReadyGrid()
         val id = ids.first()
+        ui.waitUntil(30_000) { drawnRevisions.containsKey(id) }
         openPage(id)
         val vm = editor()
+        // Back gestures require the editor bitmap and a completed entry transition.
+        ui.waitUntil(30_000) {
+            vm.state.value.bitmap != null &&
+                ui.onAllNodesWithTag("editor-image-motion").fetchSemanticsNodes().isEmpty()
+        }
         val draft = checkNotNull(vm.state.value.draft)
         val dispatcher = ui.activity.onBackPressedDispatcher
         fun progress(edge: Int, value: Float) {
@@ -303,6 +316,136 @@ class DetailGridReturnTest {
         systemBack()
         ui.waitUntil(30_000) { ui.onAllNodesWithTag("page-$id").fetchSemanticsNodes().isNotEmpty() }
         assertFalse(runBlocking { data().documents.hasActiveDraft(id) })
+    }
+
+    @Test fun homeScrollReusesCoverAndReorderSelectsNewFirstPage() {
+        val repo = data().documents
+        val loads = CopyOnWriteArrayList<Pair<String, Boolean>>()
+        ThumbnailTestHooks.onLoad = { id, hit -> loads.add(id to hit) }
+        runBlocking {
+            repeat(32) { docs.add(repo.createDocument("ZZ-scroll-$it").id) }
+        }
+        val (doc, ids) = seed(2)
+        val first = ids.first()
+        ui.waitUntil(30_000) { loads.any { it.first == first } }
+        val home = ui.onNode(hasTestTag("documents-grid") or hasTestTag("documents-list"))
+        home.performScrollToIndex(32)
+        ui.waitForIdle()
+        ui.onNodeWithTag("document-$doc").assertDoesNotExist()
+        loads.clear()
+        home.performScrollToIndex(0)
+        ui.waitUntil(30_000) { loads.any { it.first == first } }
+        assertTrue(loads.contains(first to true))
+        runBlocking { repo.movePage(doc, ids.last(), -1) }
+        ui.waitUntil(30_000) { loads.any { it.first == ids.last() } }
+        val cover = runBlocking { repo.observeCovers().first().single { it.page.documentId == doc } }
+        assertEquals(ids.last(), cover.head.pageId)
+        assertEquals(2, cover.pageCount)
+    }
+
+    @Test fun scrollBackReusesPixelsAndRefreshesOffscreenEdit() {
+        val (doc, ids) = seed(40)
+        val first = ids.first()
+        val loads = CopyOnWriteArrayList<Boolean>()
+        ThumbnailTestHooks.onLoad = { id, hit -> if (id == first) loads.add(hit) }
+        click("document-$doc")
+        clickReadyGrid()
+        ui.waitUntil(30_000) { drawnRevisions.containsKey(first) }
+        val grid = ui.onNodeWithTag("pages-grid")
+        grid.performScrollToIndex(39)
+        ui.waitUntil(30_000) { drawnRevisions.containsKey(ids.last()) }
+        ui.activityRule.scenario.moveToState(Lifecycle.State.CREATED)
+        ui.activityRule.scenario.moveToState(Lifecycle.State.RESUMED)
+        ui.waitForIdle()
+        loads.clear()
+        grid.performScrollToIndex(0)
+        ui.waitUntil(30_000) { loads.isNotEmpty() }
+        assertTrue(loads.all { it })
+        grid.performScrollToIndex(39)
+        ui.waitForIdle()
+        val repo = data().documents
+        val updated = runBlocking {
+            repo.setPhysicalSizes(doc, mapOf(first to drawnRevisions.getValue(first)), MmSize(83.0, 121.0), false)
+            repo.renderSnapshot(first).revision.id
+        }
+        grid.performScrollToIndex(0)
+        ui.waitUntil(30_000) { drawnRevisions[first] == updated }
+        assertTrue(loads.contains(false))
+    }
+
+    @Test fun boundedCacheChecksRevisionAndNeverRecyclesBorrowedImages() {
+        val (_, ids) = seed(2)
+        val repo = data().documents
+        fun raster(id: String): PageThumbnailRaster {
+            val snapshot = runBlocking { repo.renderSnapshot(id) }
+            return PageThumbnailRaster(snapshot.page, PageHeadRow(id, snapshot.revision.id),
+                snapshot.geometry, false, Bitmap.createBitmap(8, 8, Bitmap.Config.ARGB_8888))
+        }
+        val a = raster(ids.first())
+        val b = raster(ids.last())
+        val cache = ThumbnailCache(a.bitmap.allocationByteCount)
+        a.drawn = true
+        cache.put(a)
+        val hit = checkNotNull(cache.get(a.page, a.head))
+        assertSame(a.bitmap, hit.bitmap)
+        assertFalse(hit.drawn)
+        assertNull(cache.get(a.page, a.head.copy(generation = 1)))
+        assertNull(cache.get(a.page, a.head.copy(revisionId = "another")))
+        cache.put(b)
+        assertNull(cache.get(a.page, a.head))
+        assertFalse(hit.bitmap.isRecycled)
+        assertNotNull(cache.get(b.page, b.head))
+        cache.onTrimMemory(ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN)
+        assertNotNull(cache.get(b.page, b.head))
+        cache.onTrimMemory(ComponentCallbacks2.TRIM_MEMORY_BACKGROUND)
+        assertNull(cache.get(b.page, b.head))
+    }
+
+    @Test fun recentHomeCoversSharePixelsAndOnlyReserveTheirActualBytes() {
+        val (_, ids) = seed(1)
+        val snapshot = runBlocking { data().documents.renderSnapshot(ids.first()) }
+        fun raster(id: String) = PageThumbnailRaster(
+            snapshot.page.copy(id = id, documentId = "doc-$id"), PageHeadRow(id, snapshot.revision.id),
+            snapshot.geometry, false, Bitmap.createBitmap(8, 8, Bitmap.Config.ARGB_8888)
+        )
+        val (a, b, c, d, e) = listOf("a", "b", "c", "d", "e").map { raster(it) }
+        val size = a.bitmap.allocationByteCount
+        val cache = ThumbnailCache(3 * size, homeBytes = 2 * size)
+        fun hit(item: PageThumbnailRaster, home: Boolean = false) = cache.get(item.page, item.head, home)
+
+        cache.put(a)
+        assertSame(a.bitmap, hit(a, home = true)?.bitmap)
+        cache.put(b)
+        cache.put(c)
+        // No fixed partition: both detail entries fit while just one cover is protected.
+        assertNotNull(hit(b))
+        assertNotNull(hit(c))
+        cache.put(d)
+        assertNull(hit(b))
+        assertSame(a.bitmap, hit(a)?.bitmap)
+        cache.put(b, fromHome = true)
+        assertNotNull(hit(a, home = true))
+        assertNotNull(hit(b))
+        cache.put(e, fromHome = true)
+        cache.put(d)
+        // Only a and e are protected. A detail read cannot renew b's home reservation.
+        assertNull(hit(b))
+        assertNotNull(hit(a))
+        assertNotNull(hit(e))
+        cache.onTrimMemory(ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN)
+        assertNotNull(hit(a))
+        assertNotNull(hit(e))
+        assertNotNull(hit(d))
+        cache.updateCovers(emptyMap())
+        cache.put(c)
+        assertNull(hit(a))
+        cache.onLowMemory()
+        assertNull(hit(e))
+        assertNull(hit(d))
+        assertNull(hit(c))
+        cache.put(a, fromHome = true)
+        cache.onTrimMemory(ComponentCallbacks2.TRIM_MEMORY_BACKGROUND)
+        assertNull(hit(a))
     }
 
     @Test fun sameAndFarPageReturnFromFirstLayout() {

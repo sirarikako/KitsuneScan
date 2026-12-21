@@ -1807,7 +1807,6 @@ class PhaseOneFlowTest {
     }
 
     @Test fun s04ThumbnailFailureUsesNormalPreviewLoading() {
-        val page = seedPage(width = 825, height = 1209, color = entryColor)
         val renderer = data().renderer
         val editor = editor()
         val entered = CompletableDeferred<Unit>()
@@ -1822,9 +1821,14 @@ class PhaseOneFlowTest {
             }
         }
         try {
+            // Install the fault before home can populate the shared 512px cache.
+            val page = seedPage(width = 825, height = 1209, color = entryColor)
             click("document-${checkNotNull(documentId)}")
             ui.waitUntil(20_000) {
-                ui.onAllNodes(hasText(ui.activity.getString(R.string.preview_failed))).fetchSemanticsNodes().isNotEmpty()
+                ui.onAllNodes(
+                    hasText(ui.activity.getString(R.string.preview_failed)) and hasAnyAncestor(hasTestTag("page-$page")),
+                    useUnmergedTree = true
+                ).fetchSemanticsNodes().isNotEmpty()
             }
             click("page-$page")
             ui.waitUntil(20_000) { entered.isCompleted }
