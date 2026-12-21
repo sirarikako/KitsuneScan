@@ -839,16 +839,11 @@ fun DocumentScreen(
                                 horizontalArrangement = Arrangement.spacedBy(ScanSpacing.small)
                             ) {
                                 if (document == null) {
-                                    Box(
-                                        Modifier.size(36.dp).testTag("home-brand-icon"),
-                                        contentAlignment = Alignment.Center
-                                    ) {
-                                        Image(
-                                            painter = painterResource(R.drawable.ic_home_brand_foreground),
-                                            contentDescription = null,
-                                            modifier = Modifier.requiredSize(67.2.dp)
-                                        )
-                                    }
+                                    Image(
+                                        painter = painterResource(R.drawable.ic_home_brand_foreground),
+                                        contentDescription = null,
+                                        modifier = Modifier.size(36.dp).testTag("home-brand-icon")
+                                    )
                                 }
                                 Text(document?.name ?: stringResource(R.string.app_name), maxLines = 1, overflow = TextOverflow.Ellipsis)
                             }
