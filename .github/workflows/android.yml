@@ -189,11 +189,11 @@ jobs:
           - shard: 0
             screenshots: light
           - shard: 1
-            screenshots: dark
+            screenshots: motion
           - shard: 2
             screenshots: large-text
           - shard: 3
-            screenshots: motion
+            screenshots: dark
     runs-on: ubuntu-latest
     timeout-minutes: 25
     steps:
