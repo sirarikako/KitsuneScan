@@ -85,6 +85,13 @@ internal data class DocumentCover(
     val pageCount: Int
 )
 
+internal data class ThumbnailMetadataRow(
+    @androidx.room.Embedded val geometry: GeometryRow,
+    val restorationBackend: String?,
+    val sourceAssetState: String,
+    val restorationAssetState: String?
+)
+
 @Dao
 internal interface DocumentDao {
     @Insert suspend fun insertDocument(row: DocumentRow)
@@ -112,6 +119,7 @@ internal interface DocumentDao {
     fun observePages(documentId: String): Flow<List<PageRow>>
     @Query("SELECT * FROM documents WHERE id = :id") suspend fun document(id: String): DocumentRow?
     @Query("SELECT * FROM pages WHERE id = :id") suspend fun page(id: String): PageRow?
+    @Query("SELECT id FROM pages") suspend fun allPageIds(): List<String>
     @Query("SELECT COALESCE(MAX(position), -1) + 1 FROM pages WHERE documentId = :documentId")
     suspend fun nextPosition(documentId: String): Int
     @Query("SELECT * FROM geometry WHERE id = :id") suspend fun geometry(id: String): GeometryRow?
@@ -128,7 +136,21 @@ internal interface DocumentDao {
     @Query("DELETE FROM edit_revisions WHERE id = :revisionId")
     suspend fun removeRevision(revisionId: String): Int
     @Query("SELECT * FROM page_heads WHERE pageId = :id") suspend fun head(id: String): PageHeadRow?
+    @Query("SELECT revisionId FROM page_heads WHERE pageId = :id") suspend fun headRevisionId(id: String): String?
     @Query("SELECT * FROM page_heads WHERE pageId = :id") fun observeHead(id: String): Flow<PageHeadRow?>
+    @Query("""
+        SELECT g.*, r.actualBackend AS restorationBackend,
+               src.state AS sourceAssetState,
+               restAsset.state AS restorationAssetState
+        FROM edit_revisions rev
+        JOIN pages p ON p.id = rev.pageId
+        JOIN geometry g ON g.id = rev.geometryId
+        JOIN assets src ON src.id = p.sourceAssetId
+        LEFT JOIN restorations r ON r.id = rev.restorationId
+        LEFT JOIN assets restAsset ON restAsset.id = r.outputAssetId
+        WHERE rev.id = :revisionId AND rev.pageId = :pageId
+    """)
+    suspend fun thumbnailMetadata(pageId: String, revisionId: String): ThumbnailMetadataRow?
     @Query("SELECT * FROM edit_drafts WHERE pageId = :id") suspend fun draft(id: String): EditDraftRow?
     @Query("SELECT * FROM edit_drafts ORDER BY updatedAt DESC") fun observeDrafts(): Flow<List<EditDraftRow>>
     @Query("""SELECT d.pageId, p.documentId, doc.name, p.position, d.updatedAt

@@ -1450,16 +1450,13 @@ internal fun rememberPageThumbnail(data: ScanData, page: PageRow): PageThumbnail
         if (expected == null) return@LaunchedEffect
         if (thumbnail.raster != null) {
             ThumbnailTestHooks.onLoad?.invoke(page.id, true)
+            ThumbnailTestHooks.onEvent?.invoke(page.id, expected.revisionId, ThumbnailLoadEvent.MEMORY_HIT)
             return@LaunchedEffect
         }
         try {
-            val snapshot = data.documents.renderSnapshot(page.id, expected.revisionId)
-            val image = data.renderer.render(snapshot, RenderSpec(maxEdge = 512))
-            val raster = PageThumbnailRaster(
-                snapshot.page, expected, snapshot.geometry, snapshot.restoration?.actualBackend == "MOCK", image
-            )
-            previews?.cache?.put(raster, fromHome)
-            thumbnail = PageThumbnailState(raster)
+            val loaded = data.thumbnails.loadThumbnail(page, expected)
+            previews?.cache?.put(loaded.raster, fromHome)
+            thumbnail = PageThumbnailState(loaded.raster)
             ThumbnailTestHooks.onLoad?.invoke(page.id, false)
         } catch (e: CancellationException) {
             throw e

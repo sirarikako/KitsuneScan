@@ -192,6 +192,21 @@ class DocumentRepository internal constructor(private val db: ScanDatabase, priv
         loadRenderSnapshotInTx(pageId, revisionId)
     }
 
+    internal suspend fun thumbnailMetadata(pageId: String, revisionId: String): PageThumbnailMetadata? =
+        dao.thumbnailMetadata(pageId, revisionId)?.let { row ->
+            val ready = row.sourceAssetState == "READY" &&
+                (row.restorationBackend == null || row.restorationAssetState == "READY")
+            PageThumbnailMetadata(
+                geometry = row.geometry.workingGrid(),
+                mock = row.restorationBackend == "MOCK",
+                assetsReady = ready
+            )
+        }
+
+    internal suspend fun headRevisionId(pageId: String): String? = dao.headRevisionId(pageId)
+
+    internal suspend fun allPageIds(): List<String> = dao.allPageIds()
+
     private suspend fun loadRenderSnapshotInTx(pageId: String, revisionId: String? = null): RenderSnapshot {
         val page = checkNotNull(dao.page(pageId))
         val revision = checkNotNull(dao.revision(revisionId ?: checkNotNull(dao.head(pageId)).revisionId))
@@ -613,6 +628,12 @@ internal fun GeometryRow.hasEquivalentCropGeometry(other: GeometryRow): Boolean 
     val b = runCatching { Quad.parse(other.transformJson).points }.getOrNull() ?: return false
     return a.indices.all { kotlin.math.abs(a[it] - b[it]) <= 0.000001f }
 }
+
+internal data class PageThumbnailMetadata(
+    val geometry: GeometryRow,
+    val mock: Boolean,
+    val assetsReady: Boolean
+)
 
 data class PageRevisionEntry(
     val revision: EditRevisionRow,
