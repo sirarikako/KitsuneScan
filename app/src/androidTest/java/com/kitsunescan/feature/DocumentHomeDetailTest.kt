@@ -307,10 +307,13 @@ class DocumentHomeDetailTest {
 
     @Test fun detailToolbarKeepsFirstThreeSlotsAndTopBarOnlySelects() {
         val (doc, pages) = seed("Selection-" + UUID.randomUUID(), 2)
+        await("document-artwork")
+        val homeArtwork = ui.onNodeWithTag("document-artwork").fetchSemanticsNode().boundsInRoot
         click("document-$doc")
         val tags = listOf("document-ai", "document-share", "document-print", "document-add")
         fun bounds(tag: String) = ui.onNodeWithTag(tag).fetchSemanticsNode().boundsInRoot
         tags.forEach(::await)
+        assertEquals(homeArtwork, bounds("document-artwork"))
         val normal = tags.map(::bounds)
         val minTouch = with(ui.density) { 48.dp.toPx() }
         normal.forEach {
@@ -327,6 +330,7 @@ class DocumentHomeDetailTest {
         assertTrue(normal.zipWithNext().all { (a, b) -> a.left < b.left && kotlin.math.abs(a.width - b.width) <= 1 })
         ui.onNodeWithTag("page-${pages.first()}").performSemanticsAction(SemanticsActions.OnLongClick)
         await("selection-delete")
+        assertEquals(homeArtwork, bounds("document-artwork"))
         assertEquals(normal, (tags.take(3) + "selection-delete").map(::bounds))
         ui.onNodeWithTag("document-add").assertDoesNotExist()
         ui.onNodeWithTag("document-back").assertDoesNotExist()
