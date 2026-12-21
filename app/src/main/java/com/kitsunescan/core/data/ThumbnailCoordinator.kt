@@ -63,8 +63,16 @@ internal class ThumbnailCoordinator(
         val fromDisk: Boolean
     )
 
+    private class InFlightEntry(
+        var waiters: Int = 0,
+        var renderStarted: Boolean = false,
+        var hadProactive: Boolean = false
+    ) {
+        lateinit var deferred: Deferred<SharedLoad>
+    }
+
     private val stateLock = Mutex()
-    private val inFlight = mutableMapOf<ThumbnailKey, Deferred<SharedLoad>>()
+    private val inFlight = mutableMapOf<ThumbnailKey, InFlightEntry>()
     private val pendingWrites = mutableMapOf<ThumbnailKey, SharedLoad>()
     private val pendingWriteJobs = mutableMapOf<ThumbnailKey, Job>()
     private val proactiveQueue = LinkedHashMap<String, String>() // pageId -> latest committed revisionId
@@ -79,6 +87,9 @@ internal class ThumbnailCoordinator(
     private val activeForegroundCount = MutableStateFlow(0)
     private val pendingWorkCount = MutableStateFlow(0)
 
+    /** Optional test synchronization hook invoked after acquiring a formal render permit. */
+    @Volatile internal var beforeFormalRender: (suspend (pageId: String, revisionId: String) -> Unit)? = null
+
     private fun pageLock(pageId: String): Mutex = pageLocks.computeIfAbsent(pageId) { Mutex() }
 
     /**
@@ -88,51 +99,101 @@ internal class ThumbnailCoordinator(
      * (never building a full [RenderSnapshot] or calling [PageRenderer.render] on disk hit). Falls back to
      * formal rendering on miss or corrupt file and persists the resulting bitmap asynchronously without
      * blocking the UI return.
+     *
+     * Waiting tasks that have not yet started formal rendering are cancelled when all foreground waiters leave
+     * (e.g. fast scrolling past off-screen items), while already-started formal renders run to completion.
      */
     suspend fun loadThumbnail(page: PageRow, expectedHead: PageHeadRow): LoadResult {
         val key = ThumbnailKey(page.id, expectedHead.revisionId)
         activeForegroundCount.update { it + 1 }
         try {
             var pendingHit: SharedLoad? = null
-            var deferred: Deferred<SharedLoad>? = null
+            var entry: InFlightEntry? = null
             stateLock.withLock {
-                // Take over any queued proactive entry for this exact revision so we don't render twice.
-                if (proactiveQueue[page.id] == expectedHead.revisionId) {
-                    proactiveQueue.remove(page.id)
-                    pendingWorkCount.update { (it - 1).coerceAtLeast(0) }
-                }
                 // Reuse an already-rendered bitmap whose async WebP persist is still in flight.
                 pendingWrites[key]?.let {
+                    if (proactiveQueue[page.id] == expectedHead.revisionId) {
+                        proactiveQueue.remove(page.id)
+                        pendingWorkCount.update { (it - 1).coerceAtLeast(0) }
+                    }
                     pendingHit = it
                     return@withLock
                 }
-                val runningProactive = if (activeProactiveKey == key) activeProactiveJob else null
-                deferred = inFlight[key]?.takeIf { !it.isCancelled } ?: scope.async(start = CoroutineStart.LAZY) {
-                    val self = coroutineContext[Job]
-                    try {
-                        // If the background worker is already rendering this exact revision, let it finish
-                        // writing to disk so we hit disk instead of duplicating the formal render.
-                        runningProactive?.join()
-                        executeLoad(page.id, expectedHead.revisionId)
-                    } finally {
-                        withContext(NonCancellable) {
-                            stateLock.withLock {
-                                if (inFlight[key] === self) inFlight.remove(key)
+                val tookProactive = if (proactiveQueue[page.id] == expectedHead.revisionId) {
+                    proactiveQueue.remove(page.id)
+                    pendingWorkCount.update { (it - 1).coerceAtLeast(0) }
+                    true
+                } else false
+
+                val existing = inFlight[key]?.takeIf { !it.deferred.isCancelled }
+                if (existing != null) {
+                    existing.waiters++
+                    if (tookProactive) existing.hadProactive = true
+                    entry = existing
+                } else {
+                    val runningProactive = if (activeProactiveKey == key) activeProactiveJob else null
+                    val created = InFlightEntry(waiters = 1, hadProactive = tookProactive)
+                    created.deferred = scope.async(start = CoroutineStart.LAZY) {
+                        try {
+                            // If the background worker is already rendering this exact revision, let it finish
+                            // writing to disk so we hit disk instead of duplicating the formal render.
+                            runningProactive?.join()
+                            executeLoad(key, created)
+                        } finally {
+                            withContext(NonCancellable) {
+                                stateLock.withLock {
+                                    if (inFlight[key] === created) inFlight.remove(key)
+                                }
                             }
                         }
                     }
-                }.also {
-                    inFlight[key] = it
-                    it.start()
+                    inFlight[key] = created
+                    created.deferred.start()
+                    entry = created
                 }
             }
-            val shared = pendingHit ?: checkNotNull(deferred).await()
+            val shared = pendingHit ?: run {
+                val activeEntry = checkNotNull(entry)
+                try {
+                    activeEntry.deferred.await()
+                } finally {
+                    onForegroundWaiterDone(key, activeEntry)
+                }
+            }
             // Each caller owns its own PageThumbnailRaster draw-state wrapper around the shared immutable Bitmap.
             val raster = PageThumbnailRaster(page, expectedHead, shared.geometry, shared.mock, shared.bitmap)
             return LoadResult(raster = raster, fromDisk = shared.fromDisk)
         } finally {
             activeForegroundCount.update { (it - 1).coerceAtLeast(0) }
         }
+    }
+
+    private suspend fun onForegroundWaiterDone(key: ThumbnailKey, entry: InFlightEntry) {
+        withContext(NonCancellable) {
+            var shouldWakeProactive = false
+            stateLock.withLock {
+                entry.waiters = (entry.waiters - 1).coerceAtLeast(0)
+                if (entry.waiters == 0 && !entry.renderStarted && !entry.deferred.isCompleted) {
+                    if (inFlight[key] === entry) inFlight.remove(key)
+                    entry.deferred.cancel()
+                    if (entry.hadProactive) {
+                        entry.hadProactive = false
+                        shouldWakeProactive = requeueProactiveLocked(key)
+                    }
+                }
+            }
+            if (shouldWakeProactive) proactiveWake.trySend(Unit)
+        }
+    }
+
+    private fun requeueProactiveLocked(key: ThumbnailKey): Boolean {
+        if (proactiveQueue.containsKey(key.pageId) || key in pendingWrites || activeProactiveKey == key) {
+            return false
+        }
+        proactiveQueue[key.pageId] = key.revisionId
+        pendingWorkCount.update { it + 1 }
+        ensureProactiveWorkerLocked()
+        return true
     }
 
     /** Non-blocking hook fired after a page or committed revision is published in Room. */
@@ -144,11 +205,21 @@ internal class ThumbnailCoordinator(
                 stateLock.withLock {
                     val key = ThumbnailKey(pageId, revisionId)
                     cancelStalePendingWritesLocked(pageId, keepRevisionId = revisionId)
+                    // Clear stale proactive flag on any superseded in-flight entries for this page.
+                    for ((k, e) in inFlight) {
+                        if (k.pageId == pageId && k.revisionId != revisionId) e.hadProactive = false
+                    }
                     val running = activeProactiveKey
                     if (running != null && running.pageId == pageId && running.revisionId != revisionId) {
                         activeProactiveJob?.cancel()
                     }
-                    if (running == key || key in inFlight || key in pendingWrites) {
+                    val existingInFlight = inFlight[key]?.takeIf { !it.deferred.isCancelled }
+                    if (existingInFlight != null) {
+                        // Remember proactive intent in case the foreground waiter cancels before render starts.
+                        existingInFlight.hadProactive = true
+                        return@withLock
+                    }
+                    if (running == key || key in pendingWrites) {
                         return@withLock
                     }
                     val alreadyQueued = proactiveQueue.containsKey(pageId)
@@ -176,6 +247,14 @@ internal class ThumbnailCoordinator(
                 stateLock.withLock {
                     for (id in pageIds) {
                         cancelStalePendingWritesLocked(id, keepRevisionId = null)
+                        val staleInFlight = inFlight.entries.filter { it.key.pageId == id }
+                        for ((k, e) in staleInFlight) {
+                            e.hadProactive = false
+                            if (!e.renderStarted) {
+                                inFlight.remove(k)
+                                e.deferred.cancel()
+                            }
+                        }
                         if (proactiveQueue.remove(id) != null) {
                             pendingWorkCount.update { (it - 1).coerceAtLeast(0) }
                         }
@@ -327,7 +406,9 @@ internal class ThumbnailCoordinator(
         }
     }
 
-    private suspend fun executeLoad(pageId: String, revisionId: String): SharedLoad {
+    private suspend fun executeLoad(key: ThumbnailKey, entry: InFlightEntry): SharedLoad {
+        val pageId = key.pageId
+        val revisionId = key.revisionId
         val metadata = documents.thumbnailMetadata(pageId, revisionId)
         if (metadata != null && metadata.assetsReady) {
             val (expectedW, expectedH) = THUMBNAIL_SPEC.size(metadata.geometry.width, metadata.geometry.height)
@@ -348,6 +429,22 @@ internal class ThumbnailCoordinator(
             }
         }
         val (snapshot, bitmap) = renderPermits.withPermit {
+            var shouldWakeProactive = false
+            val proceed = stateLock.withLock {
+                if (entry.waiters <= 0) {
+                    if (entry.hadProactive) {
+                        entry.hadProactive = false
+                        shouldWakeProactive = requeueProactiveLocked(key)
+                    }
+                    false
+                } else {
+                    entry.renderStarted = true
+                    true
+                }
+            }
+            if (shouldWakeProactive) proactiveWake.trySend(Unit)
+            if (!proceed) throw CancellationException("No active foreground waiters")
+            beforeFormalRender?.invoke(pageId, revisionId)
             val snap = documents.renderSnapshot(pageId, revisionId)
             val rendered = renderer.render(snap, THUMBNAIL_SPEC)
             snap to rendered
@@ -359,7 +456,7 @@ internal class ThumbnailCoordinator(
             bitmap = bitmap,
             fromDisk = false
         )
-        persistAsync(ThumbnailKey(pageId, revisionId), shared)
+        persistAsync(key, shared)
         return shared
     }
 
@@ -398,6 +495,9 @@ internal class ThumbnailCoordinator(
     }
 
     internal suspend fun pendingWriteCountForTest(): Int = stateLock.withLock { pendingWrites.size }
+    internal suspend fun inFlightCountForTest(): Int = stateLock.withLock { inFlight.size }
+    internal fun activeForegroundCountForTest(): Int = activeForegroundCount.value
+    internal fun pendingWorkCountForTest(): Int = pendingWorkCount.value
 
     internal suspend fun persistIfCurrentHead(pageId: String, revisionId: String, bitmap: Bitmap): Boolean =
         pageLock(pageId).withLock {
