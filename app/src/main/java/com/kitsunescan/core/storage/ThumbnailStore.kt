@@ -24,7 +24,7 @@ import java.util.concurrent.ConcurrentHashMap
  */
 internal class ThumbnailStore(
     private val root: File,
-    private val formatVersion: Int = FORMAT_VERSION,
+    internal val formatVersion: Int = FORMAT_VERSION,
     private val quality: Int = WEBP_QUALITY,
     private val encoder: ThumbnailEncoder = AndroidWebpThumbnailEncoder,
     private val decoder: ThumbnailDecoder = AndroidBitmapThumbnailDecoder
@@ -224,6 +224,21 @@ internal class ThumbnailStore(
             deleteQuietly(dir)
         }
         removed
+    }
+
+    /** Cheaply check whether [pageId]'s directory has any stale `.tmp`, superseded `.webp`, or is empty. */
+    suspend fun needsPageCleanup(pageId: String, expectedRevisionId: String): Boolean = withContext(Dispatchers.IO) {
+        val dir = runCatching { pageDir(pageId) }.getOrNull() ?: return@withContext false
+        if (!dir.isDirectory) return@withContext false
+        val files = dir.listFiles() ?: return@withContext false
+        if (files.isEmpty()) return@withContext true
+        val keepName = "${validateUuid(expectedRevisionId)}$WEBP_EXTENSION"
+        files.any { child ->
+            child.isFile && (
+                (child.name.endsWith(TEMP_EXTENSION) && child !in activeTempFiles) ||
+                    (child.name.endsWith(WEBP_EXTENSION) && child.name != keepName)
+                )
+        }
     }
 
     /** Compute total WebP bytes and file count under the current format version (for diagnostics/tests). */

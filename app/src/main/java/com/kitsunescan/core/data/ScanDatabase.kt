@@ -92,6 +92,11 @@ internal data class ThumbnailMetadataRow(
     val restorationAssetState: String?
 )
 
+internal data class PageHeadIdRow(
+    val pageId: String,
+    val revisionId: String
+)
+
 @Dao
 internal interface DocumentDao {
     @Insert suspend fun insertDocument(row: DocumentRow)
@@ -120,6 +125,7 @@ internal interface DocumentDao {
     @Query("SELECT * FROM documents WHERE id = :id") suspend fun document(id: String): DocumentRow?
     @Query("SELECT * FROM pages WHERE id = :id") suspend fun page(id: String): PageRow?
     @Query("SELECT id FROM pages") suspend fun allPageIds(): List<String>
+    @Query("SELECT pageId, revisionId FROM page_heads") suspend fun allPageHeadRevisions(): List<PageHeadIdRow>
     @Query("SELECT COALESCE(MAX(position), -1) + 1 FROM pages WHERE documentId = :documentId")
     suspend fun nextPosition(documentId: String): Int
     @Query("SELECT * FROM geometry WHERE id = :id") suspend fun geometry(id: String): GeometryRow?

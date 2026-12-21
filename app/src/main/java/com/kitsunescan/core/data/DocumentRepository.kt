@@ -228,6 +228,9 @@ class DocumentRepository internal constructor(private val db: ScanDatabase, priv
 
     internal suspend fun allPageIds(): List<String> = dao.allPageIds()
 
+    internal suspend fun allPageHeadRevisions(): Map<String, String> =
+        dao.allPageHeadRevisions().associate { it.pageId to it.revisionId }
+
     private suspend fun loadRenderSnapshotInTx(pageId: String, revisionId: String? = null): RenderSnapshot {
         val page = checkNotNull(dao.page(pageId))
         val revision = checkNotNull(dao.revision(revisionId ?: checkNotNull(dao.head(pageId)).revisionId))

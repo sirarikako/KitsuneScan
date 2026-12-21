@@ -1,5 +1,6 @@
 package com.kitsunescan.core.data
 
+import android.content.Context
 import android.graphics.Bitmap
 import com.kitsunescan.core.storage.ThumbnailStore
 import com.kitsunescan.engine.renderer.PageRenderer
@@ -28,6 +29,46 @@ import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import java.util.concurrent.ConcurrentHashMap
 
+/** Persists the last successful full thumbnail maintenance timestamp and format version. */
+internal interface ThumbnailMaintenanceState {
+    val lastSuccessAtMs: Long?
+    val lastFormatVersion: Int?
+    fun recordSuccess(timestampMs: Long, formatVersion: Int)
+}
+
+internal class SharedPrefsThumbnailMaintenanceState(context: Context) : ThumbnailMaintenanceState {
+    private val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+
+    override val lastSuccessAtMs: Long?
+        get() = if (prefs.contains(KEY_LAST_SUCCESS_AT)) prefs.getLong(KEY_LAST_SUCCESS_AT, 0L) else null
+
+    override val lastFormatVersion: Int?
+        get() = if (prefs.contains(KEY_LAST_FORMAT_VERSION)) prefs.getInt(KEY_LAST_FORMAT_VERSION, 0) else null
+
+    override fun recordSuccess(timestampMs: Long, formatVersion: Int) {
+        prefs.edit()
+            .putLong(KEY_LAST_SUCCESS_AT, timestampMs)
+            .putInt(KEY_LAST_FORMAT_VERSION, formatVersion)
+            .apply()
+    }
+
+    private companion object {
+        const val PREFS_NAME = "thumbnail_maintenance_v1"
+        const val KEY_LAST_SUCCESS_AT = "last_success_at_ms"
+        const val KEY_LAST_FORMAT_VERSION = "last_format_version"
+    }
+}
+
+internal class InMemoryThumbnailMaintenanceState(
+    @Volatile override var lastSuccessAtMs: Long? = null,
+    @Volatile override var lastFormatVersion: Int? = null
+) : ThumbnailMaintenanceState {
+    override fun recordSuccess(timestampMs: Long, formatVersion: Int) {
+        lastSuccessAtMs = timestampMs
+        lastFormatVersion = formatVersion
+    }
+}
+
 /**
  * Coordinates Tier 2 (persistent WebP on private disk), Tier 3 (formal [PageRenderer]),
  * proactive post-commit generation (concurrency = 1, coalesced per page, yielding to visible UI reads),
@@ -44,6 +85,9 @@ internal class ThumbnailCoordinator(
     private val documents: DocumentRepository,
     private val renderer: PageRenderer,
     private val scope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.IO),
+    private val maintenanceState: ThumbnailMaintenanceState = InMemoryThumbnailMaintenanceState(),
+    private val maintenanceIntervalMs: Long = DEFAULT_MAINTENANCE_INTERVAL_MS,
+    private val clock: () -> Long = System::currentTimeMillis,
     private val onEvent: (String, String, ThumbnailLoadEvent) -> Unit = { pageId, revisionId, event ->
         ThumbnailTestHooks.onEvent?.invoke(pageId, revisionId, event)
     }
@@ -288,12 +332,30 @@ internal class ThumbnailCoordinator(
         }
     }
 
-    /** Schedule low-priority asynchronous cleanup of obsolete format versions, orphans, and stale temp files. */
+    /** Optional test hook invoked when maintenance visits a stored page directory. */
+    @Volatile internal var onMaintenancePageVisit: (suspend (pageId: String) -> Unit)? = null
+
+    internal fun shouldRunMaintenance(nowMs: Long = clock()): Boolean {
+        val lastVersion = maintenanceState.lastFormatVersion
+        if (lastVersion != store.formatVersion) return true
+        val lastSuccess = maintenanceState.lastSuccessAtMs
+        if (lastSuccess == null || lastSuccess <= 0L) return true
+        // Self-heal on system clock rollback or abnormal clock values rather than skipping indefinitely.
+        if (nowMs <= 0L || nowMs < lastSuccess) return true
+        return (nowMs - lastSuccess) >= maintenanceIntervalMs
+    }
+
+    /**
+     * Schedule low-priority asynchronous cleanup of obsolete format versions, orphans, and stale temp files.
+     * Skips immediately with zero directory scans or database queries when the maintenance interval has not elapsed
+     * and the thumbnail format version has not changed.
+     */
     fun scheduleMaintenance() {
+        if (!shouldRunMaintenance(clock())) return
         pendingWorkCount.update { it + 1 }
         scope.launch {
             try {
-                runMaintenanceNow()
+                runMaintenanceNow(force = false)
             } catch (e: CancellationException) {
                 throw e
             } catch (_: Exception) {
@@ -304,25 +366,47 @@ internal class ThumbnailCoordinator(
         }
     }
 
-    internal suspend fun runMaintenanceNow() {
+    /**
+     * Execute full thumbnail maintenance.
+     * Returns `true` if maintenance ran and completed successfully, `false` if skipped by the interval throttle.
+     */
+    internal suspend fun runMaintenanceNow(force: Boolean = false): Boolean {
+        val startMs = clock()
+        if (!force && !shouldRunMaintenance(startMs)) return false
+
         store.cleanupObsoleteFormatVersions()
         val storedIds = store.storedPageIds()
-        if (storedIds.isEmpty()) return
-        val validIds = documents.allPageIds().toSet()
-        for (pageId in storedIds) {
-            activeForegroundCount.first { it == 0 }
-            pageLock(pageId).withLock {
-                val currentRev = documents.headRevisionId(pageId)
-                if (pageId !in validIds && currentRev == null) {
-                    store.deletePage(pageId)
-                } else {
-                    store.cleanupStaleTempFilesForPage(pageId)
-                    if (currentRev != null) {
-                        store.pruneSuperseded(pageId, currentRev)
+        if (storedIds.isNotEmpty()) {
+            // One batch query for all committed page heads; destructive actions re-verify live state under pageLock.
+            val batchHeads = documents.allPageHeadRevisions()
+            for (pageId in storedIds) {
+                activeForegroundCount.first { it == 0 }
+                onMaintenancePageVisit?.invoke(pageId)
+                val expectedRev = batchHeads[pageId]
+                if (expectedRev == null) {
+                    pageLock(pageId).withLock {
+                        if (documents.headRevisionId(pageId) == null) {
+                            store.deletePage(pageId)
+                        }
+                    }
+                } else if (store.needsPageCleanup(pageId, expectedRev)) {
+                    pageLock(pageId).withLock {
+                        val latestRev = documents.headRevisionId(pageId)
+                        if (latestRev == null) {
+                            store.deletePage(pageId)
+                        } else {
+                            store.cleanupStaleTempFilesForPage(pageId)
+                            store.pruneSuperseded(pageId, latestRev)
+                        }
                     }
                 }
             }
         }
+        val completedAt = clock()
+        if (completedAt > 0L) {
+            maintenanceState.recordSuccess(completedAt, store.formatVersion)
+        }
+        return true
     }
 
     /** Wait until all queued proactive tasks, async writes, and deletions have settled (for tests). */
@@ -526,5 +610,6 @@ internal class ThumbnailCoordinator(
     internal companion object {
         val THUMBNAIL_SPEC = RenderSpec(maxEdge = ThumbnailStore.MAX_EDGE)
         private const val FOREGROUND_RENDER_CONCURRENCY = 2
+        const val DEFAULT_MAINTENANCE_INTERVAL_MS = 7L * 24 * 60 * 60 * 1000
     }
 }

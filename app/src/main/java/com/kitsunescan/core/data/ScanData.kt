@@ -56,7 +56,12 @@ class ScanData private constructor(
                 importer.recoverPending(managedExternal)
                 val renderer = PageRenderer(store)
                 val thumbnailStore = ThumbnailStore(File(root, "thumbnails"))
-                val thumbnails = ThumbnailCoordinator(thumbnailStore, repository, renderer)
+                val thumbnails = ThumbnailCoordinator(
+                    store = thumbnailStore,
+                    documents = repository,
+                    renderer = renderer,
+                    maintenanceState = SharedPrefsThumbnailMaintenanceState(appContext)
+                )
                 repository.thumbnailLifecycle = thumbnails
                 thumbnails.scheduleMaintenance()
                 lateinit var modelRepository: ModelRepository
