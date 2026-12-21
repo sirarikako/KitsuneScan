@@ -16,6 +16,7 @@ import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.*
@@ -273,6 +274,12 @@ internal fun ColumnScope.PageList(
             val number = stringResource(R.string.page_number, index + 1)
             Card(
                 shape = MaterialTheme.shapes.medium,
+                colors = CardDefaults.cardColors(
+                    containerColor = MaterialTheme.colorScheme.surfaceContainerHigh.copy(
+                        alpha = if (checked || lifted != null) 1f else DocumentCardOpacity
+                    ),
+                    contentColor = MaterialTheme.colorScheme.onSurface
+                ),
                 border = if (checked) BorderStroke(2.dp, MaterialTheme.colorScheme.primary) else null,
                 elevation = CardDefaults.cardElevation(defaultElevation = if (lifted == null) 0.dp else 8.dp),
                 modifier = position.fillMaxWidth().height(160.dp).testTag("page-" + page.id)
@@ -300,7 +307,9 @@ internal fun ColumnScope.PageList(
                             }
                         }
                     } ?: Modifier
-                    PageThumbnail(thumbnail, Modifier.fillMaxSize().thumbnailMotion(page.id).then(thumbnailProbe))
+                    // The card supplies the matte. A second opaque fill would hide the artwork.
+                    PageThumbnail(thumbnail, Modifier.fillMaxSize().thumbnailMotion(page.id).then(thumbnailProbe),
+                        background = Color.Transparent)
                     val badge = Modifier.padding(ScanSpacing.small)
                         .background(MaterialTheme.colorScheme.surface.copy(alpha = .9f), CircleShape)
                     Box(Modifier.align(Alignment.BottomStart).then(badge).defaultMinSize(24.dp, 24.dp),
