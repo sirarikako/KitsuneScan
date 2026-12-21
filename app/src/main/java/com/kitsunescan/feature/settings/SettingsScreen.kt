@@ -320,7 +320,7 @@ private fun SettingsDestination(
                             horizontalAlignment = Alignment.CenterHorizontally
                         ) {
                             Image(
-                                painter = painterResource(R.drawable.ic_home_brand_foreground),
+                                painter = painterResource(R.drawable.ic_about_brand_foreground),
                                 contentDescription = null,
                                 modifier = Modifier.size(144.dp).testTag("about-logo")
                             )
