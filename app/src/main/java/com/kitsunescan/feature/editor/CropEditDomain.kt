@@ -1,6 +1,7 @@
 package com.kitsunescan.feature.editor
 
 import android.graphics.Matrix
+import com.kitsunescan.core.data.WorkingImage
 import com.kitsunescan.core.data.GeometryRow
 import com.kitsunescan.engine.renderer.CropFrame
 import com.kitsunescan.engine.renderer.Quad
@@ -293,9 +294,7 @@ internal data class CropEditBasis(val quad: Quad, val width: Double, val height:
             val h = if (rectangular) target.height * (fittedBounds.bottom - fittedBounds.top)
                 else maxOf(edge(0, 3), edge(1, 2))
             require(w.isFinite() && h.isFinite() && w > 0 && h > 0 && w <= 40_000_000 && h <= 40_000_000)
-            val width = w.roundToInt().coerceAtLeast(1)
-            val height = h.roundToInt().coerceAtLeast(1)
-            require(width.toLong() * height <= 40_000_000)
+            val (width, height) = WorkingImage.size(w.roundToInt().coerceAtLeast(1), h.roundToInt().coerceAtLeast(1))
             val swapped = orientation.points[1] != orientation.points[3]
             val sourceMmWidth = if (swapped) sourceGeometry?.physicalHeightMm else sourceGeometry?.physicalWidthMm
             val sourceMmHeight = if (swapped) sourceGeometry?.physicalWidthMm else sourceGeometry?.physicalHeightMm
@@ -395,8 +394,7 @@ internal class CropEditDomain private constructor(
         require(w <= 40_000_000 && h <= 40_000_000)
         val width = w.roundToInt().coerceAtLeast(1)
         val height = h.roundToInt().coerceAtLeast(1)
-        require(width.toLong() * height <= 40_000_000)
-        return width to height
+        return WorkingImage.size(width, height)
     }
 
     /** Constrain only the moving point, independently of the other three corners.

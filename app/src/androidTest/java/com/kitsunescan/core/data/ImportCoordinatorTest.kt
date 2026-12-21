@@ -100,6 +100,40 @@ class ImportCoordinatorTest {
         assertTrue(db.imports().pending().isEmpty())
     }
 
+    @Test fun highDpiPdfKeepsOriginalAndMillimetresAcrossFilteredRender() = runBlocking {
+        val original = pdfBytes()
+        val doc = repo.createDocument("high dpi")
+        val id = importer.import(doc.id, "PDF", 600) { ByteArrayInputStream(original) }.first()
+        saveFilter(id, PageFilter.GRAYSCALE)
+        val snapshot = repo.renderSnapshot(id)
+        val g = snapshot.geometry
+        assertEquals(WorkingImage.size(3000, 6000), g.width to g.height)
+        assertEquals(127.0, checkNotNull(g.physicalWidthMm), 0.001)
+        assertEquals(254.0, checkNotNull(g.physicalHeightMm), 0.001)
+        val bitmap = com.kitsunescan.engine.renderer.PageRenderer(store).render(snapshot,
+            com.kitsunescan.engine.renderer.RenderSpec())
+        try {
+            assertEquals(g.width to g.height, bitmap.width to bitmap.height)
+        } finally { bitmap.recycle() }
+        assertArrayEquals(original, store.verifiedFile(snapshot.page.sourceAssetId).readBytes())
+    }
+
+    @Test fun legacyGeometryCanAcceptWorkingSizeResultWithoutRewritingHistory() = runBlocking {
+        val doc = repo.createDocument("legacy")
+        val id = importer.import(doc.id, "IMAGE") { ByteArrayInputStream(imageBytes()) }.single()
+        val base = repo.renderSnapshot(id)
+        val legacy = base.geometry.copy(id = UUID.randomUUID().toString(), width = 4032, height = 3024)
+        db.documents().insertGeometry(legacy)
+        val draft = repo.beginDraft(id)
+        val saved = repo.saveDraft(id, draft.token, draft.generation, legacy.id)
+        val snapshot = repo.renderSnapshot(id, saved.workingRevisionId)
+        assertEquals(4000 to 3000, snapshot.geometry.width to snapshot.geometry.height)
+        assertEquals(legacy, db.documents().geometry(legacy.id))
+        val output = store.ingest("RESTORATION") { ByteArrayInputStream(imageBytes()) }
+        repo.addRestoration(RestorationRow("legacy-result", legacy.id, base.page.sourceAssetId, output.id,
+            "test", "1", "hash", "{}", "CPU", 4000, 3000, true))
+    }
+
     @Test fun pdfUsesSharedAssetAndPhysicalDimensions() = runBlocking {
         val doc = repo.createDocument("pdf")
         importer.import(doc.id, "PDF", 300) { ByteArrayInputStream(pdfBytes()) }

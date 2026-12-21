@@ -1,6 +1,7 @@
 package com.kitsunescan.engine.renderer
 
 import android.graphics.Matrix
+import com.kitsunescan.core.data.WorkingImage
 import com.kitsunescan.core.data.GeometryRow
 import org.json.JSONArray
 import org.json.JSONObject
@@ -93,8 +94,7 @@ object GeometryEdits {
             ((corners[a*2+1]-corners[b*2+1])*height).toDouble())
         val w = maxOf(edge(0,1),edge(3,2)).roundToInt().coerceAtLeast(1)
         val h = maxOf(edge(0,3),edge(1,2)).roundToInt().coerceAtLeast(1)
-        require(w.toLong()*h <= 40_000_000)
-        return w to h
+        return WorkingImage.size(w, h)
     }
     /** Rotate an inscribed rectangle; no synthetic borders or source overwrite. */
     fun straighten(row: GeometryRow, degrees: Float): GeometryRow {
