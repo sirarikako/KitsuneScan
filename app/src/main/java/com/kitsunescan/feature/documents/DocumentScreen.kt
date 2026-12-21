@@ -1005,7 +1005,6 @@ fun DocumentScreen(
                     }
                 }
                 if (document == null) {
-                    }
                     val navigation = BottomAppBarDefaults.windowInsets.asPaddingValues()
                     val contentPadding = remember(padding, navigation) {
                         // Read Scaffold's measured inset during lazy layout. The bar takes over
