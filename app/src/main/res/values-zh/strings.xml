@@ -24,9 +24,8 @@
     <string name="back">返回</string>
     <string name="failed_imports">%1$d 项导入未完成。</string>
     <string name="search">搜索文档</string>
-    <string name="home_display_options">显示与排序</string>
-    <string name="home_layout">显示方式</string>
-    <string name="home_sort">排序方式</string>
+    <plurals name="home_documents"><item quantity="other">共 %d 个文档</item></plurals>
+    <plurals name="home_matches"><item quantity="other">找到 %d 个文档</item></plurals>
     <string name="sort_name">文档名称</string>
     <string name="sort_recent">最近修改</string>
     <string name="list_view">列表视图</string>

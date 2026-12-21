@@ -30,6 +30,7 @@ import java.text.DateFormat
 import java.util.Date
 import com.kitsunescan.feature.output.PhysicalSizeDialog
 import com.kitsunescan.core.data.RenderSnapshot
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
@@ -375,13 +376,13 @@ fun DocumentScreen(
     var deleteDocument by rememberSaveable { mutableStateOf(false) }
     var sizeOpen by rememberSaveable { mutableStateOf(false) }
     var onlyUnknown by rememberSaveable { mutableStateOf(true) }
-    var displayMenuOpen by remember { mutableStateOf(false) }
+    var sortOpen by remember(selected, chosen != null, documents.isEmpty()) { mutableStateOf(false) }
     var menuId by remember { mutableStateOf<String?>(null) }
     val sizeRequest by vm.pendingSize.collectAsStateWithLifecycle()
     fun canNavigate() = lifecycleState == Lifecycle.State.RESUMED && !busy && !externalBusy &&
         vm.cardSession.value == null && !homeSettings && editorPage == null && activeBatchJobId == null && outputMode < 0 && shareDocuments.isEmpty() &&
         !showAdd && !showDpi && !scannerFailed && !showRecovery && !batchSheetOpen &&
-        renameId == null && deleteIds.isEmpty() && !sizeOpen && sizeRequest == null && !displayMenuOpen &&
+        renameId == null && deleteIds.isEmpty() && !sizeOpen && sizeRequest == null && !sortOpen &&
         menuId == null && postScanHandoff == null && message == null
     val nextExternal = externalRequests.firstOrNull()
     LaunchedEffect(canNavigate(), pendingJobId, nextExternal) {
@@ -568,7 +569,18 @@ fun DocumentScreen(
             chosen = ArrayList(ids)
         }
         fun exitSelection() {
-            if (document == null) homeControls.setSelecting(false)
+            if (document == null) {
+                // Restoring the summary reduces the viewport. Keep a scrolled end anchored.
+                val last = visibleDocuments.lastIndex
+                if (last >= 0) {
+                    if (grid && homeGrid.canScrollBackward && !homeGrid.canScrollForward) {
+                        homeGrid.requestScrollToItem(last)
+                    } else if (!grid && homeList.canScrollBackward && !homeList.canScrollForward) {
+                        homeList.requestScrollToItem(last)
+                    }
+                }
+                homeControls.setSelecting(false)
+            }
             chosen = null
         }
         // A lazy item can retain its click handler across selection changes. Read
@@ -793,8 +805,13 @@ fun DocumentScreen(
                         searchFocus.requestFocus()
                     }
                 }
-                val displayMenu: @Composable () -> Unit = {
-                    HomeDisplayMenu(displayMenuOpen, { displayMenuOpen = it }, enabled = !blocked)
+                val layoutToggle: @Composable () -> Unit = {
+                    ScanIconButton(
+                        if (grid) ScanIcon.LIST else ScanIcon.GRID,
+                        stringResource(if (grid) R.string.list_view else R.string.grid_view),
+                        { prefs.update { it.copy(homeGrid = !it.homeGrid) } },
+                        Modifier.testTag("layout-toggle"), !blocked
+                    )
                 }
                 when {
                     selecting -> ScanTopBar(
@@ -836,7 +853,7 @@ fun DocumentScreen(
                                         if (search.isNotEmpty()) {
                                             ScanIconButton(ScanIcon.CLOSE, stringResource(R.string.clear_search), { searchField.clearText() })
                                         }
-                                        displayMenu()
+                                        layoutToggle()
                                     }
                                 },
                                 modifier = Modifier.focusRequester(searchFocus).testTag("document-search-input"))
@@ -867,7 +884,7 @@ fun DocumentScreen(
                                 size = if (pages.isNotEmpty() && pageInfo.all { it != null }) ({ onlyUnknown = true; sizeOpen = true }) else null)
                             else {
                                 ScanIconButton(ScanIcon.SEARCH, stringResource(R.string.search), { searchOpen = true }, Modifier.testTag("search-open"), !blocked)
-                                displayMenu()
+                                layoutToggle()
                                 ScanIconButton(ScanIcon.SETTINGS, stringResource(R.string.settings), { homeSettings = true }, Modifier.testTag("settings-open"), !blocked)
                             }
                         })
@@ -1005,11 +1022,24 @@ fun DocumentScreen(
                     }
                 }
                 if (document == null) {
+                    if (!selecting && documents.isNotEmpty()) {
+                        // The default top bar already has 8dp below its buttons.
+                        if (searchOpen || totalRecoverableCount > 0 || bannerJob != null ||
+                            pausedExternalRequests.isNotEmpty() || failedCount > 0) {
+                            Spacer(Modifier.height(ScanSpacing.small))
+                        }
+                        HomeSummary(
+                            count = visibleDocuments.size, searching = searchOpen, byName = sortName,
+                            expanded = sortOpen, setExpanded = { sortOpen = it }, enabled = !blocked,
+                            onSort = { byName -> prefs.update { it.copy(homeSortByName = byName) } }
+                        )
+                    }
+                    Spacer(Modifier.height(ScanSpacing.small))
                     val navigation = BottomAppBarDefaults.windowInsets.asPaddingValues()
                     val contentPadding = remember(padding, navigation) {
                         // Read Scaffold's measured inset during lazy layout. The bar takes over
                         // the FAB space only as it rises, including when motion reverses.
-                        object : PaddingValues by PaddingValues(top = ScanSpacing.small) {
+                        object : PaddingValues by PaddingValues(0.dp) {
                             override fun calculateBottomPadding(): Dp {
                                 val bar = padding.calculateBottomPadding() - navigation.calculateBottomPadding()
                                 return (96.dp - bar.coerceAtLeast(0.dp)).coerceAtLeast(ScanSpacing.page)
@@ -1292,50 +1322,47 @@ private fun DocumentMenu(blocked: Boolean, open: Boolean, setOpen: (Boolean) -> 
 }
 
 @Composable
-private fun HomeDisplayMenu(expanded: Boolean, setExpanded: (Boolean) -> Unit, enabled: Boolean) {
-    val prefs = LocalUiPreferences.current
-    val settings = prefs.settings
-    Box {
-        ScanIconButton(ScanIcon.ADJUST, stringResource(R.string.home_display_options),
-            { setExpanded(true) }, Modifier.testTag("home-display-open"), enabled)
-        DropdownMenu(expanded = expanded, onDismissRequest = { setExpanded(false) }) {
-            DisplayMenuHeading(stringResource(R.string.home_layout))
-            DisplayMenuChoice(R.string.grid_view, settings.homeGrid, "home-grid") {
-                prefs.update { it.copy(homeGrid = true) }
-                setExpanded(false)
+private fun HomeSummary(
+    count: Int, searching: Boolean, byName: Boolean, expanded: Boolean,
+    setExpanded: (Boolean) -> Unit, enabled: Boolean, onSort: (Boolean) -> Unit
+) {
+    val label = if (searching) R.plurals.home_matches else R.plurals.home_documents
+    val color = MaterialTheme.colorScheme.onSurfaceVariant
+    Row(Modifier.fillMaxWidth().testTag("home-summary"), verticalAlignment = Alignment.CenterVertically) {
+        Text(pluralStringResource(label, count, count),
+            Modifier.weight(1f).padding(end = ScanSpacing.small).testTag("home-count"),
+            style = MaterialTheme.typography.bodySmall, color = color)
+        Box {
+            // Compose expands the touch target around the compact label. Leave the
+            // space below it outside the scrolling content so cards cannot overlap it.
+            Row(
+                Modifier.testTag("sort-open")
+                    .clickable(enabled = enabled, role = Role.Button,
+                        onClickLabel = stringResource(R.string.sort_documents)) { setExpanded(true) }
+                    .heightIn(min = 32.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(stringResource(if (byName) R.string.sort_name else R.string.sort_recent),
+                    style = MaterialTheme.typography.bodySmall, color = color)
+                Icon(painterResource(ScanIcon.EXPAND_MORE.drawable), contentDescription = null,
+                    modifier = Modifier.size(18.dp), tint = color)
             }
-            DisplayMenuChoice(R.string.list_view, !settings.homeGrid, "home-list") {
-                prefs.update { it.copy(homeGrid = false) }
-                setExpanded(false)
-            }
-            HorizontalDivider()
-            DisplayMenuHeading(stringResource(R.string.home_sort))
-            DisplayMenuChoice(R.string.sort_recent, !settings.homeSortByName, "home-recent") {
-                prefs.update { it.copy(homeSortByName = false) }
-                setExpanded(false)
-            }
-            DisplayMenuChoice(R.string.sort_name, settings.homeSortByName, "home-name") {
-                prefs.update { it.copy(homeSortByName = true) }
-                setExpanded(false)
+            DropdownMenu(expanded = expanded, onDismissRequest = { setExpanded(false) }) {
+                listOf(false to R.string.sort_recent, true to R.string.sort_name).forEach { (value, title) ->
+                    DropdownMenuItem(
+                        text = { Text(stringResource(title)) },
+                        modifier = Modifier.testTag(if (value) "home-name" else "home-recent")
+                            .semantics { selected = byName == value },
+                        trailingIcon = { if (byName == value) ScanGlyph(ScanIcon.CHECK) },
+                        onClick = {
+                            setExpanded(false)
+                            onSort(value)
+                        }
+                    )
+                }
             }
         }
     }
-}
-
-@Composable
-private fun DisplayMenuHeading(label: String) {
-    Text(label, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
-        modifier = Modifier.padding(horizontal = ScanSpacing.page, vertical = ScanSpacing.small).semantics { heading() })
-}
-
-@Composable
-private fun DisplayMenuChoice(label: Int, checked: Boolean, tag: String, onClick: () -> Unit) {
-    DropdownMenuItem(
-        text = { Text(stringResource(label)) },
-        trailingIcon = { if (checked) ScanGlyph(ScanIcon.CHECK) },
-        modifier = Modifier.testTag(tag).semantics { selected = checked },
-        onClick = onClick
-    )
 }
 
 @Composable

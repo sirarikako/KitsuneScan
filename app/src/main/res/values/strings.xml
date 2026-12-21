@@ -24,9 +24,14 @@
     <string name="back">Back</string>
     <string name="failed_imports">%1$d import(s) could not be completed.</string>
     <string name="search">Search documents</string>
-    <string name="home_display_options">Display and sort options</string>
-    <string name="home_layout">View</string>
-    <string name="home_sort">Sort by</string>
+    <plurals name="home_documents">
+        <item quantity="one">%d document</item>
+        <item quantity="other">%d documents</item>
+    </plurals>
+    <plurals name="home_matches">
+        <item quantity="one">%d document found</item>
+        <item quantity="other">%d documents found</item>
+    </plurals>
     <string name="sort_name">Document name</string>
     <string name="sort_recent">Recent</string>
     <string name="list_view">List view</string>

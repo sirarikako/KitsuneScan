@@ -70,12 +70,6 @@ class DocumentHomeDetailTest {
         ui.onNodeWithTag(tag).performClick()
     }
 
-    private fun chooseDisplay(tag: String) {
-        click("home-display-open")
-        click(tag)
-        ui.waitForIdle()
-    }
-
     @After fun clean() = runBlocking {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         UiPreferences(context).update { it.copy(homeGrid = true, homeSortByName = false) }
@@ -127,12 +121,16 @@ class DocumentHomeDetailTest {
         val (b, _) = seed("Beta-$unique", 1)
         await("documents-grid")
         ui.onNodeWithTag("home-brand-icon").assertIsDisplayed()
-        click("home-display-open")
-        ui.onNodeWithTag("home-grid").assertIsSelected()
-        ui.onNodeWithTag("home-recent").assertIsSelected()
-        click("home-list")
+        await("document-$b")
+        val total = runBlocking { data().documents.observeDocuments().first().size }
+        ui.onNodeWithTag("home-count").assertTextEquals(
+            ui.activity.resources.getQuantityString(R.plurals.home_documents, total, total))
+        click("layout-toggle")
         await("documents-list")
-        chooseDisplay("home-name")
+        click("sort-open")
+        ui.onNodeWithTag("home-recent").assertIsSelected()
+        click("home-name")
+        ui.waitForIdle()
 
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         with(UiPreferences(context).settings) {
@@ -149,12 +147,12 @@ class DocumentHomeDetailTest {
         val second = ui.onNodeWithTag("document-$b").fetchSemanticsNode().boundsInRoot.top
         assertTrue(first < second)
 
-        click("home-display-open")
-        ui.onNodeWithTag("home-list").assertIsSelected()
-        ui.onNodeWithTag("home-name").assertIsSelected()
-        click("home-grid")
+        click("layout-toggle")
         await("documents-grid")
-        chooseDisplay("home-recent")
+        click("sort-open")
+        ui.onNodeWithTag("home-name").assertIsSelected()
+        click("home-recent")
+        ui.waitForIdle()
         with(UiPreferences(context).settings) {
             assertTrue(homeGrid)
             assertFalse(homeSortByName)
@@ -170,18 +168,26 @@ class DocumentHomeDetailTest {
         ui.onNodeWithTag("document-search-input").performTextInput("Alpha-$unique")
         await("document-$a")
         ui.onNodeWithTag("document-$b").assertDoesNotExist()
-        chooseDisplay("home-list")
+        click("layout-toggle")
         await("documents-list")
-        chooseDisplay("home-name")
+        ui.onNodeWithTag("home-count").assertTextEquals(
+            ui.activity.resources.getQuantityString(R.plurals.home_matches, 1, 1))
+        click("sort-open")
+        click("home-name")
         ui.onNodeWithTag("document-search-input").assertTextContains("Alpha-$unique")
         ui.onNodeWithTag("document-$b").assertDoesNotExist()
+        ui.onNodeWithTag("document-search-input").performTextReplacement("Missing-$unique")
+        await("home-count")
+        ui.onNodeWithTag("home-count").assertTextEquals(
+            ui.activity.resources.getQuantityString(R.plurals.home_matches, 0, 0))
         click("search-close")
         await("document-$b")
         ui.onNodeWithTag("documents-grid").assertDoesNotExist()
         ui.onNodeWithTag("documents-list").performScrollToNode(hasTestTag("document-$a"))
         ui.onNodeWithTag("document-$a").performTouchInput { longClick() }
         await("home-selection-share")
-        ui.onNodeWithTag("home-display-open").assertDoesNotExist()
+        ui.onNodeWithTag("home-summary").assertDoesNotExist()
+        ui.onNodeWithTag("layout-toggle").assertDoesNotExist()
         ui.onNodeWithTag("import-sources").assertDoesNotExist()
         InstrumentationRegistry.getInstrumentation().sendKeyDownUpSync(android.view.KeyEvent.KEYCODE_BACK)
         await("import-sources")
@@ -242,7 +248,7 @@ class DocumentHomeDetailTest {
         await("document-" + docs.first().id)
         val clock = ui.mainClock
         for (tag in listOf("documents-grid", "documents-list")) {
-            if (tag == "documents-list") chooseDisplay("home-list")
+            if (tag == "documents-list") click("layout-toggle")
             await(tag)
             ui.onNodeWithTag(tag).performScrollToIndex(docs.lastIndex)
             await(last)
@@ -519,7 +525,7 @@ class DocumentHomeDetailTest {
         val (second, _) = seed("Second-$unique", 3)
         val (excluded, _) = seed("Excluded-$unique", 1)
         await("document-$excluded")
-        chooseDisplay("home-list")
+        click("layout-toggle")
         await("documents-list")
         ui.onNodeWithTag("documents-list").performScrollToNode(hasTestTag("document-$first"))
         ui.onNodeWithTag("document-$first").performTouchInput { longClick() }
