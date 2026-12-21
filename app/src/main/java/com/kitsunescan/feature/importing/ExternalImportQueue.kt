@@ -5,6 +5,7 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.BitmapFactory
 import android.os.Process
+import com.kitsunescan.core.data.WorkingImage
 import com.kitsunescan.R
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
@@ -328,7 +329,7 @@ internal class ExternalImportQueue(
         val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
         BitmapFactory.decodeFile(file.path, bounds)
         require(bounds.outWidth > 0 && bounds.outHeight > 0 &&
-            bounds.outWidth.toLong() * bounds.outHeight <= 40_000_000L)
+            bounds.outWidth.toLong() * bounds.outHeight <= WorkingImage.MAX_SOURCE_PIXELS)
         val actual = canonicalImageType(bounds.outMimeType)
         if (listOf(intentType, providerType).any { declared ->
                 declared != null && declared.startsWith("image/") &&

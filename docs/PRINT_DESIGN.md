@@ -18,7 +18,7 @@ PdfExporter 独立接口；Lab 比较 Android PdfDocument、成熟 PDF 库、必
 
 ## 阶段 02 初版实现说明（待验收）
 - 原件物理尺寸保存在几何版本中，纯尺寸修改复制关联复原/遮罩，不改变像素。文档默认仅对以后导入的图片生效，PDF 保留页尺寸；当前既有页面需单独确认。
-- NativePdfExporter 实现 PdfExporter 接口；统一 PageRenderer 渲染输出，PNG 单页/多页 ZIP。正式页面 PDF 导出（全部页、选中页、多文档合并、快捷分享、默认预设、系统打印及保存 PDF）改用纯 Kotlin 流式 PDF 1.4 写入器 `StreamingPdfWriter`（无损 RGB24 FlateDecode + PNG Up 预测器，Deflate 级别 1 优先编码速度，部分文件体积可能增加），逐页渲染、分条编码写入并立即回收 Bitmap 与 zlib 资源，取消整批 120 MP 累计硬上限，仅保留单页 16 MP 渲染预算（2 合 1 / 4 合 1 先按放置尺寸以 300 DPI 降采样再渲染，不静默降低 1 合 1 清晰度）。写入同目录临时文件、`fsync` 后原子替换目标文件；取消、空间不足或单页损坏时清理临时文件且不覆盖已有有效文件，提供明确中英文错误。原 PDF 不被覆盖；校准页继续使用 Android `PdfDocument` 矢量绘图。Lab 仍保留未来 PDF 引擎对比与矢量直通实验空间。
+- NativePdfExporter 实现 PdfExporter 接口；统一 PageRenderer 渲染输出，PNG 单页/多页 ZIP。正式页面 PDF 导出（全部页、选中页、多文档合并、快捷分享、默认预设、系统打印及保存 PDF）改用纯 Kotlin 流式 PDF 1.4 写入器 `StreamingPdfWriter`（无损 RGB24 FlateDecode + PNG Up 预测器，Deflate 级别 1 优先编码速度，部分文件体积可能增加），逐页渲染、分条编码写入并立即回收 Bitmap 与 zlib 资源，取消整批 120 MP 累计硬上限，统一使用单页最多 12 MP 的工作图，保留原文件及已知毫米尺寸（2 合 1 / 4 合 1 先按放置尺寸以 300 DPI 降采样再渲染，不静默降低 1 合 1 清晰度）。写入同目录临时文件、`fsync` 后原子替换目标文件；取消、空间不足或单页损坏时清理临时文件且不覆盖已有有效文件，提供明确中英文错误。原 PDF 不被覆盖；校准页继续使用 Android `PdfDocument` 矢量绘图。Lab 仍保留未来 PDF 引擎对比与矢量直通实验空间。
 - S37 分享图片和保存到相册按页输出独立 PNG。多页图片 ZIP 由 S09 导出页提供。
 - 流式正式 PDF（`StreamingPdfWriter`）的纸张 `MediaBox`、背景矩形、图像变换矩阵、裁剪区域及分隔线均以 `Locale.ROOT` 输出 4 位小数浮点 pt（数字层最大舍入误差约 0.00002 mm，远优于 0.001 mm；阅读器/驱动可能返回整数 pt）；校准页与 S38 证件排版仍沿用 Android `PdfDocument` 的整数 pt `MediaBox`。指定宽高按等比锁校验。系统媒体尺寸不一致或打印机完全没有可打印区域时拒绝布局，不自动缩小。实际驱动缩放不能由 App 保证。
 - 校准记录保存打印机名称、纸张、模式、横纵100mm测量值，50mm方块及四边标尺供人工检查；不自动补偿。预设仅保存规则；修改通过加载、调整、同名覆盖确认。当前以应用私有偏好持久化（不改变 Room v2）；后续备份需要纳入。

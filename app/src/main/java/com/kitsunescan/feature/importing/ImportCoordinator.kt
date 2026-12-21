@@ -5,6 +5,7 @@ import android.graphics.ImageDecoder
 import android.graphics.pdf.PdfRenderer
 import android.os.ParcelFileDescriptor
 import androidx.room.withTransaction
+import com.kitsunescan.core.data.WorkingImage
 import com.kitsunescan.core.data.DocumentRepository
 import com.kitsunescan.core.data.PendingImportRow
 import com.kitsunescan.core.data.ScanDatabase
@@ -218,7 +219,7 @@ class ImportCoordinator internal constructor(
         }
 
     private fun checkSize(w: Int, h: Int) {
-        require(w > 0 && h > 0 && w.toLong() * h <= 40_000_000L) { "Page exceeds pixel limit" }
+        require(w > 0 && h > 0 && w.toLong() * h <= WorkingImage.MAX_SOURCE_PIXELS) { "Page exceeds pixel limit" }
     }
 
     /** Only small baseline thumbnails; full-resolution renderer belongs to phase 01-4. */

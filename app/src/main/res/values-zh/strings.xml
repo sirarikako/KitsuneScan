@@ -13,7 +13,7 @@
     <string name="image_files">图片文件</string>
     <string name="import_pdf">导入 PDF</string>
     <string name="pdf_quality">PDF 处理分辨率</string>
-    <string name="pdf_limit">最多 500 页，单页 4000 万像素，单文件 512 MiB。保留原 PDF。</string>
+    <string name="pdf_limit">最多 500 页，单页最多 6400 万像素，单文件最大 512 MiB。保留原 PDF，工作图超过 1200 万像素时自动等比缩小。</string>
     <string name="choose_file">选择文件</string>
     <string name="cancel">取消</string>
     <string name="scan_unavailable">扫描器不可用</string>
@@ -563,7 +563,7 @@
     <string name="share_scope_documents">%1$d 个文档 · %2$s</string>
     <string name="share_progress">正在生成 %1$d/%2$d 页</string>
     <string name="share_layout_help">可在「保存到文件…」或「打印」中调整版式。</string>
-    <string name="share_pixel_limit">有页面超过 PNG 的 1600 万像素上限。</string>
+    <string name="share_pixel_limit">有页面超过 PNG 的 1200 万像素上限。</string>
     <plurals name="share_gallery_saved"><item quantity="other">已保存 %d 页到相册</item></plurals>
     <string name="share_gallery_partial">已保存 %1$d/%2$d 页 · %3$s</string>
     <string name="share_no_pages">没有可分享的页面。</string>
@@ -689,7 +689,7 @@
     <string name="output_corrected_sheet_title_merged">已按原件尺寸校正比例（合并输出序号）：</string>
     <string name="output_corrected_page_ratio">第 %1$d 页：%2$+.1f%%</string>
     <string name="output_merged_page_note">页码为合并后的输出序号。</string>
-    <string name="output_pdf_page_too_large">第 %1$d 页超过单页 1600 万像素渲染上限。请裁剪、降低原图分辨率，或改用 2 合 1 / 4 合 1 拼版。</string>
+    <string name="output_pdf_page_too_large">第 %1$d 页超过单页 1200 万像素渲染上限。请裁剪、降低原图分辨率，或改用 2 合 1 / 4 合 1 拼版。</string>
     <string name="output_pdf_no_space">存储空间不足，无法写入 PDF。请清理空间后重试，原有文件未被覆盖。</string>
     <string name="output_no_space">存储空间不足，无法保存文件。请清理空间后重试。</string>
     <string name="output_pdf_page_failed">无法读取或渲染第 %1$d 页。请检查该页文件后重试，原有文件未被覆盖。</string>

@@ -509,18 +509,18 @@ class OutputIntegrationTest {
         assertEquals("VALID-EXISTING",target.readText())
         assertFalse(root.listFiles().orEmpty().any{it.name.endsWith(".tmp")})
 
-        // Per-page 16 MP limit stays enforced in 1-up, while 4-up downscales safely.
-        val hugeDoc=repo.createDocument("huge-page")
-        ImportCoordinator(db,store,repo).import(hugeDoc.id,"IMAGE"){ByteArrayInputStream(solidPng(4200,4200,Color.rgb(50,150,200)))}
-        val hugeSnap=repo.outputSnapshots(hugeDoc.id).single()
-        try{
-            exporter.write(listOf(OutputPage(hugeSnap,LayoutRules(mode=PrintMode.FIT,perSheet=PagesPerSheet.ONE))),target)
-            fail("Expected PAGE_TOO_LARGE")
-        }catch(e:PdfExportException){
-            assertEquals(PdfExportProblem.PAGE_TOO_LARGE,e.problem)
-            assertEquals(1,e.pageNumber)
+        // Both paths use the same capped geometry, while the source bytes stay intact.
+        val hugeDoc = repo.createDocument("huge-page")
+        val original = solidPng(4200, 4200, Color.rgb(50, 150, 200))
+        ImportCoordinator(db, store, repo).import(hugeDoc.id, "IMAGE") { ByteArrayInputStream(original) }
+        val hugeSnap = repo.outputSnapshots(hugeDoc.id).single()
+        assertEquals(3464 to 3464, hugeSnap.geometry.width to hugeSnap.geometry.height)
+        val oneUp = File(root, "huge-1up.pdf")
+        exporter.write(listOf(OutputPage(hugeSnap, LayoutRules(mode = PrintMode.FIT, perSheet = PagesPerSheet.ONE))), oneUp)
+        PdfRenderer(ParcelFileDescriptor.open(oneUp, ParcelFileDescriptor.MODE_READ_ONLY)).use { pdf ->
+            assertEquals(1, pdf.pageCount)
         }
-        assertEquals("VALID-EXISTING",target.readText())
+        assertArrayEquals(original, store.verifiedFile(hugeSnap.page.sourceAssetId).readBytes())
         val fourUpHuge=File(root,"huge-4up.pdf")
         exporter.write(listOf(OutputPage(hugeSnap,LayoutRules(mode=PrintMode.FIT,perSheet=PagesPerSheet.FOUR))),fourUpHuge)
         PdfRenderer(ParcelFileDescriptor.open(fourUpHuge,ParcelFileDescriptor.MODE_READ_ONLY)).use{pdf->

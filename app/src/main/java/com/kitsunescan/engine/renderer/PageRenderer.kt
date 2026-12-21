@@ -3,6 +3,7 @@ package com.kitsunescan.engine.renderer
 import android.graphics.*
 import android.graphics.pdf.PdfRenderer
 import android.os.ParcelFileDescriptor
+import com.kitsunescan.core.data.WorkingImage
 import com.kitsunescan.core.data.RenderSnapshot
 import com.kitsunescan.core.storage.AssetStore
 import com.kitsunescan.restoration.BinaryReference
@@ -19,7 +20,7 @@ import java.io.File
 import kotlin.coroutines.coroutineContext
 import kotlin.math.roundToInt
 
-data class RenderSpec(val maxEdge: Int? = null, val maxPixels: Long = 16_000_000) {
+data class RenderSpec(val maxEdge: Int? = null, val maxPixels: Long = WorkingImage.MAX_PIXELS) {
     init { require(maxEdge == null || maxEdge > 0); require(maxPixels in 1..40_000_000) }
     fun size(w: Int,h: Int): Pair<Int,Int> {
         val scale = maxEdge?.let { minOf(1.0, it.toDouble()/maxOf(w,h)) } ?: 1.0
@@ -273,8 +274,9 @@ class PageRenderer internal constructor(private val store: AssetStore) {
             return ImageDecoder.decodeBitmap(ImageDecoder.createSource(file)) { decoder, header,_ ->
                 val w=header.size.width; val h=header.size.height
                 require(expectedSize == null || expectedSize == (w to h)) { "Restoration dimensions do not match its geometry" }
-                val scale = if (preview) minOf(1.0,edge.toDouble()/maxOf(w,h),kotlin.math.sqrt(budget.toDouble()/(w.toDouble()*h))) else 1.0
-                val dw=(w*scale).roundToInt().coerceAtLeast(1); val dh=(h*scale).roundToInt().coerceAtLeast(1)
+                val (dw, dh) = if (expectedSize == null || preview) {
+                    WorkingImage.size(w, h, edge.takeIf { preview }, budget)
+                } else w to h
                 require(dw.toLong()*dh <= budget) { "Source exceeds render budget; tiled output required" }
                 decoder.allocator=ImageDecoder.ALLOCATOR_SOFTWARE
                 decoder.setTargetSize(dw,dh)
@@ -284,11 +286,7 @@ class PageRenderer internal constructor(private val store: AssetStore) {
         val renderer=try { PdfRenderer(fd) } catch(e:Exception) { fd.close(); throw e }
         return renderer.use { pdf -> pdf.openPage(pdfIndex).use { page ->
             val (sourceW,sourceH)=checkNotNull(pdfSourceSize)
-            // Original import DPI is immutable. Rotating/cropping must not lower the source sampling density.
-            val scale=if(preview) minOf(1.0,edge.toDouble()/maxOf(sourceW,sourceH),
-                kotlin.math.sqrt(budget.toDouble()/(sourceW.toDouble()*sourceH))) else 1.0
-            val w=(sourceW*scale).roundToInt().coerceAtLeast(1); val h=(sourceH*scale).roundToInt().coerceAtLeast(1)
-            require(w.toLong()*h<=budget) { "PDF exceeds render budget" }
+            val (w, h) = WorkingImage.size(sourceW, sourceH, edge.takeIf { preview }, budget)
             val bitmap=Bitmap.createBitmap(w,h,Bitmap.Config.ARGB_8888)
             try {
                 bitmap.eraseColor(Color.WHITE)

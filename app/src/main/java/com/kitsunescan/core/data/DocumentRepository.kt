@@ -56,7 +56,7 @@ class DocumentRepository internal constructor(private val db: ScanDatabase, priv
         val geometry = GeometryRow(id(), page.id, width, height, "{\"type\":\"identity\"}",
             physicalWidthMm ?: inherited?.width, physicalHeightMm ?: inherited?.height,
             if (physicalWidthMm != null) "PDF" else if (inherited != null) "USER_DEFAULT" else "UNKNOWN")
-        dao.insertGeometry(geometry)
+        dao.insertGeometry(geometry.workingGrid())
         val revision = EditRevisionRow(id(), page.id, geometry.id, createdAt = now())
         dao.insertRevision(revision)
         dao.insertHead(PageHeadRow(page.id, revision.id))
@@ -195,8 +195,8 @@ class DocumentRepository internal constructor(private val db: ScanDatabase, priv
         val revision = checkNotNull(dao.revision(revisionId ?: checkNotNull(dao.head(pageId)).revisionId))
         require(revision.pageId == pageId)
         validate(revision)
-        val initial=checkNotNull(dao.initialGeometry(pageId))
-        return RenderSnapshot(page, revision, checkNotNull(dao.geometry(revision.geometryId)),
+        val initial = checkNotNull(dao.initialGeometry(pageId)).workingGrid()
+        return RenderSnapshot(page, revision, checkNotNull(dao.geometry(revision.geometryId)).workingGrid(),
             revision.restorationId?.let { checkNotNull(dao.restoration(it)) },
             revision.maskId?.let { checkNotNull(dao.mask(it)) },
             revision.adjustmentId?.let { checkNotNull(dao.adjustment(it)) },initial.width,initial.height,initial)
@@ -278,7 +278,7 @@ class DocumentRepository internal constructor(private val db: ScanDatabase, priv
             val active = requireDraft(draft.pageId, draft.token, draft.generation)
             val prior = checkNotNull(dao.revision(active.workingRevisionId))
             geometry?.let { require(it.pageId == draft.pageId) }
-            val previousGeometry = checkNotNull(dao.geometry(prior.geometryId))
+            val previousGeometry = checkNotNull(dao.geometry(prior.geometryId)).workingGrid()
             val effectiveGeometry = geometry?.takeUnless { it.hasEquivalentCropGeometry(previousGeometry) }
             adjustment?.let { require(it.pageId == draft.pageId) }
             if (effectiveGeometry != null) {
@@ -403,11 +403,11 @@ class DocumentRepository internal constructor(private val db: ScanDatabase, priv
         require((row.physicalWidthMm == null) == (row.physicalHeightMm == null))
         row.physicalWidthMm?.let { require(it.isFinite() && it > 0) }
         row.physicalHeightMm?.let { require(it.isFinite() && it > 0) }
-        dao.insertGeometry(row)
+        dao.insertGeometry(row.workingGrid())
     }
 
     suspend fun addRestoration(row: RestorationRow) = db.withTransaction {
-        val geometry = checkNotNull(dao.geometry(row.geometryId))
+        val geometry = checkNotNull(dao.geometry(row.geometryId)).workingGrid()
         requireReady(row.inputAssetId)
         require(requireReady(row.outputAssetId).kind == "RESTORATION")
         require(row.width > 0 && row.height > 0)
@@ -514,11 +514,11 @@ class DocumentRepository internal constructor(private val db: ScanDatabase, priv
     ): List<PageRevisionEntry> = db.withTransaction {
         val head = dao.head(pageId)
         val draft = dao.draft(pageId)
-        val currentGeometry = dao.geometry(currentGeometryId)
+        val currentGeometry = dao.geometry(currentGeometryId)?.workingGrid()
         val revisions = dao.revisions(pageId)
         val canRemoveAny = revisions.size > 1
         revisions.map { rev ->
-            val geometry = dao.geometry(rev.geometryId)
+            val geometry = dao.geometry(rev.geometryId)?.workingGrid()
             var snapshot: RenderSnapshot? = null
             var unavailableReason: String? = null
             try {
