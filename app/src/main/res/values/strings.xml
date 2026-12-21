@@ -13,7 +13,7 @@
     <string name="image_files">Image files</string>
     <string name="import_pdf">Import PDF</string>
     <string name="pdf_quality">PDF processing resolution</string>
-    <string name="pdf_limit">Up to 500 pages, 40 MP per page and 512 MiB per file. Original PDF is retained.</string>
+    <string name="pdf_limit">Up to 500 pages, 64 MP per page and 512 MiB per file. The original PDF is retained. Working images above 12 MP are scaled down proportionally.</string>
     <string name="choose_file">Choose file</string>
     <string name="cancel">Cancel</string>
     <string name="scan_unavailable">Scanner unavailable</string>
@@ -576,7 +576,7 @@
     <string name="share_scope_documents">%1$d documents · %2$s</string>
     <string name="share_progress">Preparing %1$d/%2$d pages</string>
     <string name="share_layout_help">Use Save to files… or Print to adjust the layout.</string>
-    <string name="share_pixel_limit">A page exceeds the 16 megapixel PNG limit.</string>
+    <string name="share_pixel_limit">A page exceeds the 12 megapixel PNG limit.</string>
     <plurals name="share_gallery_saved"><item quantity="one">Saved %d page to the gallery</item><item quantity="other">Saved %d pages to the gallery</item></plurals>
     <string name="share_gallery_partial">Saved %1$d/%2$d pages · %3$s</string>
     <string name="share_no_pages">No pages to share.</string>
@@ -702,7 +702,7 @@
     <string name="output_corrected_sheet_title_merged">Original size applied (merged output order):</string>
     <string name="output_corrected_page_ratio">Page %1$d: %2$+.1f%%</string>
     <string name="output_merged_page_note">Page numbers follow the merged output order.</string>
-    <string name="output_pdf_page_too_large">Page %1$d exceeds the 16 MP single-page render limit. Crop or lower its resolution, or use 2-up / 4-up imposition.</string>
+    <string name="output_pdf_page_too_large">Page %1$d exceeds the 12 MP single-page render limit. Crop or lower its resolution, or use 2-up / 4-up imposition.</string>
     <string name="output_pdf_no_space">Not enough storage space to write the PDF. Free up space and try again; any existing file was kept.</string>
     <string name="output_no_space">Not enough storage space to save the file. Free up space and try again.</string>
     <string name="output_pdf_page_failed">Could not read or render page %1$d. Check the page file and try again; any existing file was kept.</string>

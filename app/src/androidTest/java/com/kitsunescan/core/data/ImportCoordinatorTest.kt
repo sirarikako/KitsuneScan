@@ -1,6 +1,7 @@
 package com.kitsunescan.core.data
 
 import android.graphics.Bitmap
+import android.graphics.Color
 import android.graphics.pdf.PdfDocument
 import androidx.room.Room
 import androidx.room.withTransaction
@@ -11,6 +12,8 @@ import com.kitsunescan.feature.importing.ImportCoordinator
 import com.kitsunescan.feature.importing.StagedImport
 import com.kitsunescan.engine.renderer.Adjustment
 import com.kitsunescan.engine.renderer.PageFilter
+import com.kitsunescan.engine.renderer.PageRenderer
+import com.kitsunescan.engine.renderer.RenderSpec
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import org.junit.After
@@ -49,11 +52,12 @@ class ImportCoordinatorTest {
             it.toByteArray()
         }
     }
-    private fun pdfBytes(): ByteArray {
+    private fun pdfBytes(width: Int = 360, height: Int = 720): ByteArray {
         val pdf = PdfDocument()
         try {
             for (i in 1..2) {
-                val page = pdf.startPage(PdfDocument.PageInfo.Builder(360, 720, i).create())
+                val page = pdf.startPage(PdfDocument.PageInfo.Builder(width, height, i).create())
+                page.canvas.drawColor(Color.RED)
                 pdf.finishPage(page)
             }
             return ByteArrayOutputStream().use { pdf.writeTo(it); it.toByteArray() }
@@ -101,19 +105,22 @@ class ImportCoordinatorTest {
     }
 
     @Test fun highDpiPdfKeepsOriginalAndMillimetresAcrossFilteredRender() = runBlocking {
-        val original = pdfBytes()
+        val original = pdfBytes(720, 960)
         val doc = repo.createDocument("high dpi")
         val id = importer.import(doc.id, "PDF", 600) { ByteArrayInputStream(original) }.first()
         saveFilter(id, PageFilter.GRAYSCALE)
         val snapshot = repo.renderSnapshot(id)
         val g = snapshot.geometry
-        assertEquals(WorkingImage.size(3000, 6000), g.width to g.height)
-        assertEquals(127.0, checkNotNull(g.physicalWidthMm), 0.001)
-        assertEquals(254.0, checkNotNull(g.physicalHeightMm), 0.001)
-        val bitmap = com.kitsunescan.engine.renderer.PageRenderer(store).render(snapshot,
-            com.kitsunescan.engine.renderer.RenderSpec())
+        assertEquals(3000 to 4000, g.width to g.height)
+        assertEquals(254.0, checkNotNull(g.physicalWidthMm), 0.001)
+        assertEquals(960 * 25.4 / 72, checkNotNull(g.physicalHeightMm), 0.001)
+        val bitmap = PageRenderer(store).render(snapshot, RenderSpec())
         try {
             assertEquals(g.width to g.height, bitmap.width to bitmap.height)
+            val pixel = bitmap.getPixel(bitmap.width / 2, bitmap.height / 2)
+            assertEquals(Color.red(pixel), Color.green(pixel))
+            assertEquals(Color.red(pixel), Color.blue(pixel))
+            assertTrue(Color.red(pixel) in 1..254)
         } finally { bitmap.recycle() }
         assertArrayEquals(original, store.verifiedFile(snapshot.page.sourceAssetId).readBytes())
     }
