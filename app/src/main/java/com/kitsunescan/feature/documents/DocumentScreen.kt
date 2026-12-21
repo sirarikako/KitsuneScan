@@ -30,6 +30,7 @@ import java.text.DateFormat
 import java.util.Date
 import com.kitsunescan.feature.output.PhysicalSizeDialog
 import com.kitsunescan.core.data.RenderSnapshot
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
@@ -375,7 +376,7 @@ fun DocumentScreen(
     var deleteDocument by rememberSaveable { mutableStateOf(false) }
     var sizeOpen by rememberSaveable { mutableStateOf(false) }
     var onlyUnknown by rememberSaveable { mutableStateOf(true) }
-    var sortOpen by remember { mutableStateOf(false) }
+    var sortOpen by remember(selected, chosen != null, documents.isEmpty()) { mutableStateOf(false) }
     var menuId by remember { mutableStateOf<String?>(null) }
     val sizeRequest by vm.pendingSize.collectAsStateWithLifecycle()
     fun canNavigate() = lifecycleState == Lifecycle.State.RESUMED && !busy && !externalBusy &&
@@ -793,6 +794,14 @@ fun DocumentScreen(
                         searchFocus.requestFocus()
                     }
                 }
+                val layoutToggle: @Composable () -> Unit = {
+                    ScanIconButton(
+                        if (grid) ScanIcon.LIST else ScanIcon.GRID,
+                        stringResource(if (grid) R.string.list_view else R.string.grid_view),
+                        { prefs.update { it.copy(homeGrid = !it.homeGrid) } },
+                        Modifier.testTag("layout-toggle"), !blocked
+                    )
+                }
                 when {
                     selecting -> ScanTopBar(
                         title = {
@@ -828,7 +837,14 @@ fun DocumentScreen(
                                 onSearch = { focusManager.clearFocus() }, expanded = false, onExpandedChange = {},
                                 placeholder = { Text(stringResource(R.string.search)) },
                                 leadingIcon = { ScanIconButton(ScanIcon.BACK, stringResource(R.string.back), { searchOpen = false; searchField.clearText() }, Modifier.testTag("search-close")) },
-                                trailingIcon = { if (search.isNotEmpty()) ScanIconButton(ScanIcon.CLOSE, stringResource(R.string.clear_search), { searchField.clearText() }) },
+                                trailingIcon = {
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        if (search.isNotEmpty()) {
+                                            ScanIconButton(ScanIcon.CLOSE, stringResource(R.string.clear_search), { searchField.clearText() })
+                                        }
+                                        layoutToggle()
+                                    }
+                                },
                                 modifier = Modifier.focusRequester(searchFocus).testTag("document-search-input"))
                         }, expanded = false, onExpandedChange = {},
                         modifier = Modifier.statusBarsPadding().fillMaxWidth().padding(horizontal = ScanSpacing.page)) {}
@@ -857,6 +873,7 @@ fun DocumentScreen(
                                 size = if (pages.isNotEmpty() && pageInfo.all { it != null }) ({ onlyUnknown = true; sizeOpen = true }) else null)
                             else {
                                 ScanIconButton(ScanIcon.SEARCH, stringResource(R.string.search), { searchOpen = true }, Modifier.testTag("search-open"), !blocked)
+                                layoutToggle()
                                 ScanIconButton(ScanIcon.SETTINGS, stringResource(R.string.settings), { homeSettings = true }, Modifier.testTag("settings-open"), !blocked)
                             }
                         })
@@ -994,28 +1011,19 @@ fun DocumentScreen(
                     }
                 }
                 if (document == null) {
-                    Row(Modifier.fillMaxWidth().heightIn(min = ScanSpacing.touch), horizontalArrangement = Arrangement.End) {
-                        if (!selecting) {
-                            Box {
-                                ScanIconButton(ScanIcon.SORT, stringResource(R.string.sort_documents), { sortOpen = true }, Modifier.testTag("sort-open"))
-                                DropdownMenu(expanded = sortOpen, onDismissRequest = { sortOpen = false }) {
-                                    listOf(false to R.string.sort_recent, true to R.string.sort_name).forEach { (byName, label) ->
-                                        DropdownMenuItem(text = { Text(stringResource(label)) }, onClick = {
-                                            prefs.update { it.copy(homeSortByName = byName) }
-                                            sortOpen = false
-                                        },
-                                            leadingIcon = { if (sortName == byName) ScanGlyph(ScanIcon.CHECK) })
-                                    }
-                                }
-                            }
-                            ScanIconButton(
-                                if (grid) ScanIcon.LIST else ScanIcon.GRID,
-                                stringResource(if (grid) R.string.list_view else R.string.grid_view),
-                                { prefs.update { it.copy(homeGrid = !it.homeGrid) } },
-                                Modifier.testTag("layout-toggle")
-                            )
+                    if (!selecting && documents.isNotEmpty()) {
+                        // The default top bar already has 8dp below its buttons.
+                        if (searchOpen || totalRecoverableCount > 0 || bannerJob != null ||
+                            pausedExternalRequests.isNotEmpty() || failedCount > 0) {
+                            Spacer(Modifier.height(ScanSpacing.small))
                         }
+                        HomeSummary(
+                            count = visibleDocuments.size, searching = searchOpen, byName = sortName,
+                            expanded = sortOpen, setExpanded = { sortOpen = it }, enabled = !blocked,
+                            onSort = { byName -> prefs.update { it.copy(homeSortByName = byName) } }
+                        )
                     }
+                    Spacer(Modifier.height(ScanSpacing.small))
                     val navigation = BottomAppBarDefaults.windowInsets.asPaddingValues()
                     val contentPadding = remember(padding, navigation) {
                         // Read Scaffold's measured inset during lazy layout. The bar takes over
@@ -1303,10 +1311,68 @@ private fun DocumentMenu(blocked: Boolean, open: Boolean, setOpen: (Boolean) -> 
 }
 
 @Composable
+private fun HomeSummary(
+    count: Int, searching: Boolean, byName: Boolean, expanded: Boolean,
+    setExpanded: (Boolean) -> Unit, enabled: Boolean, onSort: (Boolean) -> Unit
+) {
+    val label = if (searching) R.plurals.home_matches else R.plurals.home_documents
+    val color = MaterialTheme.colorScheme.onSurfaceVariant
+    Row(Modifier.fillMaxWidth().testTag("home-summary"), verticalAlignment = Alignment.CenterVertically) {
+        Text(pluralStringResource(label, count, count),
+            Modifier.weight(1f).padding(end = ScanSpacing.small).testTag("home-count"),
+            style = MaterialTheme.typography.bodySmall, color = color)
+        Box {
+            // Compose expands the touch target around the compact label. Leave the
+            // space below it outside the scrolling content so cards cannot overlap it.
+            Row(
+                Modifier.testTag("sort-open")
+                    .clickable(enabled = enabled, role = Role.Button,
+                        onClickLabel = stringResource(R.string.sort_documents)) { setExpanded(true) }
+                    .heightIn(min = 32.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(stringResource(if (byName) R.string.sort_name else R.string.sort_recent),
+                    style = MaterialTheme.typography.bodySmall, color = color)
+                Icon(painterResource(ScanIcon.EXPAND_MORE.drawable), contentDescription = null,
+                    modifier = Modifier.size(18.dp), tint = color)
+            }
+            DropdownMenu(expanded = expanded, onDismissRequest = { setExpanded(false) }) {
+                listOf(false to R.string.sort_recent, true to R.string.sort_name).forEach { (value, title) ->
+                    DropdownMenuItem(
+                        text = { Text(stringResource(title)) },
+                        modifier = Modifier.testTag(if (value) "home-name" else "home-recent")
+                            .semantics { selected = byName == value },
+                        trailingIcon = { if (byName == value) ScanGlyph(ScanIcon.CHECK) },
+                        onClick = {
+                            setExpanded(false)
+                            onSort(value)
+                        }
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
 private fun DocumentList(data: ScanData, documents: List<DocumentRow>, blocked: Boolean,
     search: String, grid: Boolean, gridState: LazyGridState, listState: LazyListState,
     contentPadding: PaddingValues, selecting: Boolean, active: Set<String>, menuId: String?, setMenu: (String?) -> Unit,
     select: (String) -> Unit, toggle: (String) -> Unit, rename: (DocumentRow) -> Unit, share: (DocumentRow) -> Unit, delete: (DocumentRow) -> Unit) {
+    // Request the end anchor when the summary actually returns to this scaffold.
+    // A request made by the close button can be consumed by the old, taller viewport.
+    val wasSelecting = remember { mutableStateOf(selecting) }
+    SideEffect {
+        val exited = wasSelecting.value && !selecting
+        wasSelecting.value = selecting
+        if (exited && documents.isNotEmpty()) {
+            if (grid && gridState.canScrollBackward && !gridState.canScrollForward) {
+                gridState.requestScrollToItem(documents.lastIndex)
+            } else if (!grid && listState.canScrollBackward && !listState.canScrollForward) {
+                listState.requestScrollToItem(documents.lastIndex)
+            }
+        }
+    }
     if (documents.isEmpty()) {
         Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
             Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(ScanSpacing.small)) {

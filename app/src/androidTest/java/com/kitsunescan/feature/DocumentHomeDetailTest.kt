@@ -121,9 +121,16 @@ class DocumentHomeDetailTest {
         val (b, _) = seed("Beta-$unique", 1)
         await("documents-grid")
         ui.onNodeWithTag("home-brand-icon").assertIsDisplayed()
+        await("document-$b")
+        val total = runBlocking { data().documents.observeDocuments().first().size }
+        ui.onNodeWithTag("home-count").assertTextEquals(
+            ui.activity.resources.getQuantityString(R.plurals.home_documents, total, total))
         click("layout-toggle")
+        await("documents-list")
         click("sort-open")
-        ui.onNodeWithText(ui.activity.getString(R.string.sort_name)).performClick()
+        ui.onNodeWithTag("home-recent").assertIsSelected()
+        click("home-name")
+        ui.waitForIdle()
 
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         with(UiPreferences(context).settings) {
@@ -141,8 +148,11 @@ class DocumentHomeDetailTest {
         assertTrue(first < second)
 
         click("layout-toggle")
+        await("documents-grid")
         click("sort-open")
-        ui.onNodeWithText(ui.activity.getString(R.string.sort_recent)).performClick()
+        ui.onNodeWithTag("home-name").assertIsSelected()
+        click("home-recent")
+        ui.waitForIdle()
         with(UiPreferences(context).settings) {
             assertTrue(homeGrid)
             assertFalse(homeSortByName)
@@ -158,13 +168,26 @@ class DocumentHomeDetailTest {
         ui.onNodeWithTag("document-search-input").performTextInput("Alpha-$unique")
         await("document-$a")
         ui.onNodeWithTag("document-$b").assertDoesNotExist()
-        click("search-close")
         click("layout-toggle")
         await("documents-list")
+        ui.onNodeWithTag("home-count").assertTextEquals(
+            ui.activity.resources.getQuantityString(R.plurals.home_matches, 1, 1))
+        click("sort-open")
+        click("home-name")
+        ui.onNodeWithTag("document-search-input").assertTextContains("Alpha-$unique")
+        ui.onNodeWithTag("document-$b").assertDoesNotExist()
+        ui.onNodeWithTag("document-search-input").performTextReplacement("Missing-$unique")
+        await("home-count")
+        ui.onNodeWithTag("home-count").assertTextEquals(
+            ui.activity.resources.getQuantityString(R.plurals.home_matches, 0, 0))
+        click("search-close")
+        await("document-$b")
         ui.onNodeWithTag("documents-grid").assertDoesNotExist()
         ui.onNodeWithTag("documents-list").performScrollToNode(hasTestTag("document-$a"))
         ui.onNodeWithTag("document-$a").performTouchInput { longClick() }
         await("home-selection-share")
+        ui.onNodeWithTag("home-summary").assertDoesNotExist()
+        ui.onNodeWithTag("layout-toggle").assertDoesNotExist()
         ui.onNodeWithTag("import-sources").assertDoesNotExist()
         InstrumentationRegistry.getInstrumentation().sendKeyDownUpSync(android.view.KeyEvent.KEYCODE_BACK)
         await("import-sources")

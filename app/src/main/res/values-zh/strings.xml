@@ -24,10 +24,12 @@
     <string name="back">返回</string>
     <string name="failed_imports">%1$d 项导入未完成。</string>
     <string name="search">搜索文档</string>
-    <string name="sort_name">名称</string>
+    <plurals name="home_documents"><item quantity="other">共 %d 个文档</item></plurals>
+    <plurals name="home_matches"><item quantity="other">找到 %d 个文档</item></plurals>
+    <string name="sort_name">文档名称</string>
     <string name="sort_recent">最近修改</string>
-    <string name="list_view">列表</string>
-    <string name="grid_view">网格</string>
+    <string name="list_view">列表视图</string>
+    <string name="grid_view">网格视图</string>
     <string name="no_search_results">没有符合条件的文档</string>
     <string name="page_count">%1$d 页</string>
     <string name="import_draft">导入草稿</string>
