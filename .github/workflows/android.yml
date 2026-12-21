@@ -125,16 +125,47 @@ jobs:
             :app:testStandardDebugUnitTest \
             :app:lintStandardDebug \
             :app:assembleStandardDebugAndroidTest
+          cp app/build/outputs/apk/standard/release/app-standard-release-unsigned.apk \
+            "$RUNNER_TEMP/app-standard-release-arm64-unsigned.apk"
+          ./gradlew --build-cache \
+            -PincludeX86_64Release=true \
+            -PciBuildNumber="${{ github.run_number }}" \
+            -PciBuildAttempt="${{ github.run_attempt }}" \
+            -PciGitSha="$SOURCE_SHA" \
+            :app:assembleStandardRelease
+          mkdir -p app/build/outputs/apk/standard/release-emulator
+          mv app/build/outputs/apk/standard/release/app-standard-release-unsigned.apk \
+            app/build/outputs/apk/standard/release-emulator/app-standard-release-emulator-unsigned.apk
+          mv "$RUNNER_TEMP/app-standard-release-arm64-unsigned.apk" \
+            app/build/outputs/apk/standard/release/app-standard-release-unsigned.apk
       - name: Verify APK native 16 KiB alignment and standard flavor isolation
         run: |
-          python external/engine/scripts/verify_native.py \
-            app/build/outputs/apk/standard/debug/app-standard-debug.apk \
-            app/build/outputs/apk/standard/release/app-standard-release-unsigned.apk
-          for apk in app/build/outputs/apk/standard/debug/app-standard-debug.apk app/build/outputs/apk/standard/release/app-standard-release-unsigned.apk; do
+          debug_apk="app/build/outputs/apk/standard/debug/app-standard-debug.apk"
+          release_apk="app/build/outputs/apk/standard/release/app-standard-release-unsigned.apk"
+          release_emu_apk="app/build/outputs/apk/standard/release-emulator/app-standard-release-emulator-unsigned.apk"
+          python external/engine/scripts/verify_native.py "$debug_apk" "$release_apk" "$release_emu_apk"
+          for apk in "$debug_apk" "$release_emu_apk"; do
             unzip -Z1 "$apk" | grep -Fx 'lib/arm64-v8a/librestoration_blend.so'
             unzip -Z1 "$apk" | grep -Fx 'lib/x86_64/librestoration_blend.so'
             ! unzip -Z1 "$apk" | grep -E 'libQnn'
           done
+          unzip -Z1 "$release_apk" | grep -Fx 'lib/arm64-v8a/librestoration_blend.so'
+          ! unzip -Z1 "$release_apk" | grep '^lib/x86_64/'
+          ! unzip -Z1 "$release_apk" | grep -E 'libQnn'
+          python3 - "$release_apk" "$release_emu_apk" <<'PY'
+          import hashlib, sys, zipfile
+          def dex_hashes(path):
+              with zipfile.ZipFile(path) as z:
+                  return {
+                      name: hashlib.sha256(z.read(name)).hexdigest()
+                      for name in sorted(z.namelist())
+                      if name.endswith(".dex")
+                  }
+          h1, h2 = dex_hashes(sys.argv[1]), dex_hashes(sys.argv[2])
+          assert h1 and h1 == h2, f"DEX mismatch between ARM64 release and emulator release: {h1} vs {h2}"
+          print(f"Verified identical R8 DEX ({len(h1)} files) between ARM64 release and emulator release.")
+          PY
+          ls -lh "$debug_apk" "$release_apk" "$release_emu_apk"
       - uses: actions/upload-artifact@v4
         with:
           name: kitsunescan-debug-ci
@@ -158,6 +189,7 @@ jobs:
           name: kitsunescan-signing-inputs-ci
           path: |
             app/build/outputs/apk/standard/release/app-standard-release-unsigned.apk
+            app/build/outputs/apk/standard/release-emulator/app-standard-release-emulator-unsigned.apk
             app/build/outputs/apk/androidTest/standard/debug/app-standard-debug-androidTest.apk
           compression-level: 0
           if-no-files-found: error
@@ -398,6 +430,7 @@ jobs:
           }
           sign_apk apk-input/app-standard-debug.apk apk-signed/KitsuneScan-debug.apk
           sign_apk apk-input/standard/release/app-standard-release-unsigned.apk apk-signed/KitsuneScan-release.apk
+          sign_apk apk-input/standard/release-emulator/app-standard-release-emulator-unsigned.apk apk-signed/KitsuneScan-release-emulator.apk
           sign_apk apk-input/androidTest/standard/debug/app-standard-debug-androidTest.apk apk-signed/instrumentation.apk
           if [[ "$UPGRADE_REQUIRED" == "true" ]]; then
             old_apk=apk-baseline/fixed/KitsuneScan-debug.apk
@@ -419,21 +452,23 @@ jobs:
           fi
           rm -f -- "$keystore"
 
-          for variant in debug release; do
+          for variant in debug release release-emulator; do
             badging="$("$tools/aapt2" dump badging "apk-signed/KitsuneScan-$variant.apk")"
             grep -E "^package: name='com\.kitsunescan' versionCode='[0-9]+' versionName='[^']*'" \
               <<< "$badging" | sed -E "s/ platformBuildVersion.*$//" > "signing-reports/$variant.package"
             if [[ "$variant" == debug ]]; then
               grep -Fxq 'application-debuggable' <<< "$badging"
             elif grep -Fxq 'application-debuggable' <<< "$badging"; then
-              echo "::error::Release APK is debuggable"
+              echo "::error::Release APK ($variant) is debuggable"
               exit 1
             fi
           done
           diff -u signing-reports/debug.package signing-reports/release.package
+          diff -u signing-reports/release.package signing-reports/release-emulator.package
           printf 'Source ref: %s\nSource commit: %s\nBuilt checkout: %s\nCertificate SHA-256: %s\n' \
             "$SOURCE_REF" "$SOURCE_SHA" "$GITHUB_SHA" "$expected_fingerprint" | tee signing-reports/build.txt
           cat signing-reports/release.package | tee -a signing-reports/build.txt
+          ls -lh apk-signed/KitsuneScan-*.apk | tee -a signing-reports/build.txt
           sha256sum apk-signed/KitsuneScan-*.apk | tee -a signing-reports/build.txt
 
       - name: Prepare the emulator and data preservation check
@@ -456,7 +491,7 @@ jobs:
             adb install apk-baseline/fixed/KitsuneScan-debug.apk
             adb install -t apk-signed/baseline-instrumentation.apk
             run_check seed signing-reports/04-previous-version-seed.txt
-            adb install -r apk-signed/KitsuneScan-release.apk
+            adb install -r apk-signed/KitsuneScan-release-emulator.apk
             adb install -r -t apk-signed/instrumentation.apk
             run_check verify signing-reports/05-previous-to-current-release.txt
             adb install -r apk-signed/KitsuneScan-debug.apk
@@ -467,7 +502,7 @@ jobs:
           adb install apk-signed/KitsuneScan-debug.apk
           adb install -t apk-signed/instrumentation.apk
           run_check seed signing-reports/01-debug-seed.txt
-          adb install -r apk-signed/KitsuneScan-release.apk
+          adb install -r apk-signed/KitsuneScan-release-emulator.apk
           run_check verify signing-reports/02-release-upgrade.txt
           adb install -r apk-signed/KitsuneScan-debug.apk
           run_check verify signing-reports/03-debug-upgrade.txt
@@ -583,9 +618,15 @@ jobs:
             unzip -Z1 "$apk" | grep '^lib/arm64-v8a/'
             ! unzip -Z1 "$apk" | grep '^lib/x86_64/'
             unzip -Z1 "$apk" | grep -Fx 'lib/arm64-v8a/librestoration_blend.so'
-            unzip -Z1 "$apk" | grep -E '^lib/arm64-v8a/libQnn(Gpu|Htp)[.]so$'
+            unzip -Z1 "$apk" | grep -Fx 'lib/arm64-v8a/libQnnHtp.so'
+            unzip -Z1 "$apk" | grep -Fx 'lib/arm64-v8a/libQnnHtpPrepare.so'
+            unzip -Z1 "$apk" | grep -Fx 'lib/arm64-v8a/libQnnSystem.so'
+            unzip -Z1 "$apk" | grep -Fx 'lib/arm64-v8a/libQnnHtpV79Skel.so'
+            unzip -Z1 "$apk" | grep -Fx 'lib/arm64-v8a/libQnnHtpV79Stub.so'
+            ! unzip -Z1 "$apk" | grep -E '^lib/arm64-v8a/libQnn(Gpu|Dsp|HtpV(68|69|73|75))'
           done
           python external/engine/scripts/verify_native.py --experimental-qnn-dsp "$debug_apk" "$release_apk"
+          ls -lh "$debug_apk" "$release_apk"
           git diff --exit-code -- app/schemas
           test -z "$(git ls-files --others --exclude-standard -- app/schemas)"
       - name: Run private release uploader unit tests

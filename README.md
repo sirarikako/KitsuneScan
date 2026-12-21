@@ -17,8 +17,8 @@
 
 ## 开发
 JDK 21、Android SDK 37（当前构建使用 37.1 minor platform）、Build Tools 37.0.0。
-- `standard`（CPU/模拟器基线）CI 构建、单测及 lint 对应命令为 `./gradlew :app:assembleStandardDebug :app:assembleStandardRelease :app:testStandardDebugUnitTest :app:lintStandardDebug :app:assembleStandardDebugAndroidTest`。
-- `qnn`（个人 ARM64 QNN HTP 构建）对应命令为 `./gradlew :app:assembleQnnDebug :app:assembleQnnRelease :app:testQnnDebugUnitTest :app:lintQnnDebug`。
+- `standard`（CPU/模拟器基线）CI 构建、单测及 lint 对应命令为 `./gradlew :app:assembleStandardDebug :app:assembleStandardRelease :app:testStandardDebugUnitTest :app:lintStandardDebug :app:assembleStandardDebugAndroidTest`。`standardRelease` 默认开启 R8/资源压缩且仅打包 `arm64-v8a`（模拟器覆盖安装验证时传 `-PincludeX86_64Release=true`）。
+- `qnn`（个人 ARM64 QNN HTP 构建）对应命令为 `./gradlew :app:assembleQnnDebug :app:assembleQnnRelease :app:testQnnDebugUnitTest :app:lintQnnDebug`。默认仅打包 HTP `V79`（S25），需要其他 Hexagon 代次时可传 `-PqnnHtpArchs=V73,V79` 或 `-PqnnHtpArchs=all`。
 - 启动 API 36 模拟器或连接合适的专用测试机后，运行 `./gradlew :app:connectedStandardDebugAndroidTest` 执行普通仪器测试。普通 Debug 使用临时调试证书，避免在存有旧数据的日用设备上安装。
 当前功能和真机验收状态以实施进度为准；Release 指供本人安装的构建类型，并非公开发行。
 
