@@ -407,7 +407,8 @@ fun DocumentScreen(
     // across a detail pop. Never serialize thumbnail pixels in saved state.
     val homeGrid = rememberLazyGridState()
     val homeList = rememberLazyListState()
-    val homePreviews = remember(source) { DocumentPreviews() }
+    val homePreviews = rememberDocumentPreviews(source)
+    val detailPreviews = document?.let { homePreviews.forDetail(source, it.id) }
     val editorInterface = rememberSaveableStateHolder()
     val outputDocument = if (outputDocuments.isEmpty()) document
         else documents.firstOrNull { it.id == outputDocuments.first() }
@@ -736,6 +737,7 @@ fun DocumentScreen(
         DocumentScaffold(
             document = document,
             homePreviews = homePreviews,
+            detailPreviews = detailPreviews,
             child = when {
                 output != null -> "output:$outputMode:${output.document.id}"
                 activeBatchJobId != null -> "batch:$activeBatchJobId"
@@ -1197,6 +1199,7 @@ fun DocumentScreen(
 private fun DocumentScaffold(
     document: DocumentRow?,
     homePreviews: DocumentPreviews,
+    detailPreviews: DocumentPreviews?,
     child: String?,
     onBack: () -> Unit,
     childContent: @Composable (String) -> Unit,
@@ -1214,16 +1217,11 @@ private fun DocumentScaffold(
                 BitmapFactory.Options().apply { inSampleSize = 2 })?.asImageBitmap()
         }
     }
-    val detailPreviews = remember(document?.id) { DocumentPreviews() }
     // A retained NavEntry must see Room updates (e.g. a rename) without
     // switching its outgoing frame to another document on pop.
     val detailRow = key(document?.id) { rememberUpdatedState(document) }
     val detailKey = document?.let { "detail:" + it.id }
     val pages = listOfNotNull("home", detailKey, child)
-    SideEffect {
-        homePreviews.updateCoverage(pages.size > 1)
-        detailPreviews.updateCoverage(child != null)
-    }
     Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surface)) {
         ScanPageDisplay(pages, onBack) { key ->
             NavEntry(key) {
@@ -1257,23 +1255,6 @@ private fun DocumentScaffold(
             }
         }
     }
-}
-
-// Capture only items disposed while entering a child. No bitmaps in saved state.
-// On return Room resumes ownership and a different head invalidates the borrowed raster.
-private class DocumentPreviews {
-    var covered = false
-        private set
-
-    fun updateCoverage(value: Boolean) {
-        if (!covered && value) {
-            covers.clear()
-            rasters.clear()
-        }
-        covered = value
-    }
-    val covers = mutableMapOf<String, List<PageRow>>()
-    val rasters = mutableMapOf<String, PageThumbnailRaster>()
 }
 
 private val LocalDocumentPreviews = staticCompositionLocalOf<DocumentPreviews?> { null }
@@ -1400,12 +1381,7 @@ internal const val DocumentCardOpacity = .80f
 private fun DocumentCard(data: ScanData, doc: DocumentRow, blocked: Boolean, checked: Boolean,
     selecting: Boolean, grid: Boolean, menuOpen: Boolean, setMenuOpen: (Boolean) -> Unit, click: () -> Unit, longClick: () -> Unit, rename: () -> Unit, share: () -> Unit, delete: () -> Unit) {
     val previews = LocalDocumentPreviews.current
-    val pages by remember(data, doc.id) { data.documents.observePages(doc.id) }
-        .collectAsStateWithLifecycle(previews?.covers?.get(doc.id).orEmpty())
-    DisposableEffect(previews, doc.id) {
-        previews?.covers?.remove(doc.id)
-        onDispose { if (previews?.covered == true) previews.covers[doc.id] = pages }
-    }
+    val summary = previews?.covers?.value?.get(doc.id)
     Card(modifier = Modifier.fillMaxWidth().testTag("document-" + doc.id)
         .semantics { if (selecting) selected = checked }
         .combinedClickable(enabled = !blocked, onClick = click, onLongClick = longClick),
@@ -1417,14 +1393,14 @@ private fun DocumentCard(data: ScanData, doc: DocumentRow, blocked: Boolean, che
                 else MaterialTheme.colorScheme.onSurface
         )) {
         val cover: @Composable (Modifier) -> Unit = { modifier ->
-            val first = pages.firstOrNull()
+            val first = summary?.page
             if (first != null) PageThumbnail(data, first, modifier)
             else Box(modifier.background(MaterialTheme.colorScheme.surfaceContainerHigh), contentAlignment = Alignment.Center) { ScanGlyph(ScanIcon.IMAGES) }
         }
         val metadata: @Composable (Modifier) -> Unit = { modifier ->
             Column(modifier.padding(start = 12.dp, top = 12.dp, bottom = 12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Text(doc.name, style = MaterialTheme.typography.titleMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                Text(DateFormat.getDateInstance(DateFormat.MEDIUM).format(Date(doc.modifiedAt)) + " · " + stringResource(R.string.page_count, pages.size),
+                Text(DateFormat.getDateInstance(DateFormat.MEDIUM).format(Date(doc.modifiedAt)) + " · " + stringResource(R.string.page_count, summary?.pageCount ?: 0),
                     style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 if (doc.draft) Text(stringResource(R.string.import_draft), style = MaterialTheme.typography.labelSmall)
             }
@@ -1433,12 +1409,12 @@ private fun DocumentCard(data: ScanData, doc: DocumentRow, blocked: Boolean, che
             cover(Modifier.fillMaxWidth().height(132.dp))
             Row(verticalAlignment = Alignment.CenterVertically) {
                 metadata(Modifier.weight(1f))
-                if (selecting) Checkbox(checked, { click() }, enabled = !blocked) else DocumentMenu(blocked, menuOpen, setMenuOpen, rename, delete, share = share, shareEnabled = pages.isNotEmpty(), modifier = Modifier.testTag("card-menu-${doc.id}"))
+                if (selecting) Checkbox(checked, { click() }, enabled = !blocked) else DocumentMenu(blocked, menuOpen, setMenuOpen, rename, delete, share = share, shareEnabled = summary != null, modifier = Modifier.testTag("card-menu-${doc.id}"))
             }
         } else Row(verticalAlignment = Alignment.CenterVertically) {
             cover(Modifier.width(88.dp).height(112.dp))
             metadata(Modifier.weight(1f))
-            if (selecting) Checkbox(checked, { click() }, enabled = !blocked) else DocumentMenu(blocked, menuOpen, setMenuOpen, rename, delete, share = share, shareEnabled = pages.isNotEmpty(), modifier = Modifier.testTag("card-menu-${doc.id}"))
+            if (selecting) Checkbox(checked, { click() }, enabled = !blocked) else DocumentMenu(blocked, menuOpen, setMenuOpen, rename, delete, share = share, shareEnabled = summary != null, modifier = Modifier.testTag("card-menu-${doc.id}"))
         }
     }
 }
@@ -1457,26 +1433,31 @@ internal data class PageThumbnailState(val raster: PageThumbnailRaster? = null, 
 @Composable
 internal fun rememberPageThumbnail(data: ScanData, page: PageRow): PageThumbnailState {
     val previews = LocalDocumentPreviews.current
-    val seed = remember(data, page.id) { previews?.rasters?.get(page.id)?.takeIf { it.page == page } }
-    val head by remember(data, page.id) { data.documents.observeHead(page.id) }.collectAsStateWithLifecycle(seed?.head)
-    val expected = head
-    var thumbnail by remember(data, page.id, expected) {
-        mutableStateOf(PageThumbnailState(seed?.takeIf { it.head == expected }))
+    val expected = when {
+        previews == null -> remember(data, page.id) {
+            data.documents.observeHead(page.id)
+        }.collectAsStateWithLifecycle(null).value
+        previews.heads != null -> previews.heads.value[page.id]
+        else -> previews.covers.value[page.documentId]?.head?.takeIf { it.pageId == page.id }
     }
-    DisposableEffect(previews, page.id, expected) {
-        previews?.rasters?.remove(page.id)
-        onDispose {
-            if (previews?.covered == true) thumbnail.raster?.let { previews.rasters[page.id] = it }
+    var thumbnail by remember(data, page, expected) {
+        mutableStateOf(PageThumbnailState(expected?.let { previews?.cache?.get(page, it) }))
+    }
+    LaunchedEffect(data, page, expected) {
+        if (expected == null) return@LaunchedEffect
+        if (thumbnail.raster != null) {
+            ThumbnailTestHooks.onLoad?.invoke(page.id, true)
+            return@LaunchedEffect
         }
-    }
-    LaunchedEffect(data, page.id, expected) {
-        if (expected == null || thumbnail.raster != null) return@LaunchedEffect
         try {
+            ThumbnailTestHooks.onLoad?.invoke(page.id, false)
             val snapshot = data.documents.renderSnapshot(page.id, expected.revisionId)
             val image = data.renderer.render(snapshot, RenderSpec(maxEdge = 512))
-            thumbnail = PageThumbnailState(PageThumbnailRaster(
+            val raster = PageThumbnailRaster(
                 snapshot.page, expected, snapshot.geometry, snapshot.restoration?.actualBackend == "MOCK", image
-            ))
+            )
+            previews?.cache?.put(raster)
+            thumbnail = PageThumbnailState(raster)
         } catch (e: CancellationException) {
             throw e
         } catch (_: Exception) {

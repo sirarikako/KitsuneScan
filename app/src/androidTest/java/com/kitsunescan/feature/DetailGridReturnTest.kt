@@ -22,6 +22,10 @@ import com.kitsunescan.core.data.ScanData
 import com.kitsunescan.R
 import com.kitsunescan.engine.output.MmSize
 import com.kitsunescan.feature.documents.DetailGridTestHooks
+import com.kitsunescan.feature.documents.ThumbnailTestHooks
+import com.kitsunescan.feature.documents.ThumbnailCache
+import com.kitsunescan.feature.editor.PageThumbnailRaster
+import com.kitsunescan.core.data.PageHeadRow
 import com.kitsunescan.feature.editor.EditorPreviewStage
 import com.kitsunescan.feature.editor.EditorViewModel
 import kotlinx.coroutines.CompletableDeferred
@@ -90,6 +94,7 @@ class DetailGridReturnTest {
     }
 
     @After fun clean() {
+        ThumbnailTestHooks.onLoad = null
         DetailGridTestHooks.onLayout = null
         DetailGridTestHooks.pageFlow = null
         DetailGridTestHooks.onThumbnailDrawn = null
@@ -303,6 +308,59 @@ class DetailGridReturnTest {
         systemBack()
         ui.waitUntil(30_000) { ui.onAllNodesWithTag("page-$id").fetchSemanticsNodes().isNotEmpty() }
         assertFalse(runBlocking { data().documents.hasActiveDraft(id) })
+    }
+
+    @Test fun scrollBackReusesPixelsAndRefreshesOffscreenEdit() {
+        val (doc, ids) = seed(40)
+        val first = ids.first()
+        val loads = CopyOnWriteArrayList<Boolean>()
+        ThumbnailTestHooks.onLoad = { id, hit -> if (id == first) loads.add(hit) }
+        click("document-$doc")
+        clickReadyGrid()
+        ui.waitUntil(30_000) { drawnRevisions.containsKey(first) }
+        val grid = ui.onNodeWithTag("pages-grid")
+        grid.performScrollToIndex(39)
+        ui.waitUntil(30_000) { drawnRevisions.containsKey(ids.last()) }
+        loads.clear()
+        grid.performScrollToIndex(0)
+        ui.waitUntil(30_000) { loads.isNotEmpty() }
+        assertTrue(loads.all { it })
+        grid.performScrollToIndex(39)
+        ui.waitForIdle()
+        val repo = data().documents
+        val updated = runBlocking {
+            repo.setPhysicalSizes(doc, mapOf(first to drawnRevisions.getValue(first)), MmSize(83.0, 121.0), false)
+            repo.renderSnapshot(first).revision.id
+        }
+        grid.performScrollToIndex(0)
+        ui.waitUntil(30_000) { drawnRevisions[first] == updated }
+        assertTrue(loads.contains(false))
+    }
+
+    @Test fun boundedCacheChecksRevisionAndNeverRecyclesBorrowedImages() {
+        val (_, ids) = seed(2)
+        val repo = data().documents
+        fun raster(id: String): PageThumbnailRaster {
+            val snapshot = runBlocking { repo.renderSnapshot(id) }
+            return PageThumbnailRaster(snapshot.page, PageHeadRow(id, snapshot.revision.id),
+                snapshot.geometry, false, Bitmap.createBitmap(8, 8, Bitmap.Config.ARGB_8888))
+        }
+        val a = raster(ids.first())
+        val b = raster(ids.last())
+        val cache = ThumbnailCache(a.bitmap.allocationByteCount)
+        a.drawn = true
+        cache.put(a)
+        val hit = checkNotNull(cache.get(a.page, a.head))
+        assertSame(a.bitmap, hit.bitmap)
+        assertFalse(hit.drawn)
+        assertNull(cache.get(a.page, a.head.copy(generation = 1)))
+        assertNull(cache.get(a.page, a.head.copy(revisionId = "another")))
+        cache.put(b)
+        assertNull(cache.get(a.page, a.head))
+        assertFalse(hit.bitmap.isRecycled)
+        assertNotNull(cache.get(b.page, b.head))
+        cache.onTrimMemory(80)
+        assertNull(cache.get(b.page, b.head))
     }
 
     @Test fun sameAndFarPageReturnFromFirstLayout() {
