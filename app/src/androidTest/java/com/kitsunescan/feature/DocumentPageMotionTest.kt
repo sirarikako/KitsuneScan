@@ -47,7 +47,11 @@ class DocumentPageMotionTest {
             ui.waitUntil(20_000) { ui.onAllNodesWithTag("documents-grid").fetchSemanticsNodes().isNotEmpty() }
             val dispatcher = ui.activity.onBackPressedDispatcher
             for (layout in listOf("documents-grid", "documents-list")) {
-                if (layout == "documents-list") ui.onNodeWithTag("layout-toggle").performClick()
+                if (layout == "documents-list") {
+                    ui.onNodeWithTag("home-display-open").performClick()
+                    ui.onNodeWithTag("home-list").performClick()
+                    ui.waitUntil(20_000) { ui.onAllNodesWithTag(layout).fetchSemanticsNodes().isNotEmpty() }
+                }
                 val tag = "document-" + ids[10]
                 ui.onNodeWithTag(layout).performScrollToNode(hasTestTag(tag))
                 val card = ui.onNodeWithTag(tag)
