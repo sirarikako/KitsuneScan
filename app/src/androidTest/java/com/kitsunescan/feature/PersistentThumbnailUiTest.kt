@@ -62,7 +62,7 @@ class PersistentThumbnailUiTest {
 
     private fun seed(count: Int): Pair<String, List<String>> = runBlocking {
         val d = data()
-        val doc = d.documents.createDocument("PersistUI-" + UUID.randomUUID())
+        val doc = d.documents.createDocument("00-PersistUI-" + UUID.randomUUID())
         docs.add(doc.id)
         val bitmap = Bitmap.createBitmap(240, 320, Bitmap.Config.ARGB_8888)
         bitmap.eraseColor(Color.LTGRAY)
@@ -99,12 +99,14 @@ class PersistentThumbnailUiTest {
         ui.activityRule.scenario.recreate()
 
         // Home cover must hit disk with 0 formal PageRenderer.render calls!
+        ui.waitUntil(30_000) { ui.onAllNodesWithTag("document-$doc").fetchSemanticsNodes().isNotEmpty() }
         ui.waitUntil(30_000) { events.any { it.first == coverId && it.third == ThumbnailLoadEvent.DISK_HIT } }
         assertEquals("Home cover after recreate must not invoke PageRenderer.render", 0, layerRenders.get())
 
         // Enter Document Detail -> cover hits memory cache (shared with Home), other visible pages hit disk!
         click("document-$doc")
         ui.waitUntil(30_000) { ui.onAllNodesWithTag("pages-grid").fetchSemanticsNodes().isNotEmpty() }
+        ui.waitForIdle()
         ui.waitUntil(30_000) { drawnRevisions.containsKey(coverId) }
         assertTrue(events.any { it.first == coverId && it.third == ThumbnailLoadEvent.MEMORY_HIT })
 

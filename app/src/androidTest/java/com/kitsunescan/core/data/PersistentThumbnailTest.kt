@@ -993,10 +993,9 @@ class PersistentThumbnailTest {
             "singleEditMs=$singleEditMs singleEditRenders=$singleEditRenders singleEditDiskHits=$singleEditDiskHits " +
             "diskFiles=${usage.fileCount} diskTotalBytes=${usage.totalBytes} diskAvgBytes=${usage.averageBytes}"
         Log.i("PersistentThumbnailBench", summary)
-        // Stream metrics directly into am instrument -r output so CI shard-*-raw.log artifacts capture them.
-        val bundle = android.os.Bundle().apply {
-            putString(android.app.Instrumentation.REPORT_KEY_STREAMRESULT, "\nPersistentThumbnailBench: $summary\n")
+        if (InstrumentationRegistry.getArguments().getString("comparisonScreenshots") == "true") {
+            val dir = File(InstrumentationRegistry.getInstrumentation().targetContext.cacheDir, "comparison-screenshots").apply { mkdirs() }
+            File(dir, "persistent-thumbnail-benchmark.txt").writeText("$summary\n")
         }
-        InstrumentationRegistry.getInstrumentation().sendStatus(0, bundle)
     }
 }
