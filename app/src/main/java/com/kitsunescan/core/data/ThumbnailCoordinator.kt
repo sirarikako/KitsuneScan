@@ -9,19 +9,29 @@ import com.kitsunescan.feature.documents.ThumbnailTestHooks
 import com.kitsunescan.feature.editor.PageThumbnailRaster
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.sync.withPermit
+import kotlinx.coroutines.withContext
 import java.util.concurrent.ConcurrentHashMap
 
 /**
- * Coordinates Tier 2 (persistent WebP on private disk) and Tier 3 (formal [PageRenderer]) thumbnail loading.
+ * Coordinates Tier 2 (persistent WebP on private disk), Tier 3 (formal [PageRenderer]),
+ * proactive post-commit generation (concurrency = 1, coalesced per page, yielding to visible UI reads),
+ * and safe file lifecycle cleanup.
  *
  * Tier 1 ([com.kitsunescan.feature.documents.ThumbnailCache]) stays synchronous on the UI thread so memory hits
  * perform zero disk I/O and zero coroutine dispatch.
@@ -37,7 +47,8 @@ internal class ThumbnailCoordinator(
     private val onEvent: (String, String, ThumbnailLoadEvent) -> Unit = { pageId, revisionId, event ->
         ThumbnailTestHooks.onEvent?.invoke(pageId, revisionId, event)
     }
-) {
+) : DocumentRepository.ThumbnailLifecycleListener {
+
     internal data class ThumbnailKey(val pageId: String, val revisionId: String)
 
     internal data class LoadResult(
@@ -54,8 +65,17 @@ internal class ThumbnailCoordinator(
 
     private val stateLock = Mutex()
     private val inFlight = mutableMapOf<ThumbnailKey, Deferred<SharedLoad>>()
+    private val proactiveQueue = LinkedHashMap<String, String>() // pageId -> latest committed revisionId
+    private var activeProactiveKey: ThumbnailKey? = null
+    private var activeProactiveJob: Job? = null
+    private var proactiveWorker: Job? = null
+    private val proactiveWake = Channel<Unit>(Channel.CONFLATED)
+
     private val pageLocks = ConcurrentHashMap<String, Mutex>()
     private val renderPermits = Semaphore(FOREGROUND_RENDER_CONCURRENCY)
+
+    private val activeForegroundCount = MutableStateFlow(0)
+    private val pendingWorkCount = MutableStateFlow(0)
 
     private fun pageLock(pageId: String): Mutex = pageLocks.computeIfAbsent(pageId) { Mutex() }
 
@@ -68,27 +88,223 @@ internal class ThumbnailCoordinator(
      */
     suspend fun loadThumbnail(page: PageRow, expectedHead: PageHeadRow): LoadResult {
         val key = ThumbnailKey(page.id, expectedHead.revisionId)
-        val deferred = stateLock.withLock {
-            inFlight[key]?.takeIf { !it.isCancelled } ?: scope.async(start = kotlinx.coroutines.CoroutineStart.LAZY) {
-                val self = coroutineContext[kotlinx.coroutines.Job]
+        activeForegroundCount.update { it + 1 }
+        try {
+            val deferred = stateLock.withLock {
+                // Take over any queued proactive entry for this exact revision so we don't render twice.
+                if (proactiveQueue[page.id] == expectedHead.revisionId) {
+                    proactiveQueue.remove(page.id)
+                    pendingWorkCount.update { (it - 1).coerceAtLeast(0) }
+                }
+                val runningProactive = if (activeProactiveKey == key) activeProactiveJob else null
+                inFlight[key]?.takeIf { !it.isCancelled } ?: scope.async(start = CoroutineStart.LAZY) {
+                    val self = coroutineContext[Job]
+                    try {
+                        // If the background worker is already rendering this exact revision, let it finish
+                        // writing to disk so we hit disk instead of duplicating the formal render.
+                        runningProactive?.join()
+                        executeLoad(page.id, expectedHead.revisionId)
+                    } finally {
+                        withContext(NonCancellable) {
+                            stateLock.withLock {
+                                if (inFlight[key] === self) inFlight.remove(key)
+                            }
+                        }
+                    }
+                }.also {
+                    inFlight[key] = it
+                    it.start()
+                }
+            }
+            val shared = deferred.await()
+            // Each caller owns its own PageThumbnailRaster draw-state wrapper around the shared immutable Bitmap.
+            val raster = PageThumbnailRaster(page, expectedHead, shared.geometry, shared.mock, shared.bitmap)
+            return LoadResult(raster = raster, fromDisk = shared.fromDisk)
+        } finally {
+            activeForegroundCount.update { (it - 1).coerceAtLeast(0) }
+        }
+    }
+
+    /** Non-blocking hook fired after a page or committed revision is published in Room. */
+    override fun onPageCommitted(pageId: String, revisionId: String) {
+        pendingWorkCount.update { it + 1 }
+        scope.launch {
+            var handedToQueue = false
+            try {
+                stateLock.withLock {
+                    val key = ThumbnailKey(pageId, revisionId)
+                    val running = activeProactiveKey
+                    if (running != null && running.pageId == pageId && running.revisionId != revisionId) {
+                        activeProactiveJob?.cancel()
+                    }
+                    if (running == key || key in inFlight) {
+                        return@withLock
+                    }
+                    val alreadyQueued = proactiveQueue.containsKey(pageId)
+                    proactiveQueue[pageId] = revisionId
+                    if (!alreadyQueued) {
+                        handedToQueue = true
+                    }
+                    ensureProactiveWorkerLocked()
+                }
+                proactiveWake.trySend(Unit)
+            } finally {
+                if (!handedToQueue) {
+                    pendingWorkCount.update { (it - 1).coerceAtLeast(0) }
+                }
+            }
+        }
+    }
+
+    /** Non-blocking hook fired after pages or documents are permanently deleted in Room. */
+    override fun onPagesDeleted(pageIds: Set<String>) {
+        if (pageIds.isEmpty()) return
+        pendingWorkCount.update { it + 1 }
+        scope.launch {
+            try {
+                stateLock.withLock {
+                    for (id in pageIds) {
+                        if (proactiveQueue.remove(id) != null) {
+                            pendingWorkCount.update { (it - 1).coerceAtLeast(0) }
+                        }
+                        if (activeProactiveKey?.pageId == id) {
+                            activeProactiveJob?.cancel()
+                        }
+                    }
+                }
+                for (id in pageIds) {
+                    pageLock(id).withLock {
+                        if (documents.headRevisionId(id) == null) {
+                            store.deletePage(id)
+                        }
+                    }
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                // Best-effort cleanup; startup maintenance will collect any remaining orphans.
+            } finally {
+                pendingWorkCount.update { (it - 1).coerceAtLeast(0) }
+            }
+        }
+    }
+
+    /** Schedule low-priority asynchronous cleanup of obsolete format versions, orphans, and stale temp files. */
+    fun scheduleMaintenance() {
+        pendingWorkCount.update { it + 1 }
+        scope.launch {
+            try {
+                runMaintenanceNow()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                // Maintenance is best-effort and must never affect formal document availability.
+            } finally {
+                pendingWorkCount.update { (it - 1).coerceAtLeast(0) }
+            }
+        }
+    }
+
+    internal suspend fun runMaintenanceNow() {
+        store.cleanupObsoleteFormatVersions()
+        val storedIds = store.storedPageIds()
+        if (storedIds.isEmpty()) return
+        val validIds = documents.allPageIds().toSet()
+        for (pageId in storedIds) {
+            activeForegroundCount.first { it == 0 }
+            pageLock(pageId).withLock {
+                val currentRev = documents.headRevisionId(pageId)
+                if (pageId !in validIds && currentRev == null) {
+                    store.deletePage(pageId)
+                } else {
+                    store.cleanupStaleTempFilesForPage(pageId)
+                    if (currentRev != null) {
+                        store.pruneSuperseded(pageId, currentRev)
+                    }
+                }
+            }
+        }
+    }
+
+    /** Wait until all queued proactive tasks, async writes, and deletions have settled (for tests). */
+    internal suspend fun awaitIdle() {
+        pendingWorkCount.first { it == 0 }
+    }
+
+    private fun ensureProactiveWorkerLocked() {
+        if (proactiveWorker?.isActive == true) return
+        proactiveWorker = scope.launch {
+            while (true) {
+                activeForegroundCount.first { it == 0 }
+                val next: ThumbnailKey? = stateLock.withLock {
+                    val iter = proactiveQueue.entries.iterator()
+                    if (!iter.hasNext()) return@withLock null
+                    val entry = iter.next()
+                    iter.remove()
+                    ThumbnailKey(entry.key, entry.value)
+                }
+                if (next == null) {
+                    proactiveWake.receive()
+                    continue
+                }
                 try {
-                    executeLoad(page.id, expectedHead.revisionId)
+                    runProactiveItem(next)
                 } finally {
-                    kotlinx.coroutines.withContext(kotlinx.coroutines.NonCancellable) {
+                    pendingWorkCount.update { (it - 1).coerceAtLeast(0) }
+                }
+            }
+        }
+    }
+
+    private suspend fun runProactiveItem(key: ThumbnailKey) {
+        val job: Job = stateLock.withLock {
+            if (key in inFlight) return
+            activeProactiveKey = key
+            scope.launch(start = CoroutineStart.LAZY) {
+                try {
+                    generateProactive(key.pageId, key.revisionId)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: Exception) {
+                    // Proactive generation is best-effort; UI demand load will handle errors formally.
+                } finally {
+                    withContext(NonCancellable) {
                         stateLock.withLock {
-                            if (inFlight[key] === self) inFlight.remove(key)
+                            if (activeProactiveKey == key) {
+                                activeProactiveKey = null
+                                activeProactiveJob = null
+                            }
                         }
                     }
                 }
             }.also {
-                inFlight[key] = it
+                activeProactiveJob = it
                 it.start()
             }
         }
-        val shared = deferred.await()
-        // Each caller owns its own PageThumbnailRaster draw-state wrapper around the shared immutable Bitmap.
-        val raster = PageThumbnailRaster(page, expectedHead, shared.geometry, shared.mock, shared.bitmap)
-        return LoadResult(raster = raster, fromDisk = shared.fromDisk)
+        job.join()
+    }
+
+    private suspend fun generateProactive(pageId: String, revisionId: String) {
+        if (documents.headRevisionId(pageId) != revisionId) return
+        if (store.exists(pageId, revisionId)) {
+            pageLock(pageId).withLock {
+                if (documents.headRevisionId(pageId) == revisionId) {
+                    store.pruneSuperseded(pageId, revisionId)
+                }
+            }
+            return
+        }
+        val snapshot = documents.renderSnapshot(pageId, revisionId)
+        if (documents.headRevisionId(pageId) != revisionId) return
+        val bitmap = renderer.render(snapshot, THUMBNAIL_SPEC)
+        try {
+            if (documents.headRevisionId(pageId) == revisionId) {
+                persistIfCurrentHead(pageId, revisionId, bitmap)
+            }
+        } finally {
+            bitmap.recycle()
+        }
     }
 
     private suspend fun executeLoad(pageId: String, revisionId: String): SharedLoad {
@@ -131,6 +347,7 @@ internal class ThumbnailCoordinator(
      * Verifies committed head immediately before atomic publish and prunes superseded revisions on success.
      */
     private fun persistAsync(pageId: String, revisionId: String, bitmap: Bitmap) {
+        pendingWorkCount.update { it + 1 }
         scope.launch {
             try {
                 persistIfCurrentHead(pageId, revisionId, bitmap)
@@ -138,6 +355,8 @@ internal class ThumbnailCoordinator(
                 throw e
             } catch (_: Exception) {
                 onEvent(pageId, revisionId, ThumbnailLoadEvent.DISK_FAILURE)
+            } finally {
+                pendingWorkCount.update { (it - 1).coerceAtLeast(0) }
             }
         }
     }

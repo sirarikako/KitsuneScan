@@ -57,6 +57,8 @@ class ScanData private constructor(
                 val renderer = PageRenderer(store)
                 val thumbnailStore = ThumbnailStore(File(root, "thumbnails"))
                 val thumbnails = ThumbnailCoordinator(thumbnailStore, repository, renderer)
+                repository.thumbnailLifecycle = thumbnails
+                thumbnails.scheduleMaintenance()
                 lateinit var modelRepository: ModelRepository
                 val engine = LocalRestorationAdapter(
                     context = appContext,

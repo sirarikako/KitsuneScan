@@ -11,6 +11,13 @@ class EditConflictException : IllegalStateException("The page or draft has chang
 
 /** Immutable revisions; only the head and draft pointers are mutable. */
 class DocumentRepository internal constructor(private val db: ScanDatabase, private val defaultSize: (String)->MmSize? = { null }) {
+    internal interface ThumbnailLifecycleListener {
+        fun onPageCommitted(pageId: String, revisionId: String)
+        fun onPagesDeleted(pageIds: Set<String>)
+    }
+
+    @Volatile internal var thumbnailLifecycle: ThumbnailLifecycleListener? = null
+
     private val dao = db.documents()
     private val assets = db.assets()
     private fun id() = UUID.randomUUID().toString()
@@ -39,31 +46,35 @@ class DocumentRepository internal constructor(private val db: ScanDatabase, priv
         pdfPageIndex: Int? = null,
         physicalWidthMm: Double? = null, physicalHeightMm: Double? = null,
         beforePageId: String? = null
-    ): PageRow = db.withTransaction {
-        checkNotNull(dao.document(documentId))
-        val asset = requireReady(sourceAssetId)
-        require(width > 0 && height > 0)
-        require((asset.kind == "IMAGE" && pdfPageIndex == null) ||
-            (asset.kind == "PDF" && pdfPageIndex != null && pdfPageIndex >= 0))
-        val position = if (beforePageId == null) dao.nextPosition(documentId) else {
-            val following = dao.pages(documentId).dropWhile { it.id != beforePageId }
-            val insertion = following.first().position
-            // Shift only the suffix, in descending order to respect the unique index.
-            following.asReversed().forEach { dao.setPosition(it.id, it.position + 1) }
-            insertion
+    ): PageRow {
+        val (page, revisionId) = db.withTransaction {
+            checkNotNull(dao.document(documentId))
+            val asset = requireReady(sourceAssetId)
+            require(width > 0 && height > 0)
+            require((asset.kind == "IMAGE" && pdfPageIndex == null) ||
+                (asset.kind == "PDF" && pdfPageIndex != null && pdfPageIndex >= 0))
+            val position = if (beforePageId == null) dao.nextPosition(documentId) else {
+                val following = dao.pages(documentId).dropWhile { it.id != beforePageId }
+                val insertion = following.first().position
+                // Shift only the suffix, in descending order to respect the unique index.
+                following.asReversed().forEach { dao.setPosition(it.id, it.position + 1) }
+                insertion
+            }
+            val page = PageRow(id(), documentId, position, sourceAssetId, pdfPageIndex)
+            dao.insertPage(page)
+            val inherited = if (asset.kind == "IMAGE") defaultSize(documentId)?.let { SizeOrientation.matching(it, width, height) } else null
+            val geometry = GeometryRow(id(), page.id, width, height, "{\"type\":\"identity\"}",
+                physicalWidthMm ?: inherited?.width, physicalHeightMm ?: inherited?.height,
+                if (physicalWidthMm != null) "PDF" else if (inherited != null) "USER_DEFAULT" else "UNKNOWN")
+            dao.insertGeometry(geometry.workingGrid())
+            val revision = EditRevisionRow(id(), page.id, geometry.id, createdAt = now())
+            dao.insertRevision(revision)
+            dao.insertHead(PageHeadRow(page.id, revision.id))
+            dao.touch(documentId, now())
+            page to revision.id
         }
-        val page = PageRow(id(), documentId, position, sourceAssetId, pdfPageIndex)
-        dao.insertPage(page)
-        val inherited = if (asset.kind == "IMAGE") defaultSize(documentId)?.let { SizeOrientation.matching(it, width, height) } else null
-        val geometry = GeometryRow(id(), page.id, width, height, "{\"type\":\"identity\"}",
-            physicalWidthMm ?: inherited?.width, physicalHeightMm ?: inherited?.height,
-            if (physicalWidthMm != null) "PDF" else if (inherited != null) "USER_DEFAULT" else "UNKNOWN")
-        dao.insertGeometry(geometry.workingGrid())
-        val revision = EditRevisionRow(id(), page.id, geometry.id, createdAt = now())
-        dao.insertRevision(revision)
-        dao.insertHead(PageHeadRow(page.id, revision.id))
-        dao.touch(documentId, now())
-        page
+        thumbnailLifecycle?.onPageCommitted(page.id, revisionId)
+        return page
     }
 
     suspend fun rename(documentId: String, name: String) {
@@ -152,18 +163,28 @@ class DocumentRepository internal constructor(private val db: ScanDatabase, priv
             if (page.position != index) dao.setPosition(page.id, index)
         }
         dao.touch(documentId, timestamp)
+    }.also {
+        thumbnailLifecycle?.onPagesDeleted(pageIds)
     }
 
-    suspend fun deleteDocuments(documentIds: Set<String>) = db.withTransaction {
-        require(documentIds.isNotEmpty())
-        for (documentId in documentIds) {
-            checkNotNull(dao.document(documentId))
-            if (db.jobs().activeJobsForDocument(documentId).isNotEmpty()) throw EditConflictException()
-            db.jobs().deleteInactiveJobsForDocument(documentId)
-            db.imports().deleteForDocument(documentId)
-            for (page in dao.pages(documentId)) removePageGraph(page.id)
-            check(dao.removeDocument(documentId) == 1)
+    suspend fun deleteDocuments(documentIds: Set<String>) {
+        val deletedPageIds = db.withTransaction {
+            require(documentIds.isNotEmpty())
+            val removed = mutableSetOf<String>()
+            for (documentId in documentIds) {
+                checkNotNull(dao.document(documentId))
+                if (db.jobs().activeJobsForDocument(documentId).isNotEmpty()) throw EditConflictException()
+                db.jobs().deleteInactiveJobsForDocument(documentId)
+                db.imports().deleteForDocument(documentId)
+                for (page in dao.pages(documentId)) {
+                    removed.add(page.id)
+                    removePageGraph(page.id)
+                }
+                check(dao.removeDocument(documentId) == 1)
+            }
+            removed
         }
+        if (deletedPageIds.isNotEmpty()) thumbnailLifecycle?.onPagesDeleted(deletedPageIds)
     }
 
     private suspend fun removePageGraph(pageId: String) {
@@ -401,6 +422,8 @@ class DocumentRepository internal constructor(private val db: ScanDatabase, priv
         }
         dao.touch(checkNotNull(dao.page(pageId)).documentId, now())
         revision
+    }.also { revision ->
+        thumbnailLifecycle?.onPageCommitted(pageId, revision.id)
     }
 
     suspend fun selectDraftRevision(draft: EditDraftRow, revisionId: String): EditDraftRow = db.withTransaction {
@@ -502,6 +525,8 @@ class DocumentRepository internal constructor(private val db: ScanDatabase, priv
             check(dao.deleteDraft(pageId, token, expectedGeneration) == 1)
             dao.touch(checkNotNull(dao.page(pageId)).documentId, now())
             revision
+        }.also { revision ->
+            thumbnailLifecycle?.onPageCommitted(pageId, revision.id)
         }
 
     suspend fun discardDraft(pageId: String, token: String, expectedGeneration: Long) =
@@ -519,6 +544,8 @@ class DocumentRepository internal constructor(private val db: ScanDatabase, priv
             validate(revision)
             if (dao.advanceHead(pageId, expectedHeadGeneration, revision.id) != 1) throw EditConflictException()
             dao.touch(checkNotNull(dao.page(pageId)).documentId, now())
+        }.also {
+            thumbnailLifecycle?.onPageCommitted(pageId, revisionId)
         }
 
     suspend fun head(pageId: String): PageHeadRow = checkNotNull(dao.head(pageId))
