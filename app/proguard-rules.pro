@@ -1,6 +1,12 @@
 # Native JNI, ORT, and OpenCV rules are inherited from :engine consumer-rules.pro.
 -dontwarn java.awt.**
 
+# Keep zero-arg constructors on Firebase/ML Kit ComponentRegistrar implementations
+# loaded reflectively by MlKitComponentDiscoveryService under R8 full mode.
+-keep class * implements com.google.firebase.components.ComponentRegistrar {
+    <init>();
+}
+
 # Keep AndroidX Test runner tracing and shared Kotlin/Coroutines runtime so
 # FixedSignatureUpgradeTest (compiled against debug) can execute inside the
 # fixed-signature Release APK during CI upgrade verification.

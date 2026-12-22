@@ -1,5 +1,8 @@
 package com.kitsunescan.core.data
 
+import android.content.ComponentName
+import android.content.Context
+import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.graphics.Color
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -122,12 +125,45 @@ class FixedSignatureUpgradeTest {
                         } finally {
                             draftImage.recycle()
                         }
+                        verifyMlKitComponentRegistrars(context)
                     }
                     else -> error("Unknown upgrade phase: $phase")
                 }
             } finally {
                 db.close()
             }
+        }
+    }
+
+    private fun verifyMlKitComponentRegistrars(context: Context) {
+        val service = ComponentName(
+            context,
+            "com.google.mlkit.common.internal.MlKitComponentDiscoveryService"
+        )
+        val metaData = checkNotNull(
+            context.packageManager.getServiceInfo(
+                service,
+                PackageManager.ComponentInfoFlags.of(PackageManager.GET_META_DATA.toLong())
+            ).metaData
+        ) { "Missing metadata on MlKitComponentDiscoveryService" }
+        val classLoader = context.classLoader
+        val registrarInterface = Class.forName("com.google.firebase.components.ComponentRegistrar", true, classLoader)
+        val prefix = "com.google.firebase.components:"
+        val registrars = metaData.keySet()
+            .filter { key ->
+                key.startsWith(prefix) &&
+                    metaData.getString(key) == "com.google.firebase.components.ComponentRegistrar"
+            }
+            .map { it.removePrefix(prefix) }
+        assertTrue(
+            "Expected CommonComponentRegistrar in MlKitComponentDiscoveryService metadata, found $registrars",
+            "com.google.mlkit.common.internal.CommonComponentRegistrar" in registrars
+        )
+        for (className in registrars) {
+            val clazz = Class.forName(className, true, classLoader)
+            assertTrue("$className does not implement ComponentRegistrar", registrarInterface.isAssignableFrom(clazz))
+            val instance = clazz.getDeclaredConstructor().newInstance()
+            assertTrue("$className failed reflective instantiation", registrarInterface.isInstance(instance))
         }
     }
 
