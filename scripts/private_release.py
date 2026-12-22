@@ -29,7 +29,7 @@ def publish_private_release(
     *, release_apk, debug_apk, tag_prefix, asset_prefix, source_repo, ref, sha,
     run_url, signing_mode, source_ref="", build_sha="", version_name="",
     version_code="", require_delivery=False, require_fixed_signing=False,
-    built_at="", env=None, runner=None,
+    built_at="", mapping_release_tag="", env=None, runner=None,
 ):
     env = os.environ if env is None else env
     token = env.get("PRIVATE_RELEASE_TOKEN", "").strip()
@@ -98,6 +98,17 @@ def publish_private_release(
         assets = {**hashes, checksum_name: asset_metadata(stage / checksum_name)}
         staged_at = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
         metadata = dict(identity, run_url=run_url, built_at=built_at, staged_at=staged_at, assets=assets)
+        if mapping_release_tag:
+            expected_mapping_tag = f"{tag_prefix}-mapping-{channel}-vc{code}"
+            if mapping_release_tag != expected_mapping_tag:
+                raise LifecycleError(
+                    f"Invalid mapping release tag {mapping_release_tag!r}; expected {expected_mapping_tag!r}"
+                )
+        mapping_line = (
+            f"- R8 Mapping archive: https://github.com/{repo}/releases/tag/{mapping_release_tag}\n"
+            if mapping_release_tag
+            else ""
+        )
         notes = (
             f"{product[1]} private APK delivery · {label}\n\n"
             f"- Version: `{version_name}` (versionCode `{code}`)\n"
@@ -105,6 +116,7 @@ def publish_private_release(
             f"- Source SHA: `{sha}`\n- Build SHA: `{build_sha}`\n"
             f"- Built at (UTC): `{built_at}`\n- Workflow run: {run_url}\n"
             f"- Signing mode: `{signing_mode}`\n- Delivery: verified APK pair and checksum file\n"
+            f"{mapping_line}"
             f"\n## SHA-256\n\n```text\n{hashes_text}```\n"
             + MANIFEST + json.dumps(metadata, sort_keys=True) + "\n-->"
         )
@@ -189,7 +201,7 @@ def main():
     for arg in ("release-apk", "debug-apk"):
         parser.add_argument(f"--{arg}", type=Path, required=True)
     for arg in ("tag-prefix", "asset-prefix", "source-repo", "ref", "sha", "run-url", "signing-mode",
-                "source-ref", "build-sha", "version-name", "version-code", "built-at"):
+                "source-ref", "build-sha", "version-name", "version-code", "built-at", "mapping-release-tag"):
         parser.add_argument(f"--{arg}", default="")
     parser.add_argument("--require-delivery", action="store_true")
     parser.add_argument("--require-fixed-signing", action="store_true")
