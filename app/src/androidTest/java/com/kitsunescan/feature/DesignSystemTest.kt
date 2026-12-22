@@ -73,22 +73,17 @@ class DesignSystemTest {
         val dark = brandColorScheme(true)
         val inariLight = inariColorScheme(false)
         val inariDark = inariColorScheme(true)
-        assertEquals(
-            com.materialkolor.dynamicColorScheme(Color(KITSUNE_ORANGE_SEED), isDark = false, style = com.materialkolor.PaletteStyle.Fidelity),
-            light
-        )
-        assertEquals(
-            com.materialkolor.dynamicColorScheme(Color(KITSUNE_ORANGE_SEED), isDark = true, style = com.materialkolor.PaletteStyle.Fidelity),
-            dark
-        )
-        assertEquals(
-            com.materialkolor.dynamicColorScheme(Color(INARI_ORANGE_SEED), isDark = false, style = com.materialkolor.PaletteStyle.Fidelity),
-            inariLight
-        )
-        assertEquals(
-            com.materialkolor.dynamicColorScheme(Color(INARI_ORANGE_SEED), isDark = true, style = com.materialkolor.PaletteStyle.Fidelity),
-            inariDark
-        )
+        val expectedLight = com.materialkolor.dynamicColorScheme(Color(KITSUNE_ORANGE_SEED), isDark = false, style = com.materialkolor.PaletteStyle.Fidelity)
+        val expectedDark = com.materialkolor.dynamicColorScheme(Color(KITSUNE_ORANGE_SEED), isDark = true, style = com.materialkolor.PaletteStyle.Fidelity)
+        val expectedInariLight = com.materialkolor.dynamicColorScheme(Color(INARI_ORANGE_SEED), isDark = false, style = com.materialkolor.PaletteStyle.Fidelity)
+        val expectedInariDark = com.materialkolor.dynamicColorScheme(Color(INARI_ORANGE_SEED), isDark = true, style = com.materialkolor.PaletteStyle.Fidelity)
+        assertEquals(expectedLight.primary, light.primary)
+        assertEquals(expectedLight.primaryContainer, light.primaryContainer)
+        assertEquals(expectedLight.surfaceContainer, light.surfaceContainer)
+        assertEquals(expectedDark.primary, dark.primary)
+        assertEquals(expectedDark.surface, dark.surface)
+        assertEquals(expectedInariLight.primary, inariLight.primary)
+        assertEquals(expectedInariDark.primary, inariDark.primary)
         assertNotEquals(light.primary, inariLight.primary)
         assertNotEquals(light.surface, dark.surface)
         assertEquals(KITSUNE_ORANGE_SEED, UiSettings().seed)

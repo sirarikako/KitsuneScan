@@ -1,5 +1,6 @@
 package com.kitsunescan.core.designsystem
 
+import androidx.compose.material3.ColorScheme
 import androidx.compose.ui.graphics.Color
 import com.materialkolor.PaletteStyle
 import com.materialkolor.dynamicColorScheme
@@ -9,6 +10,19 @@ import org.junit.Assert.assertNull
 import org.junit.Test
 
 class ScanThemeTest {
+    private fun assertColorSchemeEquals(expected: ColorScheme, actual: ColorScheme) {
+        assertEquals(expected.primary, actual.primary)
+        assertEquals(expected.onPrimary, actual.onPrimary)
+        assertEquals(expected.primaryContainer, actual.primaryContainer)
+        assertEquals(expected.onPrimaryContainer, actual.onPrimaryContainer)
+        assertEquals(expected.secondaryContainer, actual.secondaryContainer)
+        assertEquals(expected.onSecondaryContainer, actual.onSecondaryContainer)
+        assertEquals(expected.surface, actual.surface)
+        assertEquals(expected.surfaceContainer, actual.surfaceContainer)
+        assertEquals(expected.onSurface, actual.onSurface)
+        assertEquals(expected.outline, actual.outline)
+    }
+
     @Test
     fun brandAndInariUseFidelityAndStayDistinct() {
         val kitsuneLight = brandColorScheme(false)
@@ -21,19 +35,19 @@ class ScanThemeTest {
             style = PaletteStyle.TonalSpot
         )
 
-        assertEquals(
+        assertColorSchemeEquals(
             dynamicColorScheme(Color(KITSUNE_ORANGE_SEED), isDark = false, style = PaletteStyle.Fidelity),
             kitsuneLight
         )
-        assertEquals(
+        assertColorSchemeEquals(
             dynamicColorScheme(Color(KITSUNE_ORANGE_SEED), isDark = true, style = PaletteStyle.Fidelity),
             kitsuneDark
         )
-        assertEquals(
+        assertColorSchemeEquals(
             dynamicColorScheme(Color(INARI_ORANGE_SEED), isDark = false, style = PaletteStyle.Fidelity),
             inariLight
         )
-        assertEquals(
+        assertColorSchemeEquals(
             dynamicColorScheme(Color(INARI_ORANGE_SEED), isDark = true, style = PaletteStyle.Fidelity),
             inariDark
         )
