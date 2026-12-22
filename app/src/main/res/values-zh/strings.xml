@@ -179,6 +179,7 @@
     <string name="settings_language">语言</string>
     <string name="settings_scanner">扫描与导入</string>
     <string name="settings_editor">编辑器设置</string>
+    <string name="settings_about_title">关于</string>
     <string name="settings_about">关于 KitsuneScan</string>
     <string name="settings_licenses">设计系统许可</string>
     <string name="settings_general">常规</string>
@@ -205,7 +206,7 @@
     <string name="canvas_light">浅灰</string>
     <string name="canvas_black">近黑</string>
     <string name="settings_version">版本 %1$s</string>
-    <string name="settings_project">项目仓库</string>
+    <string name="settings_project">GitHub 项目主页</string>
     <string name="action_undo">撤销</string>
     <string name="action_redo">重做</string>
     <string name="action_rotate">向右旋转 90°</string>
