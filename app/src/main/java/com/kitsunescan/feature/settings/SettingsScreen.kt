@@ -466,6 +466,7 @@ private fun Appearance(prefs: UiPreferences) {
             SettingsChoice(stringResource(R.string.settings_color_source), ColorSource.entries, settings.source,
                 { stringResource(when (it) {
                     ColorSource.BRAND -> R.string.color_brand
+                    ColorSource.INARI -> R.string.color_inari
                     ColorSource.DYNAMIC -> R.string.color_dynamic
                     ColorSource.CUSTOM -> R.string.color_custom
                 }) }, { value -> prefs.update { it.copy(source = value) } }, "settings-color", choiceTag = "choice")

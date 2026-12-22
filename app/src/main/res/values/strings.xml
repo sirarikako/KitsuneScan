@@ -196,11 +196,12 @@
     <string name="theme_light">Light</string>
     <string name="theme_dark">Dark</string>
     <string name="settings_color_source">Color source</string>
-    <string name="color_brand">Brand purple</string>
+    <string name="color_brand">Kitsune orange</string>
+    <string name="color_inari">Inari orange</string>
     <string name="color_dynamic">System dynamic color</string>
     <string name="color_custom">Custom seed</string>
     <string name="color_seed">Seed color</string>
-    <string name="color_seed_hint">Enter six hexadecimal digits, e.g. #67558D.</string>
+    <string name="color_seed_hint">Enter six hexadecimal digits, e.g. #C85B1E.</string>
     <string name="settings_sample_action">Primary action</string>
     <string name="settings_sample_selected">Selected</string>
     <string name="language_english">English</string>

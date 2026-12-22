@@ -227,7 +227,7 @@ class ScanDialogActionsTest {
                 )
             }
         }
-        for (palette in listOf(ColorSource.BRAND, ColorSource.DYNAMIC)) {
+        for (palette in listOf(ColorSource.BRAND, ColorSource.INARI, ColorSource.DYNAMIC)) {
             for (night in listOf(false, true)) {
                 ui.runOnIdle { source.value = palette; dark.value = night }
                 ui.runOnIdle {
