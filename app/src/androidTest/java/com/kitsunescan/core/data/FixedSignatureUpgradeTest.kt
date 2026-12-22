@@ -194,7 +194,8 @@ class FixedSignatureUpgradeTest {
     private fun verifyPdfRoundTrip(context: Context, image: Bitmap) {
         val file = File.createTempFile("upgrade-page-", ".pdf", context.cacheDir)
         try {
-            PdfDocument().use { doc ->
+            val doc = PdfDocument()
+            try {
                 val info = PdfDocument.PageInfo.Builder(image.width, image.height, 1).create()
                 val page = doc.startPage(info)
                 try {
@@ -203,6 +204,8 @@ class FixedSignatureUpgradeTest {
                     doc.finishPage(page)
                 }
                 file.outputStream().use { doc.writeTo(it) }
+            } finally {
+                doc.close()
             }
             ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY).use { fd ->
                 PdfRenderer(fd).use { pdf ->
