@@ -39,3 +39,12 @@ RestorationRevision 继续关联锁定的输入资产、几何版本、输出资
 - S36 未应用的笔迹留在工作区，S13 确认前沿用候选生命周期，应用时在同一事务内把候选及修整写成一个不可变版本、更新正式页头并删除当前草稿。仅再次进入编辑时才创建新草稿。任一步失败均回滚，旧草稿和正式页头仍有效。工具内步骤及候选撤销不写入 edit_revisions。S05 已应用修整随页草稿持久化。写入前验证页、几何、初次 AI 基图、草稿及工作版本，版本引用与草稿推进在同一事务发布。取消、失败或中断按现有文件协议处理，保护正式版本、历史、任务和草稿在用的资产。
 
 坐标、像素及混合规则见 [图像流水线](IMAGE_PIPELINE.md#核心功能补完局部修整)。
+
+## 持久化页面缩略图
+
+- 首页 S01 与文档详情 S04 共用 App 私有持久化目录 `filesDir/scan-data/thumbnails/v1/{pageId}/{revisionId}.webp`（不放在 `cacheDir`，应用配置 `android:allowBackup="false"` 且未加入 FileProvider 路径）。不新增 Room 表及数据库迁移。
+- 规格：与正式缩略图一致，长边最大 512px、保持原宽高比、不放大小图；采用 `Bitmap.CompressFormat.WEBP_LOSSY` 品质 85。缩略图属于可再生派生文件，不作为正式图像处理或编辑器高清预览输入。
+- 三级读取顺序：一级为现有主线程内存缓存 `ThumbnailCache`（命中时不触发磁盘 IO 或协程调度，保留既有 32 MiB 预算及 8 MiB 首页封面保护）；二级为 `ThumbnailCoordinator` 经轻量 SQL 查询（仅读几何、MOCK 标记及正式资产 `READY` 状态，不构建完整 `RenderSnapshot` 也不调用 `PageRenderer.render`）校验尺寸后直接解码持久化 WebP，保留 `PageThumbnailRaster` 及 `EditorEntryPreview` 交接语义；三级在缺失、空文件、损坏、尺寸不符或正式资产非 `READY` 时回退正式 `PageRenderer.render`，先向 UI 返回结果并异步写入磁盘。
+- 版本与并发保护：以 `(pageId, revisionId)` 绑定不可变已提交版本，不保存未提交草稿；写入经同目录唯一 `.tmp` 文件并在原子重命名发布前加页级锁复核当前 `page_heads.revisionId`，防止旧任务覆盖新版本或为已删除页面创建孤儿文件。同 `(pageId, revisionId)` 的并发请求及主动/按需加载去重合并，生命周期不绑定单个列表项。
+- 主动生成与生命周期清理：页面导入（`appendPage`）、草稿提交（`commitDraft` / `commitRestoration`）、批量去手写提交（`commitBatchRestoration`）及历史版本切换（`selectRevision`）在事务完成后异步入队单并发后台队列（让路给前台可见读取，同页快速连续提交按最新版本合并）；文档重命名、页面排序及草稿取消不触发重绘。新版本发布后异步清理同页旧版 `.webp`，页面/文档永久删除后异步删除对应目录；全量维护（清理旧格式版本目录、孤儿目录及残留 `.tmp`）默认每 7 天最多成功执行一次（格式版本升级或时钟异常回拨时强制执行），通过轻量本地配置记录上次成功时间与格式版本，未达周期不遍历目录也不查库，执行时采用单次批量查询 `page_heads` 并在破坏性清理前加页级锁复核最新状态。
+

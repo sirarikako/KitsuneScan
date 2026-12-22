@@ -156,18 +156,21 @@ class ImportCoordinator internal constructor(
             db.imports().fail(asset.id, "Unreadable or unsupported document")
             throw PermanentImportFailure(e)
         }
-        return db.withTransaction {
+        val committed = db.withTransaction {
             if (db.imports().get(asset.id) == null) return@withTransaction emptyList()
             val beforePageId = externalIds?.takeIf { pages.size == 1 && asset.kind == "IMAGE" }
                 ?.let { insertionAnchor(pending, it) }
-            val pageIds = pages.map { page ->
-                repo.appendPage(pending.documentId, asset.id,
-                    page.width, page.height, page.pdfIndex, page.widthMm, page.heightMm, beforePageId = beforePageId).id
+            val appended = pages.map { page ->
+                val (row, revisionId) = repo.appendPageInTx(pending.documentId, asset.id,
+                    page.width, page.height, page.pdfIndex, page.widthMm, page.heightMm, beforePageId = beforePageId)
+                row.id to revisionId
             }
             repo.finishDocument(pending.documentId)
             check(db.imports().complete(asset.id) == 1)
-            pageIds
+            appended
         }
+        repo.notifyPagesCommitted(committed)
+        return committed.map { it.first }
     }
 
     /** Legacy requests could have already linked later resources. Preserve all existing

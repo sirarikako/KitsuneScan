@@ -127,6 +127,15 @@ internal fun DocumentPreviews.forDetail(data: ScanData, documentId: String): Doc
     remember(this, versions) { DocumentPreviews(cache, covers, versions) }
 }
 
+internal enum class ThumbnailLoadEvent {
+    MEMORY_HIT,
+    DISK_HIT,
+    RENDER_MISS,
+    DISK_WRITE,
+    DISK_FAILURE
+}
+
 internal object ThumbnailTestHooks {
     @Volatile var onLoad: ((String, Boolean) -> Unit)? = null
+    @Volatile var onEvent: ((pageId: String, revisionId: String, event: ThumbnailLoadEvent) -> Unit)? = null
 }

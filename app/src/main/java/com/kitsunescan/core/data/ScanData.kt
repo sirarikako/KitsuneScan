@@ -2,6 +2,7 @@ package com.kitsunescan.core.data
 
 import android.content.Context
 import com.kitsunescan.core.storage.AssetStore
+import com.kitsunescan.core.storage.ThumbnailStore
 import com.kitsunescan.feature.importing.ImportCoordinator
 import com.kitsunescan.feature.importing.ExternalImportQueue
 import kotlinx.coroutines.Dispatchers
@@ -21,6 +22,7 @@ class ScanData private constructor(
     val documents: DocumentRepository,
     val importer: ImportCoordinator,
     val renderer: PageRenderer,
+    internal val thumbnails: ThumbnailCoordinator,
     val restoration: RestorationCoordinator,
     val outputPreferences: OutputPreferences,
     val aiPreferences: LocalAiPreferences,
@@ -53,6 +55,15 @@ class ScanData private constructor(
                 }
                 importer.recoverPending(managedExternal)
                 val renderer = PageRenderer(store)
+                val thumbnailStore = ThumbnailStore(File(root, "thumbnails"))
+                val thumbnails = ThumbnailCoordinator(
+                    store = thumbnailStore,
+                    documents = repository,
+                    renderer = renderer,
+                    maintenanceState = SharedPrefsThumbnailMaintenanceState(appContext)
+                )
+                repository.thumbnailLifecycle = thumbnails
+                thumbnails.scheduleMaintenance()
                 lateinit var modelRepository: ModelRepository
                 val engine = LocalRestorationAdapter(
                     context = appContext,
@@ -92,6 +103,7 @@ class ScanData private constructor(
                     documents = repository,
                     importer = importer,
                     renderer = renderer,
+                    thumbnails = thumbnails,
                     restoration = RestorationCoordinator(repository, renderer),
                     outputPreferences = outputPreferences,
                     aiPreferences = aiPreferences,

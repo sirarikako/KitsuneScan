@@ -295,6 +295,19 @@ def main(argv: Sequence[str] | None = None) -> int:
         summary += "\nIntegrity errors:\n" + "\n".join(res.integrity_errors) + "\n"
     summary_file.write_text(summary, encoding="utf-8")
     print(summary, flush=True)
+    try:
+        bench = subprocess.run(
+            ["adb", "logcat", "-d", "-s", "PersistentThumbnailBench:I", "-v", "raw"],
+            capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=15
+        )
+        bench_lines = [line for line in bench.stdout.splitlines() if line.strip() and not line.startswith("---------")]
+        if bench_lines:
+            bench_file = args.report_dir / f"shard-{args.shard}-benchmarks.txt"
+            bench_text = "\n".join(bench_lines) + "\n"
+            bench_file.write_text(bench_text, encoding="utf-8")
+            print(f"Benchmarks:\n{bench_text}", flush=True)
+    except (OSError, subprocess.TimeoutExpired):
+        pass
     if not ok:
         crash_log = args.report_dir / f"shard-{args.shard}-crash.log"
         try:

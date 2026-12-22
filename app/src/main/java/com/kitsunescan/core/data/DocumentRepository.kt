@@ -11,6 +11,13 @@ class EditConflictException : IllegalStateException("The page or draft has chang
 
 /** Immutable revisions; only the head and draft pointers are mutable. */
 class DocumentRepository internal constructor(private val db: ScanDatabase, private val defaultSize: (String)->MmSize? = { null }) {
+    internal interface ThumbnailLifecycleListener {
+        fun onPageCommitted(pageId: String, revisionId: String)
+        fun onPagesDeleted(pageIds: Set<String>)
+    }
+
+    @Volatile internal var thumbnailLifecycle: ThumbnailLifecycleListener? = null
+
     private val dao = db.documents()
     private val assets = db.assets()
     private fun id() = UUID.randomUUID().toString()
@@ -34,12 +41,32 @@ class DocumentRepository internal constructor(private val db: ScanDatabase, priv
         return row
     }
 
+    internal fun notifyPagesCommitted(committed: List<Pair<String, String>>) {
+        val listener = thumbnailLifecycle ?: return
+        for ((pageId, revisionId) in committed) {
+            listener.onPageCommitted(pageId, revisionId)
+        }
+    }
+
     suspend fun appendPage(
         documentId: String, sourceAssetId: String, width: Int, height: Int,
         pdfPageIndex: Int? = null,
         physicalWidthMm: Double? = null, physicalHeightMm: Double? = null,
         beforePageId: String? = null
-    ): PageRow = db.withTransaction {
+    ): PageRow {
+        val (page, revisionId) = db.withTransaction {
+            appendPageInTx(documentId, sourceAssetId, width, height, pdfPageIndex, physicalWidthMm, physicalHeightMm, beforePageId)
+        }
+        thumbnailLifecycle?.onPageCommitted(page.id, revisionId)
+        return page
+    }
+
+    internal suspend fun appendPageInTx(
+        documentId: String, sourceAssetId: String, width: Int, height: Int,
+        pdfPageIndex: Int? = null,
+        physicalWidthMm: Double? = null, physicalHeightMm: Double? = null,
+        beforePageId: String? = null
+    ): Pair<PageRow, String> {
         checkNotNull(dao.document(documentId))
         val asset = requireReady(sourceAssetId)
         require(width > 0 && height > 0)
@@ -63,7 +90,7 @@ class DocumentRepository internal constructor(private val db: ScanDatabase, priv
         dao.insertRevision(revision)
         dao.insertHead(PageHeadRow(page.id, revision.id))
         dao.touch(documentId, now())
-        page
+        return page to revision.id
     }
 
     suspend fun rename(documentId: String, name: String) {
@@ -152,18 +179,28 @@ class DocumentRepository internal constructor(private val db: ScanDatabase, priv
             if (page.position != index) dao.setPosition(page.id, index)
         }
         dao.touch(documentId, timestamp)
+    }.also {
+        thumbnailLifecycle?.onPagesDeleted(pageIds)
     }
 
-    suspend fun deleteDocuments(documentIds: Set<String>) = db.withTransaction {
-        require(documentIds.isNotEmpty())
-        for (documentId in documentIds) {
-            checkNotNull(dao.document(documentId))
-            if (db.jobs().activeJobsForDocument(documentId).isNotEmpty()) throw EditConflictException()
-            db.jobs().deleteInactiveJobsForDocument(documentId)
-            db.imports().deleteForDocument(documentId)
-            for (page in dao.pages(documentId)) removePageGraph(page.id)
-            check(dao.removeDocument(documentId) == 1)
+    suspend fun deleteDocuments(documentIds: Set<String>) {
+        val deletedPageIds = db.withTransaction {
+            require(documentIds.isNotEmpty())
+            val removed = mutableSetOf<String>()
+            for (documentId in documentIds) {
+                checkNotNull(dao.document(documentId))
+                if (db.jobs().activeJobsForDocument(documentId).isNotEmpty()) throw EditConflictException()
+                db.jobs().deleteInactiveJobsForDocument(documentId)
+                db.imports().deleteForDocument(documentId)
+                for (page in dao.pages(documentId)) {
+                    removed.add(page.id)
+                    removePageGraph(page.id)
+                }
+                check(dao.removeDocument(documentId) == 1)
+            }
+            removed
         }
+        if (deletedPageIds.isNotEmpty()) thumbnailLifecycle?.onPagesDeleted(deletedPageIds)
     }
 
     private suspend fun removePageGraph(pageId: String) {
@@ -191,6 +228,24 @@ class DocumentRepository internal constructor(private val db: ScanDatabase, priv
     suspend fun renderSnapshot(pageId: String, revisionId: String? = null): RenderSnapshot = db.withTransaction {
         loadRenderSnapshotInTx(pageId, revisionId)
     }
+
+    internal suspend fun thumbnailMetadata(pageId: String, revisionId: String): PageThumbnailMetadata? =
+        dao.thumbnailMetadata(pageId, revisionId)?.let { row ->
+            val ready = row.sourceAssetState == "READY" &&
+                (row.restorationBackend == null || row.restorationAssetState == "READY")
+            PageThumbnailMetadata(
+                geometry = row.geometry.workingGrid(),
+                mock = row.restorationBackend == "MOCK",
+                assetsReady = ready
+            )
+        }
+
+    internal suspend fun headRevisionId(pageId: String): String? = dao.headRevisionId(pageId)
+
+    internal suspend fun allPageIds(): List<String> = dao.allPageIds()
+
+    internal suspend fun allPageHeadRevisions(): Map<String, String> =
+        dao.allPageHeadRevisions().associate { it.pageId to it.revisionId }
 
     private suspend fun loadRenderSnapshotInTx(pageId: String, revisionId: String? = null): RenderSnapshot {
         val page = checkNotNull(dao.page(pageId))
@@ -240,20 +295,28 @@ class DocumentRepository internal constructor(private val db: ScanDatabase, priv
     }
 
     /** Explicit batch confirmation, with optimistic checks and no overwrite of active drafts. */
-    suspend fun setPhysicalSizes(documentId:String,expected:Map<String,String>,size:MmSize?,onlyUnknown:Boolean) = db.withTransaction {
-        require(expected.isNotEmpty())
-        for((pageId,revisionId) in expected){
-            val snap=renderSnapshot(pageId)
-            require(snap.page.documentId==documentId)
-            if(snap.revision.id!=revisionId)throw EditConflictException()
-            if(onlyUnknown && snap.geometry.physicalWidthMm!=null)continue
-            if(dao.draft(pageId)!=null)throw EditConflictException()
-            val draft=beginDraft(pageId)
-            // Batch sizes follow each page's own orientation so landscape pages never inherit portrait A4.
-            val next=savePhysicalSize(draft,size?.let{SizeOrientation.matching(it,snap.geometry.width,snap.geometry.height)})
-            if(next==draft)discardDraft(pageId,draft.token,draft.generation)
-            else commitDraft(pageId,next.token,next.generation)
+    suspend fun setPhysicalSizes(documentId:String,expected:Map<String,String>,size:MmSize?,onlyUnknown:Boolean) {
+        val committed = db.withTransaction {
+            require(expected.isNotEmpty())
+            val updated = mutableListOf<Pair<String, String>>()
+            for((pageId,revisionId) in expected){
+                val snap=renderSnapshot(pageId)
+                require(snap.page.documentId==documentId)
+                if(snap.revision.id!=revisionId)throw EditConflictException()
+                if(onlyUnknown && snap.geometry.physicalWidthMm!=null)continue
+                if(dao.draft(pageId)!=null)throw EditConflictException()
+                val draft=beginDraft(pageId)
+                // Batch sizes follow each page's own orientation so landscape pages never inherit portrait A4.
+                val next=savePhysicalSize(draft,size?.let{SizeOrientation.matching(it,snap.geometry.width,snap.geometry.height)})
+                if(next==draft)discardDraft(pageId,draft.token,draft.generation)
+                else {
+                    val rev = commitDraftInTx(pageId,next.token,next.generation)
+                    updated.add(pageId to rev.id)
+                }
+            }
+            updated
         }
+        notifyPagesCommitted(committed)
     }
 
     /** Physical metadata changes preserve pixel geometry, restoration and mask; new immutable IDs. */
@@ -300,9 +363,11 @@ class DocumentRepository internal constructor(private val db: ScanDatabase, priv
         expectedRevisionId: String,
         row: RestorationRow,
         mask: MaskRow?
-    ) = db.withTransaction {
+    ): EditRevisionRow = db.withTransaction {
         val applied = applyRestorationCandidate(draft, expectedRevisionId, row, mask)
-        commitDraft(applied.pageId, applied.token, applied.generation)
+        commitDraftInTx(applied.pageId, applied.token, applied.generation)
+    }.also { revision ->
+        thumbnailLifecycle?.onPageCommitted(draft.pageId, revision.id)
     }
 
     /** Stage a result against the exact draft that initiated processing, without advancing the head. */
@@ -386,6 +451,8 @@ class DocumentRepository internal constructor(private val db: ScanDatabase, priv
         }
         dao.touch(checkNotNull(dao.page(pageId)).documentId, now())
         revision
+    }.also { revision ->
+        thumbnailLifecycle?.onPageCommitted(pageId, revision.id)
     }
 
     suspend fun selectDraftRevision(draft: EditDraftRow, revisionId: String): EditDraftRow = db.withTransaction {
@@ -477,17 +544,23 @@ class DocumentRepository internal constructor(private val db: ScanDatabase, priv
 
     suspend fun commitDraft(pageId: String, token: String, expectedGeneration: Long): EditRevisionRow =
         db.withTransaction {
-            val draft = requireDraft(pageId, token, expectedGeneration)
-            val head = checkNotNull(dao.head(pageId))
-            if (head.generation != draft.baseGeneration || head.revisionId != draft.baseRevisionId)
-                throw EditConflictException()
-            val revision = checkNotNull(dao.revision(draft.workingRevisionId))
-            validate(revision)
-            if (dao.advanceHead(pageId, draft.baseGeneration, revision.id) != 1) throw EditConflictException()
-            check(dao.deleteDraft(pageId, token, expectedGeneration) == 1)
-            dao.touch(checkNotNull(dao.page(pageId)).documentId, now())
-            revision
+            commitDraftInTx(pageId, token, expectedGeneration)
+        }.also { revision ->
+            thumbnailLifecycle?.onPageCommitted(pageId, revision.id)
         }
+
+    private suspend fun commitDraftInTx(pageId: String, token: String, expectedGeneration: Long): EditRevisionRow {
+        val draft = requireDraft(pageId, token, expectedGeneration)
+        val head = checkNotNull(dao.head(pageId))
+        if (head.generation != draft.baseGeneration || head.revisionId != draft.baseRevisionId)
+            throw EditConflictException()
+        val revision = checkNotNull(dao.revision(draft.workingRevisionId))
+        validate(revision)
+        if (dao.advanceHead(pageId, draft.baseGeneration, revision.id) != 1) throw EditConflictException()
+        check(dao.deleteDraft(pageId, token, expectedGeneration) == 1)
+        dao.touch(checkNotNull(dao.page(pageId)).documentId, now())
+        return revision
+    }
 
     suspend fun discardDraft(pageId: String, token: String, expectedGeneration: Long) =
         db.withTransaction {
@@ -504,6 +577,8 @@ class DocumentRepository internal constructor(private val db: ScanDatabase, priv
             validate(revision)
             if (dao.advanceHead(pageId, expectedHeadGeneration, revision.id) != 1) throw EditConflictException()
             dao.touch(checkNotNull(dao.page(pageId)).documentId, now())
+        }.also {
+            thumbnailLifecycle?.onPageCommitted(pageId, revisionId)
         }
 
     suspend fun head(pageId: String): PageHeadRow = checkNotNull(dao.head(pageId))
@@ -613,6 +688,12 @@ internal fun GeometryRow.hasEquivalentCropGeometry(other: GeometryRow): Boolean 
     val b = runCatching { Quad.parse(other.transformJson).points }.getOrNull() ?: return false
     return a.indices.all { kotlin.math.abs(a[it] - b[it]) <= 0.000001f }
 }
+
+internal data class PageThumbnailMetadata(
+    val geometry: GeometryRow,
+    val mock: Boolean,
+    val assetsReady: Boolean
+)
 
 data class PageRevisionEntry(
     val revision: EditRevisionRow,
