@@ -214,9 +214,18 @@ fun DocumentScreen(
             GmsDocumentScanning.getClient(options).getStartScanIntent(activity)
                 .addOnSuccessListener { sender ->
                     try { scanner.launch(IntentSenderRequest.Builder(sender).build()) }
-                    catch (_: Exception) { externalBusy = false; scannerFailed = true }
-                }.addOnFailureListener { externalBusy = false; scannerFailed = true }
-        } catch (_: Exception) {
+                    catch (e: Exception) {
+                        android.util.Log.w("DocumentScanner", "Failed to launch scan IntentSender", e)
+                        externalBusy = false
+                        scannerFailed = true
+                    }
+                }.addOnFailureListener { e ->
+                    android.util.Log.w("DocumentScanner", "Failed to get start scan intent", e)
+                    externalBusy = false
+                    scannerFailed = true
+                }
+        } catch (e: Exception) {
+            android.util.Log.w("DocumentScanner", "Failed to initialize document scanner", e)
             externalBusy = false
             scannerFailed = true
         }
