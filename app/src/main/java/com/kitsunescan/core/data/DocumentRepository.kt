@@ -41,6 +41,13 @@ class DocumentRepository internal constructor(private val db: ScanDatabase, priv
         return row
     }
 
+    internal fun notifyPagesCommitted(committed: List<Pair<String, String>>) {
+        val listener = thumbnailLifecycle ?: return
+        for ((pageId, revisionId) in committed) {
+            listener.onPageCommitted(pageId, revisionId)
+        }
+    }
+
     suspend fun appendPage(
         documentId: String, sourceAssetId: String, width: Int, height: Int,
         pdfPageIndex: Int? = null,
@@ -48,33 +55,42 @@ class DocumentRepository internal constructor(private val db: ScanDatabase, priv
         beforePageId: String? = null
     ): PageRow {
         val (page, revisionId) = db.withTransaction {
-            checkNotNull(dao.document(documentId))
-            val asset = requireReady(sourceAssetId)
-            require(width > 0 && height > 0)
-            require((asset.kind == "IMAGE" && pdfPageIndex == null) ||
-                (asset.kind == "PDF" && pdfPageIndex != null && pdfPageIndex >= 0))
-            val position = if (beforePageId == null) dao.nextPosition(documentId) else {
-                val following = dao.pages(documentId).dropWhile { it.id != beforePageId }
-                val insertion = following.first().position
-                // Shift only the suffix, in descending order to respect the unique index.
-                following.asReversed().forEach { dao.setPosition(it.id, it.position + 1) }
-                insertion
-            }
-            val page = PageRow(id(), documentId, position, sourceAssetId, pdfPageIndex)
-            dao.insertPage(page)
-            val inherited = if (asset.kind == "IMAGE") defaultSize(documentId)?.let { SizeOrientation.matching(it, width, height) } else null
-            val geometry = GeometryRow(id(), page.id, width, height, "{\"type\":\"identity\"}",
-                physicalWidthMm ?: inherited?.width, physicalHeightMm ?: inherited?.height,
-                if (physicalWidthMm != null) "PDF" else if (inherited != null) "USER_DEFAULT" else "UNKNOWN")
-            dao.insertGeometry(geometry.workingGrid())
-            val revision = EditRevisionRow(id(), page.id, geometry.id, createdAt = now())
-            dao.insertRevision(revision)
-            dao.insertHead(PageHeadRow(page.id, revision.id))
-            dao.touch(documentId, now())
-            page to revision.id
+            appendPageInTx(documentId, sourceAssetId, width, height, pdfPageIndex, physicalWidthMm, physicalHeightMm, beforePageId)
         }
         thumbnailLifecycle?.onPageCommitted(page.id, revisionId)
         return page
+    }
+
+    internal suspend fun appendPageInTx(
+        documentId: String, sourceAssetId: String, width: Int, height: Int,
+        pdfPageIndex: Int? = null,
+        physicalWidthMm: Double? = null, physicalHeightMm: Double? = null,
+        beforePageId: String? = null
+    ): Pair<PageRow, String> {
+        checkNotNull(dao.document(documentId))
+        val asset = requireReady(sourceAssetId)
+        require(width > 0 && height > 0)
+        require((asset.kind == "IMAGE" && pdfPageIndex == null) ||
+            (asset.kind == "PDF" && pdfPageIndex != null && pdfPageIndex >= 0))
+        val position = if (beforePageId == null) dao.nextPosition(documentId) else {
+            val following = dao.pages(documentId).dropWhile { it.id != beforePageId }
+            val insertion = following.first().position
+            // Shift only the suffix, in descending order to respect the unique index.
+            following.asReversed().forEach { dao.setPosition(it.id, it.position + 1) }
+            insertion
+        }
+        val page = PageRow(id(), documentId, position, sourceAssetId, pdfPageIndex)
+        dao.insertPage(page)
+        val inherited = if (asset.kind == "IMAGE") defaultSize(documentId)?.let { SizeOrientation.matching(it, width, height) } else null
+        val geometry = GeometryRow(id(), page.id, width, height, "{\"type\":\"identity\"}",
+            physicalWidthMm ?: inherited?.width, physicalHeightMm ?: inherited?.height,
+            if (physicalWidthMm != null) "PDF" else if (inherited != null) "USER_DEFAULT" else "UNKNOWN")
+        dao.insertGeometry(geometry.workingGrid())
+        val revision = EditRevisionRow(id(), page.id, geometry.id, createdAt = now())
+        dao.insertRevision(revision)
+        dao.insertHead(PageHeadRow(page.id, revision.id))
+        dao.touch(documentId, now())
+        return page to revision.id
     }
 
     suspend fun rename(documentId: String, name: String) {
@@ -279,20 +295,28 @@ class DocumentRepository internal constructor(private val db: ScanDatabase, priv
     }
 
     /** Explicit batch confirmation, with optimistic checks and no overwrite of active drafts. */
-    suspend fun setPhysicalSizes(documentId:String,expected:Map<String,String>,size:MmSize?,onlyUnknown:Boolean) = db.withTransaction {
-        require(expected.isNotEmpty())
-        for((pageId,revisionId) in expected){
-            val snap=renderSnapshot(pageId)
-            require(snap.page.documentId==documentId)
-            if(snap.revision.id!=revisionId)throw EditConflictException()
-            if(onlyUnknown && snap.geometry.physicalWidthMm!=null)continue
-            if(dao.draft(pageId)!=null)throw EditConflictException()
-            val draft=beginDraft(pageId)
-            // Batch sizes follow each page's own orientation so landscape pages never inherit portrait A4.
-            val next=savePhysicalSize(draft,size?.let{SizeOrientation.matching(it,snap.geometry.width,snap.geometry.height)})
-            if(next==draft)discardDraft(pageId,draft.token,draft.generation)
-            else commitDraft(pageId,next.token,next.generation)
+    suspend fun setPhysicalSizes(documentId:String,expected:Map<String,String>,size:MmSize?,onlyUnknown:Boolean) {
+        val committed = db.withTransaction {
+            require(expected.isNotEmpty())
+            val updated = mutableListOf<Pair<String, String>>()
+            for((pageId,revisionId) in expected){
+                val snap=renderSnapshot(pageId)
+                require(snap.page.documentId==documentId)
+                if(snap.revision.id!=revisionId)throw EditConflictException()
+                if(onlyUnknown && snap.geometry.physicalWidthMm!=null)continue
+                if(dao.draft(pageId)!=null)throw EditConflictException()
+                val draft=beginDraft(pageId)
+                // Batch sizes follow each page's own orientation so landscape pages never inherit portrait A4.
+                val next=savePhysicalSize(draft,size?.let{SizeOrientation.matching(it,snap.geometry.width,snap.geometry.height)})
+                if(next==draft)discardDraft(pageId,draft.token,draft.generation)
+                else {
+                    val rev = commitDraftInTx(pageId,next.token,next.generation)
+                    updated.add(pageId to rev.id)
+                }
+            }
+            updated
         }
+        notifyPagesCommitted(committed)
     }
 
     /** Physical metadata changes preserve pixel geometry, restoration and mask; new immutable IDs. */
@@ -339,9 +363,11 @@ class DocumentRepository internal constructor(private val db: ScanDatabase, priv
         expectedRevisionId: String,
         row: RestorationRow,
         mask: MaskRow?
-    ) = db.withTransaction {
+    ): EditRevisionRow = db.withTransaction {
         val applied = applyRestorationCandidate(draft, expectedRevisionId, row, mask)
-        commitDraft(applied.pageId, applied.token, applied.generation)
+        commitDraftInTx(applied.pageId, applied.token, applied.generation)
+    }.also { revision ->
+        thumbnailLifecycle?.onPageCommitted(draft.pageId, revision.id)
     }
 
     /** Stage a result against the exact draft that initiated processing, without advancing the head. */
@@ -518,19 +544,23 @@ class DocumentRepository internal constructor(private val db: ScanDatabase, priv
 
     suspend fun commitDraft(pageId: String, token: String, expectedGeneration: Long): EditRevisionRow =
         db.withTransaction {
-            val draft = requireDraft(pageId, token, expectedGeneration)
-            val head = checkNotNull(dao.head(pageId))
-            if (head.generation != draft.baseGeneration || head.revisionId != draft.baseRevisionId)
-                throw EditConflictException()
-            val revision = checkNotNull(dao.revision(draft.workingRevisionId))
-            validate(revision)
-            if (dao.advanceHead(pageId, draft.baseGeneration, revision.id) != 1) throw EditConflictException()
-            check(dao.deleteDraft(pageId, token, expectedGeneration) == 1)
-            dao.touch(checkNotNull(dao.page(pageId)).documentId, now())
-            revision
+            commitDraftInTx(pageId, token, expectedGeneration)
         }.also { revision ->
             thumbnailLifecycle?.onPageCommitted(pageId, revision.id)
         }
+
+    private suspend fun commitDraftInTx(pageId: String, token: String, expectedGeneration: Long): EditRevisionRow {
+        val draft = requireDraft(pageId, token, expectedGeneration)
+        val head = checkNotNull(dao.head(pageId))
+        if (head.generation != draft.baseGeneration || head.revisionId != draft.baseRevisionId)
+            throw EditConflictException()
+        val revision = checkNotNull(dao.revision(draft.workingRevisionId))
+        validate(revision)
+        if (dao.advanceHead(pageId, draft.baseGeneration, revision.id) != 1) throw EditConflictException()
+        check(dao.deleteDraft(pageId, token, expectedGeneration) == 1)
+        dao.touch(checkNotNull(dao.page(pageId)).documentId, now())
+        return revision
+    }
 
     suspend fun discardDraft(pageId: String, token: String, expectedGeneration: Long) =
         db.withTransaction {
