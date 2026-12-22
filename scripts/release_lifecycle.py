@@ -133,6 +133,8 @@ MAPPING_MANIFEST = "\n<!-- private-mapping-archive-v1\n"
 
 
 def managed_tag(prefix, tag):
+    if not isinstance(tag, str):
+        return None
     match = re.fullmatch(re.escape(prefix) + r"-(main|pr-[1-9][0-9]*|dev)(?:-vc([1-9][0-9]*))?", tag)
     return match if match and not (match[1] == "dev" and match[2]) else None
 
@@ -143,8 +145,10 @@ def releases(repo, token):
 
 
 def _extract_manifest(release, marker):
-    body = release.get("body") or ""
-    if marker not in body or not body.endswith("\n-->"):
+    if not isinstance(release, dict):
+        return None
+    body = release.get("body")
+    if not isinstance(body, str) or marker not in body or not body.endswith("\n-->"):
         return None
     try:
         data = json.loads(body.split(marker)[-1][:-4])
@@ -287,62 +291,120 @@ def plan(inventory, prefix, get_pr, contains, now, run_finished=lambda url: Fals
                 yield release, "hold", "PR closure age or merge status unconfirmed"
 
 
-def mapping_complete(release, prefix, *, draft=False):
-    if prefix not in MAPPING_PRODUCTS:
+def _is_strict_int(value):
+    return type(value) is int
+
+
+def _valid_asset_meta(meta):
+    if not isinstance(meta, dict) or set(meta) != {"size", "sha256"}:
         return False
-    match = managed_tag(prefix, release.get("tag_name") or "")
+    size = meta.get("size")
+    digest = meta.get("sha256")
+    return _is_strict_int(size) and size > 0 and isinstance(digest, str) and bool(DIGEST.fullmatch(digest))
+
+
+def _verified_mapping_identity(release, prefix, *, draft=False):
+    if not isinstance(release, dict) or prefix not in MAPPING_PRODUCTS:
+        return None
+    match = managed_tag(prefix, release.get("tag_name"))
     data = mapping_manifest(release)
-    if not match or not match[2] or not data:
-        return False
+    if not match or not match[2] or not isinstance(data, dict):
+        return None
     channel, code = match.groups()
-    source, product, asset_prefix, apk_prefix, variant = MAPPING_PRODUCTS[prefix]
-    if channel == "dev" or release.get("draft") is not draft or (not draft and not release.get("published_at")):
-        return False
+    source, product, _, apk_prefix, variant = MAPPING_PRODUCTS[prefix]
+    published_at = release.get("published_at")
+    if (
+        channel == "dev"
+        or release.get("draft") is not draft
+        or (not draft and (not isinstance(published_at, str) or not published_at.strip()))
+        or release.get("prerelease") is not (channel != "main")
+    ):
+        return None
     expected_ref = "refs/heads/main" if channel == "main" else f"refs/pull/{channel[3:]}/merge"
     expected_retention = MAPPING_RETENTION_DAYS["main" if channel == "main" else "pr"]
     expected_apk_tag = f"{apk_prefix}-{channel}-vc{code}"
     expected_apk_filename = f"{PRODUCTS[apk_prefix][2]}-release.apk"
+    version_code = data.get("version_code")
+    retention_days = data.get("retention_days")
+    apk_sha256 = data.get("apk_sha256")
+    source_sha = data.get("source_sha")
+    build_sha = data.get("build_sha")
+    version_name = data.get("version_name")
+    built_at = data.get("built_at")
+    run_url = data.get("run_url")
     if (
         data.get("source_repo") != source
         or data.get("ref") != expected_ref
         or data.get("variant") != variant
-        or data.get("version_code") != int(code)
+        or not _is_strict_int(version_code)
+        or version_code != int(code)
         or data.get("signing") != "fixed"
         or data.get("apk_release_tag") != expected_apk_tag
         or data.get("apk_filename") != expected_apk_filename
-        or not DIGEST.fullmatch(data.get("apk_sha256") or "")
-        or data.get("retention_days") != expected_retention
-        or not SHA.fullmatch(data.get("source_sha") or "")
-        or not SHA.fullmatch(data.get("build_sha") or "")
-        or (channel == "main" and data["source_sha"] != data["build_sha"])
-        or not data.get("version_name")
-        or timestamp(data.get("built_at")) == datetime.max.replace(tzinfo=timezone.utc)
+        or not isinstance(apk_sha256, str)
+        or not DIGEST.fullmatch(apk_sha256)
+        or not _is_strict_int(retention_days)
+        or retention_days != expected_retention
+        or not isinstance(source_sha, str)
+        or not SHA.fullmatch(source_sha)
+        or not isinstance(build_sha, str)
+        or not SHA.fullmatch(build_sha)
+        or (channel == "main" and source_sha != build_sha)
+        or not isinstance(version_name, str)
+        or not version_name.strip()
+        or not isinstance(built_at, str)
+        or timestamp(built_at) == datetime.max.replace(tzinfo=timezone.utc)
+        or not isinstance(run_url, str)
         or not re.fullmatch(
             rf"https://github\.com/{re.escape(source)}/actions/runs/[1-9][0-9]*",
-            data.get("run_url") or "",
+            run_url,
         )
-        or release.get("prerelease") is not (channel != "main")
     ):
-        return False
-    built = timestamp(data["built_at"])
-    title = release_title(product, channel, code, data["source_sha"], built)
+        return None
+    built = timestamp(built_at)
+    title = release_title(product, channel, code, source_sha, built)
     if release.get("name") != title:
+        return None
+    return data, channel, code
+
+
+def mapping_identity_matches(release, prefix, *, draft=False):
+    return _verified_mapping_identity(release, prefix, draft=draft) is not None
+
+
+def mapping_complete(release, prefix, *, draft=False):
+    verified = _verified_mapping_identity(release, prefix, draft=draft)
+    if verified is None:
         return False
-    assets = release.get("assets") or []
-    expected = data.get("assets") or {}
+    data, _, _ = verified
+    _, _, asset_prefix, _, _ = MAPPING_PRODUCTS[prefix]
+    assets = release.get("assets")
+    expected = data.get("assets")
     mapping_name = f"{asset_prefix}.txt"
     metadata_name = f"{asset_prefix}-metadata.json"
     checksum_name = f"{asset_prefix}-sha256.txt"
     names = {mapping_name, metadata_name, checksum_name}
-    if set(expected) != names or {a.get("name") for a in assets} != names or len(assets) != 3:
+    if (
+        not isinstance(assets, list)
+        or not isinstance(expected, dict)
+        or len(assets) != 3
+        or set(expected) != names
+    ):
+        return False
+    if any(not isinstance(asset, dict) or not isinstance(asset.get("name"), str) for asset in assets):
+        return False
+    if {asset["name"] for asset in assets} != names:
         return False
     for asset in assets:
-        meta = expected[asset["name"]]
+        meta = expected.get(asset["name"])
+        if not _valid_asset_meta(meta):
+            return False
+        asset_size = asset.get("size")
         if (
-            not DIGEST.fullmatch(meta.get("sha256") or "")
-            or asset.get("state") != "uploaded"
-            or asset.get("size", 0) <= 0
-            or asset["size"] != meta.get("size")
+            asset.get("state") != "uploaded"
+            or not _is_strict_int(asset_size)
+            or asset_size <= 0
+            or asset_size != meta["size"]
             or asset.get("digest") != "sha256:" + meta["sha256"]
         ):
             return False
@@ -359,50 +421,62 @@ def mapping_complete(release, prefix, *, draft=False):
 
 
 def plan_mappings(inventory, prefix, now, run_finished=lambda url: False):
-    source, _, _, apk_prefix, _ = MAPPING_PRODUCTS[prefix]
+    _, _, _, apk_prefix, _ = MAPPING_PRODUCTS[prefix]
     live_apk_tags = {
         release.get("tag_name")
         for release in inventory
-        if managed_tag(apk_prefix, release.get("tag_name") or "")
+        if isinstance(release, dict) and managed_tag(apk_prefix, release.get("tag_name"))
     }
     recognized = []
     valid_main = []
     for release in inventory:
-        match = managed_tag(prefix, release.get("tag_name") or "")
+        if not isinstance(release, dict):
+            continue
+        match = managed_tag(prefix, release.get("tag_name"))
         if not match:
             continue
         channel, code = match.groups()
         recognized.append((release, channel, int(code) if code else None))
-        if channel == "main" and code and mapping_complete(release, prefix):
-            valid_main.append((int(code), release["id"], mapping_manifest(release)))
+        release_id = release.get("id")
+        if channel == "main" and code and _is_strict_int(release_id) and mapping_complete(release, prefix):
+            valid_main.append((int(code), release_id, mapping_manifest(release)))
     valid_main.sort(reverse=True)
     main_floor_ids = {item[1] for item in valid_main[:2]}
 
     for release, channel, code in recognized:
-        data = mapping_manifest(release)
-        if release.get("draft"):
-            if (
-                code
-                and data
-                and data.get("source_repo") == source
-                and timestamp(data.get("staged_at")) <= now - timedelta(days=1)
-                and run_finished(data.get("run_url") or "")
-            ):
-                yield release, "delete", "owned mapping draft older than 24 hours and originating run completed"
+        release_id = release.get("id")
+        if not _is_strict_int(release_id):
+            yield release, "hold", "mapping release id unconfirmed"
+            continue
+        if release.get("draft") is True:
+            verified_draft = _verified_mapping_identity(release, prefix, draft=True)
+            if verified_draft is not None:
+                data, _, _ = verified_draft
+                staged_at = data.get("staged_at")
+                if (
+                    isinstance(staged_at, str)
+                    and timestamp(staged_at) <= now - timedelta(days=1)
+                    and run_finished(data["run_url"])
+                ):
+                    yield release, "delete", "owned mapping draft older than 24 hours and originating run completed"
+                else:
+                    yield release, "hold", "mapping draft age or completed run unconfirmed"
             else:
-                yield release, "hold", "mapping draft ownership, age or completed run unconfirmed"
+                yield release, "hold", "mapping draft ownership or tag metadata consistency unconfirmed"
         elif not mapping_complete(release, prefix):
             yield release, "hold", "mapping archive integrity unconfirmed"
         elif f"{apk_prefix}-{channel}-vc{code}" in live_apk_tags:
             yield release, "keep", "corresponding APK release is still retained"
         elif channel == "main":
-            if release["id"] in main_floor_ids:
+            data = mapping_manifest(release)
+            if release_id in main_floor_ids:
                 yield release, "keep", "among two newest verified main mapping archives"
             elif timestamp(data["built_at"]) <= now - timedelta(days=MAPPING_RETENTION_DAYS["main"]):
                 yield release, "delete", "main mapping retention window (90 days) expired"
             else:
                 yield release, "keep", "within 90-day main mapping retention window"
         else:
+            data = mapping_manifest(release)
             if timestamp(data["built_at"]) <= now - timedelta(days=MAPPING_RETENTION_DAYS["pr"]):
                 yield release, "delete", "PR mapping retention window (30 days) expired"
             else:
@@ -410,6 +484,8 @@ def plan_mappings(inventory, prefix, now, run_finished=lambda url: False):
 
 
 def timestamp(value):
+    if not isinstance(value, str):
+        return datetime.max.replace(tzinfo=timezone.utc)
     try:
         return datetime.fromisoformat(value.replace("Z", "+00:00")).astimezone(timezone.utc)
     except (AttributeError, ValueError, TypeError):
@@ -444,11 +520,13 @@ def sweep(prefix, source, source_token, *, dry_run, channel=None, list_candidate
         return contains_commit(source, source_token, base, head)
 
     def run_finished(url):
+        if not isinstance(url, str):
+            return False
         match = re.fullmatch(rf"https://github\.com/{re.escape(source)}/actions/runs/([1-9][0-9]*)", url)
         if not match:
             return False
         run = api(f"repos/{source}/actions/runs/{match[1]}", source_token, missing_ok=True)
-        return bool(run and run.get("status") == "completed")
+        return bool(isinstance(run, dict) and run.get("status") == "completed")
 
     def snapshot():
         now = datetime.now(timezone.utc)

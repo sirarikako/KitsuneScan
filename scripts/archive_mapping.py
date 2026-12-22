@@ -28,6 +28,7 @@ from release_lifecycle import (
     error_message,
     managed_tag,
     mapping_complete,
+    mapping_identity_matches,
     mapping_manifest,
     release_title,
 )
@@ -342,7 +343,7 @@ def publish_private_mapping(
             return request(path, method=method, extra=("--input", str(payload)))
 
         rows = inventory()
-        existing = [r for r in rows if r.get("tag_name") == tag]
+        existing = [r for r in rows if isinstance(r, dict) and r.get("tag_name") == tag]
         if existing:
             if len(existing) != 1:
                 raise LifecycleError(f"Ambiguous mapping releases for {tag}")
@@ -353,14 +354,20 @@ def publish_private_mapping(
             if mapping_complete(release, tag_prefix):
                 print(f"Private mapping archive already verified: {tag}")
                 return True
-            if release.get("draft") is not True or stored.get("assets") != assets:
+            if (
+                release.get("draft") is not True
+                or not mapping_identity_matches(release, tag_prefix, draft=True)
+                or stored.get("assets") != assets
+            ):
                 raise LifecycleError(f"Inconsistent existing mapping archive for {tag}")
         else:
             release = None
 
         complete_channel: list[tuple[int, str]] = []
         for candidate in rows:
-            match = managed_tag(tag_prefix, candidate.get("tag_name") or "")
+            if not isinstance(candidate, dict):
+                continue
+            match = managed_tag(tag_prefix, candidate.get("tag_name"))
             if not match or match[1] != channel or not match[2]:
                 continue
             if mapping_complete(candidate, tag_prefix):
@@ -396,11 +403,20 @@ def publish_private_mapping(
                     make_latest="false",
                 ),
             )
-        endpoint = f"{root}/releases/{int(release['id'])}"
+        if not isinstance(release, dict) or type(release.get("id")) is not int or not isinstance(release.get("upload_url"), str):
+            raise LifecycleError(f"Unexpected private mapping release payload for {tag}")
+        endpoint = f"{root}/releases/{release['id']}"
         upload_url = release["upload_url"].split("{", 1)[0]
-        if upload_url != f"https://uploads.github.com/{root}/releases/{int(release['id'])}/assets":
+        if upload_url != f"https://uploads.github.com/{root}/releases/{release['id']}/assets":
             raise LifecycleError("Unexpected private mapping asset upload endpoint")
-        existing_assets = {a["name"]: a for a in release.get("assets", [])}
+        raw_assets = release.get("assets")
+        if raw_assets is None:
+            raw_assets = []
+        if not isinstance(raw_assets, list) or any(
+            not isinstance(a, dict) or not isinstance(a.get("name"), str) for a in raw_assets
+        ):
+            raise LifecycleError(f"Inconsistent draft mapping assets for {tag}")
+        existing_assets = {a["name"]: a for a in raw_assets}
         for name, meta in assets.items():
             if name in existing_assets:
                 asset = existing_assets[name]
@@ -409,9 +425,9 @@ def publish_private_mapping(
                     meta["size"],
                     "sha256:" + meta["sha256"],
                 ):
-                    if asset.get("state") != "starter" or asset.get("size") != 0:
+                    if asset.get("state") != "starter" or asset.get("size") != 0 or type(asset.get("id")) is not int:
                         raise LifecycleError(f"Draft mapping asset requires reconciliation for {tag}")
-                    request(f"{root}/releases/assets/{int(asset['id'])}", method="DELETE", missing_ok=True)
+                    request(f"{root}/releases/assets/{asset['id']}", method="DELETE", missing_ok=True)
                 else:
                     continue
             request(

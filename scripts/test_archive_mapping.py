@@ -462,6 +462,155 @@ class ArchiveMappingTest(unittest.TestCase):
                 runner=self.github,
             )
 
+    def _clone_with_manifest(self, base: dict, meta_patch: dict | None = None, release_patch: dict | None = None) -> dict:
+        row = json.loads(json.dumps(base))
+        if meta_patch is not None:
+            header = row["body"].split(life.MAPPING_MANIFEST)[0]
+            meta = life.mapping_manifest(row)
+            meta.update(meta_patch)
+            row["body"] = header + life.MAPPING_MANIFEST + json.dumps(meta, sort_keys=True) + "\n-->"
+        if release_patch:
+            row.update(release_patch)
+        return row
+
+    def test_draft_ownership_consistency_and_incomplete_draft_cleanup(self) -> None:
+        # Simulate an incomplete draft (fails on second asset, leaving only 1 of 3 assets uploaded).
+        self.github.fail_asset = "-metadata.json"
+        with self.assertRaisesRegex(life.LifecycleError, "503"):
+            self._publish_mapping(channel="pr-9", code=30, built_at="2026-12-20T00:00:00Z")
+        self.github.fail_asset = ""
+        incomplete_draft = self.github.releases[-1]
+        self.assertEqual(len(incomplete_draft["assets"]), 1)
+
+        now = life.timestamp("2026-12-22T00:00:00Z")
+        valid_expired_1_asset = self._clone_with_manifest(
+            incomplete_draft, {"staged_at": "2026-12-20T00:00:00Z"}
+        )
+        valid_expired_0_assets = self._clone_with_manifest(
+            valid_expired_1_asset, release_patch={"id": 901, "assets": []}
+        )
+
+        # Valid expired incomplete drafts (0 or 1 asset) MUST still be eligible for deletion.
+        for label, row in (("1-asset", valid_expired_1_asset), ("0-assets", valid_expired_0_assets)):
+            with self.subTest(valid_draft=label):
+                decision = next(life.plan_mappings([row], "app-qnn-mapping", now, lambda _: True))[1]
+                self.assertEqual(decision, "delete")
+
+        # Exact reproduced bug: tag claims main-vc99 while metadata belongs to PR #9 / vc30 -> MUST hold.
+        mismatched_cases = [
+            ("repro-main-vc99-tag-with-pr9-vc30-meta", {}, {"tag_name": "app-qnn-mapping-main-vc99"}),
+            ("channel-ref-mismatch", {"ref": "refs/pull/8/merge"}, {}),
+            ("main-ref-on-pr-tag", {"ref": "refs/heads/main"}, {}),
+            ("version-code-mismatch", {"version_code": 31}, {}),
+            ("version-code-string", {"version_code": "30"}, {}),
+            ("version-code-bool", {"version_code": True}, {}),
+            ("variant-mismatch", {"variant": "standardRelease"}, {}),
+            ("apk-release-tag-mismatch", {"apk_release_tag": "app-qnn-pr-8-vc30"}, {}),
+            ("apk-filename-mismatch", {"apk_filename": "kitsunescan-standard-release.apk"}, {}),
+            ("signing-mismatch", {"signing": "ephemeral"}, {}),
+            ("retention-mismatch", {"retention_days": 90}, {}),
+            ("prerelease-mismatch", {}, {"prerelease": False}),
+            ("title-mismatch", {}, {"name": "Unrelated Draft Title"}),
+            ("missing-apk-release-tag", {"apk_release_tag": None}, {}),
+            ("invalid-staged-at-type", {"staged_at": 12345}, {}),
+        ]
+        for label, meta_patch, release_patch in mismatched_cases:
+            with self.subTest(mismatch=label):
+                bad = self._clone_with_manifest(valid_expired_1_asset, meta_patch, release_patch)
+                decision = next(life.plan_mappings([bad], "app-qnn-mapping", now, lambda _: True))[1]
+                self.assertEqual(decision, "hold")
+
+    def test_malformed_mapping_metadata_holds_without_crashing_cleanup_or_publish(self) -> None:
+        self._publish_mapping(channel="main", code=10, built_at="2026-01-01T00:00:00Z")
+        self._publish_mapping(channel="main", code=11, built_at="2026-02-01T00:00:00Z")
+        self._publish_mapping(channel="main", code=12, built_at="2026-03-01T00:00:00Z")
+        self._publish_mapping(channel="main", code=13, built_at="2026-04-01T00:00:00Z")
+        self._publish_mapping(channel="pr-5", code=20, built_at="2026-11-01T00:00:00Z")
+        self._publish_mapping(channel="pr-6", code=21, built_at="2026-12-10T00:00:00Z")
+        base_valid = self.github.releases[0]
+        base_assets = life.mapping_manifest(base_valid)["assets"]
+        mapping_name = "kitsunescan-qnn-release-mapping.txt"
+
+        malformed_variants = [
+            ("null-asset-meta", {"assets": {**base_assets, mapping_name: None}}, {}),
+            ("assets-manifest-null", {"assets": None}, {}),
+            ("assets-manifest-list", {"assets": list(base_assets.keys())}, {}),
+            ("asset-size-null", {"assets": {**base_assets, mapping_name: {"size": None, "sha256": "a" * 64}}}, {}),
+            ("asset-size-bool", {"assets": {**base_assets, mapping_name: {"size": True, "sha256": "a" * 64}}}, {}),
+            ("asset-sha-int", {"assets": {**base_assets, mapping_name: {"size": 10, "sha256": 123}}}, {}),
+            ("apk-sha-list", {"apk_sha256": ["a" * 64]}, {}),
+            ("source-sha-int", {"source_sha": 42}, {}),
+            ("run-url-dict", {"run_url": {"url": "x"}}, {}),
+            ("built-at-int", {"built_at": 1700000000}, {}),
+            ("version-code-str", {"version_code": "10"}, {}),
+            ("version-name-list", {"version_name": ["0.1.0"]}, {}),
+            ("release-assets-none", {}, {"assets": None}),
+            ("release-assets-contain-null", {}, {"assets": [None, None, None]}),
+            ("release-asset-unhashable-name", {}, {"assets": [{"name": ["bad"], "state": "uploaded", "size": 1}, {}, {}]}),
+            ("release-asset-size-str", {}, {"assets": [{**a, "size": "123"} for a in base_valid["assets"]]}),
+            ("release-body-non-str", None, {"body": 12345}),
+            ("release-missing-id", None, {"id": None}),
+        ]
+
+        corrupted_rows = []
+        base_built = life.timestamp("2026-01-01T00:00:00Z")
+        for idx, (label, meta_patch, release_patch) in enumerate(malformed_variants, start=500):
+            tag = f"app-qnn-mapping-main-vc{idx}"
+            title = life.release_title("KitsuneScan QNN Mapping", "main", idx, "a" * 40, base_built)
+            patch_rel = {"id": idx, "tag_name": tag, "name": title, **release_patch}
+            if meta_patch is not None:
+                # Keep tag, title, and version_code aligned so asset-malformed cases actually reach asset checks.
+                patched_meta = {
+                    "version_code": idx,
+                    "apk_release_tag": f"app-qnn-main-vc{idx}",
+                    **meta_patch,
+                }
+                row = self._clone_with_manifest(base_valid, patched_meta, patch_rel)
+            else:
+                row = self._clone_with_manifest(base_valid, None, patch_rel)
+            with self.subTest(malformed=label):
+                if label in (
+                    "null-asset-meta",
+                    "assets-manifest-null",
+                    "assets-manifest-list",
+                    "asset-size-null",
+                    "asset-size-bool",
+                    "asset-sha-int",
+                    "release-assets-none",
+                    "release-assets-contain-null",
+                    "release-asset-unhashable-name",
+                    "release-asset-size-str",
+                ):
+                    self.assertTrue(life.mapping_identity_matches(row, "app-qnn-mapping"))
+                self.assertFalse(life.mapping_complete(row, "app-qnn-mapping"))
+            corrupted_rows.append((tag, row))
+
+        # Keep vc10 live via APK release to verify live-APK protection alongside malformed rows.
+        live_apk = {"tag_name": "app-qnn-main-vc10", "id": 9999}
+        mixed_inventory = list(self.github.releases) + [row for _, row in corrupted_rows] + [live_apk, "non-dict-noise"]
+        now = life.timestamp("2026-12-22T00:00:00Z")
+        decisions = {
+            r["tag_name"]: action
+            for r, action, _ in life.plan_mappings(mixed_inventory, "app-qnn-mapping", now)
+        }
+
+        # Every malformed row must cleanly enter 'hold' without interrupting normal rows.
+        for tag, _ in corrupted_rows:
+            self.assertEqual(decisions[tag], "hold")
+        self.assertEqual(decisions["app-qnn-mapping-main-vc10"], "keep")    # corresponding APK live
+        self.assertEqual(decisions["app-qnn-mapping-main-vc11"], "delete")  # >90d, not in 2 newest, APK gone
+        self.assertEqual(decisions["app-qnn-mapping-main-vc12"], "keep")    # >90d, 2-newest main floor
+        self.assertEqual(decisions["app-qnn-mapping-main-vc13"], "keep")    # >90d, 2-newest main floor
+        self.assertEqual(decisions["app-qnn-mapping-pr-5-vc20"], "delete")  # >30d, APK gone
+        self.assertEqual(decisions["app-qnn-mapping-pr-6-vc21"], "keep")    # within 30d
+
+        # Publishing a new version must succeed even when malformed historical releases exist in inventory,
+        # while a versionCode conflict on an existing malformed release MUST still fail without overwriting.
+        self.github.releases.extend(row for _, row in corrupted_rows if row.get("id") is not None)
+        self.assertTrue(self._publish_mapping(channel="main", code=600, built_at="2026-12-22T00:00:00Z"))
+        with self.assertRaisesRegex(life.LifecycleError, "conflict"):
+            self._publish_mapping(channel="main", code=500, built_at="2026-12-22T00:00:00Z")
+
 
 if __name__ == "__main__":
     unittest.main()
