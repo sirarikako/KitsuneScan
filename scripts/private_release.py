@@ -98,6 +98,12 @@ def publish_private_release(
         assets = {**hashes, checksum_name: asset_metadata(stage / checksum_name)}
         staged_at = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
         metadata = dict(identity, run_url=run_url, built_at=built_at, staged_at=staged_at, assets=assets)
+        if mapping_release_tag:
+            expected_mapping_tag = f"{tag_prefix}-mapping-{channel}-vc{code}"
+            if mapping_release_tag != expected_mapping_tag:
+                raise LifecycleError(
+                    f"Invalid mapping release tag {mapping_release_tag!r}; expected {expected_mapping_tag!r}"
+                )
         mapping_line = (
             f"- R8 Mapping archive: https://github.com/{repo}/releases/tag/{mapping_release_tag}\n"
             if mapping_release_tag

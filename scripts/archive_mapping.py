@@ -34,6 +34,12 @@ from release_lifecycle import (
 from verify_apk_packaging import dex_hashes
 
 ALLOWED_VARIANTS = frozenset({"standardRelease", "qnnRelease"})
+SAFE_BASENAME_RE = re.compile(r"^[A-Za-z0-9._-]+$")
+
+
+def _validate_safe_basename(name: str, label: str) -> None:
+    if not name or name in (".", "..") or ".." in name or not SAFE_BASENAME_RE.fullmatch(name):
+        raise LifecycleError(f"Invalid {label} filename: {name!r}")
 
 
 def file_metadata(path: Path) -> dict[str, object]:
@@ -97,6 +103,11 @@ def stage_mapping_bundle(
     """Validate mapping.txt and delivered APK, then write mapping, metadata JSON, and SHA-256 checksums."""
     if variant not in ALLOWED_VARIANTS:
         raise LifecycleError(f"Unsupported mapping variant {variant!r}; expected one of {sorted(ALLOWED_VARIANTS)}")
+    _validate_safe_basename(mapping_name, "mapping_name")
+    _validate_safe_basename(metadata_name, "metadata_name")
+    _validate_safe_basename(checksum_name, "checksum_name")
+    if len({mapping_name, metadata_name, checksum_name}) != 3:
+        raise LifecycleError("mapping_name, metadata_name, and checksum_name must be distinct")
     if not SHA.fullmatch(git_sha) or not SHA.fullmatch(build_sha):
         raise LifecycleError("Mapping archival requires valid 40-character git_sha and build_sha")
     if not re.fullmatch(r"[1-9][0-9]*", str(version_code)) or not version_name.strip():
@@ -347,16 +358,26 @@ def publish_private_mapping(
         else:
             release = None
 
+        complete_channel: list[tuple[int, str]] = []
         for candidate in rows:
             match = managed_tag(tag_prefix, candidate.get("tag_name") or "")
-            if not match or match[1] != channel:
+            if not match or match[1] != channel or not match[2]:
                 continue
-            if match[2] and mapping_complete(candidate, tag_prefix):
+            if mapping_complete(candidate, tag_prefix):
+                prev_code = int(match[2])
+                if prev_code > code:
+                    raise LifecycleError(f"Stale build for {tag}; existing mapping archive retained")
                 previous = mapping_manifest(candidate)
-                if int(match[2]) > code or (
-                    not prerelease
-                    and not contains_commit(source_repo, source_token, previous["build_sha"], build_sha, runner=runner)
-                ):
+                complete_channel.append((prev_code, previous["build_sha"]))
+
+        if not prerelease and complete_channel:
+            complete_channel.sort(reverse=True)
+            checked_shas: set[str] = set()
+            for _, prev_sha in complete_channel[:2]:
+                if prev_sha in checked_shas:
+                    continue
+                checked_shas.add(prev_sha)
+                if not contains_commit(source_repo, source_token, prev_sha, build_sha, runner=runner):
                     raise LifecycleError(f"Stale build for {tag}; existing mapping archive retained")
 
         eligible()

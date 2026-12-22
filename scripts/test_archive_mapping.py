@@ -267,6 +267,201 @@ class ArchiveMappingTest(unittest.TestCase):
         }
         self.assertEqual(decisions_with_live_apk["app-qnn-mapping-main-vc10"], "keep")
 
+    def test_mapping_two_newest_main_floor_draft_cleanup_and_fail_closed_hold(self) -> None:
+        # Both vc10 and vc11 are >90 days old with no live APK; only vc10 (3rd newest) may expire,
+        # while vc11 and vc12 (both >90 days old) MUST stay kept as the 2 newest verified main mappings.
+        self._publish_mapping(channel="main", code=10, built_at="2026-01-01T00:00:00Z")
+        self._publish_mapping(channel="main", code=11, built_at="2026-02-01T00:00:00Z")
+        self._publish_mapping(channel="main", code=12, built_at="2026-03-01T00:00:00Z")
+
+        # Tampered digest & unversioned legacy tag must fail closed to 'hold'.
+        self._publish_mapping(channel="main", code=13, built_at="2026-01-05T00:00:00Z")
+        tampered = self.github.releases[-1]
+        tampered["assets"][0]["digest"] = "sha256:" + "0" * 64
+        self.github.releases.append({"tag_name": "app-qnn-mapping-main", "id": 500, "draft": False, "body": ""})
+
+        now = life.timestamp("2026-12-22T00:00:00Z")
+        decisions = {
+            r["tag_name"]: action
+            for r, action, _ in life.plan_mappings(self.github.releases, "app-qnn-mapping", now)
+        }
+        self.assertEqual(decisions["app-qnn-mapping-main-vc10"], "delete")
+        self.assertEqual(decisions["app-qnn-mapping-main-vc11"], "keep")
+        self.assertEqual(decisions["app-qnn-mapping-main-vc12"], "keep")
+        self.assertEqual(decisions["app-qnn-mapping-main-vc13"], "hold")
+        self.assertEqual(decisions["app-qnn-mapping-main"], "hold")
+
+        # Abandoned draft cleanup checks age >= 24h, completed run, and source_repo ownership.
+        self.github.fail_publish = True
+        with self.assertRaisesRegex(life.LifecycleError, "503"):
+            self._publish_mapping(channel="pr-9", code=30, built_at="2026-12-20T00:00:00Z")
+        self.github.fail_publish = False
+        draft = self.github.releases[-1]
+        header = draft["body"].split(life.MAPPING_MANIFEST)[0]
+        meta = life.mapping_manifest(draft)
+
+        def draft_decision(staged_at: str | None, finished: bool, source_repo: str = "sirarikako/KitsuneScan") -> str:
+            mutated = dict(meta, staged_at=staged_at, source_repo=source_repo)
+            draft["body"] = header + life.MAPPING_MANIFEST + json.dumps(mutated, sort_keys=True) + "\n-->"
+            return next(
+                action
+                for r, action, _ in life.plan_mappings([draft], "app-qnn-mapping", now, lambda _: finished)
+                if r is draft
+            )
+
+        self.assertEqual(draft_decision(None, True), "hold")
+        self.assertEqual(draft_decision("2026-12-21T23:00:00Z", True), "hold")
+        self.assertEqual(draft_decision("2026-12-20T00:00:00Z", False), "hold")
+        self.assertEqual(draft_decision("2026-12-20T00:00:00Z", True, source_repo="other/repo"), "hold")
+        self.assertEqual(draft_decision("2026-12-20T00:00:00Z", True), "delete")
+
+    def test_private_mapping_bounds_compare_calls_and_enforces_stale_and_security_checks(self) -> None:
+        # Publish 6 historical main mapping archives with distinct SHAs.
+        for idx in range(1, 7):
+            sha = f"{idx:040x}"
+            self._publish_mapping(channel="main", code=100 + idx, sha=sha)
+
+        # Publishing vc107 must issue at most 2 /compare checks against the 2 newest main builds (not 6),
+        # plus 1 /compare in eligible() if tip != sha (here tip == sha so 0 in eligible()).
+        self.github.calls.clear()
+        self._publish_mapping(channel="main", code=107, sha=f"{7:040x}")
+        compare_calls = [path for _, path in self.github.calls if "/compare/" in path]
+        self.assertLessEqual(len(compare_calls), 2)
+
+        # Stale lower versionCode must be rejected.
+        with self.assertRaisesRegex(life.LifecycleError, "Stale"):
+            self._publish_mapping(channel="main", code=100, sha=f"{8:040x}")
+
+        # Non-descendant main commit must be rejected.
+        orig_runner = self.github
+
+        def diverged_compare(cmd, env):
+            if "/compare/" in cmd[4]:
+                return subprocess.CompletedProcess(
+                    cmd, 0, json.dumps({"status": "diverged", "merge_base_commit": {"sha": "0" * 40}}), ""
+                )
+            return orig_runner(cmd, env)
+
+        with self.assertRaisesRegex(life.LifecycleError, "Stale"):
+            archiver.publish_private_mapping(
+                mapping_path=self.mapping,
+                release_apk=self.apk,
+                tag_prefix="app-qnn-mapping",
+                source_repo="sirarikako/KitsuneScan",
+                ref="refs/heads/main",
+                sha=f"{9:040x}",
+                build_sha=f"{9:040x}",
+                source_ref="refs/heads/main",
+                run_url="https://github.com/sirarikako/KitsuneScan/actions/runs/42",
+                signing_mode="fixed",
+                version_name="0.1.0-dev-qnn+b108.0000009",
+                version_code="108",
+                built_at="2026-12-22T00:00:00Z",
+                require_delivery=True,
+                require_fixed_signing=True,
+                env=self.env,
+                runner=diverged_compare,
+            )
+
+        # Non-fixed signing, wrong repo, and optional skip when unconfigured.
+        with self.assertRaisesRegex(life.LifecycleError, "fixed signing"):
+            archiver.publish_private_mapping(
+                mapping_path=self.mapping,
+                release_apk=self.apk,
+                tag_prefix="app-qnn-mapping",
+                source_repo="sirarikako/KitsuneScan",
+                ref="refs/heads/main",
+                sha="a" * 40,
+                build_sha="a" * 40,
+                source_ref="refs/heads/main",
+                run_url="https://github.com/sirarikako/KitsuneScan/actions/runs/42",
+                signing_mode="ephemeral",
+                version_name="0.1.0",
+                version_code="109",
+                built_at="2026-12-22T00:00:00Z",
+                require_delivery=True,
+                require_fixed_signing=True,
+                env=self.env,
+                runner=self.github,
+            )
+
+        with self.assertRaisesRegex(life.LifecycleError, "owner repository"):
+            archiver.publish_private_mapping(
+                mapping_path=self.mapping,
+                release_apk=self.apk,
+                tag_prefix="app-qnn-mapping",
+                source_repo="sirarikako/KitsuneScan",
+                ref="refs/heads/main",
+                sha="a" * 40,
+                build_sha="a" * 40,
+                source_ref="refs/heads/main",
+                run_url="https://github.com/sirarikako/KitsuneScan/actions/runs/42",
+                signing_mode="fixed",
+                version_name="0.1.0",
+                version_code="109",
+                built_at="2026-12-22T00:00:00Z",
+                require_delivery=True,
+                require_fixed_signing=True,
+                env=dict(PRIVATE_RELEASE_REPO="owner/other", PRIVATE_RELEASE_TOKEN="t"),
+                runner=self.github,
+            )
+
+        self.assertFalse(
+            archiver.publish_private_mapping(
+                mapping_path=self.mapping,
+                release_apk=self.apk,
+                tag_prefix="app-qnn-mapping",
+                source_repo="sirarikako/KitsuneScan",
+                ref="refs/heads/main",
+                sha="a" * 40,
+                build_sha="a" * 40,
+                source_ref="refs/heads/main",
+                run_url="https://github.com/sirarikako/KitsuneScan/actions/runs/42",
+                signing_mode="fixed",
+                version_name="0.1.0",
+                version_code="109",
+                built_at="2026-12-22T00:00:00Z",
+                require_delivery=False,
+                env={},
+                runner=self.github,
+            )
+        )
+
+    def test_stage_rejects_unsafe_or_colliding_filenames_and_private_release_validates_mapping_tag(self) -> None:
+        base_kwargs = dict(
+            mapping_path=self.mapping,
+            apk_path=self.apk,
+            out_dir=self.root / "bad-names",
+            variant="standardRelease",
+            mapping_name="mapping.txt",
+            metadata_name="metadata.json",
+            checksum_name="sha256.txt",
+            git_sha="a" * 40,
+            build_sha="a" * 40,
+            source_ref="refs/heads/main",
+            version_name="0.1.0",
+            version_code="10",
+            apk_name="KitsuneScan-release.apk",
+            run_url="https://github.com/sirarikako/KitsuneScan/actions/runs/99",
+            built_at="2026-12-22T00:00:00Z",
+            retention_days=90,
+        )
+        with self.assertRaisesRegex(life.LifecycleError, "Invalid mapping_name"):
+            archiver.stage_mapping_bundle(**{**base_kwargs, "mapping_name": "../escape.txt"})
+        with self.assertRaisesRegex(life.LifecycleError, "distinct"):
+            archiver.stage_mapping_bundle(**{**base_kwargs, "metadata_name": "mapping.txt"})
+
+        apk_info = delivery(prefix="app-qnn", channel="main", code=10)
+        with self.assertRaisesRegex(life.LifecycleError, "Invalid mapping release tag"):
+            publisher.publish_private_release(
+                **apk_info,
+                release_apk=self.apk,
+                debug_apk=self.debug_apk,
+                mapping_release_tag="app-qnn-mapping-main-vc999",
+                env=self.env,
+                runner=self.github,
+            )
+
 
 if __name__ == "__main__":
     unittest.main()

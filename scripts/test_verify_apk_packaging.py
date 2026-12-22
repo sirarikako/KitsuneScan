@@ -5,6 +5,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+import warnings
 import zipfile
 from pathlib import Path
 
@@ -24,9 +25,11 @@ DEFAULT_QNN_LIBS = {
 
 def write_apk(path: Path, entries: dict[str, bytes] | list[tuple[str, bytes]]) -> Path:
     items = entries.items() if isinstance(entries, dict) else entries
-    with zipfile.ZipFile(path, "w", compression=zipfile.ZIP_DEFLATED) as zf:
-        for name, content in items:
-            zf.writestr(name, content)
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", UserWarning)
+        with zipfile.ZipFile(path, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+            for name, content in items:
+                zf.writestr(name, content)
     return path
 
 
@@ -276,11 +279,41 @@ class VerifyApkPackagingTest(unittest.TestCase):
         self.assertNotEqual(res.returncode, 0)
         self.assertIn("no .dex files found", res.stderr)
 
-        # Invalid qnnHtpArchs argument
+        # Invalid qnnHtpArchs arguments
         qnn = write_apk(self.root / "qnn.apk", self._qnn_entries())
-        res = run_cli("verify-apk", "--profile", "qnn-release", "--qnn-htp-archs", "V99", str(qnn))
+        for bad_archs in ("V99", "", "   ", ",,,"):
+            with self.subTest(bad_archs=bad_archs):
+                res = run_cli("verify-apk", "--profile", "qnn-release", "--qnn-htp-archs", bad_archs, str(qnn))
+                self.assertNotEqual(res.returncode, 0)
+
+    def test_edge_cases_empty_zip_nested_lib_uppercase_so_and_mixed_case_archs(self) -> None:
+        # 0-entry empty ZIP archive
+        empty_zip = write_apk(self.root / "empty.apk", {})
+        res = run_cli("verify-apk", "--profile", "standard-release", str(empty_zip))
         self.assertNotEqual(res.returncode, 0)
-        self.assertIn("Unsupported qnnHtpArchs", res.stderr)
+        self.assertIn("empty", res.stderr)
+
+        # Nested path under lib/
+        nested_entries = dict(self._standard_release_entries())
+        nested_entries["lib/arm64-v8a/sub/libnested.so"] = b"\x7fELF"
+        nested_apk = write_apk(self.root / "nested.apk", nested_entries)
+        errs = verifier.verify_apk(nested_apk, "standard-release")
+        self.assertTrue(any("unexpected native library path layout" in e for e in errs))
+
+        # Empty uppercase .SO entry
+        upper_empty = dict(self._standard_release_entries())
+        upper_empty["lib/arm64-v8a/libEmpty.SO"] = b""
+        upper_apk = write_apk(self.root / "upper-empty.apk", upper_empty)
+        errs = verifier.verify_apk(upper_apk, "standard-release")
+        self.assertTrue(any("empty native library entry" in e for e in errs))
+
+        # Mixed-case qnnHtpArchs ('v73, V79' and 'ALL')
+        custom_entries = dict(self._qnn_entries())
+        custom_entries["lib/arm64-v8a/libQnnHtpV73Skel.so"] = b"\x7fELFskel73"
+        custom_entries["lib/arm64-v8a/libQnnHtpV73Stub.so"] = b"\x7fELFstub73"
+        custom_apk = write_apk(self.root / "qnn-mixed.apk", custom_entries)
+        self.assertEqual(verifier.verify_apk(custom_apk, "qnn-release", qnn_htp_archs="v73, V79"), [])
+        self.assertEqual(verifier.verify_apk(custom_apk, "qnn-release", qnn_htp_archs="ALL"), [])
 
 
 if __name__ == "__main__":

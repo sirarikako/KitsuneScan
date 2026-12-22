@@ -150,7 +150,7 @@ def verify_apk(path: Path, profile: str, *, qnn_htp_archs: str = "V79") -> list[
                     errors.append(
                         f"{path}: forbidden ABI {abi!r} for {profile} (entry: {name}; allowed: {sorted(expected_abis)})"
                     )
-                if filename.endswith(".so") and info.file_size <= 0:
+                if filename.lower().endswith(".so") and info.file_size <= 0:
                     errors.append(f"{path}: empty native library entry {name}")
 
         missing_abis = sorted(expected_abis - found_abis)

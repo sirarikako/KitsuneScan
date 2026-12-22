@@ -151,7 +151,7 @@ jobs:
           release_apk="app/build/outputs/apk/standard/release/app-standard-release-unsigned.apk"
           release_emu_apk="app/build/outputs/apk/standard/release-emulator/app-standard-release-emulator-unsigned.apk"
           release_mapping="app/build/outputs/mapping/standardRelease-arm64/mapping.txt"
-          python external/engine/scripts/verify_native.py "$debug_apk" "$release_apk" "$release_emu_apk"
+          python3 external/engine/scripts/verify_native.py "$debug_apk" "$release_apk" "$release_emu_apk"
           python3 scripts/verify_apk_packaging.py verify-standard \
             --debug-apk "$debug_apk" \
             --release-apk "$release_apk" \
@@ -195,7 +195,7 @@ jobs:
         with:
           name: kitsunescan-release-mapping-ci
           path: app/build/outputs/mapping/standardRelease-arm64/mapping.txt
-          retention-days: 1
+          retention-days: 14
           if-no-files-found: error
       - uses: actions/upload-artifact@v4
         if: always()
@@ -660,7 +660,7 @@ jobs:
             --debug-apk "$debug_apk" \
             --release-apk "$release_apk" \
             --qnn-htp-archs V79
-          python external/engine/scripts/verify_native.py --experimental-qnn-dsp "$debug_apk" "$release_apk"
+          python3 external/engine/scripts/verify_native.py --experimental-qnn-dsp "$debug_apk" "$release_apk"
           python3 scripts/archive_mapping.py validate --mapping "$release_mapping"
           ls -lh "$debug_apk" "$release_apk" "$release_mapping"
           git diff --exit-code -- app/schemas
@@ -691,6 +691,7 @@ jobs:
           set -euo pipefail
           expected_fingerprint='8ea74975ab005227e1b52eb75c1d0df68a4f140c9172ecea2c3f04148a6337c3'
           : "${KEYSTORE_B64:?Missing repository secret KITSUNESCAN_TEST_KEYSTORE_BASE64}"
+          : "${DELIVERY_CHANNEL:?Missing delivery channel}"
 
           umask 077
           keystore="$(mktemp "$RUNNER_TEMP/kitsunescan-qnn-keystore.XXXXXX")"
@@ -764,7 +765,7 @@ jobs:
             --version-code "$version_code" \
             --require-delivery \
             --require-fixed-signing
-          python scripts/private_release.py \
+          python3 scripts/private_release.py \
             --release-apk apk-qnn-signed/KitsuneScan-qnn-release.apk \
             --debug-apk apk-qnn-signed/KitsuneScan-qnn-debug.apk \
             --tag-prefix "app-qnn" \
