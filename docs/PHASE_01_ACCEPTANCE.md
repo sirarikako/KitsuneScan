@@ -58,4 +58,32 @@
 
 **覆盖安装验证。** 工作流对最终 APK 核验固定证书、包名、同一版本和调试属性。用 API 36 模拟器安装固定签名 Debug，写入含原始扫描图、已提交处理结果和未提交编辑草稿的合成文档。依次用 `adb install -r` 覆盖至 Release、再覆盖至 Debug，验证实际 Room 记录、草稿指针、原件及结果文件与渲染输出。每次覆盖之间不卸载、不清数据、不重建样本。该用例验证同次构建的变体互装。工作流通过 `scripts/upgrade_baseline.py` 自动识别 `app/schemas/` 变更：无 Schema 变更时不重复执行跨版本覆盖测试；存在 Room Schema 变更时，自动查找最新且产物未过期的合规 `main` 固定签名构建（校验仓库来源、分支、事件、作业状态及基线 APK、测试包与 `room-schema` 的精确提交一致性），在同一模拟器内先执行「旧 `main` 签名 Debug 写数 → 本次 Release 覆盖 → 本次 Debug 覆盖」，再清理重置后执行同版本覆盖检查；找不到合规基线时明确失败，不静默跳过。涉及目标 SDK 等非 Schema 场景时，仍可通过 `workflow_dispatch` 的 `upgrade_baseline_run` 手动指定 `main` 运行 ID 作为备用方式。存在数据库迁移时，须在跨版本覆盖验证通过后才交付本次固定签名 Standard 与私有 QNN APK，且签名产物与跨版本报告来自同一次运行。具体 PR 的历史基线记录见[实施进度](IMPLEMENTATION_PROGRESS.md)。A12 真机另行记录，不将向前升级结果视为可回退。签名、版本或数据库不兼容时保留数据并暂停安装，当前没有完整备份功能。
 
-**下载与记录。** 通过签名和模拟器覆盖安装后才上传 `kitsunescan-release-fixed-signature` 与 `kitsunescan-debug-fixed-signature`，并继续交付私有 QNN Release。最终回复附当前分支、完整提交 SHA、实际 `versionName`/`versionCode`、实际 Actions 运行详情和 CI 状态，并必须提供本次有效 APK 下载链接（Release 优先、Debug 随附）：公开产物使用实际运行与未过期的 Artifact ID 提供 `https://github.com/sirarikako/KitsuneScan/actions/runs/<run_id>/artifacts/<artifact_id>`；涉及受限运行时或权重的个人构建仅推送至私有仓库 `sirarikako/KitsuneScan.PrivateReleases` 的 Release，回复直接附对应 Release 页面（`https://github.com/sirarikako/KitsuneScan.PrivateReleases/releases/tag/<tag>`）及 `.apk` 直接下载链接（`.../releases/download/<tag>/<filename>`），不上传公开 Artifact（GitHub 登录及仓库权限按需）。真机验收单独记录。缺少固定签名配置、测试结果或有效产物时，报告本次无法交付及实际运行详情。CI 临时包、未签名包和旧 APK 均不得替代本次产物。
+**下载与记录。** 通过签名和模拟器覆盖安装后才上传 `kitsunescan-release-fixed-signature`、`kitsunescan-debug-fixed-signature` 与独立的 `kitsunescan-release-mapping`，并继续交付私有 QNN Release 及其私有 Mapping 归档。最终回复附当前分支、完整提交 SHA、实际 `versionName`/`versionCode`、实际 Actions 运行详情和 CI 状态，并必须提供本次有效 APK 下载链接（Release 优先、Debug 随附）：公开产物使用实际运行与未过期的 Artifact ID 提供 `https://github.com/sirarikako/KitsuneScan/actions/runs/<run_id>/artifacts/<artifact_id>`；涉及受限运行时或权重的个人构建仅推送至私有仓库 `sirarikako/KitsuneScan.PrivateReleases` 的 Release，回复直接附对应 Release 页面（`https://github.com/sirarikako/KitsuneScan.PrivateReleases/releases/tag/<tag>`）及 `.apk` 直接下载链接（`.../releases/download/<tag>/<filename>`），不上传公开 Artifact（GitHub 登录及仓库权限按需）。真机验收单独记录。缺少固定签名配置、测试结果或有效产物时，报告本次无法交付及实际运行详情。CI 临时包、未签名包和旧 APK 均不得替代本次产物。
+
+### R8 Mapping 归档、追溯与 Retrace 使用
+
+Release 变体均启用 R8 混淆；`verify` 与 `qnn-verify-and-private-release` 通过 `scripts/archive_mapping.py` 强制校验 `mapping.txt` 存在、非空且为有效 R8 文本（缺失或为空立即阻断 CI），并通过 `scripts/verify_apk_packaging.py` 严格校验各变体 ABI、必需库、禁止库、QNN 允许列表、ZIP 完整性与 Release 双包 DEX 一致性。
+
+| 变体 | 归档位置 | 归档文件 | 保留期限 | 历史追溯方式 |
+|---|---|---|---|---|
+| `standardRelease`（ARM64 交付包） | 主仓 GitHub Actions 独立 Artifact `kitsunescan-release-mapping`（与固定签名 APK 同次运行；`verify` 在二次构建 x86_64 模拟器伴随包前先快照保存首轮 ARM64 `mapping.txt`，避免被覆盖） | `kitsunescan-standard-release-mapping.txt`、`kitsunescan-standard-release-mapping-metadata.json`、`kitsunescan-standard-release-mapping-sha256.txt` | **90 天**（显式 `retention-days: 90`） | 按崩溃设备上的 `versionName`（含 `+b<run_number>.<sha7>`）或 `versionCode` 定位对应 Actions 运行记录，下载该次运行的 `kitsunescan-release-mapping`，核对 metadata 中的 `apk_sha256`、`dex_sha256`、`git_sha` 与 `version_code` |
+| `qnnRelease`（ARM64 个人包） | 私有仓库 `sirarikako/KitsuneScan.PrivateReleases` 独立版本化 Release `app-qnn-mapping-main-vc<versionCode>` / `app-qnn-mapping-pr-<PR号>-vc<versionCode>`（严禁上传公开 Artifact） | `kitsunescan-qnn-release-mapping.txt`、`kitsunescan-qnn-release-mapping-metadata.json`、`kitsunescan-qnn-release-mapping-sha256.txt` | **`main` 90 天、`pr-*` 30 天**（与 APK 轮换清理独立；对应 APK 仍在保留期内时永不删除，且 `main` 至少保底保留最新 2 份） | 即使旧 APK Release 已随新版本轮换或 PR 合并被清理，仍可直接按设备上的 `versionCode` 查找对应 `app-qnn-mapping-<channel>-vc<versionCode>` Release，并核对 `apk_sha256`、`git_sha` 与 `version_name` |
+
+**下载与校验：**
+1. 获取设备当前安装版本：`adb shell dumpsys package com.kitsunescan | grep -E 'versionCode|versionName'`（`versionName` 形如 `0.1.0-dev-qnn+b123.abcdef1` 或 `0.1.0-dev-standard+b123.abcdef1`）。
+2. 下载对应归档并校验完整性：
+   - Standard：`gh run download <run_id> -R sirarikako/KitsuneScan -n kitsunescan-release-mapping -D ./mapping-std && (cd ./mapping-std && sha256sum -c kitsunescan-standard-release-mapping-sha256.txt)`
+   - QNN：`gh release download app-qnn-mapping-main-vc<versionCode> -R sirarikako/KitsuneScan.PrivateReleases -D ./mapping-qnn && (cd ./mapping-qnn && sha256sum -c kitsunescan-qnn-release-mapping-sha256.txt)`
+3. 对照 `*-mapping-metadata.json` 中的 `version_code`、`version_name`、`git_sha` 与 `apk_sha256`（如有原 APK 文件，可用 `sha256sum <apk>` 精确复核）。
+
+**Retrace 反混淆：**
+- 使用 Android SDK Command-line Tools 自带的 `retrace`（通常位于 `$ANDROID_HOME/cmdline-tools/latest/bin/retrace`）：
+  ```bash
+  retrace kitsunescan-qnn-release-mapping.txt crash-stacktrace.txt
+  # 或直接对实时/导出 logcat 反混淆：
+  adb logcat -d | retrace kitsunescan-standard-release-mapping.txt
+  ```
+- 如本机仅有 Gradle 缓存中的 `r8.jar`（无需单独安装 cmdline-tools）：
+  ```bash
+  java -cp <path-to-r8.jar> com.android.tools.r8.retrace.Retrace kitsunescan-qnn-release-mapping.txt crash-stacktrace.txt
+  ```

@@ -127,45 +127,37 @@ jobs:
             :app:assembleStandardDebugAndroidTest
           cp app/build/outputs/apk/standard/release/app-standard-release-unsigned.apk \
             "$RUNNER_TEMP/app-standard-release-arm64-unsigned.apk"
+          python3 scripts/archive_mapping.py validate \
+            --mapping app/build/outputs/mapping/standardRelease/mapping.txt
+          cp app/build/outputs/mapping/standardRelease/mapping.txt \
+            "$RUNNER_TEMP/app-standard-release-arm64-mapping.txt"
           ./gradlew --build-cache \
             -PincludeX86_64Release=true \
             -PciBuildNumber="${{ github.run_number }}" \
             -PciBuildAttempt="${{ github.run_attempt }}" \
             -PciGitSha="$SOURCE_SHA" \
             :app:assembleStandardRelease
-          mkdir -p app/build/outputs/apk/standard/release-emulator
+          mkdir -p app/build/outputs/apk/standard/release-emulator \
+            app/build/outputs/mapping/standardRelease-arm64
           mv app/build/outputs/apk/standard/release/app-standard-release-unsigned.apk \
             app/build/outputs/apk/standard/release-emulator/app-standard-release-emulator-unsigned.apk
           mv "$RUNNER_TEMP/app-standard-release-arm64-unsigned.apk" \
             app/build/outputs/apk/standard/release/app-standard-release-unsigned.apk
-      - name: Verify APK native 16 KiB alignment and standard flavor isolation
+          mv "$RUNNER_TEMP/app-standard-release-arm64-mapping.txt" \
+            app/build/outputs/mapping/standardRelease-arm64/mapping.txt
+      - name: Verify APK native 16 KiB alignment, packaging isolation, DEX parity and R8 mapping
         run: |
           debug_apk="app/build/outputs/apk/standard/debug/app-standard-debug.apk"
           release_apk="app/build/outputs/apk/standard/release/app-standard-release-unsigned.apk"
           release_emu_apk="app/build/outputs/apk/standard/release-emulator/app-standard-release-emulator-unsigned.apk"
+          release_mapping="app/build/outputs/mapping/standardRelease-arm64/mapping.txt"
           python external/engine/scripts/verify_native.py "$debug_apk" "$release_apk" "$release_emu_apk"
-          for apk in "$debug_apk" "$release_emu_apk"; do
-            unzip -Z1 "$apk" | grep -Fx 'lib/arm64-v8a/librestoration_blend.so'
-            unzip -Z1 "$apk" | grep -Fx 'lib/x86_64/librestoration_blend.so'
-            ! unzip -Z1 "$apk" | grep -E 'libQnn'
-          done
-          unzip -Z1 "$release_apk" | grep -Fx 'lib/arm64-v8a/librestoration_blend.so'
-          ! unzip -Z1 "$release_apk" | grep '^lib/x86_64/'
-          ! unzip -Z1 "$release_apk" | grep -E 'libQnn'
-          python3 - "$release_apk" "$release_emu_apk" <<'PY'
-          import hashlib, sys, zipfile
-          def dex_hashes(path):
-              with zipfile.ZipFile(path) as z:
-                  return {
-                      name: hashlib.sha256(z.read(name)).hexdigest()
-                      for name in sorted(z.namelist())
-                      if name.endswith(".dex")
-                  }
-          h1, h2 = dex_hashes(sys.argv[1]), dex_hashes(sys.argv[2])
-          assert h1 and h1 == h2, f"DEX mismatch between ARM64 release and emulator release: {h1} vs {h2}"
-          print(f"Verified identical R8 DEX ({len(h1)} files) between ARM64 release and emulator release.")
-          PY
-          ls -lh "$debug_apk" "$release_apk" "$release_emu_apk"
+          python3 scripts/verify_apk_packaging.py verify-standard \
+            --debug-apk "$debug_apk" \
+            --release-apk "$release_apk" \
+            --release-emulator-apk "$release_emu_apk"
+          python3 scripts/archive_mapping.py validate --mapping "$release_mapping"
+          ls -lh "$debug_apk" "$release_apk" "$release_emu_apk" "$release_mapping"
       - uses: actions/upload-artifact@v4
         with:
           name: kitsunescan-debug-ci
@@ -192,6 +184,18 @@ jobs:
             app/build/outputs/apk/standard/release-emulator/app-standard-release-emulator-unsigned.apk
             app/build/outputs/apk/androidTest/standard/debug/app-standard-debug-androidTest.apk
           compression-level: 0
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        if: >-
+          github.repository == 'sirarikako/KitsuneScan' &&
+          ((github.event_name == 'push' && github.ref == 'refs/heads/main') ||
+           github.event_name == 'workflow_dispatch' ||
+           (github.event_name == 'pull_request' &&
+            github.event.pull_request.head.repo.full_name == github.repository))
+        with:
+          name: kitsunescan-release-mapping-ci
+          path: app/build/outputs/mapping/standardRelease-arm64/mapping.txt
+          retention-days: 1
           if-no-files-found: error
       - uses: actions/upload-artifact@v4
         if: always()
@@ -355,6 +359,10 @@ jobs:
           name: kitsunescan-signing-inputs-ci
           path: apk-input
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: kitsunescan-release-mapping-ci
+          path: mapping-input
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         if: steps.upgrade_baseline.outputs.required == 'true'
         with:
           name: kitsunescan-debug-fixed-signature
@@ -465,11 +473,38 @@ jobs:
           done
           diff -u signing-reports/debug.package signing-reports/release.package
           diff -u signing-reports/release.package signing-reports/release-emulator.package
+          release_pkg="$(cat signing-reports/release.package)"
+          version_code="$(sed -nE "s/.*versionCode='([0-9]+)'.*/\1/p" <<< "$release_pkg")"
+          version_name="$(sed -nE "s/.*versionName='([^']+)'.*/\1/p" <<< "$release_pkg")"
+          if [[ -z "$version_code" || -z "$version_name" ]]; then
+            echo "::error::Failed to parse Standard APK version metadata from: $release_pkg"
+            exit 1
+          fi
+          built_at="$(date -u -r "apk-signed/KitsuneScan-release.apk" +%Y-%m-%dT%H:%M:%SZ)"
+          build_sha="$(git rev-parse HEAD)"
+          python3 scripts/archive_mapping.py stage \
+            --mapping mapping-input/mapping.txt \
+            --apk apk-signed/KitsuneScan-release.apk \
+            --out-dir mapping-archive \
+            --variant standardRelease \
+            --mapping-name kitsunescan-standard-release-mapping.txt \
+            --metadata-name kitsunescan-standard-release-mapping-metadata.json \
+            --checksum-name kitsunescan-standard-release-mapping-sha256.txt \
+            --git-sha "$SOURCE_SHA" \
+            --build-sha "$build_sha" \
+            --source-ref "$SOURCE_REF" \
+            --version-name "$version_name" \
+            --version-code "$version_code" \
+            --apk-name KitsuneScan-release.apk \
+            --run-url "${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}" \
+            --built-at "$built_at" \
+            --retention-days 90
           printf 'Source ref: %s\nSource commit: %s\nBuilt checkout: %s\nCertificate SHA-256: %s\n' \
             "$SOURCE_REF" "$SOURCE_SHA" "$GITHUB_SHA" "$expected_fingerprint" | tee signing-reports/build.txt
           cat signing-reports/release.package | tee -a signing-reports/build.txt
-          ls -lh apk-signed/KitsuneScan-*.apk | tee -a signing-reports/build.txt
+          ls -lh apk-signed/KitsuneScan-*.apk mapping-archive/kitsunescan-standard-release-mapping.txt | tee -a signing-reports/build.txt
           sha256sum apk-signed/KitsuneScan-*.apk | tee -a signing-reports/build.txt
+          cat mapping-archive/kitsunescan-standard-release-mapping-sha256.txt | tee -a signing-reports/build.txt
 
       - name: Prepare the emulator and data preservation check
         shell: bash
@@ -551,6 +586,12 @@ jobs:
           path: apk-signed/KitsuneScan-debug.apk
           compression-level: 0
           if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        with:
+          name: kitsunescan-release-mapping
+          path: mapping-archive/
+          retention-days: 90
+          if-no-files-found: error
 
   qnn-verify-and-private-release:
     # Trusted triggers wait for verify, sharded instrumentation, and sign-and-verify before delivering QNN APKs.
@@ -610,27 +651,22 @@ jobs:
             :app:assembleQnnRelease \
             :app:testQnnDebugUnitTest \
             :app:lintQnnDebug
-      - name: Verify QNN ARM64 libraries, 16 KiB host ELF alignment and Room schema
+      - name: Verify QNN ARM64 libraries, 16 KiB host ELF alignment, R8 mapping and Room schema
         run: |
           debug_apk="app/build/outputs/apk/qnn/debug/app-qnn-debug.apk"
           release_apk="app/build/outputs/apk/qnn/release/app-qnn-release-unsigned.apk"
-          for apk in "$debug_apk" "$release_apk"; do
-            unzip -Z1 "$apk" | grep '^lib/arm64-v8a/'
-            ! unzip -Z1 "$apk" | grep '^lib/x86_64/'
-            unzip -Z1 "$apk" | grep -Fx 'lib/arm64-v8a/librestoration_blend.so'
-            unzip -Z1 "$apk" | grep -Fx 'lib/arm64-v8a/libQnnHtp.so'
-            unzip -Z1 "$apk" | grep -Fx 'lib/arm64-v8a/libQnnHtpPrepare.so'
-            unzip -Z1 "$apk" | grep -Fx 'lib/arm64-v8a/libQnnSystem.so'
-            unzip -Z1 "$apk" | grep -Fx 'lib/arm64-v8a/libQnnHtpV79Skel.so'
-            unzip -Z1 "$apk" | grep -Fx 'lib/arm64-v8a/libQnnHtpV79Stub.so'
-            ! unzip -Z1 "$apk" | grep -E '^lib/arm64-v8a/libQnn(Gpu|Dsp|HtpV(68|69|73|75))'
-          done
+          release_mapping="app/build/outputs/mapping/qnnRelease/mapping.txt"
+          python3 scripts/verify_apk_packaging.py verify-qnn \
+            --debug-apk "$debug_apk" \
+            --release-apk "$release_apk" \
+            --qnn-htp-archs V79
           python external/engine/scripts/verify_native.py --experimental-qnn-dsp "$debug_apk" "$release_apk"
-          ls -lh "$debug_apk" "$release_apk"
+          python3 scripts/archive_mapping.py validate --mapping "$release_mapping"
+          ls -lh "$debug_apk" "$release_apk" "$release_mapping"
           git diff --exit-code -- app/schemas
           test -z "$(git ls-files --others --exclude-standard -- app/schemas)"
-      - name: Run private release uploader unit tests
-        run: PYTHONPATH=scripts python scripts/test_private_release.py
+      - name: Run private release uploader and mapping archive unit tests
+        run: PYTHONPATH=scripts python3 -m unittest test_private_release test_archive_mapping test_verify_apk_packaging
       - name: Require all Standard shards and signed delivery before QNN signing
         id: standard_ready
         if: needs.detect-changes.outputs.parallel_qnn == 'true'
@@ -644,6 +680,7 @@ jobs:
           (needs.detect-changes.outputs.parallel_qnn != 'true' || steps.standard_ready.outcome == 'success')
         env:
           DELIVERY_REF: ${{ needs.detect-changes.outputs.delivery_ref }}
+          DELIVERY_CHANNEL: ${{ needs.detect-changes.outputs.delivery_channel }}
           SOURCE_TOKEN: ${{ github.token }}
           KEYSTORE_B64: ${{ secrets.KITSUNESCAN_TEST_KEYSTORE_BASE64 }}
           PRIVATE_RELEASE_TOKEN: ${{ secrets.PRIVATE_RELEASE_TOKEN }}
@@ -710,6 +747,23 @@ jobs:
             echo "PR closed or superseded; skipping stale APK delivery."
             exit 0
           fi
+          mapping_release_tag="app-qnn-mapping-${DELIVERY_CHANNEL}-vc${version_code}"
+          python3 scripts/archive_mapping.py publish-private \
+            --mapping app/build/outputs/mapping/qnnRelease/mapping.txt \
+            --release-apk apk-qnn-signed/KitsuneScan-qnn-release.apk \
+            --tag-prefix "app-qnn-mapping" \
+            --source-repo "${{ github.repository }}" \
+            --ref "$DELIVERY_REF" \
+            --source-ref "$SOURCE_REF" \
+            --sha "$SOURCE_SHA" \
+            --built-at "$built_at" \
+            --build-sha "$build_sha" \
+            --run-url "${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}" \
+            --signing-mode "fixed" \
+            --version-name "$version_name" \
+            --version-code "$version_code" \
+            --require-delivery \
+            --require-fixed-signing
           python scripts/private_release.py \
             --release-apk apk-qnn-signed/KitsuneScan-qnn-release.apk \
             --debug-apk apk-qnn-signed/KitsuneScan-qnn-debug.apk \
@@ -725,6 +779,7 @@ jobs:
             --signing-mode "fixed" \
             --version-name "$version_name" \
             --version-code "$version_code" \
+            --mapping-release-tag "$mapping_release_tag" \
             --require-delivery \
             --require-fixed-signing
 

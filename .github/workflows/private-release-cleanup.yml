@@ -45,8 +45,11 @@ jobs:
           set -euo pipefail
           if [[ "$DRY_RUN" == true ]]; then
             python3 scripts/release_lifecycle.py dry-run --prefix app-qnn
+            python3 scripts/release_lifecycle.py dry-run --prefix app-qnn-mapping
           else
-            channels="$(python3 scripts/release_lifecycle.py channels --prefix app-qnn)"
+            apk_channels="$(python3 scripts/release_lifecycle.py channels --prefix app-qnn)"
+            mapping_channels="$(python3 scripts/release_lifecycle.py channels --prefix app-qnn-mapping)"
+            channels="$(python3 -c 'import json, sys; print(json.dumps(sorted(set(json.loads(sys.argv[1])) | set(json.loads(sys.argv[2])))[:256]))' "$apk_channels" "$mapping_channels")"
             printf 'channels=%s\n' "$channels" >> "$GITHUB_OUTPUT"
           fi
 
@@ -73,4 +76,7 @@ jobs:
           PRIVATE_RELEASE_TOKEN: ${{ secrets.PRIVATE_RELEASE_TOKEN }}
           PRIVATE_RELEASE_REPO: ${{ secrets.PRIVATE_RELEASE_REPO || vars.PRIVATE_RELEASE_REPO }}
           CHANNEL: ${{ matrix.channel }}
-        run: python3 scripts/release_lifecycle.py sweep --prefix app-qnn --channel "$CHANNEL"
+        run: |
+          set -euo pipefail
+          python3 scripts/release_lifecycle.py sweep --prefix app-qnn --channel "$CHANNEL"
+          python3 scripts/release_lifecycle.py sweep --prefix app-qnn-mapping --channel "$CHANNEL"
