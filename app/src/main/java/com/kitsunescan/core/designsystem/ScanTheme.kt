@@ -9,19 +9,23 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.core.view.WindowCompat
+import com.materialkolor.PaletteStyle
 import com.materialkolor.dynamicColorScheme
 
 enum class ThemeMode { SYSTEM, LIGHT, DARK }
-enum class ColorSource { BRAND, DYNAMIC, CUSTOM }
+enum class ColorSource { BRAND, INARI, DYNAMIC, CUSTOM }
 enum class CanvasTone(val color: Color) {
     DARK_GRAY(Color(0xFF383838)), LIGHT_GRAY(Color(0xFFE5E5E5)), NEAR_BLACK(Color(0xFF141414))
 }
 enum class ScannerChoice { GOOGLE, CAMERA }
 
+const val KITSUNE_ORANGE_SEED: Int = 0xFFC85B1E.toInt()
+const val INARI_ORANGE_SEED: Int = 0xFFC94A28.toInt()
+
 data class UiSettings(
     val mode: ThemeMode = ThemeMode.SYSTEM,
     val source: ColorSource = ColorSource.BRAND,
-    val seed: Int = 0xFF67558D.toInt(),
+    val seed: Int = KITSUNE_ORANGE_SEED,
     val canvas: CanvasTone = CanvasTone.DARK_GRAY,
     val scanner: ScannerChoice = ScannerChoice.GOOGLE,
     val pdfDpi: Int = 300,
@@ -39,7 +43,7 @@ class UiPreferences(context: Context) {
     var settings by mutableStateOf(UiSettings(
         mode = read("theme_mode", ThemeMode.SYSTEM),
         source = read("color_source", ColorSource.BRAND),
-        seed = prefs.getInt("seed", 0xFF67558D.toInt()) or 0xFF000000.toInt(),
+        seed = prefs.getInt("seed", KITSUNE_ORANGE_SEED) or 0xFF000000.toInt(),
         canvas = read("canvas", CanvasTone.DARK_GRAY),
         scanner = read("scanner", ScannerChoice.GOOGLE),
         pdfDpi = prefs.getInt("pdf_dpi", 300).takeIf { it in listOf(150, 200, 300, 600) } ?: 300,
@@ -67,31 +71,13 @@ val LocalUiPreferences = staticCompositionLocalOf<UiPreferences> { error("Missin
 val LocalCanvasTone = compositionLocalOf { CanvasTone.DARK_GRAY }
 val LocalScanDark = compositionLocalOf { false }
 
-/** V0.2 specified roles are exact; all other M3 roles use the same seed's tonal palette. */
-fun brandColorScheme(dark: Boolean): ColorScheme {
-    val base = dynamicColorScheme(seedColor = Color(0xFF67558D), isDark = dark)
-    return if (dark) base.copy(
-        primary = Color(0xFFD0BCFF), onPrimary = Color(0xFF38265B),
-        primaryContainer = Color(0xFF4F3D73), onPrimaryContainer = Color(0xFFEBDDFF),
-        surface = Color(0xFF141218), background = Color(0xFF141218),
-        onSurface = Color(0xFFE6E0E9), onBackground = Color(0xFFE6E0E9),
-        surfaceTint = Color(0xFFD0BCFF), inversePrimary = Color(0xFF67558D),
-        primaryFixed = Color(0xFFEBDDFF), primaryFixedDim = Color(0xFFD0BCFF),
-        onPrimaryFixed = Color(0xFF251344), onPrimaryFixedVariant = Color(0xFF4F3D73),
-        secondaryFixed = Color(0xFFE9DEF8), onSecondaryFixed = Color(0xFF21182C)
-    ) else base.copy(
-        primary = Color(0xFF67558D), onPrimary = Color.White,
-        primaryContainer = Color(0xFFEBDDFF), onPrimaryContainer = Color(0xFF251344),
-        secondaryContainer = Color(0xFFE9DEF8), onSecondaryContainer = Color(0xFF21182C),
-        surface = Color(0xFFFDF8FF), background = Color(0xFFFDF8FF),
-        onSurface = Color(0xFF211B2C), onBackground = Color(0xFF211B2C),
-        surfaceContainer = Color(0xFFF1ECF5), outline = Color(0xFF7B7584),
-        surfaceTint = Color(0xFF67558D), inversePrimary = Color(0xFFD0BCFF),
-        primaryFixed = Color(0xFFEBDDFF), primaryFixedDim = Color(0xFFD0BCFF),
-        onPrimaryFixed = Color(0xFF251344), onPrimaryFixedVariant = Color(0xFF4F3D73),
-        secondaryFixed = Color(0xFFE9DEF8), onSecondaryFixed = Color(0xFF21182C)
-    )
-}
+/** Default Kitsune orange brand palette using Fidelity style to preserve fox chroma with WCAG contrast. */
+fun brandColorScheme(dark: Boolean): ColorScheme =
+    dynamicColorScheme(seedColor = Color(KITSUNE_ORANGE_SEED), isDark = dark, style = PaletteStyle.Fidelity)
+
+/** Secondary Inari orange brand palette using Fidelity style. */
+fun inariColorScheme(dark: Boolean): ColorScheme =
+    dynamicColorScheme(seedColor = Color(INARI_ORANGE_SEED), isDark = dark, style = PaletteStyle.Fidelity)
 
 @Composable
 fun scanColors(source: ColorSource, seed: Int, dark: Boolean): ColorScheme {
@@ -100,8 +86,9 @@ fun scanColors(source: ColorSource, seed: Int, dark: Boolean): ColorScheme {
     return remember(source, seed, dark, context, configuration) {
         when (source) {
             ColorSource.BRAND -> brandColorScheme(dark)
+            ColorSource.INARI -> inariColorScheme(dark)
             ColorSource.DYNAMIC -> if (dark) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
-            ColorSource.CUSTOM -> dynamicColorScheme(seedColor = Color(seed), isDark = dark)
+            ColorSource.CUSTOM -> dynamicColorScheme(seedColor = Color(seed), isDark = dark, style = PaletteStyle.Fidelity)
         }
     }
 }

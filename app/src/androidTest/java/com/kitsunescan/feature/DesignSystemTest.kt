@@ -71,11 +71,27 @@ class DesignSystemTest {
     @Test fun brandTokensAndSeedValidation() {
         val light = brandColorScheme(false)
         val dark = brandColorScheme(true)
-        assertEquals(Color(0xFF67558D), light.primary)
-        assertEquals(Color(0xFFF1ECF5), light.surfaceContainer)
-        assertEquals(Color(0xFFEBDDFF), light.primaryContainer)
-        assertEquals(Color(0xFF141218), dark.surface)
-        assertEquals(Color(0xFFD0BCFF), dark.primary)
+        val inariLight = inariColorScheme(false)
+        val inariDark = inariColorScheme(true)
+        assertEquals(
+            com.materialkolor.dynamicColorScheme(Color(KITSUNE_ORANGE_SEED), isDark = false, style = com.materialkolor.PaletteStyle.Fidelity),
+            light
+        )
+        assertEquals(
+            com.materialkolor.dynamicColorScheme(Color(KITSUNE_ORANGE_SEED), isDark = true, style = com.materialkolor.PaletteStyle.Fidelity),
+            dark
+        )
+        assertEquals(
+            com.materialkolor.dynamicColorScheme(Color(INARI_ORANGE_SEED), isDark = false, style = com.materialkolor.PaletteStyle.Fidelity),
+            inariLight
+        )
+        assertEquals(
+            com.materialkolor.dynamicColorScheme(Color(INARI_ORANGE_SEED), isDark = true, style = com.materialkolor.PaletteStyle.Fidelity),
+            inariDark
+        )
+        assertNotEquals(light.primary, inariLight.primary)
+        assertNotEquals(light.surface, dark.surface)
+        assertEquals(KITSUNE_ORANGE_SEED, UiSettings().seed)
         assertEquals(0xFF123456.toInt(), parseSeed("#123456"))
         assertNull(parseSeed("#FFF"))
         assertNull(parseSeed("invalid"))
@@ -94,6 +110,20 @@ class DesignSystemTest {
         ui.onNodeWithTag("choice-DARK").assertIsSelected()
         assertEquals(ThemeMode.DARK, UiPreferences(context).settings.mode)
     }
+
+    @Test fun inariColorSelectionPersists() {
+        openAppearance()
+        scrollClick("settings-color")
+        click("choice-INARI")
+        scrollClick("settings-color")
+        ui.onNodeWithTag("choice-INARI").assertIsSelected().performClick()
+        assertEquals(ColorSource.INARI, UiPreferences(context).settings.source)
+        ui.activityRule.scenario.recreate()
+        scrollClick("settings-color")
+        ui.onNodeWithTag("choice-INARI").assertIsSelected().performClick()
+        assertEquals(ColorSource.INARI, UiPreferences(context).settings.source)
+    }
+
     @Test fun dynamicColorSelectionPersists() {
         openAppearance()
         scrollClick("settings-color")
