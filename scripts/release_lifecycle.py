@@ -291,8 +291,25 @@ def plan(inventory, prefix, get_pr, contains, now, run_finished=lambda url: Fals
                 yield release, "hold", "PR closure age or merge status unconfirmed"
 
 
+MAPPING_TIMESTAMP = re.compile(
+    r"\d{4}-\d{2}-\d{2}[Tt]\d{2}:\d{2}(?::\d{2}(?:\.\d{1,6})?)?(?:[Zz]|[+-]\d{2}:\d{2})"
+)
+
+
 def _is_strict_int(value):
     return type(value) is int
+
+
+def _parse_mapping_timestamp(value):
+    if not isinstance(value, str) or not MAPPING_TIMESTAMP.fullmatch(value):
+        return None
+    try:
+        parsed = datetime.fromisoformat(value)
+        if parsed.tzinfo is None or parsed.utcoffset() is None:
+            return None
+        return parsed.astimezone(timezone.utc)
+    except (OverflowError, ValueError):
+        return None
 
 
 def _valid_asset_meta(meta):
@@ -301,6 +318,76 @@ def _valid_asset_meta(meta):
     size = meta.get("size")
     digest = meta.get("sha256")
     return _is_strict_int(size) and size > 0 and isinstance(digest, str) and bool(DIGEST.fullmatch(digest))
+
+
+def _expected_mapping_assets(data, prefix):
+    if not isinstance(data, dict) or prefix not in MAPPING_PRODUCTS:
+        return None
+    _, _, asset_prefix, _, _ = MAPPING_PRODUCTS[prefix]
+    expected = data.get("assets")
+    mapping_name = f"{asset_prefix}.txt"
+    metadata_name = f"{asset_prefix}-metadata.json"
+    checksum_name = f"{asset_prefix}-sha256.txt"
+    names = {mapping_name, metadata_name, checksum_name}
+    if not isinstance(expected, dict) or set(expected) != names:
+        return None
+    if any(not _valid_asset_meta(expected[name]) for name in names):
+        return None
+    if data.get("mapping_asset") != expected[mapping_name]:
+        return None
+    checksums = (
+        f"{expected[mapping_name]['sha256']}  {mapping_name}\n"
+        f"{expected[metadata_name]['sha256']}  {metadata_name}\n"
+    ).encode()
+    if expected[checksum_name] != {
+        "size": len(checksums),
+        "sha256": hashlib.sha256(checksums).hexdigest(),
+    }:
+        return None
+    return expected
+
+
+def _validate_mapping_assets(assets, expected, *, allow_partial=False, require_starter_id=False):
+    if not isinstance(assets, list) or not isinstance(expected, dict):
+        return None
+    if not allow_partial and len(assets) != len(expected):
+        return None
+    if len(assets) > len(expected):
+        return None
+    by_name = {}
+    for asset in assets:
+        if not isinstance(asset, dict):
+            return None
+        name = asset.get("name")
+        if not isinstance(name, str) or name not in expected or name in by_name:
+            return None
+        meta = expected[name]
+        state = asset.get("state")
+        asset_size = asset.get("size")
+        if state == "uploaded":
+            if (
+                not _is_strict_int(asset_size)
+                or asset_size <= 0
+                or asset_size != meta["size"]
+                or asset.get("digest") != "sha256:" + meta["sha256"]
+            ):
+                return None
+        elif allow_partial and state == "starter":
+            asset_id = asset.get("id")
+            if (
+                not _is_strict_int(asset_size)
+                or asset_size != 0
+                or asset.get("digest") is not None
+                or (require_starter_id and (not _is_strict_int(asset_id) or asset_id <= 0))
+                or ("id" in asset and (not _is_strict_int(asset_id) or asset_id <= 0))
+            ):
+                return None
+        else:
+            return None
+        by_name[name] = asset
+    if not allow_partial and len(by_name) != len(expected):
+        return None
+    return by_name
 
 
 def _verified_mapping_identity(release, prefix, *, draft=False):
@@ -330,7 +417,8 @@ def _verified_mapping_identity(release, prefix, *, draft=False):
     source_sha = data.get("source_sha")
     build_sha = data.get("build_sha")
     version_name = data.get("version_name")
-    built_at = data.get("built_at")
+    built = _parse_mapping_timestamp(data.get("built_at"))
+    staged = _parse_mapping_timestamp(data.get("staged_at"))
     run_url = data.get("run_url")
     if (
         data.get("source_repo") != source
@@ -352,8 +440,8 @@ def _verified_mapping_identity(release, prefix, *, draft=False):
         or (channel == "main" and source_sha != build_sha)
         or not isinstance(version_name, str)
         or not version_name.strip()
-        or not isinstance(built_at, str)
-        or timestamp(built_at) == datetime.max.replace(tzinfo=timezone.utc)
+        or built is None
+        or staged is None
         or not isinstance(run_url, str)
         or not re.fullmatch(
             rf"https://github\.com/{re.escape(source)}/actions/runs/[1-9][0-9]*",
@@ -361,8 +449,10 @@ def _verified_mapping_identity(release, prefix, *, draft=False):
         )
     ):
         return None
-    built = timestamp(built_at)
-    title = release_title(product, channel, code, source_sha, built)
+    try:
+        title = release_title(product, channel, code, source_sha, built)
+    except OverflowError:
+        return None
     if release.get("name") != title:
         return None
     return data, channel, code
@@ -372,52 +462,31 @@ def mapping_identity_matches(release, prefix, *, draft=False):
     return _verified_mapping_identity(release, prefix, draft=draft) is not None
 
 
+def verified_mapping_draft_assets(release, prefix, *, require_starter_id=False):
+    verified = _verified_mapping_identity(release, prefix, draft=True)
+    if verified is None:
+        return None
+    data, _, _ = verified
+    expected = _expected_mapping_assets(data, prefix)
+    if expected is None:
+        return None
+    return _validate_mapping_assets(
+        release.get("assets"),
+        expected,
+        allow_partial=True,
+        require_starter_id=require_starter_id,
+    )
+
+
 def mapping_complete(release, prefix, *, draft=False):
     verified = _verified_mapping_identity(release, prefix, draft=draft)
     if verified is None:
         return False
     data, _, _ = verified
-    _, _, asset_prefix, _, _ = MAPPING_PRODUCTS[prefix]
-    assets = release.get("assets")
-    expected = data.get("assets")
-    mapping_name = f"{asset_prefix}.txt"
-    metadata_name = f"{asset_prefix}-metadata.json"
-    checksum_name = f"{asset_prefix}-sha256.txt"
-    names = {mapping_name, metadata_name, checksum_name}
-    if (
-        not isinstance(assets, list)
-        or not isinstance(expected, dict)
-        or len(assets) != 3
-        or set(expected) != names
-    ):
+    expected = _expected_mapping_assets(data, prefix)
+    if expected is None:
         return False
-    if any(not isinstance(asset, dict) or not isinstance(asset.get("name"), str) for asset in assets):
-        return False
-    if {asset["name"] for asset in assets} != names:
-        return False
-    for asset in assets:
-        meta = expected.get(asset["name"])
-        if not _valid_asset_meta(meta):
-            return False
-        asset_size = asset.get("size")
-        if (
-            asset.get("state") != "uploaded"
-            or not _is_strict_int(asset_size)
-            or asset_size <= 0
-            or asset_size != meta["size"]
-            or asset.get("digest") != "sha256:" + meta["sha256"]
-        ):
-            return False
-    if data.get("mapping_asset") != expected[mapping_name]:
-        return False
-    checksums = (
-        f"{expected[mapping_name]['sha256']}  {mapping_name}\n"
-        f"{expected[metadata_name]['sha256']}  {metadata_name}\n"
-    ).encode()
-    return expected[checksum_name] == {
-        "size": len(checksums),
-        "sha256": hashlib.sha256(checksums).hexdigest(),
-    }
+    return _validate_mapping_assets(release.get("assets"), expected, allow_partial=False) is not None
 
 
 def plan_mappings(inventory, prefix, now, run_finished=lambda url: False):
@@ -449,35 +518,40 @@ def plan_mappings(inventory, prefix, now, run_finished=lambda url: False):
             yield release, "hold", "mapping release id unconfirmed"
             continue
         if release.get("draft") is True:
-            verified_draft = _verified_mapping_identity(release, prefix, draft=True)
-            if verified_draft is not None:
-                data, _, _ = verified_draft
-                staged_at = data.get("staged_at")
+            if verified_mapping_draft_assets(release, prefix) is not None:
+                data = mapping_manifest(release)
+                staged_at = _parse_mapping_timestamp(data.get("staged_at"))
                 if (
-                    isinstance(staged_at, str)
-                    and timestamp(staged_at) <= now - timedelta(days=1)
+                    staged_at is not None
+                    and staged_at <= now - timedelta(days=1)
                     and run_finished(data["run_url"])
                 ):
                     yield release, "delete", "owned mapping draft older than 24 hours and originating run completed"
                 else:
                     yield release, "hold", "mapping draft age or completed run unconfirmed"
             else:
-                yield release, "hold", "mapping draft ownership or tag metadata consistency unconfirmed"
+                yield release, "hold", "mapping draft ownership, manifest assets, or uploaded assets unconfirmed"
         elif not mapping_complete(release, prefix):
             yield release, "hold", "mapping archive integrity unconfirmed"
         elif f"{apk_prefix}-{channel}-vc{code}" in live_apk_tags:
             yield release, "keep", "corresponding APK release is still retained"
         elif channel == "main":
             data = mapping_manifest(release)
+            built_at = _parse_mapping_timestamp(data.get("built_at"))
             if release_id in main_floor_ids:
                 yield release, "keep", "among two newest verified main mapping archives"
-            elif timestamp(data["built_at"]) <= now - timedelta(days=MAPPING_RETENTION_DAYS["main"]):
+            elif built_at is None:
+                yield release, "hold", "mapping archive build timestamp unconfirmed"
+            elif built_at <= now - timedelta(days=MAPPING_RETENTION_DAYS["main"]):
                 yield release, "delete", "main mapping retention window (90 days) expired"
             else:
                 yield release, "keep", "within 90-day main mapping retention window"
         else:
             data = mapping_manifest(release)
-            if timestamp(data["built_at"]) <= now - timedelta(days=MAPPING_RETENTION_DAYS["pr"]):
+            built_at = _parse_mapping_timestamp(data.get("built_at"))
+            if built_at is None:
+                yield release, "hold", "mapping archive build timestamp unconfirmed"
+            elif built_at <= now - timedelta(days=MAPPING_RETENTION_DAYS["pr"]):
                 yield release, "delete", "PR mapping retention window (30 days) expired"
             else:
                 yield release, "keep", "within 30-day PR mapping retention window"
@@ -488,7 +562,7 @@ def timestamp(value):
         return datetime.max.replace(tzinfo=timezone.utc)
     try:
         return datetime.fromisoformat(value.replace("Z", "+00:00")).astimezone(timezone.utc)
-    except (AttributeError, ValueError, TypeError):
+    except (AttributeError, OverflowError, ValueError, TypeError):
         return datetime.max.replace(tzinfo=timezone.utc)
 
 

@@ -156,6 +156,7 @@ class RetentionTest(unittest.TestCase):
                                   lambda *_: False, self.now, lambda _: finished))[1]
 
         self.assertEqual(decision(None, True), "hold")
+        self.assertEqual(decision("0001-01-01T00:00:00+09:00", True), "hold")
         self.assertEqual(decision("2026-12-11T23:00:00Z", True), "hold")
         self.assertEqual(decision("2026-12-11T00:00:00Z", False), "hold")
         self.assertEqual(decision("2026-12-11T00:00:00Z", True), "delete")

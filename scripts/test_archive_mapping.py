@@ -611,6 +611,290 @@ class ArchiveMappingTest(unittest.TestCase):
         with self.assertRaisesRegex(life.LifecycleError, "conflict"):
             self._publish_mapping(channel="main", code=500, built_at="2026-12-22T00:00:00Z")
 
+    def test_draft_asset_ownership_manifest_and_starter_validation(self) -> None:
+        self.github.fail_publish = True
+        with self.assertRaisesRegex(life.LifecycleError, "503"):
+            self._publish_mapping(channel="pr-9", code=30, built_at="2026-12-20T00:00:00Z")
+        self.github.fail_publish = False
+        full_draft = self._clone_with_manifest(self.github.releases[-1], {"staged_at": "2026-12-20T00:00:00Z"})
+        now = life.timestamp("2026-12-22T00:00:00Z")
+        mapping_name = "kitsunescan-qnn-release-mapping.txt"
+        metadata_name = "kitsunescan-qnn-release-mapping-metadata.json"
+        checksum_name = "kitsunescan-qnn-release-mapping-sha256.txt"
+        base_meta = life.mapping_manifest(full_draft)
+        base_assets = base_meta["assets"]
+
+        # Valid 0/1/2/3-asset drafts and drafts with valid starter assets remain eligible for cleanup.
+        valid_starter = {"id": 101, "name": metadata_name, "state": "starter", "size": 0}
+        valid_drafts = [
+            ("0-assets", []),
+            ("1-asset", full_draft["assets"][:1]),
+            ("2-assets", full_draft["assets"][:2]),
+            ("3-assets", full_draft["assets"][:3]),
+            ("1-uploaded-1-starter", [full_draft["assets"][0], valid_starter]),
+            ("only-starter-no-id", [{"name": mapping_name, "state": "starter", "size": 0}]),
+        ]
+        for label, assets in valid_drafts:
+            with self.subTest(valid_draft=label):
+                row = self._clone_with_manifest(full_draft, release_patch={"assets": assets})
+                decision = next(life.plan_mappings([row], "app-qnn-mapping", now, lambda _: True))[1]
+                self.assertEqual(decision, "delete")
+
+        # Independently reproduced and related anomalous drafts MUST all enter 'hold'.
+        bad_sha_asset = dict(full_draft["assets"][0], digest="sha256:" + "0" * 64)
+        extra_asset = {
+            "id": 201,
+            "name": "other.zip",
+            "state": "uploaded",
+            "size": 12,
+            "digest": "sha256:" + "f" * 64,
+        }
+        abnormal_drafts = [
+            ("repro-extra-other-zip", None, {"assets": [full_draft["assets"][0], extra_asset]}),
+            ("repro-only-other-zip", None, {"assets": [extra_asset]}),
+            ("repro-manifest-assets-null", {"assets": None}, {}),
+            ("repro-uploaded-sha256-mismatch", None, {"assets": [bad_sha_asset]}),
+            ("manifest-assets-missing-entry", {"assets": {mapping_name: base_assets[mapping_name]}}, {}),
+            ("manifest-assets-extra-entry", {"assets": {**base_assets, "other.zip": base_assets[mapping_name]}}, {}),
+            ("manifest-mapping-asset-mismatch", {"mapping_asset": {"size": 1, "sha256": "1" * 64}}, {}),
+            (
+                "manifest-checksum-mismatch",
+                {"assets": {**base_assets, checksum_name: {"size": 10, "sha256": "2" * 64}}},
+                {},
+            ),
+            ("duplicate-uploaded-asset", None, {"assets": [full_draft["assets"][0], full_draft["assets"][0]]}),
+            (
+                "duplicate-uploaded-and-starter",
+                None,
+                {"assets": [full_draft["assets"][0], {"id": 102, "name": mapping_name, "state": "starter", "size": 0}]},
+            ),
+            ("uploaded-size-mismatch", None, {"assets": [dict(full_draft["assets"][0], size=999999)]}),
+            ("uploaded-size-bool", None, {"assets": [dict(full_draft["assets"][0], size=True)]}),
+            ("uploaded-unknown-state", None, {"assets": [dict(full_draft["assets"][0], state="new")]}),
+            ("starter-extra-name", None, {"assets": [{"id": 103, "name": "other.zip", "state": "starter", "size": 0}]}),
+            ("starter-nonzero-size", None, {"assets": [{"id": 104, "name": metadata_name, "state": "starter", "size": 5}]}),
+            ("starter-bool-size", None, {"assets": [{"id": 105, "name": metadata_name, "state": "starter", "size": False}]}),
+            (
+                "starter-with-digest",
+                None,
+                {"assets": [{"id": 106, "name": metadata_name, "state": "starter", "size": 0, "digest": "sha256:" + "0" * 64}]},
+            ),
+            ("starter-invalid-id-none", None, {"assets": [{"id": None, "name": metadata_name, "state": "starter", "size": 0}]}),
+            ("starter-invalid-id-zero", None, {"assets": [{"id": 0, "name": metadata_name, "state": "starter", "size": 0}]}),
+            ("starter-invalid-id-bool", None, {"assets": [{"id": True, "name": metadata_name, "state": "starter", "size": 0}]}),
+            ("release-assets-none", None, {"assets": None}),
+            ("release-assets-non-list", None, {"assets": {}}),
+            ("release-assets-contains-none", None, {"assets": [None]}),
+        ]
+        for label, meta_patch, release_patch in abnormal_drafts:
+            with self.subTest(abnormal_draft=label):
+                row = self._clone_with_manifest(full_draft, meta_patch, release_patch)
+                decision = next(life.plan_mappings([row], "app-qnn-mapping", now, lambda _: True))[1]
+                self.assertEqual(decision, "hold")
+
+    def test_draft_resume_handles_valid_starter_and_rejects_anomalies_before_mutation(self) -> None:
+        orig_github = self.github
+
+        def runner_with_asset_delete(cmd, env):
+            method, path = cmd[3:5]
+            if method == "DELETE" and "/releases/assets/" in path:
+                orig_github.calls.append((method, path))
+                asset_id = int(path.rsplit("/", 1)[1])
+                for rel in orig_github.releases:
+                    rel["assets"] = [a for a in rel.get("assets", []) if a.get("id") != asset_id]
+                return subprocess.CompletedProcess(cmd, 0, "", "")
+            return orig_github(cmd, env)
+
+        # Create a 1-asset draft for PR #7 vc11.
+        self.github.fail_asset = "-metadata.json"
+        with self.assertRaisesRegex(life.LifecycleError, "503"):
+            self._publish_mapping(channel="pr-7", code=11)
+        self.github.fail_asset = ""
+        base_draft = self.github.releases[-1]
+        mapping_name = "kitsunescan-qnn-release-mapping.txt"
+        metadata_name = "kitsunescan-qnn-release-mapping-metadata.json"
+        valid_starter = {"id": 77, "name": metadata_name, "state": "starter", "size": 0}
+        extra_asset = {
+            "id": 88,
+            "name": "other.zip",
+            "state": "uploaded",
+            "size": 12,
+            "digest": "sha256:" + "f" * 64,
+        }
+
+        # Every anomalous draft must be rejected BEFORE any DELETE or POST asset mutation.
+        anomalous_resumes = [
+            ("extra-other-zip-with-starter", None, [base_draft["assets"][0], valid_starter, extra_asset]),
+            ("duplicate-asset", None, [base_draft["assets"][0], base_draft["assets"][0]]),
+            (
+                "starter-plus-bad-sha-uploaded",
+                None,
+                [valid_starter, dict(base_draft["assets"][0], digest="sha256:" + "0" * 64)],
+            ),
+            ("starter-missing-id", None, [base_draft["assets"][0], {"name": metadata_name, "state": "starter", "size": 0}]),
+            ("starter-bool-size", None, [base_draft["assets"][0], {"id": 77, "name": metadata_name, "state": "starter", "size": False}]),
+            ("release-assets-none", None, None),
+            ("malformed-staged-at-date-only", {"staged_at": "2026-12-20"}, base_draft["assets"][:1]),
+            ("malformed-staged-at-overflow", {"staged_at": "0001-01-01T00:00:00+09:00"}, base_draft["assets"][:1]),
+        ]
+        for label, meta_patch, assets_override in anomalous_resumes:
+            with self.subTest(anomalous_resume=label):
+                self.github.releases = [self._clone_with_manifest(base_draft, meta_patch, {"assets": assets_override})]
+                self.github.calls.clear()
+                with self.assertRaisesRegex(life.LifecycleError, "Inconsistent"):
+                    archiver.publish_private_mapping(
+                        mapping_path=self.mapping,
+                        release_apk=self.apk,
+                        tag_prefix="app-qnn-mapping",
+                        source_repo="sirarikako/KitsuneScan",
+                        ref="refs/pull/7/merge",
+                        sha="a" * 40,
+                        build_sha="a" * 40,
+                        source_ref="PR #7 (refs/heads/feat)",
+                        run_url="https://github.com/sirarikako/KitsuneScan/actions/runs/42",
+                        signing_mode="fixed",
+                        version_name="0.1.0-dev-qnn+b11.aaaaaaa",
+                        version_code="11",
+                        built_at="2026-12-11T00:08:30Z",
+                        require_delivery=True,
+                        require_fixed_signing=True,
+                        env=self.env,
+                        runner=runner_with_asset_delete,
+                    )
+                self.assertTrue(all(method == "GET" for method, _ in self.github.calls))
+
+        # Valid draft with 1 uploaded + 1 valid starter resumes cleanly: deletes starter, uploads missing 2, publishes.
+        self.github.releases = [self._clone_with_manifest(base_draft, release_patch={"assets": [base_draft["assets"][0], valid_starter]})]
+        self.github.calls.clear()
+        self.assertTrue(
+            archiver.publish_private_mapping(
+                mapping_path=self.mapping,
+                release_apk=self.apk,
+                tag_prefix="app-qnn-mapping",
+                source_repo="sirarikako/KitsuneScan",
+                ref="refs/pull/7/merge",
+                sha="a" * 40,
+                build_sha="a" * 40,
+                source_ref="PR #7 (refs/heads/feat)",
+                run_url="https://github.com/sirarikako/KitsuneScan/actions/runs/42",
+                signing_mode="fixed",
+                version_name="0.1.0-dev-qnn+b11.aaaaaaa",
+                version_code="11",
+                built_at="2026-12-11T00:08:30Z",
+                require_delivery=True,
+                require_fixed_signing=True,
+                env=self.env,
+                runner=runner_with_asset_delete,
+            )
+        )
+        delete_calls = [path for method, path in self.github.calls if method == "DELETE"]
+        upload_calls = [path for method, path in self.github.calls if method == "POST" and "uploads.github.com" in path]
+        self.assertEqual(delete_calls, [f"repos/{life.TARGET}/releases/assets/77"])
+        self.assertEqual(len(upload_calls), 2)
+        self.assertFalse(any(mapping_name in path for path in upload_calls))
+        self.assertTrue(life.mapping_complete(self.github.releases[0], "app-qnn-mapping"))
+
+    def test_timestamp_overflow_and_strict_mapping_time_validation(self) -> None:
+        # Direct timestamp() overflow protection (including reproduced 0001-01-01T00:00:00+09:00).
+        sentinel = life.datetime.max.replace(tzinfo=life.timezone.utc)
+        self.assertEqual(life.timestamp("0001-01-01T00:00:00+09:00"), sentinel)
+        self.assertEqual(life.timestamp("9999-12-31T23:59:59-09:00"), sentinel)
+
+        # Normal records alongside abnormal timestamp records in the same inventory.
+        self._publish_mapping(channel="main", code=10, built_at="2026-01-01T00:00:00Z")
+        self._publish_mapping(channel="main", code=11, built_at="2026-02-01T00:00:00Z")
+        self._publish_mapping(channel="main", code=12, built_at="2026-03-01T00:00:00Z")
+        base_published = self.github.releases[0]
+
+        self.github.fail_publish = True
+        with self.assertRaisesRegex(life.LifecycleError, "503"):
+            self._publish_mapping(channel="pr-9", code=30, built_at="2026-12-20T00:00:00Z")
+        self.github.fail_publish = False
+        base_draft = self.github.releases.pop()
+
+        bad_timestamps = [
+            ("repro-underflow", "0001-01-01T00:00:00+09:00"),
+            ("overflow-utc", "9999-12-31T23:59:59-09:00"),
+            ("date-only", "2026-01-01"),
+            ("missing-timezone", "2026-01-01T00:00:00"),
+            ("invalid-calendar-date", "2026-02-30T00:00:00Z"),
+            ("garbage", "not-a-timestamp"),
+        ]
+
+        abnormal_rows = []
+        next_id = 700
+        for label, bad_ts in bad_timestamps:
+            pub_tag = f"app-qnn-mapping-main-vc{next_id}"
+            pub_row = self._clone_with_manifest(
+                base_published,
+                {"version_code": next_id, "apk_release_tag": f"app-qnn-main-vc{next_id}", "built_at": bad_ts},
+                {"id": next_id, "tag_name": pub_tag},
+            )
+            abnormal_rows.append((f"pub-built-{label}", pub_tag, pub_row))
+            next_id += 1
+
+            pub_staged_tag = f"app-qnn-mapping-main-vc{next_id}"
+            pub_staged_title = life.release_title(
+                "KitsuneScan QNN Mapping", "main", next_id, "a" * 40, life.timestamp("2026-01-01T00:00:00Z")
+            )
+            pub_staged_row = self._clone_with_manifest(
+                base_published,
+                {"version_code": next_id, "apk_release_tag": f"app-qnn-main-vc{next_id}", "staged_at": bad_ts},
+                {"id": next_id, "tag_name": pub_staged_tag, "name": pub_staged_title},
+            )
+            abnormal_rows.append((f"pub-staged-{label}", pub_staged_tag, pub_staged_row))
+            next_id += 1
+
+            draft_tag = f"app-qnn-mapping-pr-9-vc{next_id}"
+            draft_title = life.release_title(
+                "KitsuneScan QNN Mapping", "pr-9", next_id, "a" * 40, life.timestamp("2026-12-20T00:00:00Z")
+            )
+            draft_row = self._clone_with_manifest(
+                base_draft,
+                {"version_code": next_id, "apk_release_tag": f"app-qnn-pr-9-vc{next_id}", "staged_at": bad_ts},
+                {"id": next_id, "tag_name": draft_tag, "name": draft_title},
+            )
+            abnormal_rows.append((f"draft-staged-{label}", draft_tag, draft_row))
+            next_id += 1
+
+        # Also test Beijing (UTC+8) title-conversion overflow on built_at for published & draft records.
+        for kind, base_row, chan in (("pub", base_published, "main"), ("draft", base_draft, "pr-9")):
+            tag = f"app-qnn-mapping-{chan}-vc{next_id}"
+            row = self._clone_with_manifest(
+                base_row,
+                {
+                    "version_code": next_id,
+                    "apk_release_tag": f"app-qnn-{chan}-vc{next_id}",
+                    "built_at": "9999-12-31T20:00:00Z",
+                    "staged_at": "2026-12-20T00:00:00Z",
+                },
+                {"id": next_id, "tag_name": tag},
+            )
+            abnormal_rows.append((f"{kind}-built-overflow-beijing-title", tag, row))
+            next_id += 1
+
+        # Also verify a valid explicit non-Z timezone (+08:00) on draft staged_at is accepted for cleanup.
+        valid_tz_draft = self._clone_with_manifest(
+            base_draft,
+            {"staged_at": "2026-12-20T08:00:00+08:00"},
+            {"id": 999},
+        )
+
+        now = life.timestamp("2026-12-22T00:00:00Z")
+        inventory = list(self.github.releases) + [row for _, _, row in abnormal_rows] + [valid_tz_draft]
+        decisions = {
+            r["tag_name"]: action
+            for r, action, _ in life.plan_mappings(inventory, "app-qnn-mapping", now, lambda _: True)
+        }
+
+        for label, tag, _ in abnormal_rows:
+            with self.subTest(case=label):
+                self.assertEqual(decisions[tag], "hold")
+        self.assertEqual(decisions["app-qnn-mapping-pr-9-vc30"], "delete")
+        self.assertEqual(decisions["app-qnn-mapping-main-vc10"], "delete")
+        self.assertEqual(decisions["app-qnn-mapping-main-vc11"], "keep")
+        self.assertEqual(decisions["app-qnn-mapping-main-vc12"], "keep")
+
 
 if __name__ == "__main__":
     unittest.main()

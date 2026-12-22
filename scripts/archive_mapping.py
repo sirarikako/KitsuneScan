@@ -28,9 +28,9 @@ from release_lifecycle import (
     error_message,
     managed_tag,
     mapping_complete,
-    mapping_identity_matches,
     mapping_manifest,
     release_title,
+    verified_mapping_draft_assets,
 )
 from verify_apk_packaging import dex_hashes
 
@@ -354,14 +354,16 @@ def publish_private_mapping(
             if mapping_complete(release, tag_prefix):
                 print(f"Private mapping archive already verified: {tag}")
                 return True
+            existing_assets = verified_mapping_draft_assets(release, tag_prefix, require_starter_id=True)
             if (
                 release.get("draft") is not True
-                or not mapping_identity_matches(release, tag_prefix, draft=True)
+                or existing_assets is None
                 or stored.get("assets") != assets
             ):
                 raise LifecycleError(f"Inconsistent existing mapping archive for {tag}")
         else:
             release = None
+            existing_assets = {}
 
         complete_channel: list[tuple[int, str]] = []
         for candidate in rows:
@@ -403,33 +405,21 @@ def publish_private_mapping(
                     make_latest="false",
                 ),
             )
+            existing_assets = verified_mapping_draft_assets(release, tag_prefix, require_starter_id=True)
+            if existing_assets is None:
+                raise LifecycleError(f"Unexpected private mapping release payload for {tag}")
         if not isinstance(release, dict) or type(release.get("id")) is not int or not isinstance(release.get("upload_url"), str):
             raise LifecycleError(f"Unexpected private mapping release payload for {tag}")
         endpoint = f"{root}/releases/{release['id']}"
         upload_url = release["upload_url"].split("{", 1)[0]
         if upload_url != f"https://uploads.github.com/{root}/releases/{release['id']}/assets":
             raise LifecycleError("Unexpected private mapping asset upload endpoint")
-        raw_assets = release.get("assets")
-        if raw_assets is None:
-            raw_assets = []
-        if not isinstance(raw_assets, list) or any(
-            not isinstance(a, dict) or not isinstance(a.get("name"), str) for a in raw_assets
-        ):
-            raise LifecycleError(f"Inconsistent draft mapping assets for {tag}")
-        existing_assets = {a["name"]: a for a in raw_assets}
-        for name, meta in assets.items():
+        for name in assets:
             if name in existing_assets:
                 asset = existing_assets[name]
-                if (asset.get("state"), asset.get("size"), asset.get("digest")) != (
-                    "uploaded",
-                    meta["size"],
-                    "sha256:" + meta["sha256"],
-                ):
-                    if asset.get("state") != "starter" or asset.get("size") != 0 or type(asset.get("id")) is not int:
-                        raise LifecycleError(f"Draft mapping asset requires reconciliation for {tag}")
-                    request(f"{root}/releases/assets/{asset['id']}", method="DELETE", missing_ok=True)
-                else:
+                if asset.get("state") == "uploaded":
                     continue
+                request(f"{root}/releases/assets/{asset['id']}", method="DELETE", missing_ok=True)
             request(
                 f"{upload_url}?{urlencode({'name': name})}",
                 method="POST",
