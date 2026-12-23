@@ -170,6 +170,10 @@
     <string name="output_unknown_only">仅设置尺寸未知的页面</string>
     <string name="output_batch_notice">仅应用于当前输出范围。有未完成编辑草稿或版本已改变时，整批更新将被拒绝。</string>
     <string name="settings">设置</string>
+    <string name="frost_title">文档卡片毛玻璃</string>
+    <string name="frost_radius">模糊半径</string>
+    <string name="frost_opacity">卡片不透明度</string>
+    <string name="frost_reset">恢复默认效果</string>
     <string name="settings_appearance">外观与显示</string>
     <string name="settings_appearance_summary">主题、配色与编辑画布</string>
     <string name="settings_language">语言</string>

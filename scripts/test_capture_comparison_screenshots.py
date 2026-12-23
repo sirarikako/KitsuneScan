@@ -51,7 +51,7 @@ esac
         self.assertEqual(full, {**layouts, **motion})
         for label in ("light-360dp-en", "dark-412dp-zh", "portrait-font-200", "landscape-font-200"):
             for name in ("home", "radio-dialog", "radio-page", "list-menu", "long-menu", "custom",
-                         "dynamic", "enhance", "gaussian", "edges", "ink", "recognition", "cleanup",
+                         "dynamic", "frost", "enhance", "gaussian", "edges", "ink", "recognition", "cleanup",
                          "radio-page-end", "engine-switch", "cleanup-switch",
                          "cleanup-toggled", "backend", "diagnostics"):
                 self.assertIn(f"{label}/settings/{name}.png", layouts)

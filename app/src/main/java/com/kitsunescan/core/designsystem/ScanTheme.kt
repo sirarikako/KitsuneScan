@@ -22,6 +22,13 @@ enum class ScannerChoice { GOOGLE, CAMERA }
 const val KITSUNE_ORANGE_SEED: Int = 0xFFC85B1E.toInt()
 const val INARI_ORANGE_SEED: Int = 0xFFC94A28.toInt()
 
+data class CardFrost(val radius: Int = 4, val opacity: Int = 60) {
+    init {
+        require(radius in 0..16 && opacity in 0..100)
+    }
+    val alpha get() = opacity / 100f
+}
+
 data class UiSettings(
     val mode: ThemeMode = ThemeMode.SYSTEM,
     val source: ColorSource = ColorSource.BRAND,
@@ -31,7 +38,8 @@ data class UiSettings(
     val pdfDpi: Int = 300,
     val homeGrid: Boolean = true,
     val homeSortByName: Boolean = false,
-    val mlKitScannerMode: MlKitScannerMode = MlKitScannerMode.FULL
+    val mlKitScannerMode: MlKitScannerMode = MlKitScannerMode.FULL,
+    val frost: CardFrost = CardFrost()
 )
 
 /** One owner of persistent UI preferences; never stores document state. */
@@ -49,7 +57,11 @@ class UiPreferences(context: Context) {
         pdfDpi = prefs.getInt("pdf_dpi", 300).takeIf { it in listOf(150, 200, 300, 600) } ?: 300,
         homeGrid = prefs.getBoolean("home_grid", true),
         homeSortByName = prefs.getBoolean("home_sort_by_name", false),
-        mlKitScannerMode = MlKitScannerMode.fromStored(prefs.all["mlkit_scanner_mode"])
+        mlKitScannerMode = MlKitScannerMode.fromStored(prefs.all["mlkit_scanner_mode"]),
+        frost = CardFrost(
+            (prefs.all["frost_radius"] as? Int)?.takeIf { it in 0..16 } ?: CardFrost().radius,
+            (prefs.all["frost_opacity"] as? Int)?.takeIf { it in 0..100 } ?: CardFrost().opacity
+        )
     ))
         private set
 
@@ -61,6 +73,7 @@ class UiPreferences(context: Context) {
             .putString("color_source", settings.source.name).putInt("seed", settings.seed)
             .putString("canvas", settings.canvas.name).putString("scanner", settings.scanner.name)
             .putInt("pdf_dpi", settings.pdfDpi)
+            .putInt("frost_radius", settings.frost.radius).putInt("frost_opacity", settings.frost.opacity)
             .putBoolean("home_grid", settings.homeGrid)
             .putBoolean("home_sort_by_name", settings.homeSortByName)
             .putString("mlkit_scanner_mode", settings.mlKitScannerMode.name).apply()

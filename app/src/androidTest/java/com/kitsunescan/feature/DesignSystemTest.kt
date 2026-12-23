@@ -4,6 +4,8 @@ import androidx.compose.material3.ListItemDefaults
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toPixelMap
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -104,6 +106,28 @@ class DesignSystemTest {
         scrollClick("settings-theme")
         ui.onNodeWithTag("choice-DARK").assertIsSelected()
         assertEquals(ThemeMode.DARK, UiPreferences(context).settings.mode)
+    }
+
+    @Test fun cardFrostPersistsAndResetsIndependently() {
+        openAppearance()
+        val before = UiPreferences(context).settings
+        fun change(tag: String, value: Float) {
+            ui.onNodeWithTag(tag).performScrollTo().performSemanticsAction(SemanticsActions.SetProgress) { it(value) }
+            ui.waitForIdle()
+        }
+        change("frost-radius", 0f)
+        change("frost-opacity", 100f)
+        assertEquals(before.copy(frost = CardFrost(0, 100)), UiPreferences(context).settings)
+        change("frost-radius", 8f)
+        change("frost-opacity", 40f)
+        ui.activityRule.scenario.recreate()
+        fun current(tag: String) = ui.onNodeWithTag(tag).performScrollTo().fetchSemanticsNode()
+            .config[SemanticsProperties.ProgressBarRangeInfo].current
+        assertEquals(8f, current("frost-radius"), .001f)
+        assertEquals(40f, current("frost-opacity"), .001f)
+        assertEquals(before.copy(frost = CardFrost(8, 40)), UiPreferences(context).settings)
+        scrollClick("frost-reset")
+        assertEquals(before.copy(frost = CardFrost()), UiPreferences(context).settings)
     }
 
     @Test fun inariColorSelectionPersists() {

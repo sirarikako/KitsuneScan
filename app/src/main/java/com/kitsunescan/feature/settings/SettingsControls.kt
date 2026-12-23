@@ -244,7 +244,8 @@ internal fun ListItemShapes.SegmentedToggle(
 @Composable
 internal fun SettingsSlider(
     title: String, value: Float, range: ClosedFloatingPointRange<Float>, steps: Int, tag: String,
-    format: (Float) -> String, enabled: Boolean = true, onCommit: (Float) -> Unit
+    format: (Float) -> String, enabled: Boolean = true,
+    onPreview: ((Float?) -> Unit)? = null, onCommit: (Float) -> Unit
 ) {
     // A rejected or normalized write may not emit anything. Own a value only during the drag.
     var pending by remember(value) { mutableStateOf<Float?>(null) }
@@ -254,10 +255,11 @@ internal fun SettingsSlider(
             Text(title, Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge)
             Text(format(displayed), style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
         }
-        Slider(value = displayed, onValueChange = { pending = it }, valueRange = range, steps = steps,
+        Slider(value = displayed, onValueChange = { pending = it; onPreview?.invoke(it) }, valueRange = range, steps = steps,
             enabled = enabled, onValueChangeFinished = {
                 val requested = pending
                 pending = null
+                onPreview?.invoke(null)
                 if (requested != null && requested != value) onCommit(requested)
             },
             modifier = Modifier.fillMaxWidth().heightIn(min = ScanSpacing.touch).testTag(tag))

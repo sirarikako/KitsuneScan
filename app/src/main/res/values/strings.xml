@@ -176,6 +176,10 @@
     <string name="output_unknown_only">Only pages with unknown size</string>
     <string name="output_batch_notice">Applies to the selected output scope. Active edit drafts or changed revisions block the entire update.</string>
     <string name="settings">Settings</string>
+    <string name="frost_title">Frosted document cards</string>
+    <string name="frost_radius">Blur radius</string>
+    <string name="frost_opacity">Card opacity</string>
+    <string name="frost_reset">Reset card effects</string>
     <string name="settings_appearance">Appearance &amp; display</string>
     <string name="settings_appearance_summary">Theme, colors and editor canvas</string>
     <string name="settings_language">Language</string>

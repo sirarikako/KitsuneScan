@@ -276,7 +276,7 @@ internal fun ColumnScope.PageList(
                 shape = MaterialTheme.shapes.medium,
                 colors = CardDefaults.cardColors(
                     containerColor = MaterialTheme.colorScheme.surfaceContainerHigh.copy(
-                        alpha = if (checked || lifted != null) 1f else DocumentCardOpacity
+                        alpha = if (checked || lifted != null) 1f else LocalCardOpacity.current
                     ),
                     contentColor = MaterialTheme.colorScheme.onSurface
                 ),

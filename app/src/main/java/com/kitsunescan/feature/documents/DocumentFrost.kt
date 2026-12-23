@@ -5,9 +5,11 @@ import android.graphics.Rect
 import android.graphics.RenderEffect
 import android.graphics.RenderNode
 import android.graphics.Shader
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxScope
-import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.layout.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.layout.ContentScale
+import com.kitsunescan.core.designsystem.CardFrost
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
@@ -35,14 +37,21 @@ private class Viewport {
 private class Frost(val layer: RenderNode, val viewport: Viewport)
 private val LocalFrost = staticCompositionLocalOf<Frost?> { null }
 
+internal val LocalDocumentArtwork = compositionLocalOf<ImageBitmap?> { null }
+internal val LocalCardOpacity = compositionLocalOf { CardFrost().alpha }
+
 @Composable
-internal fun DocumentBackdrop(artwork: ImageBitmap?, content: @Composable BoxScope.() -> Unit) {
+internal fun DocumentBackdrop(
+    artwork: ImageBitmap?, style: CardFrost, modifier: Modifier = Modifier,
+    content: @Composable BoxScope.() -> Unit
+) {
     val viewport = remember { Viewport() }
-    val frost = remember(artwork) {
-        artwork?.let {
+    val frost = remember(artwork, style.radius) {
+        if (style.radius == 0) null else artwork?.let {
             val node = RenderNode("Document artwork")
             node.setPosition(0, 0, LayerSize, LayerSize)
-            node.setRenderEffect(RenderEffect.createBlurEffect(4f, 4f, Shader.TileMode.DECAL))
+            val radius = style.radius.toFloat()
+            node.setRenderEffect(RenderEffect.createBlurEffect(radius, radius, Shader.TileMode.DECAL))
             val canvas = node.beginRecording()
             try {
                 canvas.drawBitmap(it.asAndroidBitmap(), null, Rect(0, 0, LayerSize, LayerSize),
@@ -57,7 +66,12 @@ internal fun DocumentBackdrop(artwork: ImageBitmap?, content: @Composable BoxSco
         viewport.coordinates = it
         viewport.size = it.size
     }) {
-        CompositionLocalProvider(LocalFrost provides frost) { content() }
+        if (artwork != null) {
+            Image(artwork, contentDescription = null,
+                modifier = modifier.align(Alignment.Center).fillMaxWidth(.95f).fillMaxHeight(),
+                contentScale = ContentScale.Fit, alpha = .35f)
+        }
+        CompositionLocalProvider(LocalFrost provides frost, LocalCardOpacity provides style.alpha) { content() }
     }
 }
 
@@ -67,7 +81,7 @@ internal fun Modifier.frostedDocument(enabled: Boolean): Modifier {
     if (!enabled || frost == null) return this
     val surface = MaterialTheme.colorScheme.surface
     // Read only in drawing, so scrolling does not recompose the card or its thumbnail.
-    var origin by remember(frost) { mutableStateOf<Offset?>(null) }
+    var origin by remember(frost.viewport) { mutableStateOf<Offset?>(null) }
     return onGloballyPositioned { card ->
         origin = frost.viewport.coordinates?.takeIf { it.isAttached }?.localPositionOf(card, Offset.Zero)
     }.clip(MaterialTheme.shapes.medium).drawBehind {

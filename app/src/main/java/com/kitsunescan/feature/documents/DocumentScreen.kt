@@ -1265,22 +1265,13 @@ private fun DocumentScaffold(
                             floatingActionButton = { floatingActionButton(row) }
                         ) { padding ->
                             // Both routes use the full viewport, before applying their different bar insets.
-                            DocumentBackdrop(documentArtwork) {
-                                documentArtwork?.let { artwork ->
-                                    Image(
-                                        bitmap = artwork,
-                                        contentDescription = null,
-                                        modifier = Modifier.align(Alignment.Center).fillMaxWidth(.95f).fillMaxHeight()
-                                            .testTag("document-artwork"),
-                                        contentScale = ContentScale.Fit,
-                                        alpha = .35f
-                                    )
-                                }
+                            DocumentBackdrop(documentArtwork, LocalUiPreferences.current.settings.frost,
+                                Modifier.testTag("document-artwork")) {
                                 content(row, padding)
                             }
                         }
                     }
-                } else childContent(key)
+                } else CompositionLocalProvider(LocalDocumentArtwork provides documentArtwork) { childContent(key) }
             }
         }
     }
@@ -1403,9 +1394,6 @@ private fun DocumentList(data: ScanData, documents: List<DocumentRow>, blocked: 
     }
 }
 
-@OptIn(ExperimentalFoundationApi::class)
-internal const val DocumentCardOpacity = .60f
-
 @Composable
 private fun DocumentCard(data: ScanData, doc: DocumentRow, blocked: Boolean, checked: Boolean,
     selecting: Boolean, grid: Boolean, menuOpen: Boolean, setMenuOpen: (Boolean) -> Unit, click: () -> Unit, longClick: () -> Unit, rename: () -> Unit, share: () -> Unit, delete: () -> Unit) {
@@ -1418,7 +1406,7 @@ private fun DocumentCard(data: ScanData, doc: DocumentRow, blocked: Boolean, che
         shape = MaterialTheme.shapes.medium,
         colors = CardDefaults.cardColors(
             containerColor = if (checked) MaterialTheme.colorScheme.secondaryContainer
-                else MaterialTheme.colorScheme.surfaceContainer.copy(alpha = DocumentCardOpacity),
+                else MaterialTheme.colorScheme.surfaceContainer.copy(alpha = LocalCardOpacity.current),
             contentColor = if (checked) MaterialTheme.colorScheme.onSecondaryContainer
                 else MaterialTheme.colorScheme.onSurface
         )) {

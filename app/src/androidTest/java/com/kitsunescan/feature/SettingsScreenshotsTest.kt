@@ -124,6 +124,8 @@ class SettingsScreenshotsTest {
             common()
             open("settings-appearance")
             capture("appearance")
+            node("frost-reset").performScrollTo().assertIsDisplayed()
+            capture("frost")
             open("settings-color")
             node("choice-DYNAMIC").performScrollTo().performClick()
             node("settings-canvas").performScrollTo().assertIsDisplayed()

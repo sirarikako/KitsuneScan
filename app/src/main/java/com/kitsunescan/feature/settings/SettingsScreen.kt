@@ -38,6 +38,10 @@ import com.kitsunescan.engine.ai.*
 import com.kitsunescan.feature.output.CalibrationOutput
 import com.kitsunescan.feature.output.outputInsets
 import com.kitsunescan.feature.output.rememberCalibrationWork
+import com.kitsunescan.feature.documents.DocumentBackdrop
+import com.kitsunescan.feature.documents.LocalDocumentArtwork
+import com.kitsunescan.feature.documents.frostedDocument
+import kotlin.math.roundToInt
 import kotlinx.coroutines.launch
 
 enum class SettingsStart { HOME, LOCAL_AI, MODELS }
@@ -525,6 +529,46 @@ private fun Appearance(prefs: UiPreferences) {
     Box(Modifier.padding(top = ScanSpacing.small).fillMaxWidth().height(128.dp)
         .background(settings.canvas.color, MaterialTheme.shapes.medium), contentAlignment = Alignment.Center) {
         Box(Modifier.size(width = 65.dp, height = 92.dp).background(Color.White))
+    }
+    FrostControls(prefs)
+}
+
+@Composable
+private fun FrostControls(prefs: UiPreferences) {
+    val saved = prefs.settings.frost
+    var radius by remember { mutableStateOf<Int?>(null) }
+    var opacity by remember { mutableStateOf<Int?>(null) }
+    val preview = CardFrost(radius ?: saved.radius, opacity ?: saved.opacity)
+    SettingsSection(stringResource(R.string.frost_title)) {
+        fields {
+            Box(Modifier.fillMaxWidth().height(160.dp).background(MaterialTheme.colorScheme.surface)) {
+                DocumentBackdrop(LocalDocumentArtwork.current, preview) {
+                    Box(Modifier.align(Alignment.CenterStart).padding(start = ScanSpacing.page)
+                        .fillMaxWidth(.52f).fillMaxHeight(.8f).frostedDocument(enabled = true)
+                        .background(MaterialTheme.colorScheme.surfaceContainer.copy(alpha = preview.alpha),
+                            MaterialTheme.shapes.medium), contentAlignment = Alignment.Center) {
+                        Text(stringResource(R.string.app_name), style = MaterialTheme.typography.titleMedium,
+                            color = MaterialTheme.colorScheme.onSurface)
+                    }
+                }
+            }
+        }
+        fields {
+            SettingsSlider(stringResource(R.string.frost_radius), saved.radius.toFloat(), 0f..16f, 15,
+                "frost-radius", { it.roundToInt().toString() }, onPreview = { radius = it?.roundToInt() }) { v ->
+                prefs.update { it.copy(frost = it.frost.copy(radius = v.roundToInt())) }
+            }
+        }
+        fields {
+            SettingsSlider(stringResource(R.string.frost_opacity), saved.opacity.toFloat(), 0f..100f, 19,
+                "frost-opacity", { "${it.roundToInt()}%" }, onPreview = { opacity = it?.roundToInt() }) { v ->
+                prefs.update { it.copy(frost = it.frost.copy(opacity = v.roundToInt())) }
+            }
+            TextButton(onClick = { prefs.update { it.copy(frost = CardFrost()) } },
+                modifier = Modifier.align(Alignment.End).padding(end = ScanSpacing.small).testTag("frost-reset")) {
+                Text(stringResource(R.string.frost_reset))
+            }
+        }
     }
 }
 
