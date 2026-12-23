@@ -96,7 +96,7 @@ fun SettingsScreen(activity: Activity, start: SettingsStart = SettingsStart.HOME
 
     fun message(text: String) { scope.launch { snackbarHostState.showSnackbar(text, withDismissAction = true) } }
     fun back() {
-        // Read live state even when export/save and back occur in the same frame.
+        // Read live state even when export and back occur in the same frame.
         if (stack.last() == SettingsPage.CALIBRATION.name && calibrationWork.busy) return
         if (stack.size == 1) close() else stack = ArrayList(stack.dropLast(1))
     }
@@ -169,7 +169,7 @@ private fun SettingsDestination(
     ) { padding ->
         key(page) {
             val viewport = if (page == SettingsPage.CALIBRATION) {
-                Modifier.outputInsets(padding, WindowInsets.ime).padding(vertical = ScanSpacing.page)
+                Modifier.outputInsets(padding, WindowInsets.ime)
             } else Modifier.padding(padding)
             Column(Modifier.fillMaxSize().then(viewport).verticalScroll(rememberScrollState())
                 .padding(horizontal = if (modelPage) 0.dp else ScanSpacing.page)) {
@@ -361,7 +361,7 @@ private fun SettingsDestination(
                         }
                     }
                 }
-                if (page != SettingsPage.CALIBRATION) Spacer(Modifier.height(24.dp))
+                Spacer(Modifier.height(24.dp))
             }
         }
     }
