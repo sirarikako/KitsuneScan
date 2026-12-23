@@ -66,10 +66,10 @@ internal fun SizeFields(width:String,height:String,change:(String,String)->Unit,
     }
 }
 @Composable
-fun PhysicalSizeDialog(initial:MmSize?,aspect:Double?,title:String,dismiss:()->Unit,batchAspects:List<Double> = emptyList(),apply:(MmSize?)->Unit){
+fun PhysicalSizeDialog(initial:MmSize?,aspect:Double?,title:String,dismiss:()->Unit,batchAspects:List<Double> = emptyList(),requireChoice:Boolean=false,apply:(MmSize?)->Unit){
     var w by remember{mutableStateOf(initial?.width?.toString()?:"")}
     var h by remember{mutableStateOf(initial?.height?.toString()?:"")}
-    var mode by remember{mutableIntStateOf(if(initial==null)0 else if(Paper.entries.any{it.mm==initial||it.mm.landscape()==initial})1 else 2)}
+    var mode by remember{mutableIntStateOf(if(requireChoice)-1 else if(initial==null)0 else if(Paper.entries.any{it.mm==initial||it.mm.landscape()==initial})1 else 2)}
     val unknown=mode==0
     val size=runCatching{MmSize(w.toDouble(),h.toDouble())}.getOrNull()
     ScanDialog(onDismissRequest=dismiss,title={Text(title)},text={
@@ -80,7 +80,7 @@ fun PhysicalSizeDialog(initial:MmSize?,aspect:Double?,title:String,dismiss:()->U
                 val seeded=aspect?.let{SizeOrientation.matching(Paper.A4.mm,it)}?:Paper.A4.mm
                 w=seeded.width.toString();h=seeded.height.toString()}}
             OutputRadio(stringResource(R.string.output_custom_paper),mode==2){mode=2}
-            if(!unknown){
+            if(mode>0){
                 if(mode==1)PaperFields(w,h,{a,b->w=a;h=b},allowCustom=false) else Row(horizontalArrangement=Arrangement.spacedBy(8.dp)){
                     NumberField(w,{w=it},stringResource(R.string.output_width),Modifier.weight(1f))
                     NumberField(h,{h=it},stringResource(R.string.output_height),Modifier.weight(1f))

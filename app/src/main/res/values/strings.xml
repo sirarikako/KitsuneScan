@@ -568,6 +568,7 @@
     <string name="selection_select_all">Select all</string>
     <string name="selection_clear_all">Deselect all</string>
     <plurals name="selected_documents"><item quantity="one">%d document selected</item><item quantity="other">%d documents selected</item></plurals>
+    <plurals name="selected_size_title"><item quantity="one">Original size (%d page)</item><item quantity="other">Original size (%d pages)</item></plurals>
     <plurals name="selected_pages"><item quantity="one">%d page selected</item><item quantity="other">%d pages selected</item></plurals>
     <string name="share_title">Share</string>
     <string name="share_pdf">Share PDF</string>

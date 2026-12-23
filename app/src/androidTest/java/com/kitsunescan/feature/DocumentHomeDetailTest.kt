@@ -26,6 +26,7 @@ import com.kitsunescan.core.data.ScanDatabase
 import com.kitsunescan.core.designsystem.UiPreferences
 import com.kitsunescan.engine.output.LayoutRules
 import com.kitsunescan.engine.output.Margins
+import com.kitsunescan.engine.output.Paper
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import org.junit.After
@@ -74,6 +75,48 @@ class DocumentHomeDetailTest {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         UiPreferences(context).update { it.copy(homeGrid = true, homeSortByName = false) }
         if (ids.isNotEmpty()) data().documents.deleteDocuments(ids.toSet())
+    }
+
+    @Test fun physicalSizeUpdatesOnlySelectedKnownAndUnknownPages() {
+        val (doc, pages) = seed("Page sizes", 3)
+        val repo = data().documents
+        val before = runBlocking {
+            val first = repo.renderSnapshot(pages.first())
+            repo.setPhysicalSizes(doc, mapOf(first.page.id to first.revision.id), Paper.A5.mm, false)
+            repo.outputSnapshots(doc)
+        }
+        click("document-$doc")
+        await("page-" + pages[2])
+        ui.onNodeWithTag("page-" + pages[0]).performSemanticsAction(SemanticsActions.OnLongClick)
+        click("page-" + pages[2])
+        fun openSizes() {
+            click("selection-more")
+            click("selection-size")
+            ui.onNodeWithText(ui.activity.resources.getQuantityString(R.plurals.selected_size_title, 2, 2))
+                .assertIsDisplayed()
+        }
+        openSizes()
+        ui.onNodeWithText(ui.activity.getString(R.string.editor_apply)).assertIsNotEnabled()
+        captureLayout("s04-selection-size")
+        ui.onNodeWithText(ui.activity.getString(R.string.cancel)).performClick()
+        assertEquals(before.map { it.revision.id }, runBlocking { repo.outputSnapshots(doc).map { it.revision.id } })
+        openSizes()
+        ui.onNodeWithText(ui.activity.getString(R.string.output_standard_paper)).performClick()
+        ui.onNodeWithText(ui.activity.getString(R.string.editor_apply)).performClick()
+        ui.waitUntil(10_000) {
+            runBlocking { repo.renderSnapshot(pages[2]).geometry.physicalWidthMm == Paper.A4.mm.width }
+        }
+        val after = runBlocking { repo.outputSnapshots(doc) }
+        assertEquals(before[1].revision.id, after[1].revision.id)
+        for (index in listOf(0, 2)) {
+            assertEquals(Paper.A4.mm.width, after[index].geometry.physicalWidthMm)
+            assertEquals(Paper.A4.mm.height, after[index].geometry.physicalHeightMm)
+            ui.onNodeWithTag("page-" + pages[index]).assertIsSelected()
+        }
+        click("selection-all")
+        click("selection-all")
+        click("selection-more")
+        ui.onNodeWithTag("selection-size").assertIsNotEnabled()
     }
 
     @Test fun renameSelectsOnceFromHomeAndDetail() {

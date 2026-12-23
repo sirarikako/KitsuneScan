@@ -26,7 +26,12 @@ import java.util.Date
 
 data class PostScanHandoff(val documentId: String, val pageIds: List<String>, val choice: ProcessingChoice) : java.io.Serializable
 
-data class SizeRequest(val documentId: String, val expected: Map<String, String>, val onlyUnknown: Boolean)
+data class SizeRequest(
+    val documentId: String,
+    val expected: Map<String, String>,
+    val onlyUnknown: Boolean,
+    val selectedAspects: List<Double> = emptyList()
+)
 
 class DocumentsViewModel internal constructor(
     private val app: Application,
