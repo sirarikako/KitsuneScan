@@ -168,6 +168,39 @@ class OutputIntegrationTest {
         assertEquals(100.0, restored.result().physicalWidthMm!!, .0001)
         assertEquals(150.0, restored.result().physicalHeightMm!!, .0001)
     }
+    @Test fun mixedAutoPagesAreUprightInFilesAndClockwiseOnFixedPaper()=runBlocking{
+        val doc=repo.createDocument("mixed")
+        val importer=ImportCoordinator(db,store,repo)
+        importer.import(doc.id,"IMAGE"){ByteArrayInputStream(png())}
+        val wide=Bitmap.createBitmap(300,200,Bitmap.Config.ARGB_8888)
+        wide.eraseColor(Color.BLUE)
+        android.graphics.Canvas(wide).drawRect(0f,0f,150f,200f,android.graphics.Paint().apply{color=Color.RED})
+        val bytes=ByteArrayOutputStream().use{wide.compress(Bitmap.CompressFormat.PNG,100,it);it.toByteArray()}
+        wide.recycle()
+        importer.import(doc.id,"IMAGE"){ByteArrayInputStream(bytes)}
+        val pages=repo.outputSnapshots(doc.id).map{OutputPage(it,LayoutRules(autoOrientation=true))}
+        val exporter=NativePdfExporter(renderer)
+        for(print in listOf(false,true)){
+            val file=File(root,"mixed-$print.pdf")
+            exporter.writeTracked(pages,file,forPrint=print)
+            PdfRenderer(ParcelFileDescriptor.open(file,ParcelFileDescriptor.MODE_READ_ONLY)).use{pdf->
+                assertEquals(2,pdf.pageCount)
+                pdf.openPage(0).use{assertTrue(it.width<it.height)}
+                pdf.openPage(1).use{sheet->
+                    assertEquals(print,sheet.width<sheet.height)
+                    val w=sheet.width
+                    val h=sheet.height
+                    val bmp=Bitmap.createBitmap(w,h,Bitmap.Config.ARGB_8888)
+                    try{
+                        sheet.render(bmp,null,null,PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
+                        assertEquals(Color.RED,bmp.getPixel(if(print)w/2 else w/4,if(print)h/4 else h/2))
+                        assertEquals(Color.BLUE,bmp.getPixel(if(print)w/2 else 3*w/4,if(print)3*h/4 else h/2))
+                    }finally{bmp.recycle()}
+                }
+            }
+        }
+    }
+
     @Test fun pdfPagesKeepPhysicalPlacementAndSelectedOrder()=runBlocking{
         val doc=doc();val snapshots=repo.outputSnapshots(doc.id)
         val selected=repo.outputSnapshots(doc.id,setOf(snapshots[1].page.id))
@@ -271,12 +304,15 @@ class OutputIntegrationTest {
         val rules=LayoutRules(paper=Paper.JIS_B5.mm,mode=PrintMode.CUSTOM_SIZE,custom=MmSize(50.0,75.0),
             margins=Margins(3.0,4.0,5.0,6.0),basis=CustomBasis.LONG_EDGE,length=140.0,
             perSheet=PagesPerSheet.FOUR,order=SheetOrder.COLUMNS,gutter=8.0,dividers=true)
+        val auto=rules.copy(autoOrientation=true)
+        assertEquals(auto,OutputPreferences.decode(OutputPreferences.encode(auto)))
         assertEquals(rules,OutputPreferences.decode(OutputPreferences.encode(rules)))
         // Legacy preset JSON without basis/N-up keys must fall back to explicit BOTH and ONE.
         val legacy=org.json.JSONObject().put("w",210.0).put("h",297.0).put("mode","CUSTOM_SIZE")
             .put("cw",80.0).put("ch",120.0).put("l",5.0).put("t",5.0).put("r",5.0).put("b",5.0)
             .put("aspect",true).put("x",0.5).put("y",0.5).toString()
         val decoded=OutputPreferences.decode(legacy)
+        assertFalse(decoded.autoOrientation)
         assertEquals(CustomBasis.BOTH,decoded.basis)
         assertEquals(PagesPerSheet.ONE,decoded.perSheet)
         assertEquals(MmSize(80.0,120.0),decoded.custom)

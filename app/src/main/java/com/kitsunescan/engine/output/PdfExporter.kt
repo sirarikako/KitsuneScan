@@ -170,7 +170,8 @@ class NativePdfExporter(private val renderer:PageRenderer):PdfExporter {
         systemMargins: Margins = Margins(0.0, 0.0, 0.0, 0.0),
         progress: (Int, Int) -> Unit = { _, _ -> },
         onEvent: ((ExportProgressEvent) -> Unit)? = null,
-        perfSink: PrintWritePerfSink? = null
+        perfSink: PrintWritePerfSink? = null,
+        forPrint: Boolean = false
     ) = withContext(Dispatchers.IO) {
         require(pages.isNotEmpty())
         require(pages.none{it.snapshot.restoration?.actualBackend=="MOCK"}){"Mock results cannot be exported"}
@@ -202,10 +203,12 @@ class NativePdfExporter(private val renderer:PageRenderer):PdfExporter {
             }
             for(sheetIndex in 0 until sheets){
                 ctx.ensureActive()
-                val sheet=pdf.startSheet(rules.paper.width,rules.paper.height)
+                val upright=!forPrint && per==1 && placements[sheetIndex*per].clockwise
+                val paper=if(upright)rules.paper.landscape() else rules.paper
+                val sheet=pdf.startSheet(paper.width,paper.height)
                 for(i in sheetIndex*per until minOf(pages.size,(sheetIndex+1)*per)){
                     ctx.ensureActive()
-                    val placement=placements[i]
+                    val placement=if(upright)placements[i].upright(rules.paper) else placements[i]
                     // N-up cells are rendered at 300 DPI of placed size (downscale only); 1-up keeps full source resolution.
                     val spec=if(per>1)RenderSpec(maxEdge=(maxOf(placement.image.width,placement.image.height)/25.4*300.0).roundToInt().coerceAtLeast(64)) else RenderSpec()
                     val g=pages[i].snapshot.geometry
@@ -235,7 +238,7 @@ class NativePdfExporter(private val renderer:PageRenderer):PdfExporter {
                         val encodeStart=if(measurePerf) PrintPerfLog.nowNanos() else 0L
                         var encoded=false
                         try {
-                            sheet.drawImage(BitmapRgbRaster(bmp),imageRect,clipRect){ ctx.ensureActive() }
+                            sheet.drawImage(BitmapRgbRaster(bmp),imageRect,clipRect,clockwise=placement.clockwise){ ctx.ensureActive() }
                             encoded=true
                         } finally {
                             perfSink?.onEncodeFinished(i,(PrintPerfLog.nowNanos()-encodeStart).coerceAtLeast(0L)/1_000_000L,encoded)

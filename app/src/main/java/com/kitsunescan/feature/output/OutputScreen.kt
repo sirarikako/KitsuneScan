@@ -34,6 +34,9 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.layout.ContentScale
@@ -112,7 +115,7 @@ internal fun OutputScreen(activity:Activity,data:ScanData,session:OutputSession,
     var error by remember{mutableStateOf<String?>(null)}
     var status by remember{mutableStateOf<String?>(null)}
     var rulesJson by rememberSaveable{mutableStateOf(OutputPreferences.encode(
-        prefs.presets().firstOrNull{it.name==prefs.defaultPreset()}?.rules?:LayoutRules(basis=CustomBasis.LONG_EDGE)))}
+        prefs.presets().firstOrNull{it.name==prefs.defaultPreset()}?.rules?:LayoutRules(basis=CustomBasis.LONG_EDGE,autoOrientation=true)))}
     val rules=remember(rulesJson){OutputPreferences.decode(rulesJson)}
     fun update(value:LayoutRules){rulesJson=OutputPreferences.encode(value)}
     var paperW by rememberSaveable{mutableStateOf(rules.paper.width.toString())}
@@ -482,12 +485,14 @@ internal fun OutputScreen(activity:Activity,data:ScanData,session:OutputSession,
                                 if(type==ExportType.PDF){
                                     SettingsEntry(ScanIcon.PRINT,stringResource(R.string.output_print_layout),{if(available)tab=1},
                                         modifier=Modifier.testTag("output-paper-layout"),summary="${paperW} × ${paperH} mm"+
+                                            (if(rules.autoOrientation)" · "+stringResource(R.string.output_auto_orientation) else "")+
                                             (if(rules.perSheet!=PagesPerSheet.ONE)" · "+stringResource(R.string.output_per_sheet_summary,rules.perSheet.count) else ""))
                                     failure?.let{LayoutFailureNotice(it.first,it.second,displayPageNumber(pages,it.first,multiple),multiple,index,available,{i->index=i},null,if(onPaper){{i->index=i;showSize=true}}else null)}
                                     if(validRules==null)Text(invalidFields,color=MaterialTheme.colorScheme.error)
                                 }
                             }else{
-                                PaperFields(paperW,paperH,{w,h->paperW=w;paperH=h},available,customPaper,{customPaper=it},compact=true)
+                                PaperFields(paperW,paperH,{w,h->paperW=w;paperH=h},available,customPaper,{customPaper=it},compact=true,
+                                    autoOrientation=rules.autoOrientation,onAutoChange={update(rules.copy(autoOrientation=it))})
                                 PagesPerSheetSelector(rules.perSheet,available){sel->
                                     // Two-up works on the long side: switch portrait paper to landscape once; the user may switch back.
                                     val pw=paperW.toDoubleOrNull();val ph=paperH.toDoubleOrNull()
@@ -693,6 +698,18 @@ private fun SheetCorrectionNotice(corrections:List<SheetCorrection>,multiple:Boo
     }
 }
 
+private fun DrawScope.drawPlacedImage(image:ImageBitmap,placement:Placement,left:Float,top:Float,scale:Float){
+    val width=(placement.image.width*scale).roundToInt().coerceAtLeast(1)
+    val height=(placement.image.height*scale).roundToInt().coerceAtLeast(1)
+    val origin=IntOffset(left.roundToInt(),top.roundToInt())
+    if(placement.clockwise){
+        val pivot=Offset((origin.x+width).toFloat(),origin.y.toFloat())
+        rotate(90f,pivot){
+            drawImage(image,dstOffset=IntOffset(origin.x+width,origin.y),dstSize=IntSize(height,width))
+        }
+    }else drawImage(image,dstOffset=origin,dstSize=IntSize(width,height))
+}
+
 private class PreviewItem(val bitmap:Bitmap?,val placement:Placement?)
 
 /** N-up preview: the whole sheet with every cell of the current group; guides and cut lines match the PDF. */
@@ -709,8 +726,7 @@ private class PreviewItem(val bitmap:Bitmap?,val placement:Placement?)
                 if(image!=null&&pl!=null){
                     val r=pl.image;val c=pl.safe
                     clipRect(x(c.left),y(c.top),x(c.right),y(c.bottom)){
-                        drawImage(image,dstOffset=IntOffset(x(r.left).roundToInt(),y(r.top).roundToInt()),
-                            dstSize=IntSize((r.width*scale).roundToInt().coerceAtLeast(1),(r.height*scale).roundToInt().coerceAtLeast(1)))
+                        drawPlacedImage(image,pl,x(r.left),y(r.top),scale)
                     }
                 }
             }
@@ -759,8 +775,7 @@ internal suspend fun copyToUri(activity:Activity,file:File,uri:Uri)=
             if(image!=null){
                 val clip=if(showCrop)extent else if(placement.clip)safe else MmRect(0.0,0.0,paper.width,paper.height)
                 clipRect(x(clip.left),y(clip.top),x(clip.right),y(clip.bottom)){
-                    drawImage(image,dstOffset=IntOffset(x(r.left).roundToInt(),y(r.top).roundToInt()),
-                        dstSize=IntSize((r.width*scale).roundToInt().coerceAtLeast(1),(r.height*scale).roundToInt().coerceAtLeast(1)))
+                    drawPlacedImage(image,placement,x(r.left),y(r.top),scale)
                 }
             }
             if(showCrop){
@@ -792,7 +807,8 @@ internal fun matchingPaper(w:String,h:String):Paper? = Paper.entries.firstOrNull
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun PaperFields(w:String,h:String,change:(String,String)->Unit,enabled:Boolean=true,
-    custom:Boolean=false,onCustomChange:(Boolean)->Unit={},allowCustom:Boolean=true,compact:Boolean=false){
+    custom:Boolean=false,onCustomChange:(Boolean)->Unit={},allowCustom:Boolean=true,compact:Boolean=false,
+    autoOrientation:Boolean=false,onAutoChange:((Boolean)->Unit)?=null){
     var expanded by remember{mutableStateOf(false)}
     val landscape=(w.toDoubleOrNull()?:0.0)>(h.toDoubleOrNull()?:0.0)
     val paper=matchingPaper(w,h)
@@ -815,13 +831,32 @@ internal fun PaperFields(w:String,h:String,change:(String,String)->Unit,enabled:
     }
     val direction: @Composable () -> Unit = {
         SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()){
-            SegmentedButton(selected=!landscape,onClick={if(landscape)change(h,w)},shape=SegmentedButtonDefaults.itemShape(0,2),enabled=enabled){Text(stringResource(R.string.output_portrait))}
-            SegmentedButton(selected=landscape,onClick={if(!landscape)change(h,w)},shape=SegmentedButtonDefaults.itemShape(1,2),enabled=enabled){Text(stringResource(R.string.output_landscape))}
+            if(onAutoChange==null){
+                SegmentedButton(selected=!landscape,onClick={if(landscape)change(h,w)},shape=SegmentedButtonDefaults.itemShape(0,2),enabled=enabled){Text(stringResource(R.string.output_portrait))}
+                SegmentedButton(selected=landscape,onClick={if(!landscape)change(h,w)},shape=SegmentedButtonDefaults.itemShape(1,2),enabled=enabled){Text(stringResource(R.string.output_landscape))}
+            }else{
+                SegmentedButton(selected=autoOrientation,onClick={onAutoChange(true)},
+                    shape=SegmentedButtonDefaults.itemShape(0,3),enabled=enabled,icon={},
+                    modifier=Modifier.testTag("paper-auto")){Text(stringResource(R.string.output_auto_orientation))}
+                SegmentedButton(selected=!autoOrientation&&!landscape,onClick={
+                    onAutoChange(false)
+                    if(landscape)change(h,w)
+                },shape=SegmentedButtonDefaults.itemShape(1,3),enabled=enabled,icon={}){
+                    Text(stringResource(R.string.output_portrait))
+                }
+                SegmentedButton(selected=!autoOrientation&&landscape,onClick={
+                    onAutoChange(false)
+                    if(!landscape)change(h,w)
+                },shape=SegmentedButtonDefaults.itemShape(2,3),enabled=enabled,icon={}){
+                    Text(stringResource(R.string.output_landscape))
+                }
+            }
         }
     }
     if(compact){
         BoxWithConstraints(Modifier.fillMaxWidth()){
-            if(maxWidth>=320.dp && LocalDensity.current.fontScale<=1.15f){
+            val minRowWidth=if(onAutoChange==null)320.dp else 480.dp
+            if(maxWidth>=minRowWidth && LocalDensity.current.fontScale<=1.15f){
                 Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(8.dp)){
                     Box(Modifier.weight(.38f)){selector()}
                     Box(Modifier.weight(.62f)){direction()}

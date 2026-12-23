@@ -248,6 +248,7 @@
     <string name="output_print_mode">Print mode</string>
     <string name="output_custom_paper">Custom size</string>
     <string name="output_standard_paper">Standard paper</string>
+    <string name="output_auto_orientation">Auto</string>
     <string name="output_portrait">Portrait</string>
     <string name="output_landscape">Landscape</string>
     <string name="output_default_marker">Default</string>

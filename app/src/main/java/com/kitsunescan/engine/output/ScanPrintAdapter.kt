@@ -165,7 +165,7 @@ class ScanPrintAdapter(
                         if(exporter is NativePdfExporter)exporter.calibrationTracked(calibrationRules,file,actual,perfSink=handle)
                         else exporter.calibration(calibrationRules,file,actual)
                     }else{
-                        if(exporter is NativePdfExporter)exporter.writeTracked(selection.pages,file,actual,perfSink=handle)
+                        if(exporter is NativePdfExporter)exporter.writeTracked(selection.pages,file,actual,perfSink=handle,forPrint=true)
                         else exporter.write(selection.pages,file,actual)
                     }
                 }catch(e:PdfExportException){

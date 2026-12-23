@@ -87,6 +87,7 @@ internal class StreamingPdfWriter(
             raster: RgbRaster,
             imageRect: PdfRect,
             clipRect: PdfRect? = null,
+            clockwise: Boolean = false,
             onRowChunk: () -> Unit = {}
         ) {
             check(!closed) { "Sheet already finished" }
@@ -102,12 +103,19 @@ internal class StreamingPdfWriter(
                     .append(formatPt(clipRect.widthPt)).append(' ')
                     .append(formatPt(clipRect.heightPt)).append(" re W n\n")
             }
-            val imageY = pageHeightPt - imageRect.bottomPt
-            content.append(formatPt(imageRect.widthPt)).append(" 0 0 ")
-                .append(formatPt(imageRect.heightPt)).append(' ')
-                .append(formatPt(imageRect.leftPt)).append(' ')
-                .append(formatPt(imageY)).append(" cm\n")
-                .append(name).append(" Do\nQ\n")
+            // PDF uses a bottom-left origin. The rotated unit square starts at top-left.
+            if (clockwise) {
+                content.append("0 ").append(formatPt(-imageRect.heightPt)).append(' ')
+                    .append(formatPt(imageRect.widthPt)).append(" 0 ")
+                    .append(formatPt(imageRect.leftPt)).append(' ')
+                    .append(formatPt(pageHeightPt - imageRect.topPt))
+            } else {
+                content.append(formatPt(imageRect.widthPt)).append(" 0 0 ")
+                    .append(formatPt(imageRect.heightPt)).append(' ')
+                    .append(formatPt(imageRect.leftPt)).append(' ')
+                    .append(formatPt(pageHeightPt - imageRect.bottomPt))
+            }
+            content.append(" cm\n").append(name).append(" Do\nQ\n")
         }
 
         fun drawDividers(lines: List<PdfLine>) {
