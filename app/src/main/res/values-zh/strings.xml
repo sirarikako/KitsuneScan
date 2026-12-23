@@ -555,6 +555,7 @@
     <string name="selection_select_all">全选</string>
     <string name="selection_clear_all">取消全选</string>
     <plurals name="selected_documents"><item quantity="other">已选 %d 个</item></plurals>
+    <plurals name="selected_size_title"><item quantity="other">原件物理尺寸（已选 %d 页）</item></plurals>
     <plurals name="selected_pages"><item quantity="other">已选 %d 页</item></plurals>
     <string name="share_title">分享</string>
     <string name="share_pdf">分享 PDF</string>

@@ -734,7 +734,12 @@ fun DocumentScreen(
                 dismissButton = { ScanDialogAction(ScanDialogActionRole.Neutral, onClick = { sizeOpen = false }) { Text(stringResource(R.string.cancel)) } })
         }
         sizeRequest?.let { request ->
-            PhysicalSizeDialog(null, null, stringResource(R.string.output_original_size), { vm.sizeRequest = null }) { size ->
+            val fromSelection = request.selectedAspects.isNotEmpty()
+            val count = request.expected.size
+            val title = if (fromSelection) pluralStringResource(R.plurals.selected_size_title, count, count)
+                else stringResource(R.string.output_original_size)
+            PhysicalSizeDialog(null, null, title, { vm.sizeRequest = null },
+                batchAspects = request.selectedAspects, requireChoice = fromSelection) { size ->
                 vm.sizeRequest = null
                 vm.setSizes(request, size)
             }
@@ -840,6 +845,20 @@ fun DocumentScreen(
                                     { menuId = document.id }, Modifier.testTag("selection-more"), !blocked)
                                 DropdownMenu(expanded = menuId == document.id, onDismissRequest = { menuId = null }) {
                                     CardMenuItem(active.isNotEmpty() && !blocked) { menuId = null; openCards() }
+                                    val targets = pageInfo.filterNotNull().filter { it.page.id in active }
+                                    DropdownMenuItem(
+                                        text = { Text(stringResource(R.string.output_original_size)) },
+                                        enabled = !blocked && active.isNotEmpty() && targets.size == active.size,
+                                        modifier = Modifier.testTag("selection-size"),
+                                        onClick = {
+                                            menuId = null
+                                            vm.sizeRequest = SizeRequest(
+                                                document.id, targets.associate { it.page.id to it.revision.id },
+                                                onlyUnknown = false,
+                                                selectedAspects = targets.map { it.geometry.width.toDouble() / it.geometry.height }
+                                            )
+                                        }
+                                    )
                                 }
                             }
                         })
