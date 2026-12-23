@@ -68,7 +68,7 @@ esac
                              "reuse/editor-reuse-nanos.txt"):
                     self.assertIn(f"{label}/{name}", layouts)
         for label in ("light-360dp-en", "dark-412dp-zh", "portrait-font-200"):
-            for screen in ("s30-calibration", "s30-measurements"):
+            for screen in ("s30-calibration", "s30-instructions"):
                 self.assertIn(f"{label}/calibration/{screen}.png", layouts)
             for screen in ("s30-settings-entry", "s30-margins", "s30-recovered", "s30-settings-return", "s30-small-paper"):
                 self.assertIn(f"{label}/calibration-margins/{screen}.png", layouts)

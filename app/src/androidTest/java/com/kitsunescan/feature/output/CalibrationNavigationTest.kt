@@ -13,23 +13,20 @@ import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.core.app.ActivityOptionsCompat
 import com.kitsunescan.R
-import com.kitsunescan.core.data.OutputPreferences
 import com.kitsunescan.core.designsystem.KitsuneScanTheme
 import com.kitsunescan.core.designsystem.UiPreferences
 import com.kitsunescan.feature.settings.SettingsScreen
 import org.junit.Assert.*
 import org.junit.Rule
 import org.junit.Test
-import java.util.UUID
 
 class CalibrationNavigationTest {
     @get:Rule val ui = createAndroidComposeRule<ComponentActivity>()
 
-    @Test fun bothBackPathsWaitForExportPickerAndRecordSave() {
+    @Test fun bothBackPathsWaitForExportPicker() {
         // Run the real PDF export; hold only the external destination picker.
         val activity = ui.activity
         val preferences = UiPreferences(activity)
-        val prefs = OutputPreferences(activity)
         val owner = object : ActivityResultRegistryOwner {
             var picker: Int? = null
             override val activityResultRegistry = object : ActivityResultRegistry() {
@@ -78,21 +75,7 @@ class CalibrationNavigationTest {
         ui.onNodeWithText(activity.getString(R.string.output_cancelled)).assertExists()
         pdf.assertIsEnabled()
 
-        val printer = "CI-" + UUID.randomUUID()
-        try {
-            ui.onNodeWithTag("calibration-printer").performScrollTo().performTextReplacement(printer)
-            startAndBackImmediately("calibration-save-record")
-            ui.waitUntil(10_000) { prefs.calibrations().any { it.printer == printer } }
-            ui.waitUntil(10_000) {
-                ui.onAllNodes(hasTestTag("calibration-pdf") and isEnabled()).fetchSemanticsNodes().isNotEmpty()
-            }
-            back.performClick()
-            entry.assertExists()
-        } finally {
-            prefs.calibrations().filter { it.printer == printer }.forEach {
-                activity.getSharedPreferences("output_settings_v1", Activity.MODE_PRIVATE)
-                    .edit().remove("calibration:" + it.recordedAt).commit()
-            }
-        }
+        back.performClick()
+        entry.assertExists()
     }
 }

@@ -940,7 +940,7 @@ class DocumentHomeDetailTest {
     }
 
     private fun assertCalibrationPage() {
-        await("calibration-printer")
+        await("calibration-pdf")
         ui.onAllNodes(isDialog(), useUnmergedTree = true).assertCountEquals(0)
         ui.onAllNodes(isRoot()).assertCountEquals(1)
         ui.onNodeWithTag("settings-back").assertIsDisplayed()
@@ -951,14 +951,15 @@ class DocumentHomeDetailTest {
     @Test fun calibrationSharesSettingsWindowAndRestoresFormOnlyUntilBack() {
         click("settings-open")
         val entry = ui.onNodeWithTag("output-calibration-entry")
-        val printer = ui.onNodeWithTag("calibration-printer")
+        val selector = ui.onNodeWithTag("paper-selector")
         await("output-calibration-entry")
         val root = ui.onRoot().fetchSemanticsNode().id
         entry.performScrollTo().performClick()
         assertCalibrationPage()
         assertEquals(root, ui.onRoot().fetchSemanticsNode().id)
-        printer.performScrollTo().performTextReplacement("S30 test")
-        ui.onNodeWithTag("calibration-x").performScrollTo().performTextReplacement("98.5")
+        selector.performScrollTo().performClick()
+        ui.onNodeWithText(ui.activity.getString(R.string.output_custom_paper)).performClick()
+        ui.onNodeWithTag("paper-custom-width").performScrollTo().performTextReplacement("188")
         val orientation = ui.runOnIdle { ui.activity.resources.configuration.orientation }
         val original = ui.runOnIdle { ui.activity.requestedOrientation }
         try {
@@ -968,18 +969,16 @@ class DocumentHomeDetailTest {
             }
             ui.waitUntil(30_000) { ui.runOnIdle { ui.activity.resources.configuration.orientation != orientation } }
             assertCalibrationPage()
-            printer.performScrollTo().assertTextContains("S30 test")
-            ui.onNodeWithTag("calibration-x").performScrollTo().assertTextContains("98.5")
+            ui.onNodeWithTag("paper-custom-width").performScrollTo().assertTextContains("188")
             click("settings-back")
             await("output-calibration-entry")
-            printer.assertDoesNotExist()
+            selector.assertDoesNotExist()
             entry.performScrollTo().performClick()
             assertCalibrationPage()
-            assertEquals("", printer.fetchSemanticsNode().config[SemanticsProperties.EditableText].text)
-            ui.onNodeWithTag("calibration-x").assertTextContains("100")
+            ui.onNodeWithTag("paper-custom-width").assertDoesNotExist()
             ui.activityRule.scenario.onActivity { it.onBackPressedDispatcher.onBackPressed() }
             await("output-calibration-entry")
-            printer.assertDoesNotExist()
+            selector.assertDoesNotExist()
         } finally {
             ui.activityRule.scenario.onActivity { it.requestedOrientation = original }
         }
@@ -995,13 +994,13 @@ class DocumentHomeDetailTest {
         val original = ui.runOnIdle { checkNotNull(decor.rootWindowInsets) }
         val keyboard = ui.runOnIdle { decor.height / 3 }
         val nav = original.getInsets(WindowInsets.Type.navigationBars()).bottom
-        val save = ui.onNodeWithTag("calibration-save-record")
-        val scroll = ui.onNode(hasScrollAction() and hasAnyDescendant(hasTestTag("calibration-save-record")))
+        val print = ui.onNodeWithTag("calibration-print")
+        val scroll = ui.onNode(hasScrollAction() and hasAnyDescendant(hasTestTag("calibration-print")))
         // Restoring the viewport need not align an already visible button to the same pixel.
         fun viewportHeight(): Float {
-            save.performScrollTo().assertIsDisplayed()
+            print.performScrollTo().assertIsDisplayed()
             val viewport = scroll.fetchSemanticsNode().boundsInRoot
-            val button = save.fetchSemanticsNode().boundsInRoot
+            val button = print.fetchSemanticsNode().boundsInRoot
             assertTrue(button.top >= viewport.top && button.bottom <= viewport.bottom)
             return viewport.height
         }
@@ -1067,7 +1066,7 @@ class DocumentHomeDetailTest {
             }
             InstrumentationRegistry.getInstrumentation().sendKeyDownUpSync(android.view.KeyEvent.KEYCODE_BACK)
             await("output-calibration-entry")
-            ui.onNodeWithTag("calibration-printer").assertDoesNotExist()
+            ui.onNodeWithTag("calibration-pdf").assertDoesNotExist()
             ui.onAllNodes(isDialog(), useUnmergedTree = true).assertCountEquals(0)
             entry.performScrollTo().assertIsDisplayed()
             captureLayout("s30-settings-return")
@@ -1091,21 +1090,19 @@ class DocumentHomeDetailTest {
         }
     }
 
-    @Test fun calibrationFormValidatesMeasurement() {
+    @Test fun printAccuracyTestShowsInstructionsAndOutputOnly() {
         click("settings-open")
         await("output-calibration-entry")
         ui.onNodeWithTag("output-calibration-entry").performScrollTo().performClick()
         assertCalibrationPage()
+        ui.onNodeWithTag("paper-selector").assertIsDisplayed()
         captureLayout("s30-calibration")
-        ui.onNodeWithTag("calibration-printer").performScrollTo().performTextReplacement("CI printer")
-        ui.onNodeWithTag("calibration-x").performScrollTo().performTextReplacement("98.5")
-        ui.onNodeWithTag("calibration-y").performScrollTo().performTextReplacement("101")
-        ui.onNodeWithTag("calibration-error").performScrollTo().assertTextEquals(
-            ui.activity.getString(R.string.output_calibration_error,-1.5,1.0))
-        ui.onNodeWithTag("calibration-save-record").performScrollTo().assertIsEnabled()
-        captureLayout("s30-measurements")
-        ui.onNodeWithTag("calibration-x").performScrollTo().performTextReplacement("0")
-        ui.onNodeWithTag("calibration-save-record").performScrollTo().assertIsNotEnabled()
-        ui.onNodeWithTag("calibration-error").assertDoesNotExist()
+        ui.onNodeWithTag("calibration-preview").performScrollTo().assertIsDisplayed()
+        ui.onNodeWithText(ui.activity.getString(R.string.output_calibration_notice)).performScrollTo().assertIsDisplayed()
+        ui.onNodeWithTag("calibration-pdf").performScrollTo().assertIsEnabled()
+        ui.onNodeWithTag("calibration-print").performScrollTo().assertIsEnabled()
+        listOf("calibration-printer", "calibration-x", "calibration-y", "calibration-error", "calibration-save-record")
+            .forEach { ui.onNodeWithTag(it).assertDoesNotExist() }
+        captureLayout("s30-instructions")
     }
 }

@@ -14,18 +14,14 @@ import com.kitsunescan.R
 import com.kitsunescan.core.data.ScanData
 import com.kitsunescan.engine.output.LayoutRules
 import com.kitsunescan.engine.output.NativePdfExporter
-import kotlinx.coroutines.*
 import java.io.File
 
 /** Shared by the settings back handler and the form. Only an outstanding SAF request
  * survives Activity recreation; jobs belong to the export ViewModel. */
 internal class CalibrationWork(pendingPath: MutableState<String?>) {
     var pending by pendingPath
-    var job by mutableStateOf<Job?>(null)
     var activeExport by mutableStateOf(false)
-    var saving by mutableStateOf(false)
-    val outputBusy get() = job != null || activeExport || pending != null
-    val busy get() = saving || outputBusy
+    val busy get() = activeExport || pending != null
 }
 
 @Composable
@@ -91,8 +87,8 @@ internal fun CalibrationOutput(activity: Activity, data: ScanData, work: Calibra
         OutputProgressDialog(state = progress, onCancel = controller::cancel)
     }
 
-    CalibrationForm(prefs, initial, work,
-        error = error, status = status, cancelOutput = controller::cancel,
+    CalibrationForm(initial, work,
+        error = error, status = status,
         export = { rules ->
             if (work.busy) return@CalibrationForm
             error = null
@@ -104,7 +100,7 @@ internal fun CalibrationOutput(activity: Activity, data: ScanData, work: Calibra
             status = null
             error = null
             try {
-                startPrint(activity, "KitsuneScan calibration", exporter, rules, emptyList())
+                startPrint(activity, activity.getString(R.string.output_calibration), exporter, rules, emptyList())
             } catch (_: Exception) {
                 error = failed
             }
