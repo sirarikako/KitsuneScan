@@ -67,8 +67,8 @@ capture_share() {
 capture_print() {
   capture "$1/print" 'com.kitsunescan.feature.DocumentHomeDetailTest#compactPrintLayoutAndAdvancedControls' \
     s10-print.png s10-position.png s10-custom.png
-  capture "$1/calibration" 'com.kitsunescan.feature.DocumentHomeDetailTest#calibrationFormValidatesMeasurement' \
-    s30-calibration.png s30-measurements.png
+  capture "$1/calibration" 'com.kitsunescan.feature.DocumentHomeDetailTest#printAccuracyTestShowsInstructionsAndOutputOnly' \
+    s30-calibration.png s30-instructions.png
   capture "$1/calibration-margins" 'com.kitsunescan.feature.DocumentHomeDetailTest#calibrationMarginsAreTemporary' \
     s30-settings-entry.png s30-margins.png s30-recovered.png s30-settings-return.png s30-small-paper.png
 }
