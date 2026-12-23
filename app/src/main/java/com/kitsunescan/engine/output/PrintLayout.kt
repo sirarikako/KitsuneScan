@@ -27,7 +27,7 @@ data class LayoutRules(
     val keepAspect:Boolean=true,val horizontal:Double=.5,val vertical:Double=.5,
     val basis:CustomBasis=CustomBasis.BOTH,val length:Double=100.0,
     val perSheet:PagesPerSheet=PagesPerSheet.ONE,val order:SheetOrder=SheetOrder.ROWS,
-    val gutter:Double=5.0,val dividers:Boolean=false
+    val gutter:Double=5.0,val dividers:Boolean=false,val autoOrientation:Boolean=false
 ) {
     val originalOnPaper get() = mode == PrintMode.ORIGINAL_SIZE && perSheet == PagesPerSheet.ONE
     init { require(horizontal in 0.0..1.0 && vertical in 0.0..1.0 && length.isFinite() && length in 1.0..2000.0 && gutter.isFinite() && gutter in 0.0..30.0) }
@@ -38,7 +38,14 @@ data class MmRect(val left:Double,val top:Double,val right:Double,val bottom:Dou
 }
 /** [correction] is the signed aspect deviation absorbed by a trusted original size (null when none). */
 data class Placement(val safe:MmRect,val image:MmRect,val clip:Boolean,val correction:Double?=null,
-    val originalDeviation:Double?=null)
+    val originalDeviation:Double?=null,val clockwise:Boolean=false) {
+    /** Undo the sheet rotation for a readable one-up PDF, including asymmetric margins and crop. */
+    fun upright(paper:MmSize):Placement {
+        if(!clockwise)return this
+        fun turn(r:MmRect)=MmRect(r.top,paper.width-r.right,r.bottom,paper.width-r.left)
+        return copy(safe=turn(safe),image=turn(image),clockwise=false)
+    }
+}
 enum class LayoutProblem { MARGINS, UNKNOWN_SIZE, ASPECT_MISMATCH, TOO_LARGE, PAPER_OVERFLOW, PAPER_CHANGED }
 /** [pixelAspect]/[targetAspect] are width÷height and only set for ASPECT_MISMATCH. */
 class LayoutException(val problem:LayoutProblem,val pixelAspect:Double?=null,val targetAspect:Double?=null):IllegalArgumentException(problem.name){
@@ -119,7 +126,7 @@ object PrintLayout {
         val derived=rules.mode==PrintMode.CUSTOM_SIZE&&rules.basis!=CustomBasis.BOTH
         var correction:Double?=null
         var originalDeviation:Double?=null
-        val (w,h)=if(onPaper) {
+        val (sourceW,sourceH)=if(onPaper) {
             // Fit inside the original, never inside the paper. Paper overflow still needs consent.
             val size=checkNotNull(original)
             originalDeviation=SizeOrientation.deviation(size,aspect).takeIf { SizeOrientation.exceedsTolerance(it) }
@@ -135,17 +142,30 @@ object PrintLayout {
                 else throw LayoutException(LayoutProblem.ASPECT_MISMATCH,aspect,size.aspect)
             }
             size.width to size.height
-        } else if(!rules.keepAspect) safe.width to safe.height
-        else {
-            val scale=if(rules.mode==PrintMode.FIT)min(safe.width/pixelWidth,safe.height/pixelHeight)
-                else max(safe.width/pixelWidth,safe.height/pixelHeight)
-            pixelWidth*scale to pixelHeight*scale
+        } else {
+            pixelWidth.toDouble() to pixelHeight.toDouble()
+        }
+        // Solve strict dimensions in source coordinates first (including WIDTH/HEIGHT basis).
+        // Matching long edges maximizes FIT scale and minimizes FILL clipping.
+        val clockwise=rules.autoOrientation && abs(aspect-1.0)>=.02 &&
+            ((sourceW>sourceH && safe.width<safe.height) || (sourceW<sourceH && safe.width>safe.height))
+        val orientedW=if(clockwise)sourceH else sourceW
+        val orientedH=if(clockwise)sourceW else sourceH
+        val (w,h)=when {
+            strict -> orientedW to orientedH
+            !rules.keepAspect -> safe.width to safe.height
+            else -> {
+                val sx=safe.width/orientedW
+                val sy=safe.height/orientedH
+                val scale=if(rules.mode==PrintMode.FIT)min(sx,sy) else max(sx,sy)
+                orientedW*scale to orientedH*scale
+            }
         }
         val overflow=strict && (w>safe.width+1e-7||h>safe.height+1e-7)
         if(overflow && !onPaper)throw LayoutException(LayoutProblem.TOO_LARGE)
         if(overflow && !allowPaperCrop)throw LayoutException(LayoutProblem.PAPER_OVERFLOW)
         val x=safe.left+(safe.width-w)*rules.horizontal
         val y=safe.top+(safe.height-h)*rules.vertical
-        return Placement(safe,MmRect(x,y,x+w,y+h),rules.mode==PrintMode.FILL || overflow,correction,originalDeviation)
+        return Placement(safe,MmRect(x,y,x+w,y+h),rules.mode==PrintMode.FILL || overflow,correction,originalDeviation,clockwise)
     }
 }

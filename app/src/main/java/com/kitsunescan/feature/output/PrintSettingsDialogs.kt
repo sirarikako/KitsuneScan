@@ -234,7 +234,7 @@ private fun CalibrationPreview(layout:CalibrationLayout){
 @Composable
 private fun PresetSummary(r:LayoutRules,isDefault:Boolean){
     val paper=matchingPaper(r.paper.width.toString(),r.paper.height.toString())
-    val orientation=stringResource(if(r.paper.width>r.paper.height)R.string.output_landscape else R.string.output_portrait)
+    val orientation=stringResource(if(r.autoOrientation)R.string.output_auto_orientation else if(r.paper.width>r.paper.height)R.string.output_landscape else R.string.output_portrait)
     val position=if(r.horizontal==.5&&r.vertical==.5)stringResource(R.string.output_center)
         else stringResource(R.string.output_preset_position,(r.horizontal*100).toInt(),(r.vertical*100).toInt())
     Column(verticalArrangement=Arrangement.spacedBy(2.dp)){

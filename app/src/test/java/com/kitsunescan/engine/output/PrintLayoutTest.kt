@@ -4,6 +4,52 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class PrintLayoutTest {
+    @Test fun automaticFitFillAndManualOrientation(){
+        val auto=LayoutRules(autoOrientation=true)
+        val fit=PrintLayout.solve(auto,400,300,null)
+        assertTrue(fit.clockwise)
+        assertEquals(200.0,fit.image.width,1e-8)
+        assertTrue(fit.image.height>260.0)
+        assertFalse(PrintLayout.solve(auto,300,400,null).clockwise)
+        assertFalse(PrintLayout.solve(auto,101,100,null).clockwise)
+        assertFalse(PrintLayout.solve(LayoutRules(),400,300,null).clockwise)
+        val fill=PrintLayout.solve(auto.copy(mode=PrintMode.FILL),400,300,null)
+        assertTrue(fill.clockwise && fill.clip)
+        assertEquals(287.0,fill.image.height,1e-8)
+        assertTrue(fill.image.width<216.0)
+        val system=Margins(0.0,70.0,0.0,70.0)
+        assertFalse(PrintLayout.solve(auto,400,300,null,system).clockwise)
+    }
+
+    @Test fun strictRotationPreservesSourceDimensionsAndOverflowChecks(){
+        val auto=LayoutRules(mode=PrintMode.ORIGINAL_SIZE,autoOrientation=true)
+        val size=Paper.A4.mm.landscape()
+        val p=PrintLayout.solve(auto,2970,2100,size)
+        assertTrue(p.clockwise)
+        assertEquals(MmRect(0.0,0.0,210.0,297.0),p.image)
+        assertFalse(p.clip)
+        reject(LayoutProblem.PAPER_OVERFLOW){PrintLayout.solve(auto.copy(autoOrientation=false),2970,2100,size)}
+        reject(LayoutProblem.PAPER_OVERFLOW){PrintLayout.solve(auto,420,297,Paper.A3.mm.landscape())}
+        val custom=auto.copy(mode=PrintMode.CUSTOM_SIZE,basis=CustomBasis.WIDTH,length=240.0,
+            margins=Margins(8.0,10.0,12.0,15.0),horizontal=0.0,vertical=0.0)
+        val result=PrintLayout.solve(custom,400,300,null)
+        assertEquals(MmRect(8.0,10.0,188.0,250.0),result.image)
+        val upright=result.upright(custom.paper)
+        assertFalse(upright.clockwise)
+        assertEquals(MmRect(10.0,22.0,250.0,202.0),upright.image)
+        assertEquals(MmRect(10.0,12.0,282.0,202.0),upright.safe)
+        reject(LayoutProblem.TOO_LARGE){PrintLayout.solve(custom.copy(length=300.0),400,300,null)}
+    }
+
+    @Test fun cellsUseTheirOwnShape(){
+        for(count in listOf(PagesPerSheet.TWO,PagesPerSheet.FOUR)){
+            val rules=LayoutRules(autoOrientation=true,perSheet=count)
+            val cell=SheetLayout.grid(rules).rects.last()
+            assertEquals(count==PagesPerSheet.FOUR,PrintLayout.solve(rules,400,300,null,region=cell).clockwise)
+            assertEquals(count==PagesPerSheet.TWO,PrintLayout.solve(rules,300,400,null,region=cell).clockwise)
+        }
+    }
+
     @Test fun paperStandardsAreDistinct(){
         assertEquals(MmSize(182.0,257.0),Paper.JIS_B5.mm)
         assertEquals(MmSize(176.0,250.0),Paper.ISO_B5.mm)

@@ -61,7 +61,7 @@ class OutputPreferences(context:Context) {
     }.sortedByDescending{it.recordedAt}
     companion object {
         fun encode(r:LayoutRules)=JSONObject().put("w",r.paper.width).put("h",r.paper.height)
-            .put("mode",r.mode.name).put("cw",r.custom.width).put("ch",r.custom.height)
+            .put("autoOrientation",r.autoOrientation).put("mode",r.mode.name).put("cw",r.custom.width).put("ch",r.custom.height)
             .put("l",r.margins.left).put("t",r.margins.top).put("r",r.margins.right).put("b",r.margins.bottom)
             .put("aspect",r.keepAspect).put("x",r.horizontal).put("y",r.vertical)
             .put("basis",r.basis.name).put("len",r.length)
@@ -76,7 +76,8 @@ class OutputPreferences(context:Context) {
                 j.optDouble("len",100.0).takeIf{it.isFinite()&&it in 1.0..2000.0}?:100.0,
                 runCatching{PagesPerSheet.valueOf(j.getString("nup"))}.getOrDefault(PagesPerSheet.ONE),
                 runCatching{SheetOrder.valueOf(j.getString("order"))}.getOrDefault(SheetOrder.ROWS),
-                j.optDouble("gutter",5.0).takeIf{it.isFinite()&&it in 0.0..30.0}?:5.0,j.optBoolean("div",false))
+                j.optDouble("gutter",5.0).takeIf{it.isFinite()&&it in 0.0..30.0}?:5.0,j.optBoolean("div",false),
+                autoOrientation=j.optBoolean("autoOrientation",false))
         }
     }
 }

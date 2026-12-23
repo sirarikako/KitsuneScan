@@ -819,6 +819,13 @@ class DocumentHomeDetailTest {
         ui.onNodeWithTag("output-original").assertDoesNotExist()
         ui.onNodeWithTag("output-guides").assertDoesNotExist()
         ui.onNodeWithTag("output-calibration-entry").assertDoesNotExist()
+        val autoDirection=ui.onNodeWithTag("paper-auto")
+        autoDirection.performScrollTo().assertIsSelected()
+        for(label in listOf(R.string.output_landscape,R.string.output_portrait)){
+            ui.onNodeWithText(ui.activity.getString(label)).performScrollTo().performClick().assertIsSelected()
+            autoDirection.assertIsNotSelected()
+        }
+        autoDirection.performClick().assertIsSelected()
         ui.onNodeWithTag("paper-selector").performScrollTo().performClick()
         ui.onNodeWithText(ui.activity.getString(R.string.output_custom_paper)).performClick()
         ui.onNodeWithTag("paper-custom-width").assertExists()
