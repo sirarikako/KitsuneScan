@@ -1265,7 +1265,7 @@ private fun DocumentScaffold(
                             floatingActionButton = { floatingActionButton(row) }
                         ) { padding ->
                             // Both routes use the full viewport, before applying their different bar insets.
-                            Box(Modifier.fillMaxSize()) {
+                            DocumentBackdrop(documentArtwork) {
                                 documentArtwork?.let { artwork ->
                                     Image(
                                         bitmap = artwork,
@@ -1404,7 +1404,7 @@ private fun DocumentList(data: ScanData, documents: List<DocumentRow>, blocked: 
 }
 
 @OptIn(ExperimentalFoundationApi::class)
-internal const val DocumentCardOpacity = .80f
+internal const val DocumentCardOpacity = .60f
 
 @Composable
 private fun DocumentCard(data: ScanData, doc: DocumentRow, blocked: Boolean, checked: Boolean,
@@ -1412,6 +1412,7 @@ private fun DocumentCard(data: ScanData, doc: DocumentRow, blocked: Boolean, che
     val previews = LocalDocumentPreviews.current
     val summary = previews?.covers?.value?.get(doc.id)
     Card(modifier = Modifier.fillMaxWidth().testTag("document-" + doc.id)
+        .frostedDocument(enabled = !checked)
         .semantics { if (selecting) selected = checked }
         .combinedClickable(enabled = !blocked, onClick = click, onLongClick = longClick),
         shape = MaterialTheme.shapes.medium,

@@ -283,6 +283,7 @@ internal fun ColumnScope.PageList(
                 border = if (checked) BorderStroke(2.dp, MaterialTheme.colorScheme.primary) else null,
                 elevation = CardDefaults.cardElevation(defaultElevation = if (lifted == null) 0.dp else 8.dp),
                 modifier = position.fillMaxWidth().height(160.dp).testTag("page-" + page.id)
+                    .frostedDocument(enabled = !checked && lifted == null)
                     .semantics {
                         if (selecting) selected = checked
                         if (!blocked) {
