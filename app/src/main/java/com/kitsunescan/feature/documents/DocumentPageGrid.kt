@@ -276,13 +276,14 @@ internal fun ColumnScope.PageList(
                 shape = MaterialTheme.shapes.medium,
                 colors = CardDefaults.cardColors(
                     containerColor = MaterialTheme.colorScheme.surfaceContainerHigh.copy(
-                        alpha = if (checked || lifted != null) 1f else DocumentCardOpacity
+                        alpha = if (checked || lifted != null) 1f else LocalCardOpacity.current
                     ),
                     contentColor = MaterialTheme.colorScheme.onSurface
                 ),
                 border = if (checked) BorderStroke(2.dp, MaterialTheme.colorScheme.primary) else null,
                 elevation = CardDefaults.cardElevation(defaultElevation = if (lifted == null) 0.dp else 8.dp),
                 modifier = position.fillMaxWidth().height(160.dp).testTag("page-" + page.id)
+                    .frostedDocument(enabled = !checked && lifted == null)
                     .semantics {
                         if (selecting) selected = checked
                         if (!blocked) {

@@ -38,6 +38,10 @@ import com.kitsunescan.engine.ai.*
 import com.kitsunescan.feature.output.CalibrationOutput
 import com.kitsunescan.feature.output.outputInsets
 import com.kitsunescan.feature.output.rememberCalibrationWork
+import com.kitsunescan.feature.documents.DocumentBackdrop
+import com.kitsunescan.feature.documents.LocalDocumentArtwork
+import com.kitsunescan.feature.documents.frostedDocument
+import kotlin.math.roundToInt
 import kotlinx.coroutines.launch
 
 enum class SettingsStart { HOME, LOCAL_AI, MODELS }
@@ -453,7 +457,7 @@ private fun Appearance(prefs: UiPreferences) {
     val settings = prefs.settings
     var seed by rememberSaveable(settings.seed) { mutableStateOf(seedHex(settings.seed)) }
     val parsed = parseSeed(seed)
-    SettingsSection {
+    SettingsSection(stringResource(R.string.settings_theme_group)) {
         item {
             SettingsChoice(stringResource(R.string.settings_theme_mode), ThemeMode.entries, settings.mode,
                 { stringResource(when (it) {
@@ -488,15 +492,35 @@ private fun Appearance(prefs: UiPreferences) {
                 }
             }
         }
+        fields { ThemePreview(settings, parsed) }
     }
-    SettingsGroup(stringResource(R.string.preview))
+    FrostControls(prefs)
+    SettingsSection(stringResource(R.string.settings_canvas_group)) {
+        item {
+            SettingsChoice(stringResource(R.string.settings_canvas), CanvasTone.entries, settings.canvas,
+                { stringResource(when (it) {
+                    CanvasTone.DARK_GRAY -> R.string.canvas_dark
+                    CanvasTone.LIGHT_GRAY -> R.string.canvas_light
+                    CanvasTone.NEAR_BLACK -> R.string.canvas_black
+                }) }, { value -> prefs.update { it.copy(canvas = value) } }, "settings-canvas", choiceTag = "choice")
+        }
+        fields {
+            Box(Modifier.fillMaxWidth().height(104.dp).background(settings.canvas.color),
+                contentAlignment = Alignment.Center) {
+                Box(Modifier.size(width = 54.dp, height = 76.dp).background(Color.White))
+            }
+        }
+    }
+}
+
+@Composable
+private fun ThemePreview(settings: UiSettings, parsed: Int?) {
     val preview = if (settings.source == ColorSource.CUSTOM && parsed != null) scanColors(ColorSource.CUSTOM, parsed, LocalScanDark.current)
         else MaterialTheme.colorScheme
     MaterialTheme(colorScheme = preview) {
-        Card(Modifier.fillMaxWidth(), shape = ListItemDefaults.segmentedShapes(0, 1).shape,
-            colors = CardDefaults.cardColors(containerColor = settingsSegmentColors().containerColor)) {
+        Surface(Modifier.fillMaxWidth(),
+            color = settingsSegmentColors().containerColor) {
             Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text(stringResource(R.string.app_name), style = MaterialTheme.typography.titleMedium)
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Box(Modifier.weight(1f).height(32.dp).background(preview.primary, MaterialTheme.shapes.small))
                     Box(Modifier.weight(1f).height(32.dp).background(preview.secondaryContainer, MaterialTheme.shapes.small))
@@ -512,19 +536,42 @@ private fun Appearance(prefs: UiPreferences) {
             }
         }
     }
-    SettingsSection {
-        item {
-            SettingsChoice(stringResource(R.string.settings_canvas), CanvasTone.entries, settings.canvas,
-                { stringResource(when (it) {
-                    CanvasTone.DARK_GRAY -> R.string.canvas_dark
-                    CanvasTone.LIGHT_GRAY -> R.string.canvas_light
-                    CanvasTone.NEAR_BLACK -> R.string.canvas_black
-                }) }, { value -> prefs.update { it.copy(canvas = value) } }, "settings-canvas", choiceTag = "choice")
+}
+
+@Composable
+private fun FrostControls(prefs: UiPreferences) {
+    val saved = prefs.settings.frost
+    var radius by remember { mutableStateOf<Int?>(null) }
+    var opacity by remember { mutableStateOf<Int?>(null) }
+    val preview = CardFrost(radius ?: saved.radius, opacity ?: saved.opacity)
+    SettingsSection(stringResource(R.string.frost_title)) {
+        fields {
+            Box(Modifier.fillMaxWidth().height(160.dp).background(MaterialTheme.colorScheme.surface)) {
+                DocumentBackdrop(LocalDocumentArtwork.current, preview) {
+                    Box(Modifier.align(Alignment.CenterStart).padding(start = ScanSpacing.page)
+                        .fillMaxWidth(.52f).fillMaxHeight(.8f).frostedDocument(enabled = true)
+                        .background(MaterialTheme.colorScheme.surfaceContainer.copy(alpha = preview.alpha),
+                            MaterialTheme.shapes.medium), contentAlignment = Alignment.Center) {
+                        Text(stringResource(R.string.app_name), style = MaterialTheme.typography.titleMedium,
+                            color = MaterialTheme.colorScheme.onSurface)
+                    }
+                }
+            }
         }
-    }
-    Box(Modifier.padding(top = ScanSpacing.small).fillMaxWidth().height(128.dp)
-        .background(settings.canvas.color, MaterialTheme.shapes.medium), contentAlignment = Alignment.Center) {
-        Box(Modifier.size(width = 65.dp, height = 92.dp).background(Color.White))
+        fields {
+            SettingsSlider(stringResource(R.string.frost_radius), saved.radius.toFloat(), 0f..16f, 15,
+                "frost-radius", { it.roundToInt().toString() }, onPreview = { radius = it?.roundToInt() }) { v ->
+                prefs.update { it.copy(frost = it.frost.copy(radius = v.roundToInt())) }
+            }
+            SettingsSlider(stringResource(R.string.frost_opacity), saved.opacity.toFloat(), 0f..100f, 19,
+                "frost-opacity", { "${it.roundToInt()}%" }, onPreview = { opacity = it?.roundToInt() }) { v ->
+                prefs.update { it.copy(frost = it.frost.copy(opacity = v.roundToInt())) }
+            }
+            TextButton(onClick = { prefs.update { it.copy(frost = CardFrost()) } },
+                modifier = Modifier.align(Alignment.End).padding(end = ScanSpacing.small).testTag("frost-reset")) {
+                Text(stringResource(R.string.frost_reset))
+            }
+        }
     }
 }
 
