@@ -70,7 +70,7 @@ fun HomeBrandTitle(
     }
 
     var layoutResult by remember(title) { mutableStateOf<TextLayoutResult?>(null) }
-    val bandColor = colors.primaryContainer.copy(alpha = if (dark) 0.72f else 0.92f)
+    val bandColor = colors.primary.copy(alpha = if (dark) 0.26f else 0.18f)
 
     Text(
         text = styled,
@@ -92,7 +92,7 @@ fun HomeBrandTitle(
 
             val firstBox = layout.getBoundingBox(0)
             val lastBox = layout.getBoundingBox(endIndex)
-            val padStart = 2.dp.toPx()
+            val padStart = 1.dp.toPx()
             val padEnd = 1.dp.toPx()
             val left = (minOf(firstBox.left, lastBox.left) - padStart).coerceAtLeast(0f)
             val right = (maxOf(firstBox.right, lastBox.right) + padEnd).coerceAtMost(size.width)
@@ -100,9 +100,9 @@ fun HomeBrandTitle(
 
             val textHeight = (maxOf(firstBox.bottom, lastBox.bottom) - minOf(firstBox.top, lastBox.top))
                 .coerceAtLeast(1f)
-            val bandHeight = (textHeight * 0.24f).coerceIn(4.dp.toPx(), 8.dp.toPx())
+            val bandHeight = (textHeight * 0.16f).coerceIn(3.dp.toPx(), 5.dp.toPx())
             val baseline = layout.getLineBaseline(0)
-            val bandTop = (baseline - bandHeight * 0.72f)
+            val bandTop = (baseline - bandHeight * 0.35f)
                 .coerceIn(0f, (size.height - bandHeight).coerceAtLeast(0f))
             val radius = bandHeight / 2f
 
