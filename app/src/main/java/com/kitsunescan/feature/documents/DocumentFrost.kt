@@ -32,8 +32,12 @@ private const val RadiusReference = 256f
 // Reserve one alpha step for the silhouette at 0% and subtract it from the final foreground.
 private const val MaskFloor = 1f / 255f
 
-private class Frost(val artwork: ImageBitmap, val style: CardFrost) {
-    var viewport: LayoutCoordinates? = null
+// Placement belongs to the backdrop, even before artwork arrives or while frost is disabled.
+private class FrostViewport {
+    var coordinates: LayoutCoordinates? = null
+}
+
+private class Frost(val artwork: ImageBitmap, val style: CardFrost, val viewport: FrostViewport) {
     var generation by mutableIntStateOf(0)
 }
 
@@ -46,13 +50,14 @@ internal fun DocumentBackdrop(
     artwork: ImageBitmap?, style: CardFrost, modifier: Modifier = Modifier,
     content: @Composable BoxScope.() -> Unit
 ) {
-    val frost = remember(artwork, style) {
-        if (artwork == null || style.radius == 0 || style.opacity == 100) null else Frost(artwork, style)
+    val viewport = remember { FrostViewport() }
+    val frost = remember(artwork, style, viewport) {
+        if (artwork == null || style.radius == 0 || style.opacity == 100) null else Frost(artwork, style, viewport)
     }
     if (frost != null) {
         LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { frost.generation++ }
     }
-    Box(Modifier.fillMaxSize().onPlaced { frost?.viewport = it }) {
+    Box(Modifier.fillMaxSize().onPlaced { viewport.coordinates = it }) {
         if (artwork != null) {
             Image(artwork, contentDescription = null,
                 modifier = modifier.align(Alignment.Center).fillMaxWidth(.95f).fillMaxHeight(),
@@ -102,7 +107,7 @@ internal fun Modifier.frostMask(): Modifier {
     // Attach outside the lazy container's overscroll node. Only viewport/layout changes
     // update the fixed image rect, never individual item positions or scroll offsets.
     return onGloballyPositioned { list ->
-        val viewport = frost.viewport?.takeIf { it.isAttached } ?: return@onGloballyPositioned
+        val viewport = frost.viewport.coordinates?.takeIf { it.isAttached } ?: return@onGloballyPositioned
         val origin = list.localPositionOf(viewport, Offset.Zero)
         val size = viewport.size
         val side = minOf((size.width * .95f).roundToInt(), size.height)

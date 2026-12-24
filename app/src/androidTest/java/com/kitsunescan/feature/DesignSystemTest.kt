@@ -120,6 +120,8 @@ class DesignSystemTest {
         change("frost-radius", 0f)
         change("frost-opacity", 100f)
         assertEquals(before.copy(frost = CardFrost(0, 100)), UiPreferences(context).settings)
+        scrollClick("frost-reset")
+        assertEquals(before.copy(frost = CardFrost(2, 50)), UiPreferences(context).settings)
         change("frost-radius", 8f)
         change("frost-opacity", 40f)
         ui.activityRule.scenario.moveToState(Lifecycle.State.CREATED)
