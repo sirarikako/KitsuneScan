@@ -206,7 +206,7 @@ internal fun ColumnScope.PageList(
         contentPadding = PaddingValues(bottom = ScanSpacing.grid),
         horizontalArrangement = Arrangement.spacedBy(ScanSpacing.grid),
         verticalArrangement = Arrangement.spacedBy(ScanSpacing.grid),
-        modifier = Modifier.weight(1f).testTag("pages-grid").then(probe).pointerInput(document.id, ids, blocked) {
+        modifier = Modifier.weight(1f).testTag("pages-grid").frostMask().then(probe).pointerInput(document.id, ids, blocked) {
             if (blocked) return@pointerInput
             awaitEachGesture {
                 val down = awaitFirstDown(pass = PointerEventPass.Initial)
@@ -283,7 +283,6 @@ internal fun ColumnScope.PageList(
                 border = if (checked) BorderStroke(2.dp, MaterialTheme.colorScheme.primary) else null,
                 elevation = CardDefaults.cardElevation(defaultElevation = if (lifted == null) 0.dp else 8.dp),
                 modifier = position.fillMaxWidth().height(160.dp).testTag("page-" + page.id)
-                    .frostedDocument(enabled = !checked && lifted == null)
                     .semantics {
                         if (selecting) selected = checked
                         if (!blocked) {

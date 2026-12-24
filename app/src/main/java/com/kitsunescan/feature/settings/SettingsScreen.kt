@@ -40,7 +40,8 @@ import com.kitsunescan.feature.output.outputInsets
 import com.kitsunescan.feature.output.rememberCalibrationWork
 import com.kitsunescan.feature.documents.DocumentBackdrop
 import com.kitsunescan.feature.documents.LocalDocumentArtwork
-import com.kitsunescan.feature.documents.frostedDocument
+import com.kitsunescan.feature.documents.frostMask
+import com.kitsunescan.feature.documents.LocalCardOpacity
 import kotlin.math.roundToInt
 import kotlinx.coroutines.launch
 
@@ -549,8 +550,8 @@ private fun FrostControls(prefs: UiPreferences) {
             Box(Modifier.fillMaxWidth().height(160.dp).background(MaterialTheme.colorScheme.surface)) {
                 DocumentBackdrop(LocalDocumentArtwork.current, preview) {
                     Box(Modifier.align(Alignment.CenterStart).padding(start = ScanSpacing.page)
-                        .fillMaxWidth(.52f).fillMaxHeight(.8f).frostedDocument(enabled = true)
-                        .background(MaterialTheme.colorScheme.surfaceContainer.copy(alpha = preview.alpha),
+                        .fillMaxWidth(.52f).fillMaxHeight(.8f).frostMask()
+                        .background(MaterialTheme.colorScheme.surfaceContainer.copy(alpha = LocalCardOpacity.current),
                             MaterialTheme.shapes.medium), contentAlignment = Alignment.Center) {
                         Text(stringResource(R.string.app_name), style = MaterialTheme.typography.titleMedium,
                             color = MaterialTheme.colorScheme.onSurface)
