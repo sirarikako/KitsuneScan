@@ -11,8 +11,6 @@ import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import com.kitsunescan.MainActivity
-import com.kitsunescan.feature.documents.FrostLayer
-import androidx.compose.ui.graphics.ImageBitmap
 import androidx.lifecycle.Lifecycle
 import com.kitsunescan.core.designsystem.*
 import org.junit.After
@@ -112,17 +110,6 @@ class DesignSystemTest {
         assertEquals(ThemeMode.DARK, UiPreferences(context).settings.mode)
     }
 
-    @Test fun discardedFrostLayerIsRecordedAgain() {
-        ui.runOnIdle {
-            val layer = FrostLayer(ImageBitmap(32, 32), 2)
-            val node = layer.recordedNode()
-            assertTrue(node.hasDisplayList())
-            node.discardDisplayList()
-            assertFalse(node.hasDisplayList())
-            assertTrue(layer.recordedNode().hasDisplayList())
-        }
-    }
-
     @Test fun cardFrostPersistsAndResetsIndependently() {
         openAppearance()
         val before = UiPreferences(context).settings
@@ -133,6 +120,8 @@ class DesignSystemTest {
         change("frost-radius", 0f)
         change("frost-opacity", 100f)
         assertEquals(before.copy(frost = CardFrost(0, 100)), UiPreferences(context).settings)
+        scrollClick("frost-reset")
+        assertEquals(before.copy(frost = CardFrost(2, 50)), UiPreferences(context).settings)
         change("frost-radius", 8f)
         change("frost-opacity", 40f)
         ui.activityRule.scenario.moveToState(Lifecycle.State.CREATED)

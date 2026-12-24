@@ -1384,11 +1384,11 @@ private fun DocumentList(data: ScanData, documents: List<DocumentRow>, blocked: 
     } else if (grid) {
         LazyVerticalGrid(columns = GridCells.Adaptive(144.dp), state = gridState, contentPadding = contentPadding,
             horizontalArrangement = Arrangement.spacedBy(ScanSpacing.grid), verticalArrangement = Arrangement.spacedBy(ScanSpacing.grid),
-            modifier = Modifier.testTag("documents-grid")) {
+            modifier = Modifier.testTag("documents-grid").frostMask()) {
             items(documents, key = { it.id }) { doc -> DocumentCard(data, doc, blocked, doc.id in active, selecting, true, menuId == doc.id, { open -> setMenu(doc.id.takeIf { open }) }, { select(doc.id) }, { toggle(doc.id) }, { rename(doc) }, { share(doc) }, { delete(doc) }) }
         }
     } else {
-        LazyColumn(state = listState, contentPadding = contentPadding, verticalArrangement = Arrangement.spacedBy(ScanSpacing.small), modifier = Modifier.testTag("documents-list")) {
+        LazyColumn(state = listState, contentPadding = contentPadding, verticalArrangement = Arrangement.spacedBy(ScanSpacing.small), modifier = Modifier.testTag("documents-list").frostMask()) {
             items(documents, key = { it.id }) { doc -> DocumentCard(data, doc, blocked, doc.id in active, selecting, false, menuId == doc.id, { open -> setMenu(doc.id.takeIf { open }) }, { select(doc.id) }, { toggle(doc.id) }, { rename(doc) }, { share(doc) }, { delete(doc) }) }
         }
     }
@@ -1400,7 +1400,6 @@ private fun DocumentCard(data: ScanData, doc: DocumentRow, blocked: Boolean, che
     val previews = LocalDocumentPreviews.current
     val summary = previews?.covers?.value?.get(doc.id)
     Card(modifier = Modifier.fillMaxWidth().testTag("document-" + doc.id)
-        .frostedDocument(enabled = !checked)
         .semantics { if (selecting) selected = checked }
         .combinedClickable(enabled = !blocked, onClick = click, onLongClick = longClick),
         shape = MaterialTheme.shapes.medium,
