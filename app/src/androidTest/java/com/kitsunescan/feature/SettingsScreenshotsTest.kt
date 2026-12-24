@@ -194,6 +194,7 @@ class SettingsScreenshotsTest {
         node("settings-open").performClick()
         open("settings-about")
         node("about-logo").assertWidthIsEqualTo(144.dp).assertHeightIsEqualTo(144.dp)
+        ui.onAllNodesWithText("KitsuneScan").assertCountEquals(1)
         node("about-project").performScrollTo().assertIsDisplayed().assertHasClickAction()
         open("about-licenses")
         ui.waitUntil(20_000) { ui.onAllNodesWithText("Material Icons (Google)").fetchSemanticsNodes().isNotEmpty() }

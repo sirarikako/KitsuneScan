@@ -330,12 +330,24 @@ private fun SettingsDestination(
                                 modifier = Modifier.size(144.dp).testTag("about-logo")
                             )
                             Spacer(Modifier.height(ScanSpacing.page))
+                            val appName = stringResource(R.string.app_name)
+                            val internationalName = stringResource(R.string.international_app_name)
                             Text(
-                                stringResource(R.string.app_name),
+                                appName,
                                 style = MaterialTheme.typography.headlineLarge,
                                 fontWeight = FontWeight.SemiBold,
                                 textAlign = TextAlign.Center
                             )
+                            if (appName != internationalName) {
+                                Spacer(Modifier.height(4.dp))
+                                Text(
+                                    internationalName,
+                                    style = MaterialTheme.typography.titleMedium,
+                                    fontWeight = FontWeight.Medium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    textAlign = TextAlign.Center
+                                )
+                            }
                             Spacer(Modifier.height(ScanSpacing.small))
                             Text(
                                 stringResource(R.string.settings_version, version),
