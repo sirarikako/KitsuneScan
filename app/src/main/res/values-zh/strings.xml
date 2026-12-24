@@ -1,5 +1,5 @@
 <resources>
-    <string name="app_name">KitsuneScan</string>
+    <string name="app_name">冬狐扫描</string>
     <string name="empty_documents">暂无文档</string>
     <string name="foundation_notice">开发版本</string>
     <string name="new_document">文档 %1$s</string>
@@ -180,7 +180,7 @@
     <string name="settings_scanner">扫描与导入</string>
     <string name="settings_editor">编辑器设置</string>
     <string name="settings_about_title">关于</string>
-    <string name="settings_about">关于 KitsuneScan</string>
+    <string name="settings_about">关于冬狐扫描</string>
     <string name="settings_licenses">设计系统许可</string>
     <string name="settings_general">常规</string>
     <string name="settings_scan_edit">文档处理</string>

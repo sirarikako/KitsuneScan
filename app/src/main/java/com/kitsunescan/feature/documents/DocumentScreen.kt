@@ -68,6 +68,8 @@ import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.text.font.FontWeight
 import androidx.core.content.FileProvider
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -893,7 +895,15 @@ fun DocumentScreen(
                                         modifier = Modifier.size(36.dp).testTag("home-brand-icon")
                                     )
                                 }
-                                Text(document?.name ?: stringResource(R.string.app_name), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                val title = document?.name ?: stringResource(R.string.app_name)
+                                val localizedHome = document == null && title != stringResource(R.string.international_app_name)
+                                Text(
+                                    title,
+                                    style = if (localizedHome) LocalTextStyle.current.copy(
+                                        fontSize = 22.sp, fontWeight = FontWeight.Medium, letterSpacing = 1.sp
+                                    ) else LocalTextStyle.current,
+                                    maxLines = 1, overflow = TextOverflow.Ellipsis
+                                )
                             }
                         },
                         navigationIcon = { if (document != null) ScanIconButton(ScanIcon.BACK, stringResource(R.string.back), { vm.select(null) }, Modifier.testTag("document-back"), !blocked) },
