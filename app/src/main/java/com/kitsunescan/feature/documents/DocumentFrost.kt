@@ -25,6 +25,8 @@ import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onPlaced
 import androidx.compose.ui.unit.IntSize
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleEventEffect
 import kotlin.math.roundToInt
 
 // Keep one small, static blurred layer per viewport. The source is the square home illustration.
@@ -34,7 +36,30 @@ private class Viewport {
     var size by mutableStateOf(IntSize.Zero)
 }
 
-private class Frost(val layer: RenderNode, val viewport: Viewport)
+internal class FrostLayer(private val artwork: ImageBitmap, radius: Int) {
+    private val node = RenderNode("Document artwork").apply {
+        setPosition(0, 0, LayerSize, LayerSize)
+        setRenderEffect(RenderEffect.createBlurEffect(radius.toFloat(), radius.toFloat(), Shader.TileMode.DECAL))
+    }
+
+    // HWUI may discard the display list while the Compose tree stays alive.
+    fun recordedNode(): RenderNode {
+        if (!node.hasDisplayList()) {
+            val canvas = node.beginRecording()
+            try {
+                canvas.drawBitmap(artwork.asAndroidBitmap(), null, Rect(0, 0, LayerSize, LayerSize),
+                    Paint(Paint.FILTER_BITMAP_FLAG).apply { alpha = 89 })
+            } finally {
+                node.endRecording()
+            }
+        }
+        return node
+    }
+}
+
+private class Frost(val layer: FrostLayer, val viewport: Viewport) {
+    var resumeCount by mutableIntStateOf(0)
+}
 private val LocalFrost = staticCompositionLocalOf<Frost?> { null }
 
 internal val LocalDocumentArtwork = compositionLocalOf<ImageBitmap?> { null }
@@ -47,20 +72,10 @@ internal fun DocumentBackdrop(
 ) {
     val viewport = remember { Viewport() }
     val frost = remember(artwork, style.radius) {
-        if (style.radius == 0) null else artwork?.let {
-            val node = RenderNode("Document artwork")
-            node.setPosition(0, 0, LayerSize, LayerSize)
-            val radius = style.radius.toFloat()
-            node.setRenderEffect(RenderEffect.createBlurEffect(radius, radius, Shader.TileMode.DECAL))
-            val canvas = node.beginRecording()
-            try {
-                canvas.drawBitmap(it.asAndroidBitmap(), null, Rect(0, 0, LayerSize, LayerSize),
-                    Paint(Paint.FILTER_BITMAP_FLAG).apply { alpha = 89 })
-            } finally {
-                node.endRecording()
-            }
-            Frost(node, viewport)
-        }
+        if (style.radius == 0 || artwork == null) null else Frost(FrostLayer(artwork, style.radius), viewport)
+    }
+    if (frost != null) {
+        LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { frost.resumeCount++ }
     }
     Box(Modifier.fillMaxSize().onPlaced {
         viewport.coordinates = it
@@ -89,13 +104,17 @@ internal fun Modifier.frostedDocument(enabled: Boolean): Modifier {
         val viewport = frost.viewport.size
         val side = minOf((viewport.width * .95f).roundToInt(), viewport.height)
         if (side <= 0 || !drawContext.canvas.nativeCanvas.isHardwareAccelerated) return@drawBehind
+        // Invalidate retained card draws on resume even when layout and preferences are unchanged.
+        frost.resumeCount
+        val layer = frost.layer.recordedNode()
+        if (!layer.hasDisplayList()) return@drawBehind
         // Mask the sharp artwork before drawing the matching crop underneath the card tint.
         drawRect(surface)
         withTransform({
             translate((viewport.width - side) / 2f - offset.x, (viewport.height - side) / 2f - offset.y)
             scale(side.toFloat() / LayerSize, side.toFloat() / LayerSize, Offset.Zero)
         }) {
-            drawIntoCanvas { it.nativeCanvas.drawRenderNode(frost.layer) }
+            drawIntoCanvas { it.nativeCanvas.drawRenderNode(layer) }
         }
     }
 }

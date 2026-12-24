@@ -214,15 +214,13 @@ private fun SettingsDestination(
                                     stringResource(R.string.settings_local_ai_summary), icon = ScanIcon.AI)
                             }
                             item { EngineEntry(navigate, home = true) }
-                        }
-                        SettingsSection(stringResource(R.string.settings_output)) {
                             item {
                                 SettingsLink(stringResource(R.string.output_calibration),
                                     { navigate(SettingsPage.CALIBRATION) }, Modifier.testTag("output-calibration-entry"),
                                     stringResource(R.string.settings_print_summary), icon = ScanIcon.PRINT)
                             }
                         }
-                        SettingsSection(stringResource(R.string.settings_other)) {
+                        SettingsSection {
                             item {
                                 SettingsLink(stringResource(R.string.settings_about),
                                     { navigate(SettingsPage.ABOUT) }, Modifier.testTag("settings-about"),
@@ -457,7 +455,7 @@ private fun Appearance(prefs: UiPreferences) {
     val settings = prefs.settings
     var seed by rememberSaveable(settings.seed) { mutableStateOf(seedHex(settings.seed)) }
     val parsed = parseSeed(seed)
-    SettingsSection {
+    SettingsSection(stringResource(R.string.settings_theme_group)) {
         item {
             SettingsChoice(stringResource(R.string.settings_theme_mode), ThemeMode.entries, settings.mode,
                 { stringResource(when (it) {
@@ -492,15 +490,35 @@ private fun Appearance(prefs: UiPreferences) {
                 }
             }
         }
+        fields { ThemePreview(settings, parsed) }
     }
-    SettingsGroup(stringResource(R.string.preview))
+    FrostControls(prefs)
+    SettingsSection(stringResource(R.string.settings_canvas_group)) {
+        item {
+            SettingsChoice(stringResource(R.string.settings_canvas), CanvasTone.entries, settings.canvas,
+                { stringResource(when (it) {
+                    CanvasTone.DARK_GRAY -> R.string.canvas_dark
+                    CanvasTone.LIGHT_GRAY -> R.string.canvas_light
+                    CanvasTone.NEAR_BLACK -> R.string.canvas_black
+                }) }, { value -> prefs.update { it.copy(canvas = value) } }, "settings-canvas", choiceTag = "choice")
+        }
+        fields {
+            Box(Modifier.fillMaxWidth().height(104.dp).background(settings.canvas.color),
+                contentAlignment = Alignment.Center) {
+                Box(Modifier.size(width = 54.dp, height = 76.dp).background(Color.White))
+            }
+        }
+    }
+}
+
+@Composable
+private fun ThemePreview(settings: UiSettings, parsed: Int?) {
     val preview = if (settings.source == ColorSource.CUSTOM && parsed != null) scanColors(ColorSource.CUSTOM, parsed, LocalScanDark.current)
         else MaterialTheme.colorScheme
     MaterialTheme(colorScheme = preview) {
-        Card(Modifier.fillMaxWidth(), shape = ListItemDefaults.segmentedShapes(0, 1).shape,
-            colors = CardDefaults.cardColors(containerColor = settingsSegmentColors().containerColor)) {
+        Surface(Modifier.fillMaxWidth(),
+            color = settingsSegmentColors().containerColor) {
             Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text(stringResource(R.string.app_name), style = MaterialTheme.typography.titleMedium)
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Box(Modifier.weight(1f).height(32.dp).background(preview.primary, MaterialTheme.shapes.small))
                     Box(Modifier.weight(1f).height(32.dp).background(preview.secondaryContainer, MaterialTheme.shapes.small))
@@ -516,21 +534,6 @@ private fun Appearance(prefs: UiPreferences) {
             }
         }
     }
-    SettingsSection {
-        item {
-            SettingsChoice(stringResource(R.string.settings_canvas), CanvasTone.entries, settings.canvas,
-                { stringResource(when (it) {
-                    CanvasTone.DARK_GRAY -> R.string.canvas_dark
-                    CanvasTone.LIGHT_GRAY -> R.string.canvas_light
-                    CanvasTone.NEAR_BLACK -> R.string.canvas_black
-                }) }, { value -> prefs.update { it.copy(canvas = value) } }, "settings-canvas", choiceTag = "choice")
-        }
-    }
-    Box(Modifier.padding(top = ScanSpacing.small).fillMaxWidth().height(128.dp)
-        .background(settings.canvas.color, MaterialTheme.shapes.medium), contentAlignment = Alignment.Center) {
-        Box(Modifier.size(width = 65.dp, height = 92.dp).background(Color.White))
-    }
-    FrostControls(prefs)
 }
 
 @Composable
@@ -558,8 +561,6 @@ private fun FrostControls(prefs: UiPreferences) {
                 "frost-radius", { it.roundToInt().toString() }, onPreview = { radius = it?.roundToInt() }) { v ->
                 prefs.update { it.copy(frost = it.frost.copy(radius = v.roundToInt())) }
             }
-        }
-        fields {
             SettingsSlider(stringResource(R.string.frost_opacity), saved.opacity.toFloat(), 0f..100f, 19,
                 "frost-opacity", { "${it.roundToInt()}%" }, onPreview = { opacity = it?.roundToInt() }) { v ->
                 prefs.update { it.copy(frost = it.frost.copy(opacity = v.roundToInt())) }

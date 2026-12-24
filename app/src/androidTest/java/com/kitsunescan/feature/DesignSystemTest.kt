@@ -11,6 +11,9 @@ import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import com.kitsunescan.MainActivity
+import com.kitsunescan.feature.documents.FrostLayer
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.lifecycle.Lifecycle
 import com.kitsunescan.core.designsystem.*
 import org.junit.After
 import org.junit.Assert.*
@@ -88,6 +91,7 @@ class DesignSystemTest {
         assertEquals(expectedInariDark.primary, inariDark.primary)
         assertNotEquals(light.primary, inariLight.primary)
         assertNotEquals(light.surface, dark.surface)
+        assertEquals(CardFrost(2, 50), UiSettings().frost)
         assertEquals(KITSUNE_ORANGE_SEED, UiSettings().seed)
         assertEquals(0xFF123456.toInt(), parseSeed("#123456"))
         assertNull(parseSeed("#FFF"))
@@ -108,6 +112,17 @@ class DesignSystemTest {
         assertEquals(ThemeMode.DARK, UiPreferences(context).settings.mode)
     }
 
+    @Test fun discardedFrostLayerIsRecordedAgain() {
+        ui.runOnIdle {
+            val layer = FrostLayer(ImageBitmap(32, 32), 2)
+            val node = layer.recordedNode()
+            assertTrue(node.hasDisplayList())
+            node.discardDisplayList()
+            assertFalse(node.hasDisplayList())
+            assertTrue(layer.recordedNode().hasDisplayList())
+        }
+    }
+
     @Test fun cardFrostPersistsAndResetsIndependently() {
         openAppearance()
         val before = UiPreferences(context).settings
@@ -120,6 +135,10 @@ class DesignSystemTest {
         assertEquals(before.copy(frost = CardFrost(0, 100)), UiPreferences(context).settings)
         change("frost-radius", 8f)
         change("frost-opacity", 40f)
+        ui.activityRule.scenario.moveToState(Lifecycle.State.CREATED)
+        ui.activityRule.scenario.moveToState(Lifecycle.State.RESUMED)
+        ui.waitForIdle()
+        assertEquals(CardFrost(8, 40), UiPreferences(context).settings.frost)
         ui.activityRule.scenario.recreate()
         fun current(tag: String) = ui.onNodeWithTag(tag).performScrollTo().fetchSemanticsNode()
             .config[SemanticsProperties.ProgressBarRangeInfo].current
@@ -127,7 +146,7 @@ class DesignSystemTest {
         assertEquals(40f, current("frost-opacity"), .001f)
         assertEquals(before.copy(frost = CardFrost(8, 40)), UiPreferences(context).settings)
         scrollClick("frost-reset")
-        assertEquals(before.copy(frost = CardFrost()), UiPreferences(context).settings)
+        assertEquals(before.copy(frost = CardFrost(2, 50)), UiPreferences(context).settings)
     }
 
     @Test fun inariColorSelectionPersists() {

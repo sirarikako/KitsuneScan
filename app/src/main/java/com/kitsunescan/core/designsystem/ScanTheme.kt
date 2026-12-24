@@ -22,7 +22,7 @@ enum class ScannerChoice { GOOGLE, CAMERA }
 const val KITSUNE_ORANGE_SEED: Int = 0xFFC85B1E.toInt()
 const val INARI_ORANGE_SEED: Int = 0xFFC94A28.toInt()
 
-data class CardFrost(val radius: Int = 4, val opacity: Int = 60) {
+data class CardFrost(val radius: Int = 2, val opacity: Int = 50) {
     init {
         require(radius in 0..16 && opacity in 0..100)
     }
