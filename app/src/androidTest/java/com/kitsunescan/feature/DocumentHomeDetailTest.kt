@@ -164,6 +164,7 @@ class DocumentHomeDetailTest {
         val (b, _) = seed("Beta-$unique", 1)
         await("documents-grid")
         ui.onNodeWithTag("home-brand-icon").assertIsDisplayed()
+        ui.onNodeWithTag("home-brand-title").assertIsDisplayed()
         await("document-$b")
         val total = runBlocking { data().documents.observeDocuments().first().size }
         ui.onNodeWithTag("home-count").assertTextEquals(

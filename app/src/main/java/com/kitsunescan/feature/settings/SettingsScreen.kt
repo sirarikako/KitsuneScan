@@ -369,8 +369,12 @@ private fun SettingsDestination(
                         }
                     }
                     SettingsPage.LICENSES -> {
-                        val files = listOf("Material Icons (Google)" to "material-icons.txt",
-                            "MaterialKolor" to "materialkolor.txt", "Material Color Utilities" to "material-color-utilities.txt")
+                        val files = listOf(
+                            "Material Icons (Google)" to "material-icons.txt",
+                            "MaterialKolor" to "materialkolor.txt",
+                            "Material Color Utilities" to "material-color-utilities.txt",
+                            "LXGW Marker Gothic" to "lxgw-marker-gothic.txt"
+                        )
                         files.forEach { (label, file) ->
                             SettingsGroup(label)
                             val license = remember(file) { activity.assets.open("licenses/$file").bufferedReader().use { it.readText() } }
