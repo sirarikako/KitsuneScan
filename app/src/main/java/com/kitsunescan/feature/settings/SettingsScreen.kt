@@ -214,13 +214,15 @@ private fun SettingsDestination(
                                     stringResource(R.string.settings_local_ai_summary), icon = ScanIcon.AI)
                             }
                             item { EngineEntry(navigate, home = true) }
+                        }
+                        SettingsSection(stringResource(R.string.settings_output)) {
                             item {
                                 SettingsLink(stringResource(R.string.output_calibration),
                                     { navigate(SettingsPage.CALIBRATION) }, Modifier.testTag("output-calibration-entry"),
                                     stringResource(R.string.settings_print_summary), icon = ScanIcon.PRINT)
                             }
                         }
-                        SettingsSection {
+                        SettingsSection(stringResource(R.string.settings_other)) {
                             item {
                                 SettingsLink(stringResource(R.string.settings_about),
                                     { navigate(SettingsPage.ABOUT) }, Modifier.testTag("settings-about"),

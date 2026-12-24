@@ -175,7 +175,7 @@
     <string name="frost_opacity">卡片不透明度</string>
     <string name="frost_reset">恢复默认效果</string>
     <string name="settings_appearance">外观与显示</string>
-    <string name="settings_appearance_summary">主题、卡片毛玻璃与编辑画布</string>
+    <string name="settings_appearance_summary">主题、配色与编辑画布</string>
     <string name="settings_language">语言</string>
     <string name="settings_scanner">扫描与导入</string>
     <string name="settings_editor">编辑器设置</string>
@@ -184,6 +184,8 @@
     <string name="settings_licenses">设计系统许可</string>
     <string name="settings_general">常规</string>
     <string name="settings_scan_edit">文档处理</string>
+    <string name="settings_other">其他</string>
+    <string name="settings_theme_group">主题与配色</string>
     <string name="settings_canvas_group">编辑画布</string>
     <string name="settings_theme_mode">主题模式</string>
     <string name="theme_system">跟随系统</string>
@@ -626,7 +628,7 @@
     <string name="settings_scanner_summary">扫描方式、ML Kit 与 PDF 分辨率</string>
     <string name="settings_engine">AI 引擎与模型</string>
     <string name="settings_engine_summary">模型、推理后端与诊断</string>
-    <string name="settings_theme_group">主题与配色</string>
+    <string name="settings_output">输出</string>
     <string name="settings_print_summary">打印测试页并测量尺寸误差</string>
     <string name="settings_about_summary">版本、项目与许可</string>
     <string name="settings_google_summary">按下方选择的模式启动 ML Kit 扫描器。</string>

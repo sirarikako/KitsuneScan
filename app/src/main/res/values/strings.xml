@@ -181,7 +181,7 @@
     <string name="frost_opacity">Card opacity</string>
     <string name="frost_reset">Reset card effects</string>
     <string name="settings_appearance">Appearance &amp; display</string>
-    <string name="settings_appearance_summary">Theme, frosted cards and editor canvas</string>
+    <string name="settings_appearance_summary">Theme, colors and editor canvas</string>
     <string name="settings_language">Language</string>
     <string name="settings_scanner">Scan &amp; import</string>
     <string name="settings_editor">Editor settings</string>
@@ -190,6 +190,8 @@
     <string name="settings_licenses">Design system licenses</string>
     <string name="settings_general">General</string>
     <string name="settings_scan_edit">Document processing</string>
+    <string name="settings_other">Other</string>
+    <string name="settings_theme_group">Theme and colors</string>
     <string name="settings_canvas_group">Editor canvas</string>
     <string name="settings_theme_mode">Theme mode</string>
     <string name="theme_system">Follow system</string>
@@ -639,7 +641,7 @@
     <string name="settings_scanner_summary">Scan method, ML Kit and PDF resolution</string>
     <string name="settings_engine">AI engine &amp; models</string>
     <string name="settings_engine_summary">Model, inference backend and diagnostics</string>
-    <string name="settings_theme_group">Theme and colors</string>
+    <string name="settings_output">Output</string>
     <string name="settings_print_summary">Print a test page and measure scale</string>
     <string name="settings_about_summary">Version, project and licenses</string>
     <string name="settings_google_summary">Open the ML Kit scanner with the mode selected below.</string>
