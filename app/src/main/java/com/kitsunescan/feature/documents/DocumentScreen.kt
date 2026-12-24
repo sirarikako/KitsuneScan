@@ -10,6 +10,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.IntentSenderRequest
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
@@ -1023,14 +1024,14 @@ fun DocumentScreen(
                 }
                 if (failedCount > 0) Text(stringResource(R.string.failed_imports, failedCount),
                     color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(vertical = ScanSpacing.small))
-                if (bannerJob != null && !selecting) {
+                if (bannerJob != null && (document == null || !selecting)) {
                     BatchStatusBanner(bannerJob, source.batch.liveProgress,
                         onOpen = { activeBatchJobId = bannerJob.id },
-                        onDismiss = { acknowledgeResult(bannerJob.id) })
+                        onDismiss = { acknowledgeResult(bannerJob.id) }, enabled = !selecting)
                 }
                 val totalRecoverableCount = recoverable.size + actionableBatchJobs.size
-                if (document == null && totalRecoverableCount > 0 && !selecting) {
-                    FilledTonalButton(onClick = { showRecovery = true }, enabled = !blocked,
+                if (document == null && totalRecoverableCount > 0) {
+                    FilledTonalButton(onClick = { showRecovery = true }, enabled = !blocked && !selecting,
                         modifier = Modifier.fillMaxWidth().testTag("recover-drafts")) {
                         Text(
                             if (actionableBatchJobs.isNotEmpty()) {
@@ -1042,7 +1043,7 @@ fun DocumentScreen(
                     }
                 }
                 if (document == null) {
-                    if (!selecting && documents.isNotEmpty()) {
+                    if (documents.isNotEmpty()) {
                         // The default top bar already has 8dp below its buttons.
                         if (searchOpen || totalRecoverableCount > 0 || bannerJob != null ||
                             pausedExternalRequests.isNotEmpty() || failedCount > 0) {
@@ -1050,7 +1051,7 @@ fun DocumentScreen(
                         }
                         HomeSummary(
                             count = visibleDocuments.size, searching = searchOpen, byName = sortName,
-                            expanded = sortOpen, setExpanded = { sortOpen = it }, enabled = !blocked,
+                            expanded = sortOpen, setExpanded = { sortOpen = it }, enabled = !blocked && !selecting,
                             onSort = { byName -> prefs.update { it.copy(homeSortByName = byName) } }
                         )
                     }
@@ -1322,6 +1323,7 @@ private fun HomeSummary(
         Text(pluralStringResource(label, count, count),
             Modifier.weight(1f).padding(end = ScanSpacing.small).testTag("home-count"),
             style = MaterialTheme.typography.bodySmall, color = color)
+        val sortColor = if (enabled) color else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.38f)
         Box {
             // Compose expands the touch target around the compact label. Leave the
             // space below it outside the scrolling content so cards cannot overlap it.
@@ -1333,11 +1335,11 @@ private fun HomeSummary(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(stringResource(if (byName) R.string.sort_name else R.string.sort_recent),
-                    style = MaterialTheme.typography.bodySmall, color = color)
+                    style = MaterialTheme.typography.bodySmall, color = sortColor)
                 Icon(painterResource(ScanIcon.EXPAND_MORE.drawable), contentDescription = null,
-                    modifier = Modifier.size(18.dp), tint = color)
+                    modifier = Modifier.size(18.dp), tint = sortColor)
             }
-            DropdownMenu(expanded = expanded, onDismissRequest = { setExpanded(false) }) {
+            DropdownMenu(expanded = enabled && expanded, onDismissRequest = { setExpanded(false) }) {
                 listOf(false to R.string.sort_recent, true to R.string.sort_name).forEach { (value, title) ->
                     DropdownMenuItem(
                         text = { Text(stringResource(title)) },
@@ -1360,20 +1362,6 @@ private fun DocumentList(data: ScanData, documents: List<DocumentRow>, blocked: 
     search: String, grid: Boolean, gridState: LazyGridState, listState: LazyListState,
     contentPadding: PaddingValues, selecting: Boolean, active: Set<String>, menuId: String?, setMenu: (String?) -> Unit,
     select: (String) -> Unit, toggle: (String) -> Unit, rename: (DocumentRow) -> Unit, share: (DocumentRow) -> Unit, delete: (DocumentRow) -> Unit) {
-    // Request the end anchor when the summary actually returns to this scaffold.
-    // A request made by the close button can be consumed by the old, taller viewport.
-    val wasSelecting = remember { mutableStateOf(selecting) }
-    SideEffect {
-        val exited = wasSelecting.value && !selecting
-        wasSelecting.value = selecting
-        if (exited && documents.isNotEmpty()) {
-            if (grid && gridState.canScrollBackward && !gridState.canScrollForward) {
-                gridState.requestScrollToItem(documents.lastIndex)
-            } else if (!grid && listState.canScrollBackward && !listState.canScrollForward) {
-                listState.requestScrollToItem(documents.lastIndex)
-            }
-        }
-    }
     if (documents.isEmpty()) {
         Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
             Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(ScanSpacing.small)) {
@@ -1403,11 +1391,12 @@ private fun DocumentCard(data: ScanData, doc: DocumentRow, blocked: Boolean, che
         .semantics { if (selecting) selected = checked }
         .combinedClickable(enabled = !blocked, onClick = click, onLongClick = longClick),
         shape = MaterialTheme.shapes.medium,
+        border = if (checked) BorderStroke(2.dp, MaterialTheme.colorScheme.primary) else null,
         colors = CardDefaults.cardColors(
-            containerColor = if (checked) MaterialTheme.colorScheme.secondaryContainer
-                else MaterialTheme.colorScheme.surfaceContainer.copy(alpha = LocalCardOpacity.current),
-            contentColor = if (checked) MaterialTheme.colorScheme.onSecondaryContainer
-                else MaterialTheme.colorScheme.onSurface
+            containerColor = MaterialTheme.colorScheme.surfaceContainer.copy(
+                alpha = if (checked) 1f else LocalCardOpacity.current
+            ),
+            contentColor = MaterialTheme.colorScheme.onSurface
         )) {
         val cover: @Composable (Modifier) -> Unit = { modifier ->
             val first = summary?.page

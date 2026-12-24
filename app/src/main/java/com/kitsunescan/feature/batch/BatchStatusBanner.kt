@@ -58,7 +58,8 @@ internal fun BatchStatusBanner(
     job: ProcessingJobRow,
     progress: StateFlow<BatchLiveProgress?>,
     onOpen: () -> Unit,
-    onDismiss: () -> Unit
+    onDismiss: () -> Unit,
+    enabled: Boolean = true
 ) {
     val running = job.status == BatchJobStatus.RUNNING || job.status == BatchJobStatus.QUEUED
     val status = if (running) {
@@ -83,7 +84,7 @@ internal fun BatchStatusBanner(
         Row(verticalAlignment = Alignment.CenterVertically) {
             Row(
                 Modifier.weight(1f).height(ScanSpacing.touch)
-                    .clickable(role = Role.Button, onClick = onOpen)
+                    .clickable(enabled = enabled, role = Role.Button, onClick = onOpen)
                     .testTag("batch-status-banner")
                     .padding(horizontal = ScanSpacing.grid),
                 verticalAlignment = Alignment.CenterVertically,
@@ -118,7 +119,7 @@ internal fun BatchStatusBanner(
             }
             if (!running) {
                 ScanIconButton(ScanIcon.CLOSE, stringResource(R.string.close), onDismiss,
-                    modifier = Modifier.testTag("batch-banner-dismiss"))
+                    modifier = Modifier.testTag("batch-banner-dismiss"), enabled = enabled)
             }
         }
     }

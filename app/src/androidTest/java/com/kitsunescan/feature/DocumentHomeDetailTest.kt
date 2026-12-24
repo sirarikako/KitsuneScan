@@ -229,7 +229,8 @@ class DocumentHomeDetailTest {
         ui.onNodeWithTag("documents-list").performScrollToNode(hasTestTag("document-$a"))
         ui.onNodeWithTag("document-$a").performTouchInput { longClick() }
         await("home-selection-share")
-        ui.onNodeWithTag("home-summary").assertDoesNotExist()
+        ui.onNodeWithTag("home-summary").assertIsDisplayed()
+        ui.onNodeWithTag("sort-open").assertIsNotEnabled()
         ui.onNodeWithTag("layout-toggle").assertDoesNotExist()
         ui.onNodeWithTag("import-sources").assertDoesNotExist()
         InstrumentationRegistry.getInstrumentation().sendKeyDownUpSync(android.view.KeyEvent.KEYCODE_BACK)
@@ -257,6 +258,9 @@ class DocumentHomeDetailTest {
         InstrumentationRegistry.getInstrumentation().sendKeyDownUpSync(android.view.KeyEvent.KEYCODE_BACK)
         ui.waitUntil(10_000) { ui.onAllNodesWithTag("share-sheet").fetchSemanticsNodes().isEmpty() }
         ui.onNodeWithTag("document-$first").performSemanticsAction(SemanticsActions.OnLongClick)
+        ui.onNodeWithTag("home-count").assertTextEquals(
+            ui.activity.resources.getQuantityString(R.plurals.home_matches, 2, 2))
+        ui.onNodeWithTag("sort-open").assertIsNotEnabled()
         click("selection-all")
         ui.onNodeWithTag("document-$first").assertIsSelected()
         ui.onNodeWithTag("document-$second").assertIsSelected()
@@ -293,6 +297,17 @@ class DocumentHomeDetailTest {
         for (tag in listOf("documents-grid", "documents-list")) {
             if (tag == "documents-list") click("layout-toggle")
             await(tag)
+            val first = ui.onNodeWithTag("document-" + docs.first().id)
+            ui.onNodeWithTag(tag).performScrollToIndex(0)
+            val top = first.fetchSemanticsNode().boundsInRoot.top
+            first.performSemanticsAction(SemanticsActions.OnLongClick)
+            await("home-selection-share")
+            ui.onNodeWithTag("sort-open").assertIsNotEnabled()
+            assertEquals("First row moved entering selection in $tag", top, first.fetchSemanticsNode().boundsInRoot.top, 2f)
+            click("selection-close")
+            await("home-fabs")
+            ui.onNodeWithTag("sort-open").assertIsEnabled()
+            assertEquals("First row moved leaving selection in $tag", top, first.fetchSemanticsNode().boundsInRoot.top, 2f)
             ui.onNodeWithTag(tag).performScrollToIndex(docs.lastIndex)
             await(last)
             val card = ui.onNodeWithTag(last)
