@@ -694,11 +694,11 @@ private fun CardPicker(data: ScanData, initialDocument: String?, faces: Faces,
                         val displayedDocs = if (searchOpen) filteredDocuments.orEmpty() else docs
                         if (displayedDocs.isEmpty()) {
                             val noResults = searchOpen && trimmedQuery.isNotEmpty()
-                            Box(
-                                Modifier.fillMaxSize().testTag(if (noResults) "card-search-empty" else "card-docs-empty"),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Text(stringResource(if (noResults) R.string.card_search_no_results else R.string.empty_documents))
+                            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                                Text(
+                                    stringResource(if (noResults) R.string.card_search_no_results else R.string.empty_documents),
+                                    modifier = Modifier.testTag(if (noResults) "card-search-empty" else "card-docs-empty")
+                                )
                             }
                             return@Column
                         }
