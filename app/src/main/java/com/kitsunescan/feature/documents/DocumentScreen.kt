@@ -881,7 +881,11 @@ fun DocumentScreen(
                                 },
                                 modifier = Modifier.focusRequester(searchFocus).testTag("document-search-input"))
                         }, expanded = false, onExpandedChange = {},
-                        modifier = Modifier.statusBarsPadding().fillMaxWidth().padding(horizontal = ScanSpacing.page)) {}
+                        modifier = Modifier
+                            .windowInsetsPadding(TopAppBarDefaults.windowInsets)
+                            .fillMaxWidth()
+                            .height(TopAppBarDefaults.TopAppBarExpandedHeight)
+                            .padding(horizontal = ScanSpacing.page)) {}
                     else -> ScanTopBar(
                         title = {
                             Row(
@@ -1047,8 +1051,8 @@ fun DocumentScreen(
                 }
                 if (document == null) {
                     if (documents.isNotEmpty()) {
-                        // The default top bar already has 8dp below its buttons.
-                        if (searchOpen || totalRecoverableCount > 0 || bannerJob != null ||
+                        // Keep the summary anchored across normal, search and selection modes.
+                        if (totalRecoverableCount > 0 || bannerJob != null ||
                             pausedExternalRequests.isNotEmpty() || failedCount > 0) {
                             Spacer(Modifier.height(ScanSpacing.small))
                         }

@@ -286,6 +286,27 @@ class DocumentHomeDetailTest {
         ui.onNodeWithTag("document-$excluded").assertDoesNotExist()
     }
 
+    @Test fun homeSearchKeepsSummaryAndFirstRowInPlace() {
+        val first = "document-" + seed("Search position", 1).first
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        UiPreferences(context).update { it.copy(homeGrid = true, homeSortByName = false) }
+        ui.activityRule.scenario.recreate()
+        await(first)
+        val tags = listOf("home-summary", "sort-open", first)
+        fun top(tag: String) = ui.onNodeWithTag(tag).fetchSemanticsNode().boundsInRoot.top
+        for (layout in listOf("documents-grid", "documents-list")) {
+            if (layout == "documents-list") click("layout-toggle")
+            await(layout)
+            val initial = tags.associateWith { top(it) }
+            click("search-open")
+            await("document-search-input")
+            initial.forEach { (tag, y) -> assertEquals("$layout opening search: $tag", y, top(tag), 1f) }
+            click("search-close")
+            await("search-open")
+            initial.forEach { (tag, y) -> assertEquals("$layout closing search: $tag", y, top(tag), 1f) }
+        }
+    }
+
     @Test fun homeLastRowStaysAboveTheBarThroughoutBothStages() {
         repeat(24) { seed("Row $it", 1) }
         val docs = runBlocking { data().documents.observeDocuments().first() }
