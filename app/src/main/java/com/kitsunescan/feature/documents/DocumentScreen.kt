@@ -801,7 +801,9 @@ fun DocumentScreen(
                             if (vm.cardSession.value !== session) session.replace(Faces())
                         }
                     }
-                    CardLayoutScreen(activity, source, session, work) { closeCards(session) }
+                    CompositionLocalProvider(LocalDocumentPreviews provides homePreviews) {
+                        CardLayoutScreen(activity, source, session, work) { closeCards(session) }
+                    }
                 }
             },
             topBar = { document ->
@@ -996,27 +998,20 @@ fun DocumentScreen(
             floatingActionButton = { document ->
                 val fabProgress = -homeControls.value
                 if (!blocked && document == null && fabProgress > 0f) {
-                    Row(
+                    HomeToolbar(
                         modifier = Modifier.graphicsLayer {
                             alpha = fabProgress
                             scaleX = fabProgress
                             scaleY = fabProgress
                         }.testTag("home-fabs"),
-                        horizontalArrangement = Arrangement.spacedBy(ScanSpacing.small),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        SmallFloatingActionButton(onClick = {
-                            if (!selecting) { requestTarget = null; showAdd = true }
-                        }, modifier = Modifier.minimumInteractiveComponentSize().testTag("import-sources")) {
-                            ScanGlyph(ScanIcon.IMAGES, stringResource(R.string.import_sources))
+                        enabled = !selecting && vm.cardSession.value == null,
+                        onImport = { requestTarget = null; showAdd = true },
+                        onCards = { vm.cardSession.value = CardSession(null, emptyList()) },
+                        onScan = {
+                            requestTarget = null
+                            if (prefs.settings.scanner == ScannerChoice.GOOGLE) startScanner() else startCamera()
                         }
-                        ExtendedFloatingActionButton(onClick = {
-                            if (!selecting) {
-                                requestTarget = null
-                                if (prefs.settings.scanner == ScannerChoice.GOOGLE) startScanner() else startCamera()
-                            }
-                        }, text = { Text(stringResource(R.string.scan)) }, icon = { ScanGlyph(ScanIcon.SCAN) })
-                    }
+                    )
                 }
             }
         ) { document, padding ->
@@ -1271,6 +1266,7 @@ private fun DocumentScaffold(
                             topBar = { topBar(row) },
                             snackbarHost = { if (key == pages.last()) snackbarHost() },
                             bottomBar = { bottomBar(row) },
+                            floatingActionButtonPosition = FabPosition.Center,
                             floatingActionButton = { floatingActionButton(row) }
                         ) { padding ->
                             // Both routes use the full viewport, before applying their different bar insets.
@@ -1286,7 +1282,7 @@ private fun DocumentScaffold(
     }
 }
 
-private val LocalDocumentPreviews = staticCompositionLocalOf<DocumentPreviews?> { null }
+internal val LocalDocumentPreviews = staticCompositionLocalOf<DocumentPreviews?> { null }
 
 private fun formatSize(value: Double) = java.text.DecimalFormat("0.##").format(value)
 
@@ -1497,5 +1493,40 @@ internal fun PageThumbnail(
             }, contentScale = ContentScale.Fit)
         else if (thumbnail.failed) Text(stringResource(R.string.preview_failed), color = MaterialTheme.colorScheme.onSurfaceVariant)
         else CircularProgressIndicator(Modifier.size(24.dp))
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun HomeToolbar(
+    modifier: Modifier, enabled: Boolean, onImport: () -> Unit, onCards: () -> Unit, onScan: () -> Unit
+) {
+    val colors = MaterialTheme.colorScheme
+    val round = androidx.compose.foundation.shape.CircleShape
+    Surface(modifier, shape = round, color = colors.surfaceContainerHigh.copy(alpha = .94f),
+        shadowElevation = 6.dp) {
+        Row(Modifier.padding(6.dp), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+            @Composable
+            fun action(label: Int, icon: Int, tag: String, primary: Boolean, click: () -> Unit) {
+                val name = stringResource(label)
+                TooltipBox(
+                    positionProvider = TooltipDefaults.rememberPlainTooltipPositionProvider(),
+                    tooltip = { PlainTooltip { Text(name) } },
+                    state = rememberTooltipState()
+                ) {
+                    Surface(onClick = click, enabled = enabled, shape = round,
+                        modifier = Modifier.size(48.dp).testTag(tag).semantics { role = Role.Button },
+                        color = if (primary) colors.primary else Color.Transparent,
+                        contentColor = if (primary) colors.onPrimary else colors.onSurface) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(painterResource(icon), name, Modifier.size(24.dp))
+                        }
+                    }
+                }
+            }
+            action(R.string.home_import, ScanIcon.IMAGES.drawable, "import-sources", false, onImport)
+            action(R.string.home_cards, R.drawable.ic_home_card, "home-cards", false, onCards)
+            action(R.string.scan, ScanIcon.SCAN.drawable, "home-scan", true, onScan)
+        }
     }
 }

@@ -39,8 +39,9 @@ class MlKitScannerSettingsTest {
         stored.edit().putString(key, previous).commit()
     }
 
-    private fun expected(mode: Int) = GmsDocumentScannerOptions.Builder()
+    private fun expected(mode: Int, singlePage: Boolean = false) = GmsDocumentScannerOptions.Builder()
         .setGalleryImportAllowed(true)
+        .apply { if (singlePage) setPageLimit(1) }
         .setResultFormats(GmsDocumentScannerOptions.RESULT_FORMAT_JPEG)
         .setScannerMode(mode)
         .build()
@@ -53,6 +54,9 @@ class MlKitScannerSettingsTest {
             prefs.update { it.copy(mlKitScannerMode = MlKitScannerMode.BASE) }
             assertEquals(expected(GmsDocumentScannerOptions.SCANNER_MODE_BASE), prefs.createMlKitScannerOptions())
             prefs.update { it.copy(mlKitScannerMode = MlKitScannerMode.BASE_WITH_FILTER) }
+            assertEquals(expected(GmsDocumentScannerOptions.SCANNER_MODE_BASE_WITH_FILTER), prefs.createMlKitScannerOptions())
+            assertEquals(expected(GmsDocumentScannerOptions.SCANNER_MODE_BASE_WITH_FILTER, singlePage = true),
+                prefs.createMlKitScannerOptions(singlePage = true))
             assertEquals(expected(GmsDocumentScannerOptions.SCANNER_MODE_BASE_WITH_FILTER), prefs.createMlKitScannerOptions())
             assertEquals(MlKitScannerMode.BASE_WITH_FILTER, UiPreferences(context).settings.mlKitScannerMode)
             stored.edit().putString(key, "invalid").commit()

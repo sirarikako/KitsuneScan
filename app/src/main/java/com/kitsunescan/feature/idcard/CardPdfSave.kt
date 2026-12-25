@@ -72,13 +72,13 @@ internal class CardPdfSave(
         }
     }
 
-    fun prepare(data: ScanData, documentId: String, plan: CardPlan, pages: Map<String, RenderSnapshot>) {
+    fun prepare(data: ScanData, plan: CardPlan, pages: Map<String, RenderSnapshot>, photos: Map<String, CardPhoto>) {
         if (busy) return
         notice = null
         val task = scope.launch(start = CoroutineStart.LAZY) {
             var temp: File? = null
             try {
-                if (!data.cardPagesCurrent(documentId, pages)) {
+                if (!data.cardPagesCurrent(pages)) {
                     notice = R.string.card_changed
                     return@launch
                 }
@@ -86,7 +86,7 @@ internal class CardPdfSave(
                 val file = withContext(Dispatchers.IO) {
                     val pdf = CardPdfTemps.create(app.cacheDir)
                     temp = pdf
-                    pdf.outputStream().use { CardArtwork(data.renderer, plan, pages).pdf(it) }
+                    pdf.outputStream().use { CardArtwork(data.renderer, plan, pages, photos).pdf(it) }
                     pdf
                 }
                 staged = file

@@ -50,4 +50,10 @@
     <string name="card_paper_fit">当前纸张无法容纳所选证件，请更换纸张或调整证件尺寸。</string>
     <string name="card_size_value">%1$s × %2$s mm</string>
     <string name="card_subpixel_png">有一边小于 300 DPI 的一个像素，PNG 中可能不可见；PDF 和打印保留指定尺寸。</string>
+    <string name="home_import">导入</string>
+    <string name="home_cards">证件</string>
+    <string name="card_all_docs">全部文档</string>
+    <string name="card_capture">拍摄</string>
+    <string name="card_temporary">临时图片</string>
+    <string name="card_session_only">新拍摄或从相册选择的图片仅用于本次排版。</string>
 </resources>

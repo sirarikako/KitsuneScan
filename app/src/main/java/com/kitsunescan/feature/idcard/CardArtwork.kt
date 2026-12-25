@@ -63,10 +63,17 @@ internal fun drawFace(canvas: Canvas, bitmap: Bitmap, face: Face, box: RectF, li
 }
 
 internal class CardArtwork(private val renderer: PageRenderer, val plan: CardPlan,
-                          private val sources: Map<String, RenderSnapshot>) {
+                          private val sources: Map<String, RenderSnapshot>,
+                          private val photos: Map<String, CardPhoto> = emptyMap()) {
     init {
         plan.validate()
         plan.activeFaces.occupied.forEach { face ->
+            val photo = photos[face.id]
+            if (photo != null) {
+                require(photo.id == face.id && face.id !in sources)
+                require(face.width == photo.width && face.height == photo.height)
+                return@forEach
+            }
             val page = sources.getValue(face.id)
             require(page.page.id == face.id && page.restoration?.actualBackend != "MOCK")
             require(face.width == page.geometry.width && face.height == page.geometry.height)
@@ -79,7 +86,8 @@ internal class CardArtwork(private val renderer: PageRenderer, val plan: CardPla
         for ((side, mm) in plan.slots) {
             val face = plan.activeFaces[side] ?: continue
             currentCoroutineContext().ensureActive()
-            val image = renderer.render(sources.getValue(face.id),
+            val image = photos[face.id]?.decode(plan.detailEdge(face))
+                ?: renderer.render(sources.getValue(face.id),
                 RenderSpec(maxEdge = plan.detailEdge(face)))
             try {
                 currentCoroutineContext().ensureActive()

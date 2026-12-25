@@ -17,16 +17,14 @@ import java.io.File
 
 internal enum class CardAction { SAVE, PNG, PDF, PRINT }
 
-internal suspend fun ScanData.cardPagesCurrent(documentId: String, selected: Map<String, RenderSnapshot>): Boolean {
-    val heads = documents.outputSnapshots(documentId, selected.keys)
-    return heads.size == selected.size && heads.all { it.revision.id == selected[it.page.id]?.revision?.id }
-}
+internal suspend fun ScanData.cardPagesCurrent(selected: Map<String, RenderSnapshot>): Boolean =
+    documents.revisionsCurrent(selected.mapValues { it.value.revision.id })
 
 internal suspend fun deliverCard(
     activity: Activity, data: ScanData, action: CardAction, plan: CardPlan,
-    snapshots: Map<String, RenderSnapshot>, onSaved: () -> Unit = {}
+    snapshots: Map<String, RenderSnapshot>, photos: Map<String, CardPhoto>, onSaved: () -> Unit = {}
 ) {
-    val artwork = CardArtwork(data.renderer, plan, snapshots)
+    val artwork = CardArtwork(data.renderer, plan, snapshots, photos)
     val name = "KitsuneScan-" + System.currentTimeMillis()
     val app = activity.applicationContext
     when (action) {
