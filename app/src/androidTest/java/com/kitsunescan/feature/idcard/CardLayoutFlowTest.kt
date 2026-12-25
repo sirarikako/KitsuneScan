@@ -214,12 +214,18 @@ class CardLayoutFlowTest {
             await("card-search-open")
             await("card-doc-$topDoc")
 
+            fun boundsSnapshot(vararg tags: String): Map<String, androidx.compose.ui.geometry.Rect> {
+                val matcher = tags.map { hasTestTag(it) }.reduce { acc, m -> acc or m }
+                return ui.onAllNodes(matcher, useUnmergedTree = true).fetchSemanticsNodes().associate { node ->
+                    node.config[SemanticsProperties.TestTag] to node.boundsInRoot
+                }
+            }
             fun browserBounds() = ui.onNodeWithTag("card-browser").fetchSemanticsNode().boundsInRoot
-            fun headerBounds() = ui.onNodeWithTag("card-browser-header").fetchSemanticsNode().boundsInRoot
-            val restingBrowser = browserBounds()
-            val restingHeader = headerBounds()
+            val initial = boundsSnapshot("card-browser", "card-browser-header", "card-doc-$topDoc")
+            val restingBrowser = initial.getValue("card-browser")
+            val restingHeader = initial.getValue("card-browser-header")
             val restingHeaderHeight = restingHeader.height
-            val firstRowTop = ui.onNodeWithTag("card-doc-$topDoc").fetchSemanticsNode().boundsInRoot.top
+            val firstRowTop = initial.getValue("card-doc-$topDoc").top
             val restingListOffset = firstRowTop - restingHeader.bottom
 
             fun sampleTransition(button: String, expectRestingBounds: Boolean) {
@@ -228,16 +234,17 @@ class CardLayoutFlowTest {
                     ui.onNodeWithTag(button).performClick()
                     repeat(3) {
                         ui.mainClock.advanceTimeBy(64)
-                        val browser = browserBounds()
-                        val header = headerBounds()
+                        val snap = boundsSnapshot("card-browser", "card-browser-header", "card-search-capsule")
+                        val browser = snap.getValue("card-browser")
+                        val header = snap.getValue("card-browser-header")
                         assertEquals("header height changed during $button", restingHeaderHeight, header.height, 1.5f)
                         assertEquals("header detached during $button", browser.top, header.top, 1.5f)
                         if (expectRestingBounds) {
                             assertEquals("browser moved during $button", restingBrowser, browser)
                             assertEquals("header moved during $button", restingHeader, header)
                         }
-                        ui.onAllNodesWithTag("card-search-capsule").fetchSemanticsNodes().singleOrNull()?.let { capsule ->
-                            assertEquals("capsule center during $button", header.center.y, capsule.boundsInRoot.center.y, 1.5f)
+                        snap["card-search-capsule"]?.let { capsule ->
+                            assertEquals("capsule center during $button", header.center.y, capsule.center.y, 1.5f)
                         }
                     }
                 } finally {
@@ -250,16 +257,18 @@ class CardLayoutFlowTest {
             ui.onNodeWithTag("card-search-input").assertIsFocused()
             ui.onNodeWithTag("card-search-clear").assertDoesNotExist()
             ui.waitForIdle()
-            val searchHeader = headerBounds()
+            val afterOpen = boundsSnapshot("card-browser-header", "card-doc-$topDoc")
+            val searchHeader = afterOpen.getValue("card-browser-header")
             assertEquals(restingHeaderHeight, searchHeader.height, 1.5f)
             assertEquals(
                 restingListOffset,
-                ui.onNodeWithTag("card-doc-$topDoc").fetchSemanticsNode().boundsInRoot.top - searchHeader.bottom,
+                afterOpen.getValue("card-doc-$topDoc").top - searchHeader.bottom,
                 1.5f
             )
             fun checkSearchLine(nodeTag: String) {
-                val field = ui.onNodeWithTag("card-search-input").fetchSemanticsNode().boundsInRoot
-                val line = ui.onNodeWithTag(nodeTag, useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
+                val snap = boundsSnapshot("card-search-input", nodeTag)
+                val field = snap.getValue("card-search-input")
+                val line = snap.getValue(nodeTag)
                 assertEquals(nodeTag, field.center.y, line.center.y, 1.5f)
                 assertTrue("Clipped search text: $nodeTag", line.height >= with(ui.density) { 20.dp.toPx() } - 1f)
             }
