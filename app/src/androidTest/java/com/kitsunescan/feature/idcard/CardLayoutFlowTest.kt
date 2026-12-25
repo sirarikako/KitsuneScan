@@ -19,6 +19,8 @@ import android.print.PrintAttributes
 import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.getOrNull
+import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.unit.dp
@@ -150,20 +152,35 @@ class CardLayoutFlowTest {
             click("card-doc-$doc")
             await("card-pick-" + ids.single())
             assertEquals(before, browserBounds())
+            ui.onNodeWithTag("card-all-docs").assertContentDescriptionEquals(app.getString(R.string.back))
+            ui.onNodeWithTag("card-detail-title").assertIsDisplayed().assertTextEquals("Sample charts")
+            ui.onNodeWithTag("card-search-open").assertDoesNotExist()
+            ui.onNodeWithTag("card-search-input").assertDoesNotExist()
             ui.mainClock.autoAdvance = false
+            var sawExitingTitle = false
             try {
                 click("card-all-docs")
                 repeat(3) {
                     ui.mainClock.advanceTimeBy(64)
                     assertEquals(before, browserBounds())
+                    val exitingTitles = ui.onAllNodesWithTag("card-detail-title").fetchSemanticsNodes()
+                    if (exitingTitles.isNotEmpty()) {
+                        sawExitingTitle = true
+                        assertEquals(
+                            listOf("Sample charts"),
+                            exitingTitles.single().config[SemanticsProperties.Text].map { it.text }
+                        )
+                    }
                 }
             } finally {
                 ui.mainClock.autoAdvance = true
             }
+            assertTrue("Expected outgoing detail title during exit transition", sawExitingTitle)
             await("card-doc-$doc")
             assertEquals(before, browserBounds())
             click("card-doc-$doc")
             await("card-pick-" + ids.single())
+            ui.onNodeWithTag("card-detail-title").assertIsDisplayed().assertTextEquals("Sample charts")
             ui.waitForIdle()
             instrumentation.sendKeyDownUpSync(android.view.KeyEvent.KEYCODE_BACK)
             await("card-doc-$doc")
@@ -176,6 +193,8 @@ class CardLayoutFlowTest {
             await("card-save")
             click("card-BACK")
             click("card-doc-$second")
+            await("card-pick-$page")
+            ui.onNodeWithTag("card-detail-title").assertIsDisplayed().assertTextEquals("Second")
             click("card-pick-$page")
             await("card-BACK-rotate")
             checkPage(Side.FRONT, 1)
@@ -328,15 +347,21 @@ class CardLayoutFlowTest {
             assertEquals(restingBrowser, browserBounds())
             assertEquals(firstRowTop, ui.onNodeWithTag("card-doc-$topDoc").fetchSemanticsNode().boundsInRoot.top, 1.5f)
 
-            // Pick a page from search results, then verify reopen resets search and Home search is unaffected
+            // Pick a page from search results, verify detail header name & height, then verify reopen resets search
             click("card-search-open")
             await("card-search-input")
             ui.onNodeWithTag("card-search-input").performTextInput("Passport")
             await("card-doc-$enDoc")
             click("card-doc-$enDoc")
             await("card-pick-$enPage")
+            ui.waitUntil(10_000) { browserBounds() == restingBrowser }
             ui.onNodeWithTag("card-search-input").assertDoesNotExist()
             ui.onNodeWithTag("card-search-open").assertDoesNotExist()
+            ui.onNodeWithTag("card-all-docs").assertContentDescriptionEquals(app.getString(R.string.back))
+            ui.onNodeWithTag("card-detail-title").assertIsDisplayed().assertTextEquals("Passport Front-$tag")
+            val detailHeader = ui.onNodeWithTag("card-detail-header").fetchSemanticsNode().boundsInRoot
+            assertEquals(restingHeaderHeight, detailHeader.height, 1.5f)
+            assertEquals(restingBrowser.top, detailHeader.top, 1.5f)
             click("card-pick-$enPage")
             await("card-save")
             checkPage(Side.FRONT, 1)
@@ -354,6 +379,34 @@ class CardLayoutFlowTest {
         } finally {
             if (created.isNotEmpty()) runBlocking { data.documents.deleteDocuments(created.toSet()) }
         }
+    }
+
+    private data class VisibleListScroll(
+        val viewportHeight: Float,
+        val firstVisibleTag: String,
+        val firstVisibleOffsetPx: Float
+    )
+
+    private fun captureListScroll(listTag: String): VisibleListScroll {
+        ui.waitForIdle()
+        val listBounds = ui.onNodeWithTag(listTag).fetchSemanticsNode().boundsInRoot
+        val visibleItems = ui.onAllNodes(
+            SemanticsMatcher("card-doc-item") { node ->
+                node.config.getOrNull(SemanticsProperties.TestTag)?.startsWith("card-doc-") == true
+            }
+        ).fetchSemanticsNodes()
+            .filter { node ->
+                val clipped = node.boundsInRoot
+                clipped.height > 0.5f &&
+                    clipped.bottom > listBounds.top + 0.5f &&
+                    clipped.top < listBounds.bottom - 0.5f
+            }
+            .sortedBy { it.positionInRoot.y }
+        assertTrue("Expected visible items in $listTag", visibleItems.isNotEmpty())
+        val first = visibleItems.first()
+        val firstTag = first.config[SemanticsProperties.TestTag]
+        val offsetPx = listBounds.top - first.positionInRoot.y
+        return VisibleListScroll(listBounds.height, firstTag, offsetPx)
     }
 
     @Test fun cardPickerSearchPreservesScrollCursorAndBackPriority() {
@@ -378,7 +431,7 @@ class CardLayoutFlowTest {
             val matchTarget = matchDocs.last()
             val matchSuffix = matchTarget.name.removePrefix("MatchDoc-$tag")
 
-            // Entering S38 from an existing document still opens its detail directly with no search bar
+            // Entering S38 from an existing document still opens its detail directly with its document name and no search bar
             ui.waitUntil(30_000) {
                 ui.onAllNodesWithTag("documents-grid").fetchSemanticsNodes().isNotEmpty() ||
                     ui.onAllNodesWithTag("documents-list").fetchSemanticsNodes().isNotEmpty()
@@ -396,11 +449,17 @@ class CardLayoutFlowTest {
             await("card-save")
             click("card-FRONT")
             await("card-all-docs")
+            ui.waitUntil(30_000) {
+                ui.onAllNodes(hasTestTag("card-detail-title") and hasText(entryDoc.name)).fetchSemanticsNodes().isNotEmpty()
+            }
+            ui.onNodeWithTag("card-all-docs").assertContentDescriptionEquals(app.getString(R.string.back))
+            ui.onNodeWithTag("card-detail-title").assertIsDisplayed().assertTextEquals(entryDoc.name)
             val entryPageTag = "card-pick-${pagesByDoc.getValue(entryDoc.id)}"
             ui.waitUntil(30_000) { ui.onAllNodesWithTag(entryPageTag).fetchSemanticsNodes().isNotEmpty() }
             ui.onNodeWithTag(entryPageTag).assertIsDisplayed().assertIsNotEnabled()
             ui.onNodeWithTag("card-search-open").assertDoesNotExist()
             ui.onNodeWithTag("card-search-input").assertDoesNotExist()
+            val initialDetailHeaderHeight = ui.onNodeWithTag("card-detail-header").fetchSemanticsNode().boundsInRoot.height
 
             // System back from initial detail returns to normal document list
             ui.waitForIdle()
@@ -408,27 +467,62 @@ class CardLayoutFlowTest {
             await("card-docs-list")
             await("card-search-open")
 
-            // Scroll normal list down before opening search
+            // Scroll normal list down before opening search and capture exact scroll state under resting viewport
+            val restingBrowser = ui.onNodeWithTag("card-browser").fetchSemanticsNode().boundsInRoot
+            val normalHeaderHeight = ui.onNodeWithTag("card-browser-header").fetchSemanticsNode().boundsInRoot.height
+            assertEquals(normalHeaderHeight, initialDetailHeaderHeight, 1.5f)
             ui.onNodeWithTag("card-docs-list").performScrollToNode(hasTestTag("card-doc-${normalTarget.id}"))
             ui.onNodeWithTag("card-doc-${normalTarget.id}").assertIsDisplayed()
-            val restingBrowser = ui.onNodeWithTag("card-browser").fetchSemanticsNode().boundsInRoot
+            val normalScrollBefore = captureListScroll("card-docs-list")
+            assertNotEquals("Normal list should scroll away from first document", "card-doc-${ordered.first().id}", normalScrollBefore.firstVisibleTag)
 
-            // Open search, type keyword, scroll search results down, enter detail
+            val sheetDecor = ui.runOnIdle {
+                val activityDecor = ui.activity.window.decorView
+                WindowInspector.getGlobalWindowViews().lastOrNull { it !== activityDecor } ?: activityDecor
+            }
+
+            // Open search, type keyword, dismiss IME so viewport matches post-return resting viewport, scroll search results, enter detail
             click("card-search-open")
             await("card-search-input")
             ui.onNodeWithTag("card-search-input").performTextInput("MatchDoc-$tag")
             await("card-search-list")
+            ui.onNodeWithTag("card-search-input").performImeAction()
+            ui.waitUntil(10_000) {
+                ui.onNodeWithTag("card-browser").fetchSemanticsNode().boundsInRoot == restingBrowser &&
+                    ui.runOnUiThread { sheetDecor.rootWindowInsets?.isVisible(WindowInsets.Type.ime()) != true }
+            }
+            val searchHeaderHeight = ui.onNodeWithTag("card-browser-header").fetchSemanticsNode().boundsInRoot.height
+            assertEquals(normalHeaderHeight, searchHeaderHeight, 1.5f)
             ui.onNodeWithTag("card-doc-${matchDocs.first().id}").assertIsDisplayed()
             ui.onNodeWithTag("card-search-list").performScrollToNode(hasTestTag("card-doc-${matchTarget.id}"))
             ui.onNodeWithTag("card-doc-${matchTarget.id}").assertIsDisplayed()
+            val searchScrollBefore = captureListScroll("card-search-list")
+            assertNotEquals("Search list should scroll away from first match", "card-doc-${matchDocs.first().id}", searchScrollBefore.firstVisibleTag)
+            assertEquals(normalScrollBefore.viewportHeight, searchScrollBefore.viewportHeight, 1.5f)
+
             click("card-doc-${matchTarget.id}")
             await("card-pick-${pagesByDoc.getValue(matchTarget.id)}")
             ui.onNodeWithTag("card-search-input").assertDoesNotExist()
             ui.onNodeWithTag("card-search-open").assertDoesNotExist()
-            // Entering detail hides the IME and restores resting 392dp height
-            ui.waitUntil(10_000) { ui.onNodeWithTag("card-browser").fetchSemanticsNode().boundsInRoot == restingBrowser }
+            ui.onNodeWithTag("card-detail-title").assertIsDisplayed().assertTextEquals(matchTarget.name)
+            assertEquals(normalHeaderHeight, ui.onNodeWithTag("card-detail-header").fetchSemanticsNode().boundsInRoot.height, 1.5f)
+            assertEquals(restingBrowser, ui.onNodeWithTag("card-browser").fetchSemanticsNode().boundsInRoot)
 
-            // Priority 2 Back: Detail -> Search list restores keyword & scroll without auto-focusing IME
+            // Back arrow button: Detail -> Search list restores keyword, unfocused state, and exact scroll position
+            click("card-all-docs")
+            await("card-search-list")
+            ui.onNodeWithTag("card-search-input").assertIsDisplayed().assertTextContains("MatchDoc-$tag")
+            ui.onNodeWithTag("card-search-input").assertIsNotFocused()
+            assertEquals(restingBrowser, ui.onNodeWithTag("card-browser").fetchSemanticsNode().boundsInRoot)
+            val searchScrollAfterArrow = captureListScroll("card-search-list")
+            assertEquals(searchScrollBefore.viewportHeight, searchScrollAfterArrow.viewportHeight, 1.5f)
+            assertEquals(searchScrollBefore.firstVisibleTag, searchScrollAfterArrow.firstVisibleTag)
+            assertEquals(searchScrollBefore.firstVisibleOffsetPx, searchScrollAfterArrow.firstVisibleOffsetPx, 1.5f)
+
+            // Priority 2 Back (system back): Detail -> Search list restores keyword & exact scroll without auto-focusing IME
+            click("card-doc-${matchTarget.id}")
+            await("card-pick-${pagesByDoc.getValue(matchTarget.id)}")
+            ui.onNodeWithTag("card-detail-title").assertIsDisplayed().assertTextEquals(matchTarget.name)
             ui.waitForIdle()
             instrumentation.sendKeyDownUpSync(android.view.KeyEvent.KEYCODE_BACK)
             await("card-search-list")
@@ -436,6 +530,10 @@ class CardLayoutFlowTest {
             ui.onNodeWithTag("card-search-input").assertIsNotFocused()
             ui.onNodeWithTag("card-doc-${matchTarget.id}").assertIsDisplayed()
             assertEquals(restingBrowser, ui.onNodeWithTag("card-browser").fetchSemanticsNode().boundsInRoot)
+            val searchScrollAfterBack = captureListScroll("card-search-list")
+            assertEquals(searchScrollBefore.viewportHeight, searchScrollAfterBack.viewportHeight, 1.5f)
+            assertEquals(searchScrollBefore.firstVisibleTag, searchScrollAfterBack.firstVisibleTag)
+            assertEquals(searchScrollBefore.firstVisibleOffsetPx, searchScrollAfterBack.firstVisibleOffsetPx, 1.5f)
 
             // Re-editing appends at preserved cursor position instead of jumping to index 0
             ui.onNodeWithTag("card-search-input").performTextInput(matchSuffix)
@@ -444,10 +542,6 @@ class CardLayoutFlowTest {
             ui.onNodeWithTag("card-doc-${matchDocs.first().id}").assertDoesNotExist()
 
             // Verify Priority 1 Back with real IME (when visible) and simulated IME insets
-            val sheetDecor = ui.runOnIdle {
-                val activityDecor = ui.activity.window.decorView
-                WindowInspector.getGlobalWindowViews().lastOrNull { it !== activityDecor } ?: activityDecor
-            }
             if (ui.runOnUiThread { sheetDecor.rootWindowInsets?.isVisible(WindowInsets.Type.ime()) == true }) {
                 instrumentation.sendKeyDownUpSync(android.view.KeyEvent.KEYCODE_BACK)
                 ui.waitUntil(10_000) {
@@ -485,23 +579,148 @@ class CardLayoutFlowTest {
             }
             ui.waitForIdle()
 
-            // Priority 3 Back: Search open without IME exits search and restores normal list scroll position
+            // Priority 3 Back: Search open without IME exits search and restores exact normal list scroll position
             instrumentation.sendKeyDownUpSync(android.view.KeyEvent.KEYCODE_BACK)
             await("card-docs-list")
             await("card-search-open")
             ui.onNodeWithTag("card-search-input").assertDoesNotExist()
+            ui.waitUntil(10_000) { ui.onNodeWithTag("card-browser").fetchSemanticsNode().boundsInRoot == restingBrowser }
             ui.onNodeWithTag("card-doc-${normalTarget.id}").assertIsDisplayed()
+            val normalScrollAfter = captureListScroll("card-docs-list")
+            assertEquals(normalScrollBefore.viewportHeight, normalScrollAfter.viewportHeight, 1.5f)
+            assertEquals(normalScrollBefore.firstVisibleTag, normalScrollAfter.firstVisibleTag)
+            assertEquals(normalScrollBefore.firstVisibleOffsetPx, normalScrollAfter.firstVisibleOffsetPx, 1.5f)
 
             // Priority 4 Back: Normal list dismisses sheet
             instrumentation.sendKeyDownUpSync(android.view.KeyEvent.KEYCODE_BACK)
             ui.waitUntil(10_000) { ui.onAllNodesWithTag("card-browser").fetchSemanticsNodes().isEmpty() }
 
-            // Reopening sheet from same document-based S38 session returns directly to initialDocument detail
+            // Reopening sheet from same document-based S38 session returns directly to initialDocument detail with its name
             click("card-FRONT")
             await("card-all-docs")
+            ui.waitUntil(30_000) {
+                ui.onAllNodes(hasTestTag("card-detail-title") and hasText(entryDoc.name)).fetchSemanticsNodes().isNotEmpty()
+            }
+            ui.onNodeWithTag("card-detail-title").assertIsDisplayed().assertTextEquals(entryDoc.name)
             ui.waitUntil(30_000) { ui.onAllNodesWithTag(entryPageTag).fetchSemanticsNodes().isNotEmpty() }
             ui.onNodeWithTag(entryPageTag).assertIsDisplayed().assertIsNotEnabled()
             ui.onNodeWithTag("card-search-input").assertDoesNotExist()
+        } finally {
+            if (created.isNotEmpty()) runBlocking { data.documents.deleteDocuments(created.toSet()) }
+        }
+    }
+
+    @Test fun cardPickerDetailTitleEllipsizesLongNameAndKeepsHeaderHeightConsistent() {
+        val tag = UUID.randomUUID().toString().take(6)
+        val longName = "超长证件扫描文档名称用于验证单行省略显示与返回按钮不被挤压-VeryLongDocumentTitleForSingleLineEllipsisCheck-$tag-0123456789"
+        val created = mutableListOf<String>()
+        try {
+            val (longDoc, longPage) = runBlocking {
+                val id = data.documents.createDocument(longName).id
+                created += id
+                data.importer.import(id, "IMAGE") { ByteArrayInputStream(chart(0)) }
+                id to data.documents.pages(id).single().id
+            }
+
+            await("home-cards")
+            click("home-cards")
+            await("card-FRONT")
+            click("card-FRONT")
+            await("card-search-open")
+            await("card-doc-$longDoc")
+
+            val normalHeader = ui.onNodeWithTag("card-browser-header").fetchSemanticsNode().boundsInRoot
+            val normalTitle = ui.onNodeWithTag("card-all-docs-title").fetchSemanticsNode().boundsInRoot
+            val restingBrowser = ui.onNodeWithTag("card-browser").fetchSemanticsNode().boundsInRoot
+
+            // Measure search header height in resting state
+            click("card-search-open")
+            await("card-search-input")
+            ui.onNodeWithTag("card-search-input").performImeAction()
+            ui.waitUntil(10_000) { ui.onNodeWithTag("card-browser").fetchSemanticsNode().boundsInRoot == restingBrowser }
+            val searchHeader = ui.onNodeWithTag("card-browser-header").fetchSemanticsNode().boundsInRoot
+            assertEquals("Search header height must match normal list header", normalHeader.height, searchHeader.height, 1.5f)
+            click("card-search-close")
+            await("card-doc-$longDoc")
+
+            // Enter detail and verify single-line ellipsis, unsqueezed back button, and header height/alignment consistency
+            click("card-doc-$longDoc")
+            await("card-pick-$longPage")
+            ui.waitUntil(10_000) { ui.onNodeWithTag("card-browser").fetchSemanticsNode().boundsInRoot == restingBrowser }
+            ui.onNodeWithTag("card-search-open").assertDoesNotExist()
+            ui.onNodeWithTag("card-search-input").assertDoesNotExist()
+            ui.onNodeWithTag("card-all-docs").assertContentDescriptionEquals(app.getString(R.string.back))
+            ui.onNodeWithTag("card-detail-title").assertIsDisplayed().assertTextEquals(longName)
+
+            val detailHeader = ui.onNodeWithTag("card-detail-header").fetchSemanticsNode().boundsInRoot
+            val backBounds = ui.onNodeWithTag("card-all-docs").fetchSemanticsNode().boundsInRoot
+            val titleNode = ui.onNodeWithTag("card-detail-title").fetchSemanticsNode()
+            val titleBounds = titleNode.boundsInRoot
+            val minTouchPx = with(ui.density) { 48.dp.toPx() }
+
+            assertEquals("Detail header height must match normal list header", normalHeader.height, detailHeader.height, 1.5f)
+            assertEquals("Detail header height must match search header", searchHeader.height, detailHeader.height, 1.5f)
+            assertEquals("Detail header top must match resting browser top", restingBrowser.top, detailHeader.top, 1.5f)
+            assertTrue("Back button width squeezed: $backBounds", backBounds.width >= minTouchPx - 1f)
+            assertTrue("Back button height squeezed: $backBounds", backBounds.height >= minTouchPx - 1f)
+            assertTrue("Detail title overlaps back button: back=$backBounds title=$titleBounds", titleBounds.left >= backBounds.right - 1f)
+            assertTrue("Detail title overflows header right: header=$detailHeader title=$titleBounds", titleBounds.right <= detailHeader.right + 1f)
+            assertEquals("Back button must be vertically centered in header", detailHeader.center.y, backBounds.center.y, 1.5f)
+            assertEquals("Detail title must align vertically with normal list title", normalTitle.center.y, titleBounds.center.y, 2f)
+
+            ui.onNodeWithTag("card-detail-title").performSemanticsAction(SemanticsActions.GetTextLayoutResult) { readLayout ->
+                val layouts = mutableListOf<TextLayoutResult>()
+                assertTrue(readLayout(layouts))
+                val layout = layouts.single()
+                assertEquals("Long detail title must remain single-line", 1, layout.lineCount)
+                assertTrue("Long detail title must be ellipsized", layout.isLineEllipsized(0))
+            }
+        } finally {
+            if (created.isNotEmpty()) runBlocking { data.documents.deleteDocuments(created.toSet()) }
+        }
+    }
+
+    @Test fun cardPickerEmptyStatesDistinguishNoDocumentsFromNoSearchResults() {
+        val tag = UUID.randomUUID().toString().take(6)
+        val created = mutableListOf<String>()
+        assertTrue(
+            "Expected clean document repository before empty-state test",
+            runBlocking { data.documents.observeDocuments().first() }.isEmpty()
+        )
+        try {
+            await("home-cards")
+            click("home-cards")
+            await("card-FRONT")
+            click("card-FRONT")
+
+            // No documents at all -> show empty_documents
+            await("card-docs-empty")
+            ui.onNodeWithTag("card-docs-empty").assertTextEquals(app.getString(R.string.empty_documents))
+            ui.onNodeWithTag("card-search-empty").assertDoesNotExist()
+
+            // Searching with a non-empty keyword when there are zero documents must still show empty_documents
+            click("card-search-open")
+            await("card-search-input")
+            ui.onNodeWithTag("card-docs-empty").assertTextEquals(app.getString(R.string.empty_documents))
+            ui.onNodeWithTag("card-search-input").performTextInput("不存在的关键词-$tag")
+            ui.waitForIdle()
+            ui.onNodeWithTag("card-docs-empty").assertIsDisplayed().assertTextEquals(app.getString(R.string.empty_documents))
+            ui.onNodeWithTag("card-search-empty").assertDoesNotExist()
+
+            // Once a document exists, the same unmatched search query transitions to card_search_no_results
+            val docId = runBlocking {
+                val id = data.documents.createDocument("已有文档-$tag").id
+                created += id
+                data.importer.import(id, "IMAGE") { ByteArrayInputStream(chart(0)) }
+                id
+            }
+            await("card-search-empty")
+            ui.onNodeWithTag("card-search-empty").assertTextEquals(app.getString(R.string.card_search_no_results))
+            ui.onNodeWithTag("card-docs-empty").assertDoesNotExist()
+
+            // Clearing the query shows the document
+            click("card-search-clear")
+            await("card-doc-$docId")
         } finally {
             if (created.isNotEmpty()) runBlocking { data.documents.deleteDocuments(created.toSet()) }
         }

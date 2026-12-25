@@ -486,6 +486,42 @@ internal fun filterCardDocuments(documents: List<DocumentRow>, query: String): L
     return documents.filter { it.name.contains(keyword, ignoreCase = true) }
 }
 
+internal enum class CardPickerListState {
+    LOADING,
+    EMPTY_DOCUMENTS,
+    NO_SEARCH_RESULTS,
+    CONTENT
+}
+
+internal fun resolveCardPickerListState(
+    documents: List<DocumentRow>?,
+    filteredDocuments: List<DocumentRow>?,
+    searchOpen: Boolean,
+    query: String
+): CardPickerListState {
+    if (documents == null) return CardPickerListState.LOADING
+    val displayed = if (searchOpen) filteredDocuments.orEmpty() else documents
+    if (displayed.isNotEmpty()) return CardPickerListState.CONTENT
+    val noResults = documents.isNotEmpty() &&
+        searchOpen && query.trim().isNotEmpty()
+    return if (noResults) CardPickerListState.NO_SEARCH_RESULTS else CardPickerListState.EMPTY_DOCUMENTS
+}
+
+internal fun resolveCardDetailTitle(
+    documentNamesById: Map<String, String>,
+    documentId: String,
+    retainedName: String?,
+    active: Boolean,
+    fallback: String
+): String {
+    val liveName = documentNamesById[documentId]?.takeIf { it.isNotBlank() }
+    return if (active) {
+        liveName ?: fallback
+    } else {
+        retainedName?.takeIf { it.isNotBlank() } ?: liveName ?: fallback
+    }
+}
+
 @Composable
 private fun CardPicker(data: ScanData, initialDocument: String?, faces: Faces,
                        dismiss: () -> Unit, capture: (PhotoSource) -> Unit, choose: (PageRow) -> Unit) {
@@ -493,6 +529,9 @@ private fun CardPicker(data: ScanData, initialDocument: String?, faces: Faces,
     // Keep the list alive across drill-downs, including its scroll offset. Room's
     // initial null means "not loaded", never a zero-height list or grid.
     val documents by remember(data) { data.documents.observeDocuments() }.collectAsStateWithLifecycle(null)
+    val documentNamesById = remember(documents) {
+        documents?.associate { it.id to it.name }.orEmpty()
+    }
     val normalListState = rememberLazyListState()
     val searchListState = rememberLazyListState()
     var visitedList by remember { mutableStateOf(initialDocument == null) }
@@ -670,7 +709,7 @@ private fun CardPicker(data: ScanData, initialDocument: String?, faces: Faces,
                                         style = titleStyle,
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis,
-                                        modifier = Modifier.weight(1f)
+                                        modifier = Modifier.weight(1f).testTag("card-all-docs-title")
                                     )
                                     ScanIconButton(
                                         ScanIcon.SEARCH,
@@ -686,22 +725,32 @@ private fun CardPicker(data: ScanData, initialDocument: String?, faces: Faces,
                                 }
                             }
                         )
-                        val docs = documents
-                        if (docs == null) {
-                            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
-                            return@Column
-                        }
-                        val displayedDocs = if (searchOpen) filteredDocuments.orEmpty() else docs
-                        if (displayedDocs.isEmpty()) {
-                            val noResults = searchOpen && trimmedQuery.isNotEmpty()
-                            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                                Text(
-                                    stringResource(if (noResults) R.string.card_search_no_results else R.string.empty_documents),
-                                    modifier = Modifier.testTag(if (noResults) "card-search-empty" else "card-docs-empty")
-                                )
+                        when (resolveCardPickerListState(documents, filteredDocuments, searchOpen, trimmedQuery)) {
+                            CardPickerListState.LOADING -> {
+                                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
+                                return@Column
                             }
-                            return@Column
+                            CardPickerListState.EMPTY_DOCUMENTS -> {
+                                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                                    Text(
+                                        stringResource(R.string.empty_documents),
+                                        modifier = Modifier.testTag("card-docs-empty")
+                                    )
+                                }
+                                return@Column
+                            }
+                            CardPickerListState.NO_SEARCH_RESULTS -> {
+                                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                                    Text(
+                                        stringResource(R.string.card_search_no_results),
+                                        modifier = Modifier.testTag("card-search-empty")
+                                    )
+                                }
+                                return@Column
+                            }
+                            CardPickerListState.CONTENT -> Unit
                         }
+                        val displayedDocs = if (searchOpen) filteredDocuments.orEmpty() else documents.orEmpty()
                         key(searchOpen) {
                             val activeListState = if (searchOpen) searchListState else normalListState
                             val listTag = if (searchOpen) "card-search-list" else "card-docs-list"
@@ -733,13 +782,42 @@ private fun CardPicker(data: ScanData, initialDocument: String?, faces: Faces,
                             }
                         }
                     } else {
-                        Row(Modifier.heightIn(min = 56.dp), verticalAlignment = Alignment.CenterVertically) {
-                            TextButton(enabled = selected == shown.first, onClick = ::showDocuments,
-                                modifier = Modifier.testTag("card-all-docs")) {
-                                ScanGlyph(ScanIcon.BACK)
-                                Text(stringResource(R.string.card_all_docs))
-                            }
-                            Text(stringResource(R.string.card_pick), style = MaterialTheme.typography.titleMedium)
+                        val fallbackTitle = stringResource(R.string.card_pick)
+                        val retainedName = remember(shown.first) { arrayOfNulls<String>(1) }
+                        val liveName = documentNamesById[shown.first]?.takeIf { it.isNotBlank() }
+                        if (liveName != null) {
+                            retainedName[0] = liveName
+                        }
+                        val detailTitle = resolveCardDetailTitle(
+                            documentNamesById = documentNamesById,
+                            documentId = shown.first,
+                            retainedName = retainedName[0],
+                            active = selected == shown.first,
+                            fallback = fallbackTitle
+                        )
+                        Row(
+                            Modifier
+                                .fillMaxWidth()
+                                .height(headerHeight)
+                                .padding(start = 4.dp, end = 16.dp)
+                                .testTag("card-detail-header"),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            ScanIconButton(
+                                ScanIcon.BACK,
+                                stringResource(R.string.back),
+                                onClick = ::showDocuments,
+                                modifier = Modifier.testTag("card-all-docs"),
+                                enabled = selected == shown.first
+                            )
+                            Spacer(Modifier.width(4.dp))
+                            Text(
+                                detailTitle,
+                                style = titleStyle,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f).testTag("card-detail-title")
+                            )
                         }
                         val shownPages = shown.second?.detail?.value?.pages
                         if (shownPages == null) {

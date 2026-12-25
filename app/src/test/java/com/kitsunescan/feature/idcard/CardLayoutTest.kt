@@ -231,4 +231,100 @@ class CardLayoutTest {
             resolveCardPickerBackAction(imeVisible = false, hasSelectedDocument = false, searchOpen = false)
         )
     }
+
+    @Test fun cardPickerListStateDistinguishesLoadingEmptyDocumentsAndNoSearchResults() {
+        val doc = com.kitsunescan.core.data.DocumentRow("1", "身份证正反面", 10L, 20L, false)
+        val docs = listOf(doc)
+
+        // Loading takes precedence regardless of search state or query
+        for (searchOpen in listOf(false, true)) {
+            for (query in listOf("", "   ", "身份证")) {
+                assertEquals(
+                    CardPickerListState.LOADING,
+                    resolveCardPickerListState(null, null, searchOpen, query)
+                )
+            }
+        }
+
+        // No documents at all must always show EMPTY_DOCUMENTS, even when searching a non-empty keyword
+        assertEquals(
+            CardPickerListState.EMPTY_DOCUMENTS,
+            resolveCardPickerListState(emptyList(), emptyList(), searchOpen = false, query = "")
+        )
+        assertEquals(
+            CardPickerListState.EMPTY_DOCUMENTS,
+            resolveCardPickerListState(emptyList(), emptyList(), searchOpen = true, query = "")
+        )
+        assertEquals(
+            CardPickerListState.EMPTY_DOCUMENTS,
+            resolveCardPickerListState(emptyList(), emptyList(), searchOpen = true, query = "   ")
+        )
+        assertEquals(
+            CardPickerListState.EMPTY_DOCUMENTS,
+            resolveCardPickerListState(emptyList(), emptyList(), searchOpen = true, query = "Passport")
+        )
+
+        // Existing documents with content vs no matching search results
+        assertEquals(
+            CardPickerListState.CONTENT,
+            resolveCardPickerListState(docs, docs, searchOpen = false, query = "")
+        )
+        assertEquals(
+            CardPickerListState.CONTENT,
+            resolveCardPickerListState(docs, docs, searchOpen = true, query = "  ")
+        )
+        assertEquals(
+            CardPickerListState.CONTENT,
+            resolveCardPickerListState(docs, docs, searchOpen = true, query = "身份证")
+        )
+        assertEquals(
+            CardPickerListState.NO_SEARCH_RESULTS,
+            resolveCardPickerListState(docs, emptyList(), searchOpen = true, query = "驾照")
+        )
+    }
+
+    @Test fun cardPickerDetailTitleResolvesNameRetainsDuringExitAndFallsBack() {
+        val names = mapOf(
+            "doc-1" to "身份证扫描",
+            "doc-2" to "Passport",
+            "doc-blank" to "   "
+        )
+        val fallback = "选择页面"
+
+        // Active lookup: loaded doc, unloaded map, missing doc, blank name
+        assertEquals(
+            "身份证扫描",
+            resolveCardDetailTitle(names, "doc-1", retainedName = null, active = true, fallback = fallback)
+        )
+        assertEquals(
+            fallback,
+            resolveCardDetailTitle(emptyMap(), "doc-1", retainedName = null, active = true, fallback = fallback)
+        )
+        assertEquals(
+            fallback,
+            resolveCardDetailTitle(names, "missing", retainedName = null, active = true, fallback = fallback)
+        )
+        assertEquals(
+            fallback,
+            resolveCardDetailTitle(names, "doc-blank", retainedName = null, active = true, fallback = fallback)
+        )
+        assertEquals(
+            fallback,
+            resolveCardDetailTitle(emptyMap(), "doc-1", retainedName = "身份证扫描", active = true, fallback = fallback)
+        )
+
+        // Exit transition: retains previous document name without flickering or reading another doc
+        assertEquals(
+            "身份证扫描",
+            resolveCardDetailTitle(emptyMap(), "doc-1", retainedName = "身份证扫描", active = false, fallback = fallback)
+        )
+        assertEquals(
+            "Passport",
+            resolveCardDetailTitle(names, "doc-2", retainedName = null, active = false, fallback = fallback)
+        )
+        assertEquals(
+            fallback,
+            resolveCardDetailTitle(names, "missing", retainedName = "  ", active = false, fallback = fallback)
+        )
+    }
 }
