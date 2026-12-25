@@ -4,6 +4,8 @@ import android.app.Activity
 import android.graphics.Bitmap
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.lazy.grid.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.selection.toggleable
@@ -447,6 +449,11 @@ private fun FaceSlot(spec: CardSpec, side: Side, face: Face?, preview: CardPrevi
 private fun CardPicker(data: ScanData, initialDocument: String?, faces: Faces,
                        dismiss: () -> Unit, capture: (PhotoSource) -> Unit, choose: (PageRow) -> Unit) {
     var selected by remember { mutableStateOf(initialDocument) }
+    // Keep the list alive across drill-downs, including its scroll offset. Room's
+    // initial null means "not loaded", never a zero-height list or grid.
+    val documents by remember(data) { data.documents.observeDocuments() }.collectAsStateWithLifecycle(null)
+    val listState = rememberLazyListState()
+    var visitedList by remember { mutableStateOf(initialDocument == null) }
     val previews = LocalDocumentPreviews.current
     val google = LocalUiPreferences.current.settings.scanner == ScannerChoice.GOOGLE
     ScanSheet(onDismissRequest = dismiss, skipPartiallyExpanded = true) {
@@ -468,49 +475,72 @@ private fun CardPicker(data: ScanData, initialDocument: String?, faces: Faces,
         }
         Text(stringResource(R.string.card_session_only), style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(horizontal = 16.dp))
-        if (doc == null) {
-            val docs by remember(data) { data.documents.observeDocuments() }.collectAsStateWithLifecycle(emptyList())
-            Text(stringResource(R.string.card_all_docs), style = MaterialTheme.typography.titleMedium,
-                modifier = Modifier.padding(16.dp))
-            androidx.compose.foundation.lazy.LazyColumn(Modifier.heightIn(max = 460.dp)) {
-                items(docs.size, key = { docs[it].id }) { index ->
-                    val row = docs[index]
-                    val cover = previews?.covers?.value?.get(row.id)
-                    ListItem(headlineContent = { Text(row.name, maxLines = 2,
-                        overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis) },
-                        leadingContent = {
-                            Box(Modifier.size(52.dp).testTag("card-cover-" + row.id),
-                                contentAlignment = Alignment.Center) {
-                                if (cover == null) ScanGlyph(ScanIcon.IMAGES)
-                                else PageThumbnail(data, cover.page, Modifier.fillMaxSize())
-                            }
-                        },
-                        supportingContent = { Text(stringResource(R.string.page_count, cover?.pageCount ?: 0)) },
-                        modifier = Modifier.testTag("card-doc-" + row.id).clickable(enabled = cover != null) {
-                            selected = row.id
-                        })
+        val detail = doc?.let { previews?.forDetail(data, it) }
+        val pages = detail?.detail?.value?.pages
+        // Stable sheet anchors: switching between a single page and a long
+        // document list must not resize the sheet, even for one frame.
+        Column(Modifier.fillMaxWidth().height(392.dp).testTag("card-browser")) {
+            if (doc == null || (pages == null && visitedList)) {
+                Box(Modifier.heightIn(min = 56.dp).padding(horizontal = 16.dp),
+                    contentAlignment = Alignment.CenterStart) {
+                    Text(stringResource(R.string.card_all_docs), style = MaterialTheme.typography.titleMedium)
+                }
+                val docs = documents
+                if (docs == null) {
+                    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
+                    return@Column
+                }
+                if (docs.isEmpty()) {
+                    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                        Text(stringResource(R.string.empty_documents))
+                    }
+                    return@Column
+                }
+                LazyColumn(Modifier.fillMaxSize(), state = listState) {
+                    items(docs.size, key = { docs[it].id }) { index ->
+                        val row = docs[index]
+                        val cover = previews?.covers?.value?.get(row.id)
+                        ListItem(headlineContent = { Text(row.name, maxLines = 2,
+                            overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis) },
+                            leadingContent = {
+                                Box(Modifier.size(52.dp).testTag("card-cover-" + row.id),
+                                    contentAlignment = Alignment.Center) {
+                                    if (cover == null) ScanGlyph(ScanIcon.IMAGES)
+                                    else PageThumbnail(data, cover.page, Modifier.fillMaxSize())
+                                }
+                            },
+                            supportingContent = { Text(stringResource(R.string.page_count, cover?.pageCount ?: 0)) },
+                            modifier = Modifier.testTag("card-doc-" + row.id).clickable(enabled = cover != null) {
+                                selected = row.id
+                            })
+                    }
+                }
+            } else {
+                Row(Modifier.heightIn(min = 56.dp), verticalAlignment = Alignment.CenterVertically) {
+                    TextButton(onClick = {
+                        visitedList = true
+                        selected = null
+                    }, modifier = Modifier.testTag("card-all-docs")) {
+                        ScanGlyph(ScanIcon.BACK)
+                        Text(stringResource(R.string.card_all_docs))
+                    }
+                    Text(stringResource(R.string.card_pick), style = MaterialTheme.typography.titleMedium)
+                }
+                if (pages == null) {
+                    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
+                } else {
+                    CompositionLocalProvider(LocalDocumentPreviews provides detail) {
+                        CardPages(data, pages, faces, choose)
+                    }
                 }
             }
-            return@ScanSheet
-        }
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            TextButton(onClick = { selected = null }, modifier = Modifier.testTag("card-all-docs")) {
-                ScanGlyph(ScanIcon.BACK)
-                Text(stringResource(R.string.card_all_docs))
-            }
-            Text(stringResource(R.string.card_pick), style = MaterialTheme.typography.titleMedium)
-        }
-        val detail = previews?.forDetail(data, doc)
-        CompositionLocalProvider(LocalDocumentPreviews provides detail) {
-            CardPages(data, detail?.detail?.value?.pages.orEmpty(), faces, choose)
         }
     }
 }
 
 @Composable
 private fun CardPages(data: ScanData, pages: List<PageRow>, faces: Faces, choose: (PageRow) -> Unit) {
-    LazyVerticalGrid(columns = GridCells.Adaptive(116.dp), modifier = Modifier.fillMaxWidth()
-        .heightIn(max = 460.dp), contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
+    LazyVerticalGrid(columns = GridCells.Adaptive(116.dp), modifier = Modifier.fillMaxSize(), contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
         horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         items(pages, key = { it.id }) { page ->
             val used = faces.occupied.any { it.id == page.id }
