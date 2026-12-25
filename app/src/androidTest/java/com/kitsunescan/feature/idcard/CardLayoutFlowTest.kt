@@ -123,6 +123,10 @@ class CardLayoutFlowTest {
 
     @Test fun homeToolbarCanCombineDocumentsAndReopenEmpty() {
         seed(1)
+        await("home-cards")
+        ui.onNodeWithTag("home-cards").assertContentDescriptionEquals(app.getString(R.string.home_cards))
+        ui.onNodeWithTag("home-scan").assertContentDescriptionEquals(app.getString(R.string.scan))
+        ui.onNodeWithTag("import-sources").assertContentDescriptionEquals(app.getString(R.string.home_import))
         val second = runBlocking { data.documents.createDocument("Second").id }
         try {
             val page = runBlocking {
@@ -134,6 +138,9 @@ class CardLayoutFlowTest {
             ui.onNodeWithTag("card-save").assertIsNotEnabled()
             click("card-FRONT")
             await("card-capture")
+            ui.onNodeWithTag("card-album").assertIsDisplayed()
+            await("card-doc-$doc")
+            ui.onNodeWithTag("card-cover-$doc", useUnmergedTree = true).assertIsDisplayed()
             click("card-doc-$doc")
             click("card-pick-" + ids.single())
             await("card-save")
@@ -389,6 +396,10 @@ class CardLayoutFlowTest {
             click("card-FRONT-remove")
             shot("s38-frame-empty")
             click("card-FRONT")
+            click("card-all-docs")
+            await("card-doc-$doc")
+            shot("s38-sources")
+            click("card-doc-$doc")
             click("card-pick-" + ids[0])
             await("card-save")
             checkPage(Side.FRONT, 1)

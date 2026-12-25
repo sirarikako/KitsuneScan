@@ -14,9 +14,10 @@ enum class MlKitScannerMode(val sdkMode: Int) {
 }
 
 /** Build fresh options at every scan launch (home, append or retry). */
-internal fun UiPreferences.createMlKitScannerOptions(): GmsDocumentScannerOptions =
+internal fun UiPreferences.createMlKitScannerOptions(singlePage: Boolean = false): GmsDocumentScannerOptions =
     GmsDocumentScannerOptions.Builder()
         .setGalleryImportAllowed(true)
+        .apply { if (singlePage) setPageLimit(1) }
         .setResultFormats(GmsDocumentScannerOptions.RESULT_FORMAT_JPEG)
         .setScannerMode(settings.mlKitScannerMode.sdkMode)
         .build()

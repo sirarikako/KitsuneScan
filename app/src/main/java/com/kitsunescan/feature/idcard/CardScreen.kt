@@ -35,12 +35,14 @@ import com.kitsunescan.core.designsystem.*
 import com.kitsunescan.engine.output.Paper
 import com.kitsunescan.engine.renderer.RenderSpec
 import com.kitsunescan.feature.documents.PageThumbnail
+import com.kitsunescan.feature.documents.LocalDocumentPreviews
+import com.kitsunescan.feature.documents.forDetail
 import kotlinx.coroutines.*
 import java.time.LocalDate
 import kotlin.math.roundToInt
 
 internal class CardSession(val documentId: String?, val initial: List<String>) {
-    var cameraRequest: Pair<Side, java.io.File>? = null
+    var request by mutableStateOf<PhotoRequest?>(null)
     var faces by mutableStateOf(Faces())
     var images by mutableStateOf(emptyMap<String, CardPreview>())
     // Restored with this in-memory session across Activity recreation, never persisted.
@@ -126,8 +128,8 @@ internal fun CardLayoutScreen(activity: Activity, data: ScanData, session: CardS
     val pending = session.pendingInitial.filterKeys { it == Side.FRONT || spec.doubleSided }
     val initialError = pending.keys.firstNotNullOfOrNull { initialErrors[it] }
     val loadFailure = initialError ?: replacementError
-    val loading = replacing || pending.keys.any { it !in initialErrors }
-    val enabled = !busy && !replacing && pending.isEmpty()
+    val loading = session.request != null || replacing || pending.keys.any { it !in initialErrors }
+    val enabled = !busy && session.request == null && !replacing && pending.isEmpty()
     val faces = spec.active(session.faces)
     val scroll = rememberScrollState()
     val focus = LocalFocusManager.current
@@ -244,7 +246,7 @@ internal fun CardLayoutScreen(activity: Activity, data: ScanData, session: CardS
                 ScanTopBar(title = { Text(stringResource(R.string.card_layout_title)) },
                     navigationIcon = { ScanIconButton(ScanIcon.BACK, stringResource(R.string.back), back,
                         Modifier.testTag("card-back")) })
-                CardTemplateTabs(session.type, !busy) { type ->
+                CardTemplateTabs(session.type, !busy && session.request == null) { type ->
                     if (type != session.type) {
                         focus.clearFocus()
                         keyboard?.hide()
@@ -312,13 +314,18 @@ internal fun CardLayoutScreen(activity: Activity, data: ScanData, session: CardS
     }
     val capture = rememberCardCapture(activity, session,
         failed = { replacementError = R.string.preview_failed },
-        received = { side, file ->
+        received = { side, file, uri ->
             val ticket = ++generation
             replacing = true
             replacementError = null
             pendingReplacement = scope.launch(start = CoroutineStart.UNDISPATCHED) {
                 try {
-                    val photo = withContext(Dispatchers.IO) { CardPhoto.read(file) }
+                    val photo = withContext(Dispatchers.IO) {
+                        if (file != null) CardPhoto.read(file)
+                        else checkNotNull(activity.contentResolver.openInputStream(checkNotNull(uri))).use {
+                            CardPhoto.read(it)
+                        }
+                    }
                     val bitmap = withContext(Dispatchers.Default) { photo.decode(1024) }
                     val preview = CardPreview(photo, bitmap, spec)
                     if (generation == ticket) {
@@ -328,14 +335,14 @@ internal fun CardLayoutScreen(activity: Activity, data: ScanData, session: CardS
                 catch (_: OutOfMemoryError) { replacementError = R.string.card_memory }
                 catch (_: Exception) { replacementError = R.string.preview_failed }
                 finally {
-                    file.delete()
+                    file?.delete()
                     if (generation == ticket) replacing = false
                 }
             }
         })
     picking?.let { side ->
         CardPicker(data, session.documentId, faces, dismiss = { picking = null },
-            capture = { picking = null; capture(side) }) { page ->
+            capture = { source -> picking = null; capture(side, source) }) { page ->
             picking = null
             val parked = session.faces.back
             if (!spec.doubleSided && side == Side.FRONT && parked != null && parked.id == page.id) {
@@ -438,49 +445,82 @@ private fun FaceSlot(spec: CardSpec, side: Side, face: Face?, preview: CardPrevi
 
 @Composable
 private fun CardPicker(data: ScanData, initialDocument: String?, faces: Faces,
-                       dismiss: () -> Unit, capture: () -> Unit, choose: (PageRow) -> Unit) {
+                       dismiss: () -> Unit, capture: (PhotoSource) -> Unit, choose: (PageRow) -> Unit) {
     var selected by remember { mutableStateOf(initialDocument) }
+    val previews = LocalDocumentPreviews.current
+    val google = LocalUiPreferences.current.settings.scanner == ScannerChoice.GOOGLE
     ScanSheet(onDismissRequest = dismiss, skipPartiallyExpanded = true) {
         val doc = selected
+        Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            OutlinedButton(onClick = { capture(if (google) PhotoSource.SCANNER else PhotoSource.CAMERA) },
+                modifier = Modifier.weight(1f).testTag("card-capture")) {
+                ScanGlyph(if (google) ScanIcon.SCAN else ScanIcon.CAMERA)
+                Spacer(Modifier.width(6.dp))
+                Text(stringResource(if (google) R.string.scan else R.string.card_capture))
+            }
+            OutlinedButton(onClick = { capture(PhotoSource.ALBUM) },
+                modifier = Modifier.weight(1f).testTag("card-album")) {
+                ScanGlyph(ScanIcon.IMAGES)
+                Spacer(Modifier.width(6.dp))
+                Text(stringResource(R.string.photos))
+            }
+        }
+        Text(stringResource(R.string.card_session_only), style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(horizontal = 16.dp))
         if (doc == null) {
             val docs by remember(data) { data.documents.observeDocuments() }.collectAsStateWithLifecycle(emptyList())
-            ListItem(headlineContent = { Text(stringResource(R.string.card_capture)) },
-                leadingContent = { ScanGlyph(ScanIcon.CAMERA) },
-                modifier = Modifier.testTag("card-capture").clickable(onClick = capture))
             Text(stringResource(R.string.card_all_docs), style = MaterialTheme.typography.titleMedium,
                 modifier = Modifier.padding(16.dp))
             androidx.compose.foundation.lazy.LazyColumn(Modifier.heightIn(max = 460.dp)) {
                 items(docs.size, key = { docs[it].id }) { index ->
                     val row = docs[index]
-                    ListItem(headlineContent = { Text(row.name) },
-                        modifier = Modifier.testTag("card-doc-" + row.id).clickable { selected = row.id })
+                    val cover = previews?.covers?.value?.get(row.id)
+                    ListItem(headlineContent = { Text(row.name, maxLines = 2,
+                        overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis) },
+                        leadingContent = {
+                            Box(Modifier.size(52.dp).testTag("card-cover-" + row.id),
+                                contentAlignment = Alignment.Center) {
+                                if (cover == null) ScanGlyph(ScanIcon.IMAGES)
+                                else PageThumbnail(data, cover.page, Modifier.fillMaxSize())
+                            }
+                        },
+                        supportingContent = { Text(stringResource(R.string.page_count, cover?.pageCount ?: 0)) },
+                        modifier = Modifier.testTag("card-doc-" + row.id).clickable(enabled = cover != null) {
+                            selected = row.id
+                        })
                 }
             }
             return@ScanSheet
         }
         Row(verticalAlignment = Alignment.CenterVertically) {
-            TextButton(onClick = { selected = null }) {
+            TextButton(onClick = { selected = null }, modifier = Modifier.testTag("card-all-docs")) {
                 ScanGlyph(ScanIcon.BACK)
                 Text(stringResource(R.string.card_all_docs))
             }
             Text(stringResource(R.string.card_pick), style = MaterialTheme.typography.titleMedium)
         }
-        val pages by key(doc) {
-            remember(data, doc) { data.documents.observePages(doc) }.collectAsStateWithLifecycle(emptyList())
+        val detail = previews?.forDetail(data, doc)
+        CompositionLocalProvider(LocalDocumentPreviews provides detail) {
+            CardPages(data, detail?.detail?.value?.pages.orEmpty(), faces, choose)
         }
-        LazyVerticalGrid(columns = GridCells.Adaptive(116.dp), modifier = Modifier.fillMaxWidth()
-            .heightIn(max = 460.dp), contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
-            horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            items(pages, key = { it.id }) { page ->
-                val used = faces.occupied.any { it.id == page.id }
-                Surface(Modifier.testTag("card-pick-" + page.id).clickable(enabled = !used, role = Role.Button) {
-                    choose(page)
-                }, shape = MaterialTheme.shapes.medium, color = MaterialTheme.colorScheme.surfaceContainerHigh) {
-                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                        PageThumbnail(data, page, Modifier.fillMaxWidth().height(100.dp))
-                        Text(stringResource(if (used) R.string.card_used else R.string.card_number,
-                            page.position + 1), modifier = Modifier.padding(8.dp))
-                    }
+    }
+}
+
+@Composable
+private fun CardPages(data: ScanData, pages: List<PageRow>, faces: Faces, choose: (PageRow) -> Unit) {
+    LazyVerticalGrid(columns = GridCells.Adaptive(116.dp), modifier = Modifier.fillMaxWidth()
+        .heightIn(max = 460.dp), contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        items(pages, key = { it.id }) { page ->
+            val used = faces.occupied.any { it.id == page.id }
+            Surface(Modifier.testTag("card-pick-" + page.id).clickable(enabled = !used, role = Role.Button) {
+                choose(page)
+            }, shape = MaterialTheme.shapes.medium, color = MaterialTheme.colorScheme.surfaceContainerHigh) {
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    PageThumbnail(data, page, Modifier.fillMaxWidth().height(100.dp))
+                    Text(stringResource(if (used) R.string.card_used else R.string.card_number,
+                        page.position + 1), modifier = Modifier.padding(8.dp))
                 }
             }
         }

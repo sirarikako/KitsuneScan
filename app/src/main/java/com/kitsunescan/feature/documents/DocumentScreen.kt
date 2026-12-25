@@ -801,7 +801,9 @@ fun DocumentScreen(
                             if (vm.cardSession.value !== session) session.replace(Faces())
                         }
                     }
-                    CardLayoutScreen(activity, source, session, work) { closeCards(session) }
+                    CompositionLocalProvider(LocalDocumentPreviews provides homePreviews) {
+                        CardLayoutScreen(activity, source, session, work) { closeCards(session) }
+                    }
                 }
             },
             topBar = { document ->
@@ -1280,7 +1282,7 @@ private fun DocumentScaffold(
     }
 }
 
-private val LocalDocumentPreviews = staticCompositionLocalOf<DocumentPreviews?> { null }
+internal val LocalDocumentPreviews = staticCompositionLocalOf<DocumentPreviews?> { null }
 
 private fun formatSize(value: Double) = java.text.DecimalFormat("0.##").format(value)
 
@@ -1494,37 +1496,37 @@ internal fun PageThumbnail(
     }
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun HomeToolbar(
     modifier: Modifier, enabled: Boolean, onImport: () -> Unit, onCards: () -> Unit, onScan: () -> Unit
 ) {
     val colors = MaterialTheme.colorScheme
-    Surface(modifier.widthIn(max = 328.dp), shape = androidx.compose.foundation.shape.CircleShape,
-        color = colors.surfaceContainerHigh.copy(alpha = .94f), shadowElevation = 6.dp) {
-        BoxWithConstraints(Modifier.padding(6.dp)) {
-            val showIcons = maxWidth >= 284.dp && LocalDensity.current.fontScale <= 1.2f
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                @Composable
-                fun RowScope.action(label: Int, icon: Int, tag: String, primary: Boolean, click: () -> Unit) {
-                    val name = stringResource(label)
-                    Surface(onClick = click, enabled = enabled, modifier = Modifier.weight(1f)
-                        .heightIn(min = 48.dp).testTag(tag), shape = androidx.compose.foundation.shape.CircleShape,
+    val round = androidx.compose.foundation.shape.CircleShape
+    Surface(modifier, shape = round, color = colors.surfaceContainerHigh.copy(alpha = .94f),
+        shadowElevation = 6.dp) {
+        Row(Modifier.padding(6.dp), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+            @Composable
+            fun action(label: Int, icon: Int, tag: String, primary: Boolean, click: () -> Unit) {
+                val name = stringResource(label)
+                TooltipBox(
+                    positionProvider = TooltipDefaults.rememberPlainTooltipPositionProvider(),
+                    tooltip = { PlainTooltip { Text(name) } },
+                    state = rememberTooltipState()
+                ) {
+                    Surface(onClick = click, enabled = enabled, shape = round,
+                        modifier = Modifier.size(48.dp).testTag(tag).semantics { role = Role.Button },
                         color = if (primary) colors.primary else Color.Transparent,
                         contentColor = if (primary) colors.onPrimary else colors.onSurface) {
-                        Row(horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {
-                            if (showIcons) {
-                                Icon(painterResource(icon), null, Modifier.size(20.dp))
-                                Spacer(Modifier.width(6.dp))
-                            }
-                            Text(name, style = MaterialTheme.typography.labelLarge, maxLines = 1,
-                                overflow = TextOverflow.Ellipsis)
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(painterResource(icon), name, Modifier.size(24.dp))
                         }
                     }
                 }
-                action(R.string.home_import, ScanIcon.IMAGES.drawable, "import-sources", false, onImport)
-                action(R.string.home_cards, R.drawable.ic_home_card, "home-cards", false, onCards)
-                action(R.string.scan, ScanIcon.SCAN.drawable, "home-scan", true, onScan)
             }
+            action(R.string.home_import, ScanIcon.IMAGES.drawable, "import-sources", false, onImport)
+            action(R.string.home_cards, R.drawable.ic_home_card, "home-cards", false, onCards)
+            action(R.string.scan, ScanIcon.SCAN.drawable, "home-scan", true, onScan)
         }
     }
 }

@@ -53,6 +53,7 @@
     <string name="home_import">导入</string>
     <string name="home_cards">证件</string>
     <string name="card_all_docs">全部文档</string>
-    <string name="card_capture">拍摄（仅本次使用）</string>
-    <string name="card_temporary">临时拍摄</string>
+    <string name="card_capture">拍摄</string>
+    <string name="card_temporary">临时图片</string>
+    <string name="card_session_only">新拍摄或从相册选择的图片仅用于本次排版。</string>
 </resources>

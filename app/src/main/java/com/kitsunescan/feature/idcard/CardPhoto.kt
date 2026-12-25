@@ -5,7 +5,21 @@ import android.graphics.Bitmap
 import android.graphics.ImageDecoder
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.runtime.Composable
+import android.net.Uri
+import androidx.activity.result.IntentSenderRequest
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.compose.runtime.*
+import androidx.compose.material3.Text
+import androidx.compose.ui.res.stringResource
+import com.google.mlkit.vision.documentscanner.GmsDocumentScanning
+import com.google.mlkit.vision.documentscanner.GmsDocumentScanningResult
+import com.kitsunescan.R
+import com.kitsunescan.core.designsystem.*
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlin.coroutines.resume
+import kotlin.coroutines.resumeWithException
 import androidx.core.content.FileProvider
 import java.io.File
 import java.nio.ByteBuffer
@@ -20,9 +34,13 @@ internal class CardPhoto private constructor(private val bytes: ByteArray, val w
     fun decode(edge: Int): Bitmap = decode(bytes, edge)
 
     companion object {
-        fun read(file: File): CardPhoto {
-            require(file.length() in 1L..32L * 1024 * 1024)
-            val bytes = file.readBytes()
+        private const val MAX_BYTES = 32 * 1024 * 1024
+
+        fun read(file: File): CardPhoto = file.inputStream().use { read(it) }
+
+        fun read(stream: java.io.InputStream): CardPhoto {
+            val bytes = stream.readNBytes(MAX_BYTES + 1)
+            require(bytes.size in 1..MAX_BYTES)
             var width = 0
             var height = 0
             decode(bytes, 1) { w, h -> width = w; height = h }.recycle()
@@ -42,31 +60,94 @@ internal class CardPhoto private constructor(private val bytes: ByteArray, val w
     }
 }
 
+internal enum class PhotoSource { CAMERA, SCANNER, ALBUM }
+
+internal data class PhotoRequest(val side: Side, val source: PhotoSource, val file: File? = null)
+
 @Composable
 internal fun rememberCardCapture(
-    activity: Activity, session: CardSession, failed: () -> Unit, received: (Side, File) -> Unit
-): (Side) -> Unit {
+    activity: Activity, session: CardSession, failed: () -> Unit, received: (Side, File?, Uri?) -> Unit
+): (Side, PhotoSource) -> Unit {
+    val prefs = LocalUiPreferences.current
+    val scope = rememberCoroutineScope()
+    var fallback by remember { mutableStateOf<Side?>(null) }
+
+    fun finish(source: PhotoSource, success: Boolean, uri: Uri? = null) {
+        val request = session.request?.takeIf { it.source == source } ?: return
+        session.request = null
+        if (success) received(request.side, request.file, uri) else request.file?.delete()
+    }
+
     val camera = rememberLauncherForActivityResult(ActivityResultContracts.TakePicture()) { ok ->
-        val request = session.cameraRequest
-        session.cameraRequest = null
-        if (request != null) {
-            val (side, file) = request
-            if (ok) received(side, file) else file.delete()
+        finish(PhotoSource.CAMERA, ok)
+    }
+    val album = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
+        finish(PhotoSource.ALBUM, uri != null, uri)
+    }
+    val scanner = rememberLauncherForActivityResult(ActivityResultContracts.StartIntentSenderForResult()) { result ->
+        val side = session.request?.side
+        val ok = result.resultCode == Activity.RESULT_OK
+        val uri = if (ok) runCatching {
+            GmsDocumentScanningResult.fromActivityResultIntent(result.data)?.pages?.singleOrNull()?.imageUri
+        }.getOrNull() else null
+        finish(PhotoSource.SCANNER, uri != null, uri)
+        if (uri == null && (ok || result.data?.hasExtra(
+                ActivityResultContracts.StartIntentSenderForResult.EXTRA_SEND_INTENT_EXCEPTION) == true)) {
+            fallback = side
         }
     }
-    return { side ->
-        if (session.cameraRequest == null) {
+
+    fun start(side: Side, source: PhotoSource) {
+        if (session.request != null) return
+        session.request = PhotoRequest(side, source)
+        scope.launch {
             try {
-                val directory = File(activity.cacheDir, "card-camera")
-                check(directory.isDirectory || directory.mkdirs())
-                val file = File.createTempFile("capture-", ".jpg", directory)
-                session.cameraRequest = side to file
-                camera.launch(FileProvider.getUriForFile(activity, activity.packageName + ".camera", file))
+                when (source) {
+                    PhotoSource.CAMERA -> {
+                        val directory = File(activity.cacheDir, "card-camera")
+                        check(directory.isDirectory || directory.mkdirs())
+                        val file = File.createTempFile("capture-", ".jpg", directory)
+                        session.request = PhotoRequest(side, source, file)
+                        camera.launch(FileProvider.getUriForFile(activity, activity.packageName + ".camera", file))
+                    }
+                    PhotoSource.ALBUM -> album.launch(
+                        PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+                    PhotoSource.SCANNER -> {
+                        val options = prefs.createMlKitScannerOptions(singlePage = true)
+                        val sender = suspendCancellableCoroutine<android.content.IntentSender> { cont ->
+                            GmsDocumentScanning.getClient(options).getStartScanIntent(activity)
+                                .addOnSuccessListener { cont.resume(it) }
+                                .addOnFailureListener { cont.resumeWithException(it) }
+                                .addOnCanceledListener { cont.cancel() }
+                        }
+                        scanner.launch(IntentSenderRequest.Builder(sender).build())
+                    }
+                }
+            } catch (e: CancellationException) {
+                finish(source, false)
+                throw e
             } catch (_: Exception) {
-                session.cameraRequest?.second?.delete()
-                session.cameraRequest = null
-                failed()
+                finish(source, false)
+                if (source == PhotoSource.SCANNER) fallback = side else failed()
             }
         }
     }
+
+    fallback?.let { side ->
+        ScanDialog(onDismissRequest = { fallback = null },
+            title = { Text(stringResource(R.string.scan_unavailable)) },
+            text = { Text(stringResource(R.string.scan_fallback_notice)) },
+            confirmButton = {
+                ScanDialogAction(ScanDialogActionRole.Primary, onClick = {
+                    fallback = null
+                    start(side, PhotoSource.CAMERA)
+                }) { Text(stringResource(R.string.system_camera)) }
+            },
+            dismissButton = {
+                ScanDialogAction(ScanDialogActionRole.Neutral, onClick = { fallback = null }) {
+                    Text(stringResource(R.string.cancel))
+                }
+            })
+    }
+    return ::start
 }

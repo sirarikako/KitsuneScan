@@ -56,6 +56,7 @@
     <string name="home_import">Import</string>
     <string name="home_cards">Cards</string>
     <string name="card_all_docs">All documents</string>
-    <string name="card_capture">Take photo (this session only)</string>
-    <string name="card_temporary">Temporary photo</string>
+    <string name="card_capture">Camera</string>
+    <string name="card_temporary">Temporary image</string>
+    <string name="card_session_only">New photos and gallery images are used only for this layout.</string>
 </resources>
