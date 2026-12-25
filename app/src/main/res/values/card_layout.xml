@@ -59,4 +59,5 @@
     <string name="card_capture">Camera</string>
     <string name="card_temporary">Temporary image</string>
     <string name="card_session_only">New photos and gallery images are used only for this layout.</string>
+    <string name="card_search_no_results">No matching documents</string>
 </resources>

@@ -185,4 +185,146 @@ class CardLayoutTest {
         assertFalse(Face("edge",105,100,0).showSizeHint(square))
         assertTrue(Face("outside",10501,10000,0).showSizeHint(square))
     }
+
+    @Test fun cardPickerSearchFiltersCaseInsensitiveTrimmedAndPreservesOrder() {
+        val docs = listOf(
+            com.kitsunescan.core.data.DocumentRow("1", "身份证正反面", 10L, 40L, false),
+            com.kitsunescan.core.data.DocumentRow("2", "Passport Scan", 20L, 30L, false),
+            com.kitsunescan.core.data.DocumentRow("3", "my passport copy", 30L, 20L, false),
+            com.kitsunescan.core.data.DocumentRow("4", "社保卡与身份证", 40L, 10L, false)
+        )
+        assertEquals(docs, filterCardDocuments(docs, ""))
+        assertEquals(docs, filterCardDocuments(docs, "   \t  "))
+        assertEquals(listOf("1", "4"), filterCardDocuments(docs, "身份证").map { it.id })
+        assertEquals(listOf("1", "4"), filterCardDocuments(docs, "  身份证  ").map { it.id })
+        assertEquals(listOf("2", "3"), filterCardDocuments(docs, "PASSPORT").map { it.id })
+        assertEquals(listOf("2", "3"), filterCardDocuments(docs, "  pAsSpOrT ").map { it.id })
+        assertEquals(listOf("2"), filterCardDocuments(docs, "Scan").map { it.id })
+        assertTrue(filterCardDocuments(docs, "驾照").isEmpty())
+        assertTrue(filterCardDocuments(emptyList(), "").isEmpty())
+        assertTrue(filterCardDocuments(emptyList(), "身份证").isEmpty())
+    }
+
+    @Test fun cardPickerSystemBackPriorityOrder() {
+        for (hasDoc in listOf(false, true)) {
+            for (searchOpen in listOf(false, true)) {
+                assertEquals(
+                    CardPickerBackAction.HIDE_IME,
+                    resolveCardPickerBackAction(imeVisible = true, hasSelectedDocument = hasDoc, searchOpen = searchOpen)
+                )
+            }
+        }
+        assertEquals(
+            CardPickerBackAction.RETURN_TO_DOCUMENT_LIST,
+            resolveCardPickerBackAction(imeVisible = false, hasSelectedDocument = true, searchOpen = true)
+        )
+        assertEquals(
+            CardPickerBackAction.RETURN_TO_DOCUMENT_LIST,
+            resolveCardPickerBackAction(imeVisible = false, hasSelectedDocument = true, searchOpen = false)
+        )
+        assertEquals(
+            CardPickerBackAction.EXIT_SEARCH,
+            resolveCardPickerBackAction(imeVisible = false, hasSelectedDocument = false, searchOpen = true)
+        )
+        assertEquals(
+            CardPickerBackAction.DISMISS_SHEET,
+            resolveCardPickerBackAction(imeVisible = false, hasSelectedDocument = false, searchOpen = false)
+        )
+    }
+
+    @Test fun cardPickerListStateDistinguishesLoadingEmptyDocumentsAndNoSearchResults() {
+        val doc = com.kitsunescan.core.data.DocumentRow("1", "身份证正反面", 10L, 20L, false)
+        val docs = listOf(doc)
+
+        // Loading takes precedence regardless of search state or query
+        for (searchOpen in listOf(false, true)) {
+            for (query in listOf("", "   ", "身份证")) {
+                assertEquals(
+                    CardPickerListState.LOADING,
+                    resolveCardPickerListState(null, null, searchOpen, query)
+                )
+            }
+        }
+
+        // No documents at all must always show EMPTY_DOCUMENTS, even when searching a non-empty keyword
+        assertEquals(
+            CardPickerListState.EMPTY_DOCUMENTS,
+            resolveCardPickerListState(emptyList(), emptyList(), searchOpen = false, query = "")
+        )
+        assertEquals(
+            CardPickerListState.EMPTY_DOCUMENTS,
+            resolveCardPickerListState(emptyList(), emptyList(), searchOpen = true, query = "")
+        )
+        assertEquals(
+            CardPickerListState.EMPTY_DOCUMENTS,
+            resolveCardPickerListState(emptyList(), emptyList(), searchOpen = true, query = "   ")
+        )
+        assertEquals(
+            CardPickerListState.EMPTY_DOCUMENTS,
+            resolveCardPickerListState(emptyList(), emptyList(), searchOpen = true, query = "Passport")
+        )
+
+        // Existing documents with content vs no matching search results
+        assertEquals(
+            CardPickerListState.CONTENT,
+            resolveCardPickerListState(docs, docs, searchOpen = false, query = "")
+        )
+        assertEquals(
+            CardPickerListState.CONTENT,
+            resolveCardPickerListState(docs, docs, searchOpen = true, query = "  ")
+        )
+        assertEquals(
+            CardPickerListState.CONTENT,
+            resolveCardPickerListState(docs, docs, searchOpen = true, query = "身份证")
+        )
+        assertEquals(
+            CardPickerListState.NO_SEARCH_RESULTS,
+            resolveCardPickerListState(docs, emptyList(), searchOpen = true, query = "驾照")
+        )
+    }
+
+    @Test fun cardPickerDetailTitleResolvesNameRetainsDuringExitAndFallsBack() {
+        val names = mapOf(
+            "doc-1" to "身份证扫描",
+            "doc-2" to "Passport",
+            "doc-blank" to "   "
+        )
+        val fallback = "选择页面"
+
+        // Active lookup: loaded doc, unloaded map, missing doc, blank name
+        assertEquals(
+            "身份证扫描",
+            resolveCardDetailTitle(names, "doc-1", retainedName = null, active = true, fallback = fallback)
+        )
+        assertEquals(
+            fallback,
+            resolveCardDetailTitle(emptyMap(), "doc-1", retainedName = null, active = true, fallback = fallback)
+        )
+        assertEquals(
+            fallback,
+            resolveCardDetailTitle(names, "missing", retainedName = null, active = true, fallback = fallback)
+        )
+        assertEquals(
+            fallback,
+            resolveCardDetailTitle(names, "doc-blank", retainedName = null, active = true, fallback = fallback)
+        )
+        assertEquals(
+            fallback,
+            resolveCardDetailTitle(emptyMap(), "doc-1", retainedName = "身份证扫描", active = true, fallback = fallback)
+        )
+
+        // Exit transition: retains previous document name without flickering or reading another doc
+        assertEquals(
+            "身份证扫描",
+            resolveCardDetailTitle(emptyMap(), "doc-1", retainedName = "身份证扫描", active = false, fallback = fallback)
+        )
+        assertEquals(
+            "Passport",
+            resolveCardDetailTitle(names, "doc-2", retainedName = null, active = false, fallback = fallback)
+        )
+        assertEquals(
+            fallback,
+            resolveCardDetailTitle(names, "missing", retainedName = "  ", active = false, fallback = fallback)
+        )
+    }
 }

@@ -1,5 +1,10 @@
 package com.kitsunescan.feature.idcard
 
+import android.app.Activity
+import android.graphics.Bitmap
+import android.view.WindowInsets as AndroidWindowInsets
+import android.window.OnBackInvokedCallback
+import android.window.OnBackInvokedDispatcher
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
@@ -7,25 +12,22 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
-import androidx.compose.ui.draw.clipToBounds
-import android.app.Activity
-import android.window.OnBackInvokedCallback
-import android.window.OnBackInvokedDispatcher
-import androidx.compose.ui.platform.LocalView
-import android.graphics.Bitmap
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.lazy.grid.*
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.selection.toggleable
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.text.input.clearText
+import androidx.compose.foundation.text.input.rememberTextFieldState
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
@@ -33,22 +35,26 @@ import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.*
+import androidx.compose.ui.text.TextRange
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.kitsunescan.R
+import com.kitsunescan.core.data.DocumentRow
 import com.kitsunescan.core.data.PageRow
 import com.kitsunescan.core.data.RenderSnapshot
 import com.kitsunescan.core.data.ScanData
 import com.kitsunescan.core.designsystem.*
 import com.kitsunescan.engine.output.Paper
 import com.kitsunescan.engine.renderer.RenderSpec
-import com.kitsunescan.feature.documents.PageThumbnail
 import com.kitsunescan.feature.documents.LocalDocumentPreviews
+import com.kitsunescan.feature.documents.PageThumbnail
 import com.kitsunescan.feature.documents.forDetail
 import kotlinx.coroutines.*
 import java.time.LocalDate
@@ -456,6 +462,66 @@ private fun FaceSlot(spec: CardSpec, side: Side, face: Face?, preview: CardPrevi
     }
 }
 
+internal enum class CardPickerBackAction {
+    HIDE_IME,
+    RETURN_TO_DOCUMENT_LIST,
+    EXIT_SEARCH,
+    DISMISS_SHEET
+}
+
+internal fun resolveCardPickerBackAction(
+    imeVisible: Boolean,
+    hasSelectedDocument: Boolean,
+    searchOpen: Boolean
+): CardPickerBackAction = when {
+    imeVisible -> CardPickerBackAction.HIDE_IME
+    hasSelectedDocument -> CardPickerBackAction.RETURN_TO_DOCUMENT_LIST
+    searchOpen -> CardPickerBackAction.EXIT_SEARCH
+    else -> CardPickerBackAction.DISMISS_SHEET
+}
+
+internal fun filterCardDocuments(documents: List<DocumentRow>, query: String): List<DocumentRow> {
+    val keyword = query.trim()
+    if (keyword.isEmpty()) return documents
+    return documents.filter { it.name.contains(keyword, ignoreCase = true) }
+}
+
+internal enum class CardPickerListState {
+    LOADING,
+    EMPTY_DOCUMENTS,
+    NO_SEARCH_RESULTS,
+    CONTENT
+}
+
+internal fun resolveCardPickerListState(
+    documents: List<DocumentRow>?,
+    filteredDocuments: List<DocumentRow>?,
+    searchOpen: Boolean,
+    query: String
+): CardPickerListState {
+    if (documents == null) return CardPickerListState.LOADING
+    val displayed = if (searchOpen) filteredDocuments.orEmpty() else documents
+    if (displayed.isNotEmpty()) return CardPickerListState.CONTENT
+    val noResults = documents.isNotEmpty() &&
+        searchOpen && query.trim().isNotEmpty()
+    return if (noResults) CardPickerListState.NO_SEARCH_RESULTS else CardPickerListState.EMPTY_DOCUMENTS
+}
+
+internal fun resolveCardDetailTitle(
+    documentNamesById: Map<String, String>,
+    documentId: String,
+    retainedName: String?,
+    active: Boolean,
+    fallback: String
+): String {
+    val liveName = documentNamesById[documentId]?.takeIf { it.isNotBlank() }
+    return if (active) {
+        liveName ?: fallback
+    } else {
+        retainedName?.takeIf { it.isNotBlank() } ?: liveName ?: fallback
+    }
+}
+
 @Composable
 private fun CardPicker(data: ScanData, initialDocument: String?, faces: Faces,
                        dismiss: () -> Unit, capture: (PhotoSource) -> Unit, choose: (PageRow) -> Unit) {
@@ -463,36 +529,98 @@ private fun CardPicker(data: ScanData, initialDocument: String?, faces: Faces,
     // Keep the list alive across drill-downs, including its scroll offset. Room's
     // initial null means "not loaded", never a zero-height list or grid.
     val documents by remember(data) { data.documents.observeDocuments() }.collectAsStateWithLifecycle(null)
-    val listState = rememberLazyListState()
+    val documentNamesById = remember(documents) {
+        documents?.associate { it.id to it.name }.orEmpty()
+    }
+    val normalListState = rememberLazyListState()
+    val searchListState = rememberLazyListState()
     var visitedList by remember { mutableStateOf(initialDocument == null) }
+    var searchOpen by remember { mutableStateOf(false) }
+    var requestSearchFocus by remember { mutableStateOf(false) }
+    val searchField = rememberTextFieldState()
+    val searchFocus = remember { FocusRequester() }
+    val searchMotion = rememberSearchBarMotionState()
+    val searchQuery = searchField.text.toString()
+    val trimmedQuery = searchQuery.trim()
+    val filteredDocuments = remember(documents, trimmedQuery) {
+        documents?.let { filterCardDocuments(it, trimmedQuery) }
+    }
+    var lastScrolledQuery by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(searchOpen, trimmedQuery) {
+        if (!searchOpen) {
+            lastScrolledQuery = null
+        } else if (lastScrolledQuery != trimmedQuery) {
+            searchListState.scrollToItem(0)
+            lastScrolledQuery = trimmedQuery
+        }
+    }
     val previews = LocalDocumentPreviews.current
     val google = LocalUiPreferences.current.settings.scanner == ScannerChoice.GOOGLE
     ScanSheet(onDismissRequest = dismiss, skipPartiallyExpanded = true) {
         val doc = selected
+        val view = LocalView.current
+        val density = LocalDensity.current
+        val focusManager = LocalFocusManager.current
+        val keyboard = LocalSoftwareKeyboardController.current
+        val composeImeVisible = WindowInsets.ime.getBottom(density) > 0
+        fun hideIme() {
+            keyboard?.hide()
+            view.windowInsetsController?.hide(AndroidWindowInsets.Type.ime())
+        }
         fun showDocuments() {
+            requestSearchFocus = false
             visitedList = true
             selected = null
         }
+        fun openDocument(id: String) {
+            requestSearchFocus = false
+            focusManager.clearFocus()
+            hideIme()
+            selected = id
+        }
+        fun exitSearch() {
+            requestSearchFocus = false
+            focusManager.clearFocus()
+            hideIme()
+            searchOpen = false
+            lastScrolledQuery = null
+            searchField.clearText()
+        }
+        fun startCapture(source: PhotoSource) {
+            requestSearchFocus = false
+            focusManager.clearFocus()
+            hideIme()
+            capture(source)
+        }
+        val handleBack by rememberUpdatedState {
+            val imeVisible = composeImeVisible ||
+                view.rootWindowInsets?.isVisible(AndroidWindowInsets.Type.ime()) == true
+            when (resolveCardPickerBackAction(imeVisible, selected != null, searchOpen)) {
+                CardPickerBackAction.HIDE_IME -> hideIme()
+                CardPickerBackAction.RETURN_TO_DOCUMENT_LIST -> showDocuments()
+                CardPickerBackAction.EXIT_SEARCH -> exitSearch()
+                CardPickerBackAction.DISMISS_SHEET -> dismiss()
+            }
+        }
         // The sheet owns a separate window. Handle back before it starts its dismiss
-        // animation, including while the requested document is still loading.
-        if (doc != null) {
-            val view = LocalView.current
+        // animation, including while the requested document is still loading or search is active.
+        if (doc != null || searchOpen) {
             DisposableEffect(view) {
                 val dispatcher = view.findOnBackInvokedDispatcher()
-                val callback = OnBackInvokedCallback { showDocuments() }
+                val callback = OnBackInvokedCallback { handleBack() }
                 dispatcher?.registerOnBackInvokedCallback(OnBackInvokedDispatcher.PRIORITY_OVERLAY, callback)
                 onDispose { dispatcher?.unregisterOnBackInvokedCallback(callback) }
             }
         }
         Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            OutlinedButton(onClick = { capture(if (google) PhotoSource.SCANNER else PhotoSource.CAMERA) },
+            OutlinedButton(onClick = { startCapture(if (google) PhotoSource.SCANNER else PhotoSource.CAMERA) },
                 modifier = Modifier.weight(1f).testTag("card-capture")) {
                 ScanGlyph(if (google) ScanIcon.SCAN else ScanIcon.CAMERA)
                 Spacer(Modifier.width(6.dp))
                 Text(stringResource(if (google) R.string.scan else R.string.card_capture))
             }
-            OutlinedButton(onClick = { capture(PhotoSource.ALBUM) },
+            OutlinedButton(onClick = { startCapture(PhotoSource.ALBUM) },
                 modifier = Modifier.weight(1f).testTag("card-album")) {
                 ScanGlyph(ScanIcon.IMAGES)
                 Spacer(Modifier.width(6.dp))
@@ -505,75 +633,199 @@ private fun CardPicker(data: ScanData, initialDocument: String?, faces: Faces,
         val pages = detail?.detail?.value?.pages
         // Stable sheet anchors: switching between a single page and a long
         // document list must not resize the sheet, even for one frame.
-        val distance = with(LocalDensity.current) { 30.dp.roundToPx() }
+        val distance = with(density) { 30.dp.roundToPx() }
+        val titleStyle = MaterialTheme.typography.titleMedium
+        val inputStyle = MaterialTheme.typography.bodyLarge
+        val titleLineHeight = with(density) { if (titleStyle.lineHeight.isSp) titleStyle.lineHeight.toDp() else 24.dp }
+        val inputLineHeight = with(density) { if (inputStyle.lineHeight.isSp) inputStyle.lineHeight.toDp() else 24.dp }
+        val capsuleHeight = maxOf(48.dp, inputLineHeight)
+        val headerHeight = maxOf(56.dp, titleLineHeight + 8.dp, capsuleHeight + 8.dp)
         // Retain the outgoing preview until exit completes, even after selected is cleared.
         val target = if (doc == null || (pages == null && visitedList)) null else doc to detail
-        AnimatedContent(
-            targetState = target,
-            contentKey = { it?.first },
-            modifier = Modifier.fillMaxWidth().height(392.dp).clipToBounds().testTag("card-browser"),
-            transitionSpec = {
-                val forward = targetState != null
-                val offset = if (forward) distance else -distance
-                val duration = if (forward) 250 else 220
-                val enter = slideInHorizontally(tween(duration)) { offset } +
-                    fadeIn(tween(duration - 45, delayMillis = 45))
-                val exit = slideOutHorizontally(tween(duration)) { -offset } + fadeOut(tween(155))
-                (enter togetherWith exit).using(null)
-            },
-            label = "Card document navigation"
-        ) { shown ->
-            Column(Modifier.fillMaxSize()) {
-                if (shown == null) {
-                    Box(Modifier.heightIn(min = 56.dp).padding(horizontal = 16.dp),
-                        contentAlignment = Alignment.CenterStart) {
-                        Text(stringResource(R.string.card_all_docs), style = MaterialTheme.typography.titleMedium)
-                    }
-                    val docs = documents
-                    if (docs == null) {
-                        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
-                        return@Column
-                    }
-                    if (docs.isEmpty()) {
-                        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                            Text(stringResource(R.string.empty_documents))
+        Box(Modifier.fillMaxWidth().imePadding()) {
+            AnimatedContent(
+                targetState = target,
+                contentKey = { it?.first },
+                modifier = Modifier.fillMaxWidth().height(392.dp).clipToBounds().testTag("card-browser"),
+                transitionSpec = {
+                    val forward = targetState != null
+                    val offset = if (forward) distance else -distance
+                    val duration = if (forward) 250 else 220
+                    val enter = slideInHorizontally(tween(duration)) { offset } +
+                        fadeIn(tween(duration - 45, delayMillis = 45))
+                    val exit = slideOutHorizontally(tween(duration)) { -offset } + fadeOut(tween(155))
+                    (enter togetherWith exit).using(null)
+                },
+                label = "Card document navigation"
+            ) { shown ->
+                Column(Modifier.fillMaxSize()) {
+                    if (shown == null) {
+                        LaunchedEffect(searchOpen, requestSearchFocus) {
+                            if (searchOpen && requestSearchFocus && selected == null) {
+                                searchField.edit { selection = TextRange(length) }
+                                searchFocus.requestFocus()
+                                keyboard?.show()
+                                requestSearchFocus = false
+                            }
                         }
-                        return@Column
-                    }
-                    LazyColumn(Modifier.fillMaxSize(), state = listState) {
-                        items(docs.size, key = { docs[it].id }) { index ->
-                            val row = docs[index]
-                            val cover = previews?.covers?.value?.get(row.id)
-                            ListItem(headlineContent = { Text(row.name, maxLines = 2,
-                                overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis) },
-                                leadingContent = {
-                                    Box(Modifier.size(52.dp).testTag("card-cover-" + row.id),
-                                        contentAlignment = Alignment.Center) {
-                                        if (cover == null) ScanGlyph(ScanIcon.IMAGES)
-                                        else PageThumbnail(data, cover.page, Modifier.fillMaxSize())
-                                    }
-                                },
-                                supportingContent = { Text(stringResource(R.string.page_count, cover?.pageCount ?: 0)) },
-                                modifier = Modifier.testTag("card-doc-" + row.id).clickable(enabled = cover != null && selected == null) {
-                                    selected = row.id
-                                })
+                        val headerEnabled = selected == null
+                        SearchBarMotion(
+                            open = searchOpen,
+                            modifier = Modifier.height(headerHeight).testTag("card-browser-header"),
+                            barModifier = Modifier.height(headerHeight).padding(horizontal = ScanSpacing.page),
+                            capsuleHeight = capsuleHeight,
+                            capsuleTag = "card-search-capsule",
+                            state = searchMotion,
+                            label = "Card document search",
+                            search = {
+                                ScanSearchBarContent(
+                                    state = searchField,
+                                    focusRequester = searchFocus,
+                                    onClose = ::exitSearch,
+                                    onClear = {
+                                        searchField.clearText()
+                                        searchListState.requestScrollToItem(0)
+                                        searchFocus.requestFocus()
+                                    },
+                                    onSearch = {
+                                        focusManager.clearFocus()
+                                        hideIme()
+                                    },
+                                    closeTag = "card-search-close",
+                                    inputTag = "card-search-input",
+                                    hintTag = "card-search-hint",
+                                    lineTag = "card-search-line",
+                                    clearTag = "card-search-clear",
+                                    enabled = headerEnabled
+                                )
+                            },
+                            normal = { searchAnchor ->
+                                Row(
+                                    Modifier.fillMaxWidth().height(headerHeight).padding(start = 16.dp, end = 4.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text(
+                                        stringResource(R.string.card_all_docs),
+                                        style = titleStyle,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.weight(1f).testTag("card-all-docs-title")
+                                    )
+                                    ScanIconButton(
+                                        ScanIcon.SEARCH,
+                                        stringResource(R.string.search),
+                                        onClick = {
+                                            searchListState.requestScrollToItem(0)
+                                            searchOpen = true
+                                            requestSearchFocus = true
+                                        },
+                                        modifier = searchAnchor.testTag("card-search-open"),
+                                        enabled = headerEnabled
+                                    )
+                                }
+                            }
+                        )
+                        when (resolveCardPickerListState(documents, filteredDocuments, searchOpen, trimmedQuery)) {
+                            CardPickerListState.LOADING -> {
+                                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
+                                return@Column
+                            }
+                            CardPickerListState.EMPTY_DOCUMENTS -> {
+                                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                                    Text(
+                                        stringResource(R.string.empty_documents),
+                                        modifier = Modifier.testTag("card-docs-empty")
+                                    )
+                                }
+                                return@Column
+                            }
+                            CardPickerListState.NO_SEARCH_RESULTS -> {
+                                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                                    Text(
+                                        stringResource(R.string.card_search_no_results),
+                                        modifier = Modifier.testTag("card-search-empty")
+                                    )
+                                }
+                                return@Column
+                            }
+                            CardPickerListState.CONTENT -> Unit
                         }
-                    }
-                } else {
-                    Row(Modifier.heightIn(min = 56.dp), verticalAlignment = Alignment.CenterVertically) {
-                        TextButton(enabled = selected == shown.first, onClick = ::showDocuments,
-                            modifier = Modifier.testTag("card-all-docs")) {
-                            ScanGlyph(ScanIcon.BACK)
-                            Text(stringResource(R.string.card_all_docs))
+                        val displayedDocs = if (searchOpen) filteredDocuments.orEmpty() else documents.orEmpty()
+                        key(searchOpen) {
+                            val activeListState = if (searchOpen) searchListState else normalListState
+                            val listTag = if (searchOpen) "card-search-list" else "card-docs-list"
+                            LazyColumn(Modifier.fillMaxSize().testTag(listTag), state = activeListState) {
+                                items(displayedDocs.size, key = { displayedDocs[it].id }) { index ->
+                                    val row = displayedDocs[index]
+                                    val cover = previews?.covers?.value?.get(row.id)
+                                    ListItem(
+                                        headlineContent = {
+                                            Text(row.name, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                                        },
+                                        leadingContent = {
+                                            Box(
+                                                Modifier.size(52.dp).testTag("card-cover-" + row.id),
+                                                contentAlignment = Alignment.Center
+                                            ) {
+                                                if (cover == null) ScanGlyph(ScanIcon.IMAGES)
+                                                else PageThumbnail(data, cover.page, Modifier.fillMaxSize())
+                                            }
+                                        },
+                                        supportingContent = {
+                                            Text(stringResource(R.string.page_count, cover?.pageCount ?: 0))
+                                        },
+                                        modifier = Modifier.testTag("card-doc-" + row.id).clickable(enabled = cover != null && selected == null) {
+                                            openDocument(row.id)
+                                        }
+                                    )
+                                }
+                            }
                         }
-                        Text(stringResource(R.string.card_pick), style = MaterialTheme.typography.titleMedium)
-                    }
-                    val shownPages = shown.second?.detail?.value?.pages
-                    if (shownPages == null) {
-                        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
                     } else {
-                        CompositionLocalProvider(LocalDocumentPreviews provides shown.second) {
-                            CardPages(data, shownPages, faces) { if (selected == shown.first) choose(it) }
+                        val fallbackTitle = stringResource(R.string.card_pick)
+                        val retainedName = remember(shown.first) { arrayOfNulls<String>(1) }
+                        val liveName = documentNamesById[shown.first]?.takeIf { it.isNotBlank() }
+                        if (liveName != null) {
+                            retainedName[0] = liveName
+                        }
+                        val detailTitle = resolveCardDetailTitle(
+                            documentNamesById = documentNamesById,
+                            documentId = shown.first,
+                            retainedName = retainedName[0],
+                            active = selected == shown.first,
+                            fallback = fallbackTitle
+                        )
+                        Row(
+                            Modifier
+                                .fillMaxWidth()
+                                .height(headerHeight)
+                                .padding(start = 4.dp, end = 16.dp)
+                                .testTag("card-detail-header"),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            ScanIconButton(
+                                ScanIcon.BACK,
+                                stringResource(R.string.back),
+                                onClick = ::showDocuments,
+                                modifier = Modifier.testTag("card-all-docs"),
+                                enabled = selected == shown.first
+                            )
+                            Spacer(Modifier.width(4.dp))
+                            Text(
+                                detailTitle,
+                                style = titleStyle,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f).testTag("card-detail-title")
+                            )
+                        }
+                        val shownPages = shown.second?.detail?.value?.pages
+                        if (shownPages == null) {
+                            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
+                        } else {
+                            CompositionLocalProvider(LocalDocumentPreviews provides shown.second) {
+                                CardPages(data, shownPages, faces) { if (selected == shown.first) choose(it) }
+                            }
                         }
                     }
                 }
