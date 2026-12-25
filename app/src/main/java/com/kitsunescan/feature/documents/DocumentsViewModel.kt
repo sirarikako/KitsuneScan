@@ -42,6 +42,16 @@ class DocumentsViewModel internal constructor(
         this(app, savedState, ExternalImportQueue.get(app))
     // An in-memory S38 session only; never serialize a purpose string or a layout draft.
     internal val cardSession = androidx.compose.runtime.mutableStateOf<com.kitsunescan.feature.idcard.CardSession?>(null)
+    // An interrupted camera session cannot be restored after process death.
+    init {
+        viewModelScope.launch(kotlinx.coroutines.Dispatchers.IO) {
+            val started = android.os.Process.getStartElapsedRealtime()
+            val cutoff = System.currentTimeMillis() - (android.os.SystemClock.elapsedRealtime() - started)
+            java.io.File(app.cacheDir, "card-camera").listFiles()?.forEach { file ->
+                if (file.name.startsWith("capture-") && file.lastModified() < cutoff) file.delete()
+            }
+        }
+    }
     internal val cardPdf = com.kitsunescan.feature.idcard.CardPdfSave(app, viewModelScope, savedState)
     internal val share = ShareController(app, viewModelScope, savedState)
 

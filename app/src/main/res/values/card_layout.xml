@@ -53,4 +53,9 @@
     <string name="card_size_value">%1$s × %2$s mm</string>
     <string name="card_mm" translatable="false">mm</string>
     <string name="card_subpixel_png">One dimension is smaller than a pixel at 300 DPI. It may not be visible in the PNG; PDF and print keep the specified size.</string>
+    <string name="home_import">Import</string>
+    <string name="home_cards">Cards</string>
+    <string name="card_all_docs">All documents</string>
+    <string name="card_capture">Take photo (this session only)</string>
+    <string name="card_temporary">Temporary photo</string>
 </resources>

@@ -996,27 +996,20 @@ fun DocumentScreen(
             floatingActionButton = { document ->
                 val fabProgress = -homeControls.value
                 if (!blocked && document == null && fabProgress > 0f) {
-                    Row(
+                    HomeToolbar(
                         modifier = Modifier.graphicsLayer {
                             alpha = fabProgress
                             scaleX = fabProgress
                             scaleY = fabProgress
                         }.testTag("home-fabs"),
-                        horizontalArrangement = Arrangement.spacedBy(ScanSpacing.small),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        SmallFloatingActionButton(onClick = {
-                            if (!selecting) { requestTarget = null; showAdd = true }
-                        }, modifier = Modifier.minimumInteractiveComponentSize().testTag("import-sources")) {
-                            ScanGlyph(ScanIcon.IMAGES, stringResource(R.string.import_sources))
+                        enabled = !selecting && vm.cardSession.value == null,
+                        onImport = { requestTarget = null; showAdd = true },
+                        onCards = { vm.cardSession.value = CardSession(null, emptyList()) },
+                        onScan = {
+                            requestTarget = null
+                            if (prefs.settings.scanner == ScannerChoice.GOOGLE) startScanner() else startCamera()
                         }
-                        ExtendedFloatingActionButton(onClick = {
-                            if (!selecting) {
-                                requestTarget = null
-                                if (prefs.settings.scanner == ScannerChoice.GOOGLE) startScanner() else startCamera()
-                            }
-                        }, text = { Text(stringResource(R.string.scan)) }, icon = { ScanGlyph(ScanIcon.SCAN) })
-                    }
+                    )
                 }
             }
         ) { document, padding ->
@@ -1271,6 +1264,7 @@ private fun DocumentScaffold(
                             topBar = { topBar(row) },
                             snackbarHost = { if (key == pages.last()) snackbarHost() },
                             bottomBar = { bottomBar(row) },
+                            floatingActionButtonPosition = FabPosition.Center,
                             floatingActionButton = { floatingActionButton(row) }
                         ) { padding ->
                             // Both routes use the full viewport, before applying their different bar insets.
@@ -1497,5 +1491,40 @@ internal fun PageThumbnail(
             }, contentScale = ContentScale.Fit)
         else if (thumbnail.failed) Text(stringResource(R.string.preview_failed), color = MaterialTheme.colorScheme.onSurfaceVariant)
         else CircularProgressIndicator(Modifier.size(24.dp))
+    }
+}
+
+@Composable
+private fun HomeToolbar(
+    modifier: Modifier, enabled: Boolean, onImport: () -> Unit, onCards: () -> Unit, onScan: () -> Unit
+) {
+    val colors = MaterialTheme.colorScheme
+    Surface(modifier.widthIn(max = 328.dp), shape = androidx.compose.foundation.shape.CircleShape,
+        color = colors.surfaceContainerHigh.copy(alpha = .94f), shadowElevation = 6.dp) {
+        BoxWithConstraints(Modifier.padding(6.dp)) {
+            val showIcons = maxWidth >= 284.dp && LocalDensity.current.fontScale <= 1.2f
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                @Composable
+                fun RowScope.action(label: Int, icon: Int, tag: String, primary: Boolean, click: () -> Unit) {
+                    val name = stringResource(label)
+                    Surface(onClick = click, enabled = enabled, modifier = Modifier.weight(1f)
+                        .heightIn(min = 48.dp).testTag(tag), shape = androidx.compose.foundation.shape.CircleShape,
+                        color = if (primary) colors.primary else Color.Transparent,
+                        contentColor = if (primary) colors.onPrimary else colors.onSurface) {
+                        Row(horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {
+                            if (showIcons) {
+                                Icon(painterResource(icon), null, Modifier.size(20.dp))
+                                Spacer(Modifier.width(6.dp))
+                            }
+                            Text(name, style = MaterialTheme.typography.labelLarge, maxLines = 1,
+                                overflow = TextOverflow.Ellipsis)
+                        }
+                    }
+                }
+                action(R.string.home_import, ScanIcon.IMAGES.drawable, "import-sources", false, onImport)
+                action(R.string.home_cards, R.drawable.ic_home_card, "home-cards", false, onCards)
+                action(R.string.scan, ScanIcon.SCAN.drawable, "home-scan", true, onScan)
+            }
+        }
     }
 }

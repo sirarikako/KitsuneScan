@@ -39,7 +39,8 @@ import kotlinx.coroutines.*
 import java.time.LocalDate
 import kotlin.math.roundToInt
 
-internal class CardSession(val documentId: String, val initial: List<String>) {
+internal class CardSession(val documentId: String?, val initial: List<String>) {
+    var cameraRequest: Pair<Side, java.io.File>? = null
     var faces by mutableStateOf(Faces())
     var images by mutableStateOf(emptyMap<String, CardPreview>())
     // Restored with this in-memory session across Activity recreation, never persisted.
@@ -62,9 +63,17 @@ internal class CardSession(val documentId: String, val initial: List<String>) {
 
 // Owned by one session on the main thread. A display list may outlive its composable:
 // drop our reference after drawing, but never recycle a bitmap handed to RenderThread.
-internal class CardPreview(val source: RenderSnapshot, bitmap: Bitmap, target: CardSpec = CardType.ID.resolve()) {
-    val face = Face(source.page.id, source.geometry.width, source.geometry.height,
-        target.initialTurns(source.geometry.width, source.geometry.height))
+internal class CardPreview private constructor(
+    val source: RenderSnapshot?, val photo: CardPhoto?, bitmap: Bitmap, val face: Face
+) {
+    constructor(source: RenderSnapshot, bitmap: Bitmap, target: CardSpec = CardType.ID.resolve()) :
+        this(source, null, bitmap, Face(source.page.id, source.geometry.width, source.geometry.height,
+            target.initialTurns(source.geometry.width, source.geometry.height)))
+
+    constructor(photo: CardPhoto, bitmap: Bitmap, target: CardSpec) :
+        this(null, photo, bitmap, Face(photo.id, photo.width, photo.height,
+            target.initialTurns(photo.width, photo.height)))
+
     private var image: Bitmap? = bitmap
     private var submitted = false
 
@@ -100,8 +109,6 @@ internal class CardOutputState(val pdf: CardPdfSave) {
 internal fun CardLayoutScreen(activity: Activity, data: ScanData, session: CardSession,
                               work: CardOutputState, close: () -> Unit) {
     val pdfSave = work.pdf
-    val flow = remember(session) { data.documents.observePages(session.documentId) }
-    val pages by flow.collectAsStateWithLifecycle(emptyList())
     var picking by remember { mutableStateOf<Side?>(null) }
     var menu by remember { mutableStateOf<CardMenu?>(null) }
     val initialErrors = remember(session) { mutableStateMapOf<Side, Int>() }
@@ -137,7 +144,9 @@ internal fun CardLayoutScreen(activity: Activity, data: ScanData, session: CardS
     }
     val plan = CardPlan(faces, session.paper.mm, mark.lines(today), spec)
     // Only visible slots subscribe to committed version changes. Recheck atomically at export.
-    val activeSources = faces.occupied.associate { it.id to session.images.getValue(it.id).source }
+    val visible = faces.occupied.map { session.images.getValue(it.id) }
+    val activeSources = visible.mapNotNull { it.source }.associateBy { it.page.id }
+    val photos = visible.mapNotNull { it.photo }.associateBy { it.id }
     var stale = false
     for ((id, source) in activeSources) key(id) {
         val head by remember(data, id) { data.documents.observeHead(id) }.collectAsStateWithLifecycle(
@@ -156,7 +165,7 @@ internal fun CardLayoutScreen(activity: Activity, data: ScanData, session: CardS
     suspend fun loadFace(id: String, side: Side, selectionSpec: CardSpec, ticket: Int?) {
         var owned: CardPreview? = null
         try {
-            val source = data.documents.outputSnapshots(session.documentId, setOf(id)).single()
+            val source = data.documents.renderSnapshot(id)
             val bitmap = data.renderer.render(source, RenderSpec(maxEdge = 1024))
             val preview = try { CardPreview(source, bitmap, selectionSpec) } catch (failure: Throwable) {
                 bitmap.recycle(); throw failure
@@ -198,7 +207,7 @@ internal fun CardLayoutScreen(activity: Activity, data: ScanData, session: CardS
         val actual = plan.copy(lines = mark.lines(LocalDate.now()))
         val selected = activeSources
         if (saveFile) {
-            pdfSave.prepare(data, session.documentId, actual, selected)
+            pdfSave.prepare(data, actual, selected, photos)
             return
         }
         val job = scope.launch(start = CoroutineStart.LAZY) {
@@ -206,10 +215,10 @@ internal fun CardLayoutScreen(activity: Activity, data: ScanData, session: CardS
             val saved = java.util.concurrent.atomic.AtomicBoolean(false)
             try {
                 // Refuse a stale preview if a background task updated either saved page.
-                if (!data.cardPagesCurrent(session.documentId, selected)) {
+                if (!data.cardPagesCurrent(selected)) {
                     message = R.string.card_changed
                 } else {
-                    deliverCard(activity, data, action, actual, selected) { saved.set(true) }
+                    deliverCard(activity, data, action, actual, selected, photos) { saved.set(true) }
                 }
             } catch (e: CancellationException) {
                 message = R.string.output_cancelled
@@ -301,8 +310,32 @@ internal fun CardLayoutScreen(activity: Activity, data: ScanData, session: CardS
             }
         }
     }
+    val capture = rememberCardCapture(activity, session,
+        failed = { replacementError = R.string.preview_failed },
+        received = { side, file ->
+            val ticket = ++generation
+            replacing = true
+            replacementError = null
+            pendingReplacement = scope.launch(start = CoroutineStart.UNDISPATCHED) {
+                try {
+                    val photo = withContext(Dispatchers.IO) { CardPhoto.read(file) }
+                    val bitmap = withContext(Dispatchers.Default) { photo.decode(1024) }
+                    val preview = CardPreview(photo, bitmap, spec)
+                    if (generation == ticket) {
+                        session.replace(session.faces.assign(side, preview.face, spec), listOf(preview))
+                    } else preview.release()
+                } catch (e: CancellationException) { throw e }
+                catch (_: OutOfMemoryError) { replacementError = R.string.card_memory }
+                catch (_: Exception) { replacementError = R.string.preview_failed }
+                finally {
+                    file.delete()
+                    if (generation == ticket) replacing = false
+                }
+            }
+        })
     picking?.let { side ->
-        CardPicker(data, pages, faces, dismiss = { picking = null }) { page ->
+        CardPicker(data, session.documentId, faces, dismiss = { picking = null },
+            capture = { picking = null; capture(side) }) { page ->
             picking = null
             val parked = session.faces.back
             if (!spec.doubleSided && side == Side.FRONT && parked != null && parked.id == page.id) {
@@ -342,8 +375,11 @@ private fun FaceSlot(spec: CardSpec, side: Side, face: Face?, preview: CardPrevi
                      pick: () -> Unit, rotate: () -> Unit, remove: () -> Unit) {
     val tag = "card-" + side.name
     val title = stringResource(spec.name(side))
-    val label = if (preview == null) title else stringResource(R.string.card_page, title,
-        preview.source.page.position + 1)
+    val label = when {
+        preview == null -> title
+        preview.source != null -> stringResource(R.string.card_page, title, preview.source.page.position + 1)
+        else -> "$title · " + stringResource(R.string.card_temporary)
+    }
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
         Text(label, style = MaterialTheme.typography.titleMedium,
             modifier = Modifier.weight(1f).testTag("$tag-label"))
@@ -401,11 +437,37 @@ private fun FaceSlot(spec: CardSpec, side: Side, face: Face?, preview: CardPrevi
 }
 
 @Composable
-private fun CardPicker(data: ScanData, pages: List<PageRow>, faces: Faces,
-                       dismiss: () -> Unit, choose: (PageRow) -> Unit) {
+private fun CardPicker(data: ScanData, initialDocument: String?, faces: Faces,
+                       dismiss: () -> Unit, capture: () -> Unit, choose: (PageRow) -> Unit) {
+    var selected by remember { mutableStateOf(initialDocument) }
     ScanSheet(onDismissRequest = dismiss, skipPartiallyExpanded = true) {
-        Text(stringResource(R.string.card_pick), style = MaterialTheme.typography.titleMedium,
-            modifier = Modifier.padding(16.dp))
+        val doc = selected
+        if (doc == null) {
+            val docs by remember(data) { data.documents.observeDocuments() }.collectAsStateWithLifecycle(emptyList())
+            ListItem(headlineContent = { Text(stringResource(R.string.card_capture)) },
+                leadingContent = { ScanGlyph(ScanIcon.CAMERA) },
+                modifier = Modifier.testTag("card-capture").clickable(onClick = capture))
+            Text(stringResource(R.string.card_all_docs), style = MaterialTheme.typography.titleMedium,
+                modifier = Modifier.padding(16.dp))
+            androidx.compose.foundation.lazy.LazyColumn(Modifier.heightIn(max = 460.dp)) {
+                items(docs.size, key = { docs[it].id }) { index ->
+                    val row = docs[index]
+                    ListItem(headlineContent = { Text(row.name) },
+                        modifier = Modifier.testTag("card-doc-" + row.id).clickable { selected = row.id })
+                }
+            }
+            return@ScanSheet
+        }
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            TextButton(onClick = { selected = null }) {
+                ScanGlyph(ScanIcon.BACK)
+                Text(stringResource(R.string.card_all_docs))
+            }
+            Text(stringResource(R.string.card_pick), style = MaterialTheme.typography.titleMedium)
+        }
+        val pages by key(doc) {
+            remember(data, doc) { data.documents.observePages(doc) }.collectAsStateWithLifecycle(emptyList())
+        }
         LazyVerticalGrid(columns = GridCells.Adaptive(116.dp), modifier = Modifier.fillMaxWidth()
             .heightIn(max = 460.dp), contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {

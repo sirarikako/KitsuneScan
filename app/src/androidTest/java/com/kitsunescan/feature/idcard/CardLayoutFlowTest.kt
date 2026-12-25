@@ -121,6 +121,52 @@ class CardLayoutFlowTest {
         ui.onNodeWithTag("card-$side-label").assertTextEquals(app.getString(R.string.card_page, label, number))
     }
 
+    @Test fun homeToolbarCanCombineDocumentsAndReopenEmpty() {
+        seed(1)
+        val second = runBlocking { data.documents.createDocument("Second").id }
+        try {
+            val page = runBlocking {
+                data.importer.import(second, "IMAGE") { ByteArrayInputStream(chart(1)) }
+                data.documents.pages(second).single().id
+            }
+            click("home-cards")
+            await("card-FRONT")
+            ui.onNodeWithTag("card-save").assertIsNotEnabled()
+            click("card-FRONT")
+            await("card-capture")
+            click("card-doc-$doc")
+            click("card-pick-" + ids.single())
+            await("card-save")
+            click("card-BACK")
+            click("card-doc-$second")
+            click("card-pick-$page")
+            await("card-BACK-rotate")
+            checkPage(Side.FRONT, 1)
+            checkPage(Side.BACK, 1)
+            click("card-back")
+            click("home-cards")
+            await("card-FRONT")
+            ui.onNodeWithTag("card-save").assertIsNotEnabled()
+        } finally {
+            runBlocking { data.documents.deleteDocuments(setOf(second)) }
+        }
+    }
+
+    @Test fun temporaryPhotoSurvivesCameraFileRemovalForOutput() {
+        val file = File.createTempFile("test-card", ".png", app.cacheDir)
+        val photo = try {
+            file.writeBytes(chart(0))
+            CardPhoto.read(file)
+        } finally { file.delete() }
+        val face = Face(photo.id, photo.width, photo.height)
+        val plan = CardPlan(Faces(face), Paper.A6.mm, emptyList())
+        val bytes = ByteArrayOutputStream()
+        runBlocking {
+            CardArtwork(data.renderer, plan, emptyMap(), mapOf(photo.id to photo)).pdf(bytes)
+        }
+        assertTrue(bytes.size() > 0)
+    }
+
     @Test fun selectionReplacementSwapAndNoSourceMutation() {
         seed(3)
         val before = runBlocking { data.documents.outputSnapshots(doc) }

@@ -275,6 +275,11 @@ class DocumentRepository internal constructor(private val db: ScanDatabase, priv
         headSnapshot
     }
 
+    /** One transaction even when the two faces were picked from different documents. */
+    internal suspend fun revisionsCurrent(expected: Map<String, String>): Boolean = db.withTransaction {
+        expected.all { (id, revision) -> dao.headRevisionId(id) == revision }
+    }
+
     /** Capture only committed revisions, in document order, as one transaction. */
     suspend fun outputSnapshots(documentId:String,selected:Set<String>?=null):List<RenderSnapshot> = db.withTransaction {
         checkNotNull(dao.document(documentId))
