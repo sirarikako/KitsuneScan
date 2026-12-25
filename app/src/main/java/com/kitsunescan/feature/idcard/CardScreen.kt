@@ -1,6 +1,17 @@
 package com.kitsunescan.feature.idcard
 
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
+import androidx.compose.ui.draw.clipToBounds
 import android.app.Activity
+import android.window.OnBackInvokedCallback
+import android.window.OnBackInvokedDispatcher
+import androidx.compose.ui.platform.LocalView
 import android.graphics.Bitmap
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
@@ -458,6 +469,21 @@ private fun CardPicker(data: ScanData, initialDocument: String?, faces: Faces,
     val google = LocalUiPreferences.current.settings.scanner == ScannerChoice.GOOGLE
     ScanSheet(onDismissRequest = dismiss, skipPartiallyExpanded = true) {
         val doc = selected
+        fun showDocuments() {
+            visitedList = true
+            selected = null
+        }
+        // The sheet owns a separate window. Handle back before it starts its dismiss
+        // animation, including while the requested document is still loading.
+        if (doc != null) {
+            val view = LocalView.current
+            DisposableEffect(view) {
+                val dispatcher = view.findOnBackInvokedDispatcher()
+                val callback = OnBackInvokedCallback { showDocuments() }
+                dispatcher?.registerOnBackInvokedCallback(OnBackInvokedDispatcher.PRIORITY_OVERLAY, callback)
+                onDispose { dispatcher?.unregisterOnBackInvokedCallback(callback) }
+            }
+        }
         Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             OutlinedButton(onClick = { capture(if (google) PhotoSource.SCANNER else PhotoSource.CAMERA) },
@@ -479,58 +505,76 @@ private fun CardPicker(data: ScanData, initialDocument: String?, faces: Faces,
         val pages = detail?.detail?.value?.pages
         // Stable sheet anchors: switching between a single page and a long
         // document list must not resize the sheet, even for one frame.
-        Column(Modifier.fillMaxWidth().height(392.dp).testTag("card-browser")) {
-            if (doc == null || (pages == null && visitedList)) {
-                Box(Modifier.heightIn(min = 56.dp).padding(horizontal = 16.dp),
-                    contentAlignment = Alignment.CenterStart) {
-                    Text(stringResource(R.string.card_all_docs), style = MaterialTheme.typography.titleMedium)
-                }
-                val docs = documents
-                if (docs == null) {
-                    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
-                    return@Column
-                }
-                if (docs.isEmpty()) {
-                    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                        Text(stringResource(R.string.empty_documents))
+        val distance = with(LocalDensity.current) { 30.dp.roundToPx() }
+        // Retain the outgoing preview until exit completes, even after selected is cleared.
+        val target = if (doc == null || (pages == null && visitedList)) null else doc to detail
+        AnimatedContent(
+            targetState = target,
+            contentKey = { it?.first },
+            modifier = Modifier.fillMaxWidth().height(392.dp).clipToBounds().testTag("card-browser"),
+            transitionSpec = {
+                val forward = targetState != null
+                val offset = if (forward) distance else -distance
+                val duration = if (forward) 250 else 220
+                val enter = slideInHorizontally(tween(duration)) { offset } +
+                    fadeIn(tween(duration - 45, delayMillis = 45))
+                val exit = slideOutHorizontally(tween(duration)) { -offset } + fadeOut(tween(155))
+                (enter togetherWith exit).using(null)
+            },
+            label = "Card document navigation"
+        ) { shown ->
+            Column(Modifier.fillMaxSize()) {
+                if (shown == null) {
+                    Box(Modifier.heightIn(min = 56.dp).padding(horizontal = 16.dp),
+                        contentAlignment = Alignment.CenterStart) {
+                        Text(stringResource(R.string.card_all_docs), style = MaterialTheme.typography.titleMedium)
                     }
-                    return@Column
-                }
-                LazyColumn(Modifier.fillMaxSize(), state = listState) {
-                    items(docs.size, key = { docs[it].id }) { index ->
-                        val row = docs[index]
-                        val cover = previews?.covers?.value?.get(row.id)
-                        ListItem(headlineContent = { Text(row.name, maxLines = 2,
-                            overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis) },
-                            leadingContent = {
-                                Box(Modifier.size(52.dp).testTag("card-cover-" + row.id),
-                                    contentAlignment = Alignment.Center) {
-                                    if (cover == null) ScanGlyph(ScanIcon.IMAGES)
-                                    else PageThumbnail(data, cover.page, Modifier.fillMaxSize())
-                                }
-                            },
-                            supportingContent = { Text(stringResource(R.string.page_count, cover?.pageCount ?: 0)) },
-                            modifier = Modifier.testTag("card-doc-" + row.id).clickable(enabled = cover != null) {
-                                selected = row.id
-                            })
+                    val docs = documents
+                    if (docs == null) {
+                        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
+                        return@Column
                     }
-                }
-            } else {
-                Row(Modifier.heightIn(min = 56.dp), verticalAlignment = Alignment.CenterVertically) {
-                    TextButton(onClick = {
-                        visitedList = true
-                        selected = null
-                    }, modifier = Modifier.testTag("card-all-docs")) {
-                        ScanGlyph(ScanIcon.BACK)
-                        Text(stringResource(R.string.card_all_docs))
+                    if (docs.isEmpty()) {
+                        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                            Text(stringResource(R.string.empty_documents))
+                        }
+                        return@Column
                     }
-                    Text(stringResource(R.string.card_pick), style = MaterialTheme.typography.titleMedium)
-                }
-                if (pages == null) {
-                    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
+                    LazyColumn(Modifier.fillMaxSize(), state = listState) {
+                        items(docs.size, key = { docs[it].id }) { index ->
+                            val row = docs[index]
+                            val cover = previews?.covers?.value?.get(row.id)
+                            ListItem(headlineContent = { Text(row.name, maxLines = 2,
+                                overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis) },
+                                leadingContent = {
+                                    Box(Modifier.size(52.dp).testTag("card-cover-" + row.id),
+                                        contentAlignment = Alignment.Center) {
+                                        if (cover == null) ScanGlyph(ScanIcon.IMAGES)
+                                        else PageThumbnail(data, cover.page, Modifier.fillMaxSize())
+                                    }
+                                },
+                                supportingContent = { Text(stringResource(R.string.page_count, cover?.pageCount ?: 0)) },
+                                modifier = Modifier.testTag("card-doc-" + row.id).clickable(enabled = cover != null && selected == null) {
+                                    selected = row.id
+                                })
+                        }
+                    }
                 } else {
-                    CompositionLocalProvider(LocalDocumentPreviews provides detail) {
-                        CardPages(data, pages, faces, choose)
+                    Row(Modifier.heightIn(min = 56.dp), verticalAlignment = Alignment.CenterVertically) {
+                        TextButton(enabled = selected == shown.first, onClick = ::showDocuments,
+                            modifier = Modifier.testTag("card-all-docs")) {
+                            ScanGlyph(ScanIcon.BACK)
+                            Text(stringResource(R.string.card_all_docs))
+                        }
+                        Text(stringResource(R.string.card_pick), style = MaterialTheme.typography.titleMedium)
+                    }
+                    val shownPages = shown.second?.detail?.value?.pages
+                    if (shownPages == null) {
+                        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
+                    } else {
+                        CompositionLocalProvider(LocalDocumentPreviews provides shown.second) {
+                            CardPages(data, shownPages, faces) { if (selected == shown.first) choose(it) }
+                        }
                     }
                 }
             }

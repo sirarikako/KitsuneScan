@@ -209,7 +209,16 @@ class DocumentHomeDetailTest {
         val (b, _) = seed("Beta-$unique", 1)
         await("document-$b")
         click("search-open")
-        ui.onNodeWithTag("document-search-input").performTextInput("Alpha-$unique")
+        fun checkSearchLine(tag: String) {
+            val field = ui.onNodeWithTag("document-search-input").fetchSemanticsNode().boundsInRoot
+            val line = ui.onNodeWithTag(tag, useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
+            assertEquals(tag, field.center.y, line.center.y, 1.5f)
+            assertTrue("Clipped search text: $tag", line.height >= with(ui.density) { 20.dp.toPx() } - 1f)
+        }
+        checkSearchLine("home-search-hint")
+        ui.onNodeWithTag("document-search-input").performTextInput("搜索文档")
+        checkSearchLine("home-search-line")
+        ui.onNodeWithTag("document-search-input").performTextReplacement("Alpha-$unique")
         await("document-$a")
         ui.onNodeWithTag("document-$b").assertDoesNotExist()
         click("layout-toggle")
@@ -298,10 +307,33 @@ class DocumentHomeDetailTest {
             if (layout == "documents-list") click("layout-toggle")
             await(layout)
             val initial = tags.associateWith { top(it) }
-            click("search-open")
+            val centerY = ui.onNodeWithTag("search-open").fetchSemanticsNode().boundsInRoot.center.y
+            fun checkCenter(tag: String) {
+                val bounds = ui.onNodeWithTag(tag).fetchSemanticsNode().boundsInRoot
+                assertEquals("$layout center of $tag", centerY, bounds.center.y, 1.5f)
+            }
+            fun sampleTransition(button: String) {
+                ui.mainClock.autoAdvance = false
+                try {
+                    ui.onNodeWithTag(button).performClick()
+                    repeat(3) {
+                        ui.mainClock.advanceTimeBy(64)
+                        checkCenter("home-search-capsule")
+                        initial.forEach { (tag, y) -> assertEquals("$layout during $button: $tag", y, top(tag), 1f) }
+                    }
+                } finally {
+                    ui.mainClock.autoAdvance = true
+                }
+            }
+            sampleTransition("search-open")
             await("document-search-input")
+            for (tag in listOf("home-search-capsule", "document-search-input")) {
+                checkCenter(tag)
+                val height = ui.onNodeWithTag(tag).fetchSemanticsNode().boundsInRoot.height
+                assertEquals(tag, with(ui.density) { 48.dp.toPx() }, height, 1f)
+            }
             initial.forEach { (tag, y) -> assertEquals("$layout opening search: $tag", y, top(tag), 1f) }
-            click("search-close")
+            sampleTransition("search-close")
             await("search-open")
             initial.forEach { (tag, y) -> assertEquals("$layout closing search: $tag", y, top(tag), 1f) }
         }
