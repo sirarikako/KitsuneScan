@@ -218,19 +218,26 @@ class CardLayoutFlowTest {
             fun headerBounds() = ui.onNodeWithTag("card-browser-header").fetchSemanticsNode().boundsInRoot
             val restingBrowser = browserBounds()
             val restingHeader = headerBounds()
+            val restingHeaderHeight = restingHeader.height
             val firstRowTop = ui.onNodeWithTag("card-doc-$topDoc").fetchSemanticsNode().boundsInRoot.top
-            val iconCenterY = ui.onNodeWithTag("card-search-open").fetchSemanticsNode().boundsInRoot.center.y
+            val restingListOffset = firstRowTop - restingHeader.bottom
 
-            fun sampleTransition(button: String) {
+            fun sampleTransition(button: String, expectRestingBounds: Boolean) {
                 ui.mainClock.autoAdvance = false
                 try {
                     ui.onNodeWithTag(button).performClick()
                     repeat(3) {
                         ui.mainClock.advanceTimeBy(64)
-                        assertEquals("browser moved during $button", restingBrowser, browserBounds())
-                        assertEquals("header moved during $button", restingHeader, headerBounds())
+                        val browser = browserBounds()
+                        val header = headerBounds()
+                        assertEquals("header height changed during $button", restingHeaderHeight, header.height, 1.5f)
+                        assertEquals("header detached during $button", browser.top, header.top, 1.5f)
+                        if (expectRestingBounds) {
+                            assertEquals("browser moved during $button", restingBrowser, browser)
+                            assertEquals("header moved during $button", restingHeader, header)
+                        }
                         ui.onAllNodesWithTag("card-search-capsule").fetchSemanticsNodes().singleOrNull()?.let { capsule ->
-                            assertEquals("capsule center during $button", iconCenterY, capsule.boundsInRoot.center.y, 1.5f)
+                            assertEquals("capsule center during $button", header.center.y, capsule.boundsInRoot.center.y, 1.5f)
                         }
                     }
                 } finally {
@@ -238,13 +245,18 @@ class CardLayoutFlowTest {
                 }
             }
 
-            sampleTransition("card-search-open")
+            sampleTransition("card-search-open", expectRestingBounds = false)
             await("card-search-input")
             ui.onNodeWithTag("card-search-input").assertIsFocused()
             ui.onNodeWithTag("card-search-clear").assertDoesNotExist()
-            assertEquals(restingBrowser, browserBounds())
-            assertEquals(restingHeader, headerBounds())
-            assertEquals(firstRowTop, ui.onNodeWithTag("card-doc-$topDoc").fetchSemanticsNode().boundsInRoot.top, 1.5f)
+            ui.waitForIdle()
+            val searchHeader = headerBounds()
+            assertEquals(restingHeaderHeight, searchHeader.height, 1.5f)
+            assertEquals(
+                restingListOffset,
+                ui.onNodeWithTag("card-doc-$topDoc").fetchSemanticsNode().boundsInRoot.top - searchHeader.bottom,
+                1.5f
+            )
             fun checkSearchLine(nodeTag: String) {
                 val field = ui.onNodeWithTag("card-search-input").fetchSemanticsNode().boundsInRoot
                 val line = ui.onNodeWithTag(nodeTag, useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
@@ -257,49 +269,50 @@ class CardLayoutFlowTest {
             ui.onNodeWithTag("card-search-input").performTextInput("  passport  ")
             await("card-doc-$enDoc")
             await("card-search-clear")
+            ui.waitForIdle()
+            val searchBrowser = browserBounds()
             ui.onNodeWithTag("card-doc-$zhDoc").assertDoesNotExist()
             ui.onNodeWithTag("card-doc-$lowerDoc").assertDoesNotExist()
             ui.onNodeWithTag("card-doc-$otherDoc").assertDoesNotExist()
             checkSearchLine("card-search-line")
-            assertEquals(restingBrowser, browserBounds())
 
             // Chinese matching
             ui.onNodeWithTag("card-search-input").performTextReplacement("身份证")
             await("card-doc-$zhDoc")
             ui.onNodeWithTag("card-doc-$enDoc").assertDoesNotExist()
             ui.onNodeWithTag("card-doc-$otherDoc").assertDoesNotExist()
-            assertEquals(restingBrowser, browserBounds())
+            assertEquals(searchBrowser, browserBounds())
 
             // Pure whitespace shows all documents
             ui.onNodeWithTag("card-search-input").performTextReplacement("   ")
             await("card-doc-$topDoc")
             ui.onNodeWithTag("card-search-clear").assertIsDisplayed()
-            assertEquals(restingBrowser, browserBounds())
+            assertEquals(searchBrowser, browserBounds())
 
             // No search results keeps sheet height stable
             ui.onNodeWithTag("card-search-input").performTextReplacement("不存在的文档-$tag")
             await("card-search-empty")
             ui.onNodeWithTag("card-search-empty").assertTextEquals(app.getString(R.string.card_search_no_results))
-            assertEquals(restingBrowser, browserBounds())
+            assertEquals(searchBrowser, browserBounds())
 
             // Clear button empties keyword while keeping search open and focused
             click("card-search-clear")
             await("card-doc-$topDoc")
             ui.onNodeWithTag("card-search-clear").assertDoesNotExist()
             ui.onNodeWithTag("card-search-input").assertIsFocused()
-            assertEquals(restingBrowser, browserBounds())
+            assertEquals(searchBrowser, browserBounds())
 
-            // IME Search action hides keyboard/clears focus while keeping search results
+            // IME Search action hides keyboard/clears focus while keeping search results and restoring resting height
             ui.onNodeWithTag("card-search-input").performTextInput("driver")
             await("card-doc-$lowerDoc")
             ui.onNodeWithTag("card-search-input").performImeAction()
-            ui.waitForIdle()
+            ui.waitUntil(10_000) { browserBounds() == restingBrowser }
             ui.onNodeWithTag("card-search-input").assertIsNotFocused()
             ui.onNodeWithTag("card-doc-$lowerDoc").assertIsDisplayed()
             ui.onNodeWithTag("card-doc-$enDoc").assertDoesNotExist()
 
             // Collapse animation keeps header and list stable
-            sampleTransition("card-search-close")
+            sampleTransition("card-search-close", expectRestingBounds = true)
             await("card-search-open")
             await("card-doc-$topDoc")
             ui.onNodeWithTag("card-search-input").assertDoesNotExist()
@@ -374,7 +387,9 @@ class CardLayoutFlowTest {
             await("card-save")
             click("card-FRONT")
             await("card-all-docs")
-            await("card-pick-${pagesByDoc.getValue(entryDoc.id)}")
+            val entryPageTag = "card-pick-${pagesByDoc.getValue(entryDoc.id)}"
+            ui.waitUntil(30_000) { ui.onAllNodesWithTag(entryPageTag).fetchSemanticsNodes().isNotEmpty() }
+            ui.onNodeWithTag(entryPageTag).assertIsDisplayed().assertIsNotEnabled()
             ui.onNodeWithTag("card-search-open").assertDoesNotExist()
             ui.onNodeWithTag("card-search-input").assertDoesNotExist()
 
@@ -401,7 +416,8 @@ class CardLayoutFlowTest {
             await("card-pick-${pagesByDoc.getValue(matchTarget.id)}")
             ui.onNodeWithTag("card-search-input").assertDoesNotExist()
             ui.onNodeWithTag("card-search-open").assertDoesNotExist()
-            assertEquals(restingBrowser, ui.onNodeWithTag("card-browser").fetchSemanticsNode().boundsInRoot)
+            // Entering detail hides the IME and restores resting 392dp height
+            ui.waitUntil(10_000) { ui.onNodeWithTag("card-browser").fetchSemanticsNode().boundsInRoot == restingBrowser }
 
             // Priority 2 Back: Detail -> Search list restores keyword & scroll without auto-focusing IME
             ui.waitForIdle()
@@ -418,12 +434,20 @@ class CardLayoutFlowTest {
             await("card-doc-${matchTarget.id}")
             ui.onNodeWithTag("card-doc-${matchDocs.first().id}").assertDoesNotExist()
 
-            // Dismiss any active software IME first so simulated IME insets test is deterministic
-            ui.onNodeWithTag("card-search-input").performImeAction()
-            ui.waitForIdle()
+            // Verify Priority 1 Back with real IME (when visible) and simulated IME insets
             val sheetDecor = ui.runOnIdle {
                 val activityDecor = ui.activity.window.decorView
                 WindowInspector.getGlobalWindowViews().lastOrNull { it !== activityDecor } ?: activityDecor
+            }
+            if (ui.runOnUiThread { sheetDecor.rootWindowInsets?.isVisible(WindowInsets.Type.ime()) == true }) {
+                instrumentation.sendKeyDownUpSync(android.view.KeyEvent.KEYCODE_BACK)
+                ui.waitUntil(10_000) {
+                    ui.runOnUiThread { sheetDecor.rootWindowInsets?.isVisible(WindowInsets.Type.ime()) != true }
+                }
+                ui.onNodeWithTag("card-search-input").assertIsDisplayed().assertTextContains(matchTarget.name)
+            } else {
+                ui.onNodeWithTag("card-search-input").performImeAction()
+                ui.waitForIdle()
             }
             ui.waitUntil(10_000) {
                 ui.runOnUiThread { sheetDecor.rootWindowInsets?.isVisible(WindowInsets.Type.ime()) != true }
@@ -466,7 +490,8 @@ class CardLayoutFlowTest {
             // Reopening sheet from same document-based S38 session returns directly to initialDocument detail
             click("card-FRONT")
             await("card-all-docs")
-            await("card-pick-${pagesByDoc.getValue(entryDoc.id)}")
+            ui.waitUntil(30_000) { ui.onAllNodesWithTag(entryPageTag).fetchSemanticsNodes().isNotEmpty() }
+            ui.onNodeWithTag(entryPageTag).assertIsDisplayed().assertIsNotEnabled()
             ui.onNodeWithTag("card-search-input").assertDoesNotExist()
         } finally {
             if (created.isNotEmpty()) runBlocking { data.documents.deleteDocuments(created.toSet()) }
