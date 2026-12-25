@@ -4,9 +4,8 @@ import com.kitsunescan.engine.ai.ProcessingChoice
 import android.app.Activity
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
-import androidx.compose.ui.geometry.CornerRadius
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.input.pointer.PointerEventPass
@@ -877,27 +876,19 @@ fun DocumentScreen(
                     else -> SearchTopBarMotion(
                         open = document == null && searchOpen,
                         search = {
-                            SearchBar(
-                                inputField = {
-                                    SearchBarDefaults.InputField(state = searchField,
-                                        onSearch = { focusManager.clearFocus() }, expanded = false, onExpandedChange = {},
-                                        placeholder = { Text(stringResource(R.string.search)) },
-                                        leadingIcon = { ScanIconButton(ScanIcon.BACK, stringResource(R.string.back), { searchOpen = false; searchField.clearText() }, Modifier.testTag("search-close")) },
-                                        trailingIcon = {
-                                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                                if (search.isNotEmpty()) {
-                                                    ScanIconButton(ScanIcon.CLOSE, stringResource(R.string.clear_search), { searchField.clearText() })
-                                                }
-                                                layoutToggle()
-                                            }
-                                        },
-                                        modifier = Modifier.focusRequester(searchFocus).testTag("document-search-input"))
-                                }, expanded = false, onExpandedChange = {},
-                                modifier = Modifier
-                                    .windowInsetsPadding(TopAppBarDefaults.windowInsets)
-                                    .fillMaxWidth()
-                                    .height(TopAppBarDefaults.TopAppBarExpandedHeight)
-                                    .padding(horizontal = ScanSpacing.page)) {}
+                            SearchBarDefaults.InputField(state = searchField,
+                                onSearch = { focusManager.clearFocus() }, expanded = false, onExpandedChange = {},
+                                placeholder = { Text(stringResource(R.string.search)) },
+                                leadingIcon = { ScanIconButton(ScanIcon.BACK, stringResource(R.string.back), { searchOpen = false; searchField.clearText() }, Modifier.testTag("search-close")) },
+                                trailingIcon = {
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        if (search.isNotEmpty()) {
+                                            ScanIconButton(ScanIcon.CLOSE, stringResource(R.string.clear_search), { searchField.clearText() })
+                                        }
+                                        layoutToggle()
+                                    }
+                                },
+                                modifier = Modifier.fillMaxSize().focusRequester(searchFocus).testTag("document-search-input"))
                         }
                     ) { searchAnchor ->
                         ScanTopBar(
@@ -1550,7 +1541,7 @@ private fun HomeToolbar(
     }
 }
 
-/** Keep the two app bars at their natural, identical height. Only the painted capsule grows. */
+/** One capsule for the entire transition and the resting field, centered in the app bar. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun SearchTopBarMotion(
@@ -1561,8 +1552,8 @@ private fun SearchTopBarMotion(
     val progress by animateFloatAsState(
         if (open) 1f else 0f, tween(if (open) 300 else 250), label = "Home search"
     )
-    var anchor by remember { mutableStateOf<Offset?>(null) }
-    var origin by remember { mutableStateOf(Offset.Zero) }
+    var anchorX by remember { mutableStateOf<Float?>(null) }
+    var originX by remember { mutableFloatStateOf(0f) }
     val color = MaterialTheme.colorScheme.surfaceContainerHigh
     // Outgoing controls must not receive taps or duplicate the layout toggle in accessibility.
     fun layer(active: Boolean) = if (active) Modifier else Modifier
@@ -1577,30 +1568,43 @@ private fun SearchTopBarMotion(
         if (!open || progress < .4f) {
             Box(layer(!open).graphicsLayer { alpha = (1f - progress / .4f).coerceIn(0f, 1f) }) {
                 normal(Modifier.onGloballyPositioned {
-                    anchor = it.positionInRoot() + Offset(it.size.width / 2f, it.size.height / 2f)
+                    anchorX = it.positionInRoot().x + it.size.width / 2f
                 })
             }
         }
-        if (progress > 0f && progress < 1f) {
-            Box(Modifier.matchParentSize().windowInsetsPadding(TopAppBarDefaults.windowInsets)
-                .padding(horizontal = ScanSpacing.page)
-                .onGloballyPositioned { origin = it.positionInRoot() }
-                .drawWithContent {
-                    val t = progress
-                    val start = anchor?.minus(origin) ?: center
-                    val h = minOf(56.dp.toPx(), size.height)
-                    val diameter = minOf(40.dp.toPx(), h)
-                    val width = diameter + (size.width - diameter) * t
-                    val height = diameter + (h - diameter) * t
-                    val x = (start.x - diameter / 2f) * (1f - t)
-                    val y = (start.y - diameter / 2f) * (1f - t) + (size.height - h) / 2f * t
-                    drawRoundRect(color, Offset(x, y), Size(width, height), CornerRadius(height / 2f),
-                        alpha = minOf(t / .35f, (1f - t) / .15f, 1f))
-                })
-        }
-        if (open || progress > .65f) {
-            Box(layer(open).graphicsLayer { alpha = ((progress - .65f) / .35f).coerceIn(0f, 1f) }) {
-                search()
+        if (open || progress > 0f) {
+            Box(
+                Modifier.fillMaxWidth().windowInsetsPadding(TopAppBarDefaults.windowInsets)
+                    .height(TopAppBarDefaults.TopAppBarExpandedHeight)
+                    .padding(horizontal = ScanSpacing.page),
+                contentAlignment = Alignment.Center
+            ) {
+                Box(Modifier.fillMaxWidth().height(48.dp).onGloballyPositioned {
+                    originX = it.positionInRoot().x
+                }) {
+                    // Resize the background alone. Text and touch targets always use the final bounds.
+                    Spacer(Modifier.matchParentSize()
+                        .layout { measurable, constraints ->
+                            val t = progress
+                            val w = constraints.maxWidth
+                            val h = constraints.maxHeight
+                            val d = minOf(40.dp.roundToPx(), w, h)
+                            val width = d + ((w - d) * t).roundToInt()
+                            val height = d + ((h - d) * t).roundToInt()
+                            val start = anchorX?.minus(originX) ?: (w / 2f)
+                            val x = ((start - d / 2f) * (1f - t)).roundToInt()
+                            val capsule = measurable.measure(Constraints.fixed(width, height))
+                            layout(w, h) { capsule.place(x, (h - height) / 2) }
+                        }
+                        .graphicsLayer { alpha = (progress / .35f).coerceIn(0f, 1f) }
+                        .background(color, CircleShape)
+                        .testTag("home-search-capsule"))
+                    if (open || progress > .65f) {
+                        Box(layer(open).graphicsLayer {
+                            alpha = ((progress - .65f) / .35f).coerceIn(0f, 1f)
+                        }) { search() }
+                    }
+                }
             }
         }
     }

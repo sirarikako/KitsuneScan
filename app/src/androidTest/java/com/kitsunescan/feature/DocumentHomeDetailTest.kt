@@ -298,12 +298,18 @@ class DocumentHomeDetailTest {
             if (layout == "documents-list") click("layout-toggle")
             await(layout)
             val initial = tags.associateWith { top(it) }
+            val centerY = ui.onNodeWithTag("search-open").fetchSemanticsNode().boundsInRoot.center.y
+            fun checkCenter(tag: String) {
+                val bounds = ui.onNodeWithTag(tag).fetchSemanticsNode().boundsInRoot
+                assertEquals("$layout center of $tag", centerY, bounds.center.y, 1.5f)
+            }
             fun sampleTransition(button: String) {
                 ui.mainClock.autoAdvance = false
                 try {
                     ui.onNodeWithTag(button).performClick()
                     repeat(3) {
                         ui.mainClock.advanceTimeBy(64)
+                        checkCenter("home-search-capsule")
                         initial.forEach { (tag, y) -> assertEquals("$layout during $button: $tag", y, top(tag), 1f) }
                     }
                 } finally {
@@ -312,6 +318,11 @@ class DocumentHomeDetailTest {
             }
             sampleTransition("search-open")
             await("document-search-input")
+            for (tag in listOf("home-search-capsule", "document-search-input")) {
+                checkCenter(tag)
+                val height = ui.onNodeWithTag(tag).fetchSemanticsNode().boundsInRoot.height
+                assertEquals(tag, with(ui.density) { 48.dp.toPx() }, height, 1f)
+            }
             initial.forEach { (tag, y) -> assertEquals("$layout opening search: $tag", y, top(tag), 1f) }
             sampleTransition("search-close")
             await("search-open")
