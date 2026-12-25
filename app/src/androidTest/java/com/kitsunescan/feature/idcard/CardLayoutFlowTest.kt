@@ -14,12 +14,14 @@ import android.print.PageRange
 import android.provider.MediaStore
 import android.provider.MediaStore.Images.Media
 import android.view.WindowInsets
+import android.view.inspector.WindowInspector
 import android.print.PrintAttributes
 import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
+import androidx.compose.ui.unit.dp
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import androidx.test.runner.intent.IntentCallback
@@ -34,11 +36,13 @@ import com.kitsunescan.feature.awaitScreenshotFrames
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import java.io.File
+import java.util.UUID
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicReference
 import kotlinx.coroutines.*
+import kotlinx.coroutines.flow.first
 import org.junit.*
 import org.junit.Assert.*
 import org.junit.runner.RunWith
@@ -182,6 +186,290 @@ class CardLayoutFlowTest {
             ui.onNodeWithTag("card-save").assertIsNotEnabled()
         } finally {
             runBlocking { data.documents.deleteDocuments(setOf(second)) }
+        }
+    }
+
+    @Test fun cardPickerSearchExpandCollapseFilteringAndStableHeight() {
+        val tag = UUID.randomUUID().toString().take(6)
+        val created = mutableListOf<String>()
+        fun seedDoc(name: String, chartIndex: Int): Pair<String, String> = runBlocking {
+            val id = data.documents.createDocument(name).id
+            created += id
+            data.importer.import(id, "IMAGE") { ByteArrayInputStream(chart(chartIndex)) }
+            id to data.documents.pages(id).single().id
+        }
+        try {
+            val (zhDoc, _) = seedDoc("身份证件照-$tag", 0)
+            val (enDoc, enPage) = seedDoc("Passport Front-$tag", 1)
+            val (lowerDoc, _) = seedDoc("driver license-$tag", 2)
+            val (otherDoc, _) = seedDoc("社保卡资料-$tag", 0)
+            val topDoc = runBlocking { data.documents.observeDocuments().first().first().id }
+
+            await("home-cards")
+            click("home-cards")
+            await("card-FRONT")
+            click("card-FRONT")
+            await("card-capture")
+            ui.onNodeWithTag("card-album").assertIsDisplayed()
+            await("card-search-open")
+            await("card-doc-$topDoc")
+
+            fun browserBounds() = ui.onNodeWithTag("card-browser").fetchSemanticsNode().boundsInRoot
+            fun headerBounds() = ui.onNodeWithTag("card-browser-header").fetchSemanticsNode().boundsInRoot
+            val restingBrowser = browserBounds()
+            val restingHeader = headerBounds()
+            val firstRowTop = ui.onNodeWithTag("card-doc-$topDoc").fetchSemanticsNode().boundsInRoot.top
+            val iconCenterY = ui.onNodeWithTag("card-search-open").fetchSemanticsNode().boundsInRoot.center.y
+
+            fun sampleTransition(button: String) {
+                ui.mainClock.autoAdvance = false
+                try {
+                    ui.onNodeWithTag(button).performClick()
+                    repeat(3) {
+                        ui.mainClock.advanceTimeBy(64)
+                        assertEquals("browser moved during $button", restingBrowser, browserBounds())
+                        assertEquals("header moved during $button", restingHeader, headerBounds())
+                        ui.onAllNodesWithTag("card-search-capsule").fetchSemanticsNodes().singleOrNull()?.let { capsule ->
+                            assertEquals("capsule center during $button", iconCenterY, capsule.boundsInRoot.center.y, 1.5f)
+                        }
+                    }
+                } finally {
+                    ui.mainClock.autoAdvance = true
+                }
+            }
+
+            sampleTransition("card-search-open")
+            await("card-search-input")
+            ui.onNodeWithTag("card-search-input").assertIsFocused()
+            ui.onNodeWithTag("card-search-clear").assertDoesNotExist()
+            assertEquals(restingBrowser, browserBounds())
+            assertEquals(restingHeader, headerBounds())
+            assertEquals(firstRowTop, ui.onNodeWithTag("card-doc-$topDoc").fetchSemanticsNode().boundsInRoot.top, 1.5f)
+            fun checkSearchLine(nodeTag: String) {
+                val field = ui.onNodeWithTag("card-search-input").fetchSemanticsNode().boundsInRoot
+                val line = ui.onNodeWithTag(nodeTag, useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
+                assertEquals(nodeTag, field.center.y, line.center.y, 1.5f)
+                assertTrue("Clipped search text: $nodeTag", line.height >= with(ui.density) { 20.dp.toPx() } - 1f)
+            }
+            checkSearchLine("card-search-hint")
+
+            // English case-insensitive + leading/trailing spaces
+            ui.onNodeWithTag("card-search-input").performTextInput("  passport  ")
+            await("card-doc-$enDoc")
+            await("card-search-clear")
+            ui.onNodeWithTag("card-doc-$zhDoc").assertDoesNotExist()
+            ui.onNodeWithTag("card-doc-$lowerDoc").assertDoesNotExist()
+            ui.onNodeWithTag("card-doc-$otherDoc").assertDoesNotExist()
+            checkSearchLine("card-search-line")
+            assertEquals(restingBrowser, browserBounds())
+
+            // Chinese matching
+            ui.onNodeWithTag("card-search-input").performTextReplacement("身份证")
+            await("card-doc-$zhDoc")
+            ui.onNodeWithTag("card-doc-$enDoc").assertDoesNotExist()
+            ui.onNodeWithTag("card-doc-$otherDoc").assertDoesNotExist()
+            assertEquals(restingBrowser, browserBounds())
+
+            // Pure whitespace shows all documents
+            ui.onNodeWithTag("card-search-input").performTextReplacement("   ")
+            await("card-doc-$topDoc")
+            ui.onNodeWithTag("card-search-clear").assertIsDisplayed()
+            assertEquals(restingBrowser, browserBounds())
+
+            // No search results keeps sheet height stable
+            ui.onNodeWithTag("card-search-input").performTextReplacement("不存在的文档-$tag")
+            await("card-search-empty")
+            ui.onNodeWithTag("card-search-empty").assertTextEquals(app.getString(R.string.card_search_no_results))
+            assertEquals(restingBrowser, browserBounds())
+
+            // Clear button empties keyword while keeping search open and focused
+            click("card-search-clear")
+            await("card-doc-$topDoc")
+            ui.onNodeWithTag("card-search-clear").assertDoesNotExist()
+            ui.onNodeWithTag("card-search-input").assertIsFocused()
+            assertEquals(restingBrowser, browserBounds())
+
+            // IME Search action hides keyboard/clears focus while keeping search results
+            ui.onNodeWithTag("card-search-input").performTextInput("driver")
+            await("card-doc-$lowerDoc")
+            ui.onNodeWithTag("card-search-input").performImeAction()
+            ui.waitForIdle()
+            ui.onNodeWithTag("card-search-input").assertIsNotFocused()
+            ui.onNodeWithTag("card-doc-$lowerDoc").assertIsDisplayed()
+            ui.onNodeWithTag("card-doc-$enDoc").assertDoesNotExist()
+
+            // Collapse animation keeps header and list stable
+            sampleTransition("card-search-close")
+            await("card-search-open")
+            await("card-doc-$topDoc")
+            ui.onNodeWithTag("card-search-input").assertDoesNotExist()
+            assertEquals(restingBrowser, browserBounds())
+            assertEquals(firstRowTop, ui.onNodeWithTag("card-doc-$topDoc").fetchSemanticsNode().boundsInRoot.top, 1.5f)
+
+            // Pick a page from search results, then verify reopen resets search and Home search is unaffected
+            click("card-search-open")
+            await("card-search-input")
+            ui.onNodeWithTag("card-search-input").performTextInput("Passport")
+            await("card-doc-$enDoc")
+            click("card-doc-$enDoc")
+            await("card-pick-$enPage")
+            ui.onNodeWithTag("card-search-input").assertDoesNotExist()
+            ui.onNodeWithTag("card-search-open").assertDoesNotExist()
+            click("card-pick-$enPage")
+            await("card-save")
+            checkPage(Side.FRONT, 1)
+
+            click("card-BACK")
+            await("card-search-open")
+            await("card-doc-$topDoc")
+            ui.onNodeWithTag("card-search-input").assertDoesNotExist()
+            instrumentation.sendKeyDownUpSync(android.view.KeyEvent.KEYCODE_BACK)
+            ui.waitUntil(10_000) { ui.onAllNodesWithTag("card-browser").fetchSemanticsNodes().isEmpty() }
+
+            click("card-back")
+            await("search-open")
+            ui.onNodeWithTag("document-search-input").assertDoesNotExist()
+        } finally {
+            if (created.isNotEmpty()) runBlocking { data.documents.deleteDocuments(created.toSet()) }
+        }
+    }
+
+    @Test fun cardPickerSearchPreservesScrollCursorAndBackPriority() {
+        val tag = UUID.randomUUID().toString().take(6)
+        val created = mutableListOf<String>()
+        val pagesByDoc = mutableMapOf<String, String>()
+        fun seedDoc(name: String, chartIndex: Int): String = runBlocking {
+            val id = data.documents.createDocument(name).id
+            created += id
+            data.importer.import(id, "IMAGE") { ByteArrayInputStream(chart(chartIndex)) }
+            pagesByDoc[id] = data.documents.pages(id).single().id
+            id
+        }
+        try {
+            repeat(4) { i -> seedDoc("Alpha-$tag-$i", i % 3) }
+            repeat(10) { i -> seedDoc("MatchDoc-$tag-${"%02d".format(i)}", i % 3) }
+            val ordered = runBlocking { data.documents.observeDocuments().first() }
+            val matchDocs = filterCardDocuments(ordered, "MatchDoc-$tag")
+            assertEquals(10, matchDocs.size)
+            val entryDoc = ordered.first()
+            val normalTarget = ordered.last()
+            val matchTarget = matchDocs.last()
+            val matchSuffix = matchTarget.name.removePrefix("MatchDoc-$tag")
+
+            // Entering S38 from an existing document still opens its detail directly with no search bar
+            ui.waitUntil(30_000) {
+                ui.onAllNodesWithTag("documents-grid").fetchSemanticsNodes().isNotEmpty() ||
+                    ui.onAllNodesWithTag("documents-list").fetchSemanticsNodes().isNotEmpty()
+            }
+            val homeListTag = if (ui.onAllNodesWithTag("documents-grid").fetchSemanticsNodes().isNotEmpty()) {
+                "documents-grid"
+            } else {
+                "documents-list"
+            }
+            ui.onNodeWithTag(homeListTag).performScrollToNode(hasTestTag("document-${entryDoc.id}"))
+            click("document-${entryDoc.id}")
+            await("page-${pagesByDoc.getValue(entryDoc.id)}")
+            click("document-more")
+            click("card-layout-open")
+            await("card-save")
+            click("card-FRONT")
+            await("card-all-docs")
+            await("card-pick-${pagesByDoc.getValue(entryDoc.id)}")
+            ui.onNodeWithTag("card-search-open").assertDoesNotExist()
+            ui.onNodeWithTag("card-search-input").assertDoesNotExist()
+
+            // System back from initial detail returns to normal document list
+            ui.waitForIdle()
+            instrumentation.sendKeyDownUpSync(android.view.KeyEvent.KEYCODE_BACK)
+            await("card-docs-list")
+            await("card-search-open")
+
+            // Scroll normal list down before opening search
+            ui.onNodeWithTag("card-docs-list").performScrollToNode(hasTestTag("card-doc-${normalTarget.id}"))
+            ui.onNodeWithTag("card-doc-${normalTarget.id}").assertIsDisplayed()
+            val restingBrowser = ui.onNodeWithTag("card-browser").fetchSemanticsNode().boundsInRoot
+
+            // Open search, type keyword, scroll search results down, enter detail
+            click("card-search-open")
+            await("card-search-input")
+            ui.onNodeWithTag("card-search-input").performTextInput("MatchDoc-$tag")
+            await("card-search-list")
+            ui.onNodeWithTag("card-doc-${matchDocs.first().id}").assertIsDisplayed()
+            ui.onNodeWithTag("card-search-list").performScrollToNode(hasTestTag("card-doc-${matchTarget.id}"))
+            ui.onNodeWithTag("card-doc-${matchTarget.id}").assertIsDisplayed()
+            click("card-doc-${matchTarget.id}")
+            await("card-pick-${pagesByDoc.getValue(matchTarget.id)}")
+            ui.onNodeWithTag("card-search-input").assertDoesNotExist()
+            ui.onNodeWithTag("card-search-open").assertDoesNotExist()
+            assertEquals(restingBrowser, ui.onNodeWithTag("card-browser").fetchSemanticsNode().boundsInRoot)
+
+            // Priority 2 Back: Detail -> Search list restores keyword & scroll without auto-focusing IME
+            ui.waitForIdle()
+            instrumentation.sendKeyDownUpSync(android.view.KeyEvent.KEYCODE_BACK)
+            await("card-search-list")
+            ui.onNodeWithTag("card-search-input").assertIsDisplayed().assertTextContains("MatchDoc-$tag")
+            ui.onNodeWithTag("card-search-input").assertIsNotFocused()
+            ui.onNodeWithTag("card-doc-${matchTarget.id}").assertIsDisplayed()
+            assertEquals(restingBrowser, ui.onNodeWithTag("card-browser").fetchSemanticsNode().boundsInRoot)
+
+            // Re-editing appends at preserved cursor position instead of jumping to index 0
+            ui.onNodeWithTag("card-search-input").performTextInput(matchSuffix)
+            ui.onNodeWithTag("card-search-input").assertTextContains(matchTarget.name)
+            await("card-doc-${matchTarget.id}")
+            ui.onNodeWithTag("card-doc-${matchDocs.first().id}").assertDoesNotExist()
+
+            // Dismiss any active software IME first so simulated IME insets test is deterministic
+            ui.onNodeWithTag("card-search-input").performImeAction()
+            ui.waitForIdle()
+            val sheetDecor = ui.runOnIdle {
+                val activityDecor = ui.activity.window.decorView
+                WindowInspector.getGlobalWindowViews().lastOrNull { it !== activityDecor } ?: activityDecor
+            }
+            ui.waitUntil(10_000) {
+                ui.runOnUiThread { sheetDecor.rootWindowInsets?.isVisible(WindowInsets.Type.ime()) != true }
+            }
+            val originalInsets = ui.runOnIdle { checkNotNull(sheetDecor.rootWindowInsets) }
+            val imeHeight = (sheetDecor.height / 3).coerceAtLeast(120)
+            try {
+                ui.runOnIdle {
+                    sheetDecor.dispatchApplyWindowInsets(
+                        WindowInsets.Builder(originalInsets)
+                            .setInsets(WindowInsets.Type.ime(), Insets.of(0, 0, 0, imeHeight))
+                            .setVisible(WindowInsets.Type.ime(), true)
+                            .build()
+                    )
+                }
+                ui.waitForIdle()
+                val inputBounds = ui.onNodeWithTag("card-search-input").fetchSemanticsNode().boundsInRoot
+                assertTrue("Search input covered by IME: $inputBounds", inputBounds.bottom <= sheetDecor.height - imeHeight + 2f)
+
+                // Priority 1 Back: IME visible only hides IME without exiting search or dismissing sheet
+                instrumentation.sendKeyDownUpSync(android.view.KeyEvent.KEYCODE_BACK)
+                ui.waitForIdle()
+                ui.onNodeWithTag("card-search-input").assertIsDisplayed().assertTextContains(matchTarget.name)
+            } finally {
+                ui.runOnIdle { sheetDecor.dispatchApplyWindowInsets(originalInsets) }
+            }
+            ui.waitForIdle()
+
+            // Priority 3 Back: Search open without IME exits search and restores normal list scroll position
+            instrumentation.sendKeyDownUpSync(android.view.KeyEvent.KEYCODE_BACK)
+            await("card-docs-list")
+            await("card-search-open")
+            ui.onNodeWithTag("card-search-input").assertDoesNotExist()
+            ui.onNodeWithTag("card-doc-${normalTarget.id}").assertIsDisplayed()
+
+            // Priority 4 Back: Normal list dismisses sheet
+            instrumentation.sendKeyDownUpSync(android.view.KeyEvent.KEYCODE_BACK)
+            ui.waitUntil(10_000) { ui.onAllNodesWithTag("card-browser").fetchSemanticsNodes().isEmpty() }
+
+            // Reopening sheet from same document-based S38 session returns directly to initialDocument detail
+            click("card-FRONT")
+            await("card-all-docs")
+            await("card-pick-${pagesByDoc.getValue(entryDoc.id)}")
+            ui.onNodeWithTag("card-search-input").assertDoesNotExist()
+        } finally {
+            if (created.isNotEmpty()) runBlocking { data.documents.deleteDocuments(created.toSet()) }
         }
     }
 

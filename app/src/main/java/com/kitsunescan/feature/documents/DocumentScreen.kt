@@ -2,14 +2,6 @@ package com.kitsunescan.feature.documents
 
 import com.kitsunescan.engine.ai.ProcessingChoice
 import android.app.Activity
-import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.tween
-import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.ui.unit.Constraints
-import androidx.compose.ui.layout.onGloballyPositioned
-import androidx.compose.ui.layout.positionInRoot
-import androidx.compose.ui.input.pointer.PointerEventPass
-import androidx.compose.ui.input.pointer.pointerInput
 import android.graphics.BitmapFactory
 import android.net.Uri
 import androidx.activity.compose.BackHandler
@@ -26,11 +18,6 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.LocalWindowInfo
-import androidx.compose.foundation.text.BasicTextField
-import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.foundation.text.input.TextFieldLineLimits
-import androidx.compose.ui.graphics.SolidColor
-import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.foundation.text.input.rememberTextFieldState
 import androidx.compose.foundation.text.input.clearText
 import androidx.compose.ui.text.TextRange
@@ -878,49 +865,30 @@ fun DocumentScreen(
                                 }
                             }
                         })
-                    else -> SearchTopBarMotion(
+                    else -> SearchBarMotion(
                         open = document == null && searchOpen,
+                        barModifier = Modifier.windowInsetsPadding(TopAppBarDefaults.windowInsets)
+                            .height(TopAppBarDefaults.TopAppBarExpandedHeight)
+                            .padding(horizontal = ScanSpacing.page),
+                        capsuleHeight = 48.dp,
+                        capsuleTag = "home-search-capsule",
+                        label = "Home search",
                         search = {
-                            Row(
-                                Modifier.fillMaxSize().padding(horizontal = 4.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                ScanIconButton(ScanIcon.BACK, stringResource(R.string.back), {
+                            ScanSearchBarContent(
+                                state = searchField,
+                                focusRequester = searchFocus,
+                                onClose = {
                                     searchOpen = false
                                     searchField.clearText()
-                                }, Modifier.testTag("search-close"))
-                                val hint = stringResource(R.string.search)
-                                val style = MaterialTheme.typography.bodyLarge
-                                // Center the line itself. The standard search decoration reserves
-                                // vertical padding for a taller field and clips text at 48dp.
-                                BasicTextField(
-                                    state = searchField,
-                                    modifier = Modifier.weight(1f).fillMaxHeight()
-                                        .focusRequester(searchFocus).testTag("document-search-input")
-                                        .semantics { contentDescription = hint },
-                                    lineLimits = TextFieldLineLimits.SingleLine,
-                                    textStyle = style.copy(color = MaterialTheme.colorScheme.onSurface),
-                                    cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
-                                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-                                    onKeyboardAction = { focusManager.clearFocus() },
-                                    decorator = { inner ->
-                                        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.CenterStart) {
-                                            if (search.isEmpty()) {
-                                                Text(hint, Modifier.testTag("home-search-hint").clearAndSetSemantics {},
-                                                    style = style, color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                                    maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                            }
-                                            Box(Modifier.fillMaxWidth().testTag("home-search-line")) { inner() }
-                                        }
-                                    }
-                                )
-                                if (search.isNotEmpty()) {
-                                    ScanIconButton(ScanIcon.CLOSE, stringResource(R.string.clear_search), {
-                                        searchField.clearText()
-                                    })
-                                }
-                                layoutToggle()
-                            }
+                                },
+                                onClear = { searchField.clearText() },
+                                onSearch = { focusManager.clearFocus() },
+                                closeTag = "search-close",
+                                inputTag = "document-search-input",
+                                hintTag = "home-search-hint",
+                                lineTag = "home-search-line",
+                                trailing = { layoutToggle() }
+                            )
                         }
                     ) { searchAnchor ->
                         ScanTopBar(
@@ -1573,71 +1541,3 @@ private fun HomeToolbar(
     }
 }
 
-/** One capsule for the entire transition and the resting field, centered in the app bar. */
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-private fun SearchTopBarMotion(
-    open: Boolean,
-    search: @Composable () -> Unit,
-    normal: @Composable (Modifier) -> Unit
-) {
-    val progress by animateFloatAsState(
-        if (open) 1f else 0f, tween(if (open) 300 else 250), label = "Home search"
-    )
-    var anchorX by remember { mutableStateOf<Float?>(null) }
-    var originX by remember { mutableFloatStateOf(0f) }
-    val color = MaterialTheme.colorScheme.surfaceContainerHigh
-    // Outgoing controls must not receive taps or duplicate the layout toggle in accessibility.
-    fun layer(active: Boolean) = if (active) Modifier else Modifier
-        .clearAndSetSemantics {}
-        .pointerInput(Unit) {
-            awaitPointerEventScope {
-                while (true) awaitPointerEvent(PointerEventPass.Initial).changes.forEach { it.consume() }
-            }
-        }
-
-    Box(Modifier.fillMaxWidth()) {
-        if (!open || progress < .4f) {
-            Box(layer(!open).graphicsLayer { alpha = (1f - progress / .4f).coerceIn(0f, 1f) }) {
-                normal(Modifier.onGloballyPositioned {
-                    anchorX = it.positionInRoot().x + it.size.width / 2f
-                })
-            }
-        }
-        if (open || progress > 0f) {
-            Box(
-                Modifier.fillMaxWidth().windowInsetsPadding(TopAppBarDefaults.windowInsets)
-                    .height(TopAppBarDefaults.TopAppBarExpandedHeight)
-                    .padding(horizontal = ScanSpacing.page),
-                contentAlignment = Alignment.Center
-            ) {
-                Box(Modifier.fillMaxWidth().height(48.dp).onGloballyPositioned {
-                    originX = it.positionInRoot().x
-                }) {
-                    // Resize the background alone. Text and touch targets always use the final bounds.
-                    Spacer(Modifier.matchParentSize()
-                        .layout { measurable, constraints ->
-                            val t = progress
-                            val w = constraints.maxWidth
-                            val h = constraints.maxHeight
-                            val d = minOf(40.dp.roundToPx(), w, h)
-                            val width = d + ((w - d) * t).roundToInt()
-                            val height = d + ((h - d) * t).roundToInt()
-                            val start = anchorX?.minus(originX) ?: (w / 2f)
-                            val x = ((start - d / 2f) * (1f - t)).roundToInt()
-                            val capsule = measurable.measure(Constraints.fixed(width, height))
-                            layout(w, h) { capsule.place(x, (h - height) / 2) }
-                        }
-                        .graphicsLayer { alpha = (progress / .35f).coerceIn(0f, 1f) }
-                        .background(color, CircleShape)
-                        .testTag("home-search-capsule"))
-                    if (open || progress > .65f) {
-                        Box(layer(open).graphicsLayer {
-                            alpha = ((progress - .65f) / .35f).coerceIn(0f, 1f)
-                        }) { search() }
-                    }
-                }
-            }
-        }
-    }
-}

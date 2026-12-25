@@ -185,4 +185,50 @@ class CardLayoutTest {
         assertFalse(Face("edge",105,100,0).showSizeHint(square))
         assertTrue(Face("outside",10501,10000,0).showSizeHint(square))
     }
+
+    @Test fun cardPickerSearchFiltersCaseInsensitiveTrimmedAndPreservesOrder() {
+        val docs = listOf(
+            com.kitsunescan.core.data.DocumentRow("1", "身份证正反面", 10L, 40L, false),
+            com.kitsunescan.core.data.DocumentRow("2", "Passport Scan", 20L, 30L, false),
+            com.kitsunescan.core.data.DocumentRow("3", "my passport copy", 30L, 20L, false),
+            com.kitsunescan.core.data.DocumentRow("4", "社保卡与身份证", 40L, 10L, false)
+        )
+        assertEquals(docs, filterCardDocuments(docs, ""))
+        assertEquals(docs, filterCardDocuments(docs, "   \t  "))
+        assertEquals(listOf("1", "4"), filterCardDocuments(docs, "身份证").map { it.id })
+        assertEquals(listOf("1", "4"), filterCardDocuments(docs, "  身份证  ").map { it.id })
+        assertEquals(listOf("2", "3"), filterCardDocuments(docs, "PASSPORT").map { it.id })
+        assertEquals(listOf("2", "3"), filterCardDocuments(docs, "  pAsSpOrT ").map { it.id })
+        assertEquals(listOf("2"), filterCardDocuments(docs, "Scan").map { it.id })
+        assertTrue(filterCardDocuments(docs, "驾照").isEmpty())
+        assertTrue(filterCardDocuments(emptyList(), "").isEmpty())
+        assertTrue(filterCardDocuments(emptyList(), "身份证").isEmpty())
+    }
+
+    @Test fun cardPickerSystemBackPriorityOrder() {
+        for (hasDoc in listOf(false, true)) {
+            for (searchOpen in listOf(false, true)) {
+                assertEquals(
+                    CardPickerBackAction.HIDE_IME,
+                    resolveCardPickerBackAction(imeVisible = true, hasSelectedDocument = hasDoc, searchOpen = searchOpen)
+                )
+            }
+        }
+        assertEquals(
+            CardPickerBackAction.RETURN_TO_DOCUMENT_LIST,
+            resolveCardPickerBackAction(imeVisible = false, hasSelectedDocument = true, searchOpen = true)
+        )
+        assertEquals(
+            CardPickerBackAction.RETURN_TO_DOCUMENT_LIST,
+            resolveCardPickerBackAction(imeVisible = false, hasSelectedDocument = true, searchOpen = false)
+        )
+        assertEquals(
+            CardPickerBackAction.EXIT_SEARCH,
+            resolveCardPickerBackAction(imeVisible = false, hasSelectedDocument = false, searchOpen = true)
+        )
+        assertEquals(
+            CardPickerBackAction.DISMISS_SHEET,
+            resolveCardPickerBackAction(imeVisible = false, hasSelectedDocument = false, searchOpen = false)
+        )
+    }
 }
