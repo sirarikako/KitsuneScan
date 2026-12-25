@@ -209,7 +209,16 @@ class DocumentHomeDetailTest {
         val (b, _) = seed("Beta-$unique", 1)
         await("document-$b")
         click("search-open")
-        ui.onNodeWithTag("document-search-input").performTextInput("Alpha-$unique")
+        fun checkSearchLine(tag: String) {
+            val field = ui.onNodeWithTag("document-search-input").fetchSemanticsNode().boundsInRoot
+            val line = ui.onNodeWithTag(tag, useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
+            assertEquals(tag, field.center.y, line.center.y, 1.5f)
+            assertTrue("Clipped search text: $tag", line.height >= with(ui.density) { 20.dp.toPx() } - 1f)
+        }
+        checkSearchLine("home-search-hint")
+        ui.onNodeWithTag("document-search-input").performTextInput("搜索文档")
+        checkSearchLine("home-search-line")
+        ui.onNodeWithTag("document-search-input").performTextReplacement("Alpha-$unique")
         await("document-$a")
         ui.onNodeWithTag("document-$b").assertDoesNotExist()
         click("layout-toggle")

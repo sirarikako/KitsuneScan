@@ -26,6 +26,11 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.LocalWindowInfo
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.text.input.TextFieldLineLimits
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.foundation.text.input.rememberTextFieldState
 import androidx.compose.foundation.text.input.clearText
 import androidx.compose.ui.text.TextRange
@@ -876,19 +881,46 @@ fun DocumentScreen(
                     else -> SearchTopBarMotion(
                         open = document == null && searchOpen,
                         search = {
-                            SearchBarDefaults.InputField(state = searchField,
-                                onSearch = { focusManager.clearFocus() }, expanded = false, onExpandedChange = {},
-                                placeholder = { Text(stringResource(R.string.search)) },
-                                leadingIcon = { ScanIconButton(ScanIcon.BACK, stringResource(R.string.back), { searchOpen = false; searchField.clearText() }, Modifier.testTag("search-close")) },
-                                trailingIcon = {
-                                    Row(verticalAlignment = Alignment.CenterVertically) {
-                                        if (search.isNotEmpty()) {
-                                            ScanIconButton(ScanIcon.CLOSE, stringResource(R.string.clear_search), { searchField.clearText() })
+                            Row(
+                                Modifier.fillMaxSize().padding(horizontal = 4.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                ScanIconButton(ScanIcon.BACK, stringResource(R.string.back), {
+                                    searchOpen = false
+                                    searchField.clearText()
+                                }, Modifier.testTag("search-close"))
+                                val hint = stringResource(R.string.search)
+                                val style = MaterialTheme.typography.bodyLarge
+                                // Center the line itself. The standard search decoration reserves
+                                // vertical padding for a taller field and clips text at 48dp.
+                                BasicTextField(
+                                    state = searchField,
+                                    modifier = Modifier.weight(1f).fillMaxHeight()
+                                        .focusRequester(searchFocus).testTag("document-search-input")
+                                        .semantics { contentDescription = hint },
+                                    lineLimits = TextFieldLineLimits.SingleLine,
+                                    textStyle = style.copy(color = MaterialTheme.colorScheme.onSurface),
+                                    cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+                                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                                    onKeyboardAction = { focusManager.clearFocus() },
+                                    decorator = { inner ->
+                                        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.CenterStart) {
+                                            if (search.isEmpty()) {
+                                                Text(hint, Modifier.testTag("home-search-hint").clearAndSetSemantics {},
+                                                    style = style, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                    maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                            }
+                                            Box(Modifier.fillMaxWidth().testTag("home-search-line")) { inner() }
                                         }
-                                        layoutToggle()
                                     }
-                                },
-                                modifier = Modifier.fillMaxSize().focusRequester(searchFocus).testTag("document-search-input"))
+                                )
+                                if (search.isNotEmpty()) {
+                                    ScanIconButton(ScanIcon.CLOSE, stringResource(R.string.clear_search), {
+                                        searchField.clearText()
+                                    })
+                                }
+                                layoutToggle()
+                            }
                         }
                     ) { searchAnchor ->
                         ScanTopBar(
