@@ -9,6 +9,9 @@ import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
 import androidx.compose.ui.draw.clipToBounds
 import android.app.Activity
+import android.window.OnBackInvokedCallback
+import android.window.OnBackInvokedDispatcher
+import androidx.compose.ui.platform.LocalView
 import android.graphics.Bitmap
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
@@ -466,6 +469,21 @@ private fun CardPicker(data: ScanData, initialDocument: String?, faces: Faces,
     val google = LocalUiPreferences.current.settings.scanner == ScannerChoice.GOOGLE
     ScanSheet(onDismissRequest = dismiss, skipPartiallyExpanded = true) {
         val doc = selected
+        fun showDocuments() {
+            visitedList = true
+            selected = null
+        }
+        // The sheet owns a separate window. Handle back before it starts its dismiss
+        // animation, including while the requested document is still loading.
+        if (doc != null) {
+            val view = LocalView.current
+            DisposableEffect(view) {
+                val dispatcher = view.findOnBackInvokedDispatcher()
+                val callback = OnBackInvokedCallback { showDocuments() }
+                dispatcher?.registerOnBackInvokedCallback(OnBackInvokedDispatcher.PRIORITY_OVERLAY, callback)
+                onDispose { dispatcher?.unregisterOnBackInvokedCallback(callback) }
+            }
+        }
         Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             OutlinedButton(onClick = { capture(if (google) PhotoSource.SCANNER else PhotoSource.CAMERA) },
@@ -543,10 +561,8 @@ private fun CardPicker(data: ScanData, initialDocument: String?, faces: Faces,
                     }
                 } else {
                     Row(Modifier.heightIn(min = 56.dp), verticalAlignment = Alignment.CenterVertically) {
-                        TextButton(enabled = selected == shown.first, onClick = {
-                            visitedList = true
-                            selected = null
-                        }, modifier = Modifier.testTag("card-all-docs")) {
+                        TextButton(enabled = selected == shown.first, onClick = ::showDocuments,
+                            modifier = Modifier.testTag("card-all-docs")) {
                             ScanGlyph(ScanIcon.BACK)
                             Text(stringResource(R.string.card_all_docs))
                         }
