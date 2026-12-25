@@ -2,6 +2,15 @@ package com.kitsunescan.feature.documents
 
 import com.kitsunescan.engine.ai.ProcessingChoice
 import android.app.Activity
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInRoot
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
 import android.graphics.BitmapFactory
 import android.net.Uri
 import androidx.activity.compose.BackHandler
@@ -865,64 +874,70 @@ fun DocumentScreen(
                                 }
                             }
                         })
-                    document == null && searchOpen -> SearchBar(
-                        inputField = {
-                            SearchBarDefaults.InputField(state = searchField,
-                                onSearch = { focusManager.clearFocus() }, expanded = false, onExpandedChange = {},
-                                placeholder = { Text(stringResource(R.string.search)) },
-                                leadingIcon = { ScanIconButton(ScanIcon.BACK, stringResource(R.string.back), { searchOpen = false; searchField.clearText() }, Modifier.testTag("search-close")) },
-                                trailingIcon = {
-                                    Row(verticalAlignment = Alignment.CenterVertically) {
-                                        if (search.isNotEmpty()) {
-                                            ScanIconButton(ScanIcon.CLOSE, stringResource(R.string.clear_search), { searchField.clearText() })
-                                        }
-                                        layoutToggle()
+                    else -> SearchTopBarMotion(
+                        open = document == null && searchOpen,
+                        search = {
+                            SearchBar(
+                                inputField = {
+                                    SearchBarDefaults.InputField(state = searchField,
+                                        onSearch = { focusManager.clearFocus() }, expanded = false, onExpandedChange = {},
+                                        placeholder = { Text(stringResource(R.string.search)) },
+                                        leadingIcon = { ScanIconButton(ScanIcon.BACK, stringResource(R.string.back), { searchOpen = false; searchField.clearText() }, Modifier.testTag("search-close")) },
+                                        trailingIcon = {
+                                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                                if (search.isNotEmpty()) {
+                                                    ScanIconButton(ScanIcon.CLOSE, stringResource(R.string.clear_search), { searchField.clearText() })
+                                                }
+                                                layoutToggle()
+                                            }
+                                        },
+                                        modifier = Modifier.focusRequester(searchFocus).testTag("document-search-input"))
+                                }, expanded = false, onExpandedChange = {},
+                                modifier = Modifier
+                                    .windowInsetsPadding(TopAppBarDefaults.windowInsets)
+                                    .fillMaxWidth()
+                                    .height(TopAppBarDefaults.TopAppBarExpandedHeight)
+                                    .padding(horizontal = ScanSpacing.page)) {}
+                        }
+                    ) { searchAnchor ->
+                        ScanTopBar(
+                            title = {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(ScanSpacing.small)
+                                ) {
+                                    if (document == null) {
+                                        Image(
+                                            painter = painterResource(R.drawable.ic_home_brand_foreground),
+                                            contentDescription = null,
+                                            modifier = Modifier.size(36.dp).testTag("home-brand-icon")
+                                        )
+                                        val title = stringResource(R.string.app_name)
+                                        val localizedHome = title != stringResource(R.string.international_app_name)
+                                        HomeBrandTitle(
+                                            title = title,
+                                            localized = localizedHome,
+                                            modifier = Modifier.testTag("home-brand-title")
+                                        )
+                                    } else {
+                                        Text(document.name, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                     }
-                                },
-                                modifier = Modifier.focusRequester(searchFocus).testTag("document-search-input"))
-                        }, expanded = false, onExpandedChange = {},
-                        modifier = Modifier
-                            .windowInsetsPadding(TopAppBarDefaults.windowInsets)
-                            .fillMaxWidth()
-                            .height(TopAppBarDefaults.TopAppBarExpandedHeight)
-                            .padding(horizontal = ScanSpacing.page)) {}
-                    else -> ScanTopBar(
-                        title = {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(ScanSpacing.small)
-                            ) {
-                                if (document == null) {
-                                    Image(
-                                        painter = painterResource(R.drawable.ic_home_brand_foreground),
-                                        contentDescription = null,
-                                        modifier = Modifier.size(36.dp).testTag("home-brand-icon")
-                                    )
-                                    val title = stringResource(R.string.app_name)
-                                    val localizedHome = title != stringResource(R.string.international_app_name)
-                                    HomeBrandTitle(
-                                        title = title,
-                                        localized = localizedHome,
-                                        modifier = Modifier.testTag("home-brand-title")
-                                    )
-                                } else {
-                                    Text(document.name, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                 }
-                            }
-                        },
-                        navigationIcon = { if (document != null) ScanIconButton(ScanIcon.BACK, stringResource(R.string.back), { vm.select(null) }, Modifier.testTag("document-back"), !blocked) },
-                        actions = {
-                            if (document != null) DocumentMenu(blocked, menuId == document.id, { open -> menuId = document.id.takeIf { open } },
-                                { beginRename(document) }, { askDelete(setOf(document.id), true) },
-                                cards = ::openCards, cardsEnabled = pages.isNotEmpty(),
-                                modifier = Modifier.testTag("document-more"),
-                                size = if (pages.isNotEmpty() && pageInfo.all { it != null }) ({ onlyUnknown = true; sizeOpen = true }) else null)
-                            else {
-                                ScanIconButton(ScanIcon.SEARCH, stringResource(R.string.search), { searchOpen = true }, Modifier.testTag("search-open"), !blocked)
-                                layoutToggle()
-                                ScanIconButton(ScanIcon.SETTINGS, stringResource(R.string.settings), { homeSettings = true }, Modifier.testTag("settings-open"), !blocked)
-                            }
-                        })
+                            },
+                            navigationIcon = { if (document != null) ScanIconButton(ScanIcon.BACK, stringResource(R.string.back), { vm.select(null) }, Modifier.testTag("document-back"), !blocked) },
+                            actions = {
+                                if (document != null) DocumentMenu(blocked, menuId == document.id, { open -> menuId = document.id.takeIf { open } },
+                                    { beginRename(document) }, { askDelete(setOf(document.id), true) },
+                                    cards = ::openCards, cardsEnabled = pages.isNotEmpty(),
+                                    modifier = Modifier.testTag("document-more"),
+                                    size = if (pages.isNotEmpty() && pageInfo.all { it != null }) ({ onlyUnknown = true; sizeOpen = true }) else null)
+                                else {
+                                    ScanIconButton(ScanIcon.SEARCH, stringResource(R.string.search), { searchOpen = true }, searchAnchor.testTag("search-open"), !blocked)
+                                    layoutToggle()
+                                    ScanIconButton(ScanIcon.SETTINGS, stringResource(R.string.settings), { homeSettings = true }, Modifier.testTag("settings-open"), !blocked)
+                                }
+                            })
+                    }
                 }
             },
             snackbarHost = { SnackbarHost(snack) },
@@ -1531,6 +1546,62 @@ private fun HomeToolbar(
             action(R.string.home_import, ScanIcon.IMAGES.drawable, "import-sources", false, onImport)
             action(R.string.home_cards, R.drawable.ic_home_card, "home-cards", false, onCards)
             action(R.string.scan, ScanIcon.SCAN.drawable, "home-scan", true, onScan)
+        }
+    }
+}
+
+/** Keep the two app bars at their natural, identical height. Only the painted capsule grows. */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun SearchTopBarMotion(
+    open: Boolean,
+    search: @Composable () -> Unit,
+    normal: @Composable (Modifier) -> Unit
+) {
+    val progress by animateFloatAsState(
+        if (open) 1f else 0f, tween(if (open) 300 else 250), label = "Home search"
+    )
+    var anchor by remember { mutableStateOf<Offset?>(null) }
+    var origin by remember { mutableStateOf(Offset.Zero) }
+    val color = MaterialTheme.colorScheme.surfaceContainerHigh
+    // Outgoing controls must not receive taps or duplicate the layout toggle in accessibility.
+    fun layer(active: Boolean) = if (active) Modifier else Modifier
+        .clearAndSetSemantics {}
+        .pointerInput(Unit) {
+            awaitPointerEventScope {
+                while (true) awaitPointerEvent(PointerEventPass.Initial).changes.forEach { it.consume() }
+            }
+        }
+
+    Box(Modifier.fillMaxWidth()) {
+        if (!open || progress < .4f) {
+            Box(layer(!open).graphicsLayer { alpha = (1f - progress / .4f).coerceIn(0f, 1f) }) {
+                normal(Modifier.onGloballyPositioned {
+                    anchor = it.positionInRoot() + Offset(it.size.width / 2f, it.size.height / 2f)
+                })
+            }
+        }
+        if (progress > 0f && progress < 1f) {
+            Box(Modifier.matchParentSize().windowInsetsPadding(TopAppBarDefaults.windowInsets)
+                .padding(horizontal = ScanSpacing.page)
+                .onGloballyPositioned { origin = it.positionInRoot() }
+                .drawWithContent {
+                    val t = progress
+                    val start = anchor?.minus(origin) ?: center
+                    val h = minOf(56.dp.toPx(), size.height)
+                    val diameter = minOf(40.dp.toPx(), h)
+                    val width = diameter + (size.width - diameter) * t
+                    val height = diameter + (h - diameter) * t
+                    val x = (start.x - diameter / 2f) * (1f - t)
+                    val y = (start.y - diameter / 2f) * (1f - t) + (size.height - h) / 2f * t
+                    drawRoundRect(color, Offset(x, y), Size(width, height), CornerRadius(height / 2f),
+                        alpha = minOf(t / .35f, (1f - t) / .15f, 1f))
+                })
+        }
+        if (open || progress > .65f) {
+            Box(layer(open).graphicsLayer { alpha = ((progress - .65f) / .35f).coerceIn(0f, 1f) }) {
+                search()
+            }
         }
     }
 }

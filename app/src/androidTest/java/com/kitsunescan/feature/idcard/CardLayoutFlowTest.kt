@@ -146,7 +146,16 @@ class CardLayoutFlowTest {
             click("card-doc-$doc")
             await("card-pick-" + ids.single())
             assertEquals(before, browserBounds())
-            click("card-all-docs")
+            ui.mainClock.autoAdvance = false
+            try {
+                click("card-all-docs")
+                repeat(3) {
+                    ui.mainClock.advanceTimeBy(64)
+                    assertEquals(before, browserBounds())
+                }
+            } finally {
+                ui.mainClock.autoAdvance = true
+            }
             await("card-doc-$doc")
             assertEquals(before, browserBounds())
             click("card-doc-$doc")

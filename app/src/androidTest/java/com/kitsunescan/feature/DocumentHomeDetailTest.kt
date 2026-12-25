@@ -298,10 +298,22 @@ class DocumentHomeDetailTest {
             if (layout == "documents-list") click("layout-toggle")
             await(layout)
             val initial = tags.associateWith { top(it) }
-            click("search-open")
+            fun sampleTransition(button: String) {
+                ui.mainClock.autoAdvance = false
+                try {
+                    ui.onNodeWithTag(button).performClick()
+                    repeat(3) {
+                        ui.mainClock.advanceTimeBy(64)
+                        initial.forEach { (tag, y) -> assertEquals("$layout during $button: $tag", y, top(tag), 1f) }
+                    }
+                } finally {
+                    ui.mainClock.autoAdvance = true
+                }
+            }
+            sampleTransition("search-open")
             await("document-search-input")
             initial.forEach { (tag, y) -> assertEquals("$layout opening search: $tag", y, top(tag), 1f) }
-            click("search-close")
+            sampleTransition("search-close")
             await("search-open")
             initial.forEach { (tag, y) -> assertEquals("$layout closing search: $tag", y, top(tag), 1f) }
         }
