@@ -168,6 +168,7 @@ internal fun CardLayoutScreen(activity: Activity, data: ScanData, session: CardS
     LaunchedEffect(pdfSave.notice) {
         pdfSave.notice?.let { snackbar.showSnackbar(activity.getString(it), withDismissAction = true); pdfSave.notice = null }
     }
+    val spec = session.spec
     var tuning by remember { mutableStateOf<Face?>(null) }
     var options by remember(session) { mutableStateOf(LightingOptions.read(activity)) }
     var lightingError by remember { mutableStateOf<Int?>(null) }
@@ -192,7 +193,6 @@ internal fun CardLayoutScreen(activity: Activity, data: ScanData, session: CardS
         }
     }
     val busy = work.busy
-    val spec = session.spec
     val pending = session.pendingInitial.filterKeys { it == Side.FRONT || spec.doubleSided }
     val initialError = pending.keys.firstNotNullOfOrNull { initialErrors[it] }
     val loadFailure = initialError ?: lightingError ?: replacementError
