@@ -102,7 +102,7 @@ internal class CardPreview private constructor(
     fun draw(canvas: android.graphics.Canvas, face: Face, box: android.graphics.RectF, lines: List<String>) {
         val picture = image ?: return
         submitted = true
-        drawFace(canvas, picture, face, box, lines, fitPreview = true)
+        drawFace(canvas, picture, face, box, lines)
     }
 
     fun release() {
@@ -439,8 +439,7 @@ private fun FaceSlot(spec: CardSpec, side: Side, face: Face?, preview: CardPrevi
                 .minimumInteractiveComponentSize().size(frameWidth, frameHeight)) {
             Box(Modifier.fillMaxSize().testTag("$tag-frame"), contentAlignment = Alignment.Center) {
                 if (preview != null && face != null) {
-                    // Inscribe a rectangle inside the curved outline without clipping source corners.
-                    Canvas(Modifier.fillMaxSize().padding(radius * .35f)) {
+                    Canvas(Modifier.fillMaxSize()) {
                         drawIntoCanvas {
                             preview.draw(it.nativeCanvas, face,
                                 android.graphics.RectF(0f, 0f, size.width, size.height),
