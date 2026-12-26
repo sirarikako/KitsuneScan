@@ -15,6 +15,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextLayoutResult
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.Font
 import androidx.compose.ui.text.font.FontFamily
@@ -40,14 +41,16 @@ internal fun brandHighlightLength(title: String): Int = when {
 }
 
 /**
- * Artistic home top-bar brand title using the subsetted LXGW Marker Gothic typeface,
+ * Shared home and About brand title using the subsetted LXGW Marker Gothic typeface,
  * duotone semantic coloring (primary prefix + onSurface suffix), and a subtle highlighter band beneath the prefix.
  */
 @Composable
-fun HomeBrandTitle(
+fun BrandTitle(
     title: String,
     localized: Boolean,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    style: TextStyle = LocalTextStyle.current.copy(fontSize = if (localized) 22.5.sp else 22.sp),
+    maxLines: Int = 1
 ) {
     val colors = MaterialTheme.colorScheme
     val dark = LocalScanDark.current
@@ -74,44 +77,46 @@ fun HomeBrandTitle(
 
     Text(
         text = styled,
-        style = LocalTextStyle.current.copy(
+        style = style.copy(
             fontFamily = BrandMarkerFontFamily,
-            fontSize = if (localized) 22.5.sp else 22.sp,
             fontWeight = FontWeight.Medium,
             letterSpacing = if (localized) 1.sp else 0.sp
         ),
-        maxLines = 1,
+        maxLines = maxLines,
         overflow = TextOverflow.Ellipsis,
         onTextLayout = { layoutResult = it },
         modifier = modifier.drawBehind {
             val layout = layoutResult ?: return@drawBehind
             if (highlightEnd <= 0 || layout.lineCount <= 0) return@drawBehind
-            val visibleEnd = layout.getLineEnd(0, visibleEnd = true)
-            val endIndex = (highlightEnd - 1).coerceAtMost(visibleEnd - 1)
-            if (endIndex < 0 || endIndex >= layout.layoutInput.text.length) return@drawBehind
+            for (line in 0 until layout.lineCount) {
+                val startIndex = layout.getLineStart(line)
+                if (startIndex >= highlightEnd) break
+                val endIndex = minOf(highlightEnd, layout.getLineEnd(line, visibleEnd = true)) - 1
+                if (endIndex < startIndex) continue
 
-            val firstBox = layout.getBoundingBox(0)
-            val lastBox = layout.getBoundingBox(endIndex)
-            val padStart = 1.dp.toPx()
-            val padEnd = 1.dp.toPx()
-            val left = (minOf(firstBox.left, lastBox.left) - padStart).coerceAtLeast(0f)
-            val right = (maxOf(firstBox.right, lastBox.right) + padEnd).coerceAtMost(size.width)
-            if (right <= left) return@drawBehind
+                val firstBox = layout.getBoundingBox(startIndex)
+                val lastBox = layout.getBoundingBox(endIndex)
+                val padStart = 1.dp.toPx()
+                val padEnd = 1.dp.toPx()
+                val left = (minOf(firstBox.left, lastBox.left) - padStart).coerceAtLeast(0f)
+                val right = (maxOf(firstBox.right, lastBox.right) + padEnd).coerceAtMost(size.width)
+                if (right <= left) continue
 
-            val textHeight = (maxOf(firstBox.bottom, lastBox.bottom) - minOf(firstBox.top, lastBox.top))
-                .coerceAtLeast(1f)
-            val bandHeight = (textHeight * 0.16f).coerceIn(3.dp.toPx(), 5.dp.toPx())
-            val baseline = layout.getLineBaseline(0)
-            val bandTop = (baseline - bandHeight * 0.35f)
-                .coerceIn(0f, (size.height - bandHeight).coerceAtLeast(0f))
-            val radius = bandHeight / 2f
+                val textHeight = (maxOf(firstBox.bottom, lastBox.bottom) - minOf(firstBox.top, lastBox.top))
+                    .coerceAtLeast(1f)
+                val bandHeight = (textHeight * 0.16f).coerceIn(3.dp.toPx(), 5.dp.toPx())
+                val baseline = layout.getLineBaseline(line)
+                val bandTop = (baseline - bandHeight * 0.35f)
+                    .coerceIn(0f, (size.height - bandHeight).coerceAtLeast(0f))
+                val radius = bandHeight / 2f
 
-            drawRoundRect(
-                color = bandColor,
-                topLeft = Offset(left, bandTop),
-                size = Size(right - left, bandHeight),
-                cornerRadius = CornerRadius(radius, radius)
-            )
+                drawRoundRect(
+                    color = bandColor,
+                    topLeft = Offset(left, bandTop),
+                    size = Size(right - left, bandHeight),
+                    cornerRadius = CornerRadius(radius, radius)
+                )
+            }
         }
     )
 }
