@@ -1357,7 +1357,9 @@ class CardLayoutFlowTest {
         }
     }
 
-    @Test fun previewFitsEverySourceEdgeInBothOrientationsWhileOutputStillFillsSlot() {
+    @Test fun previewFillsSlotAndMatchesOutputInBothOrientations() {
+        seed(1)
+        val page = runBlocking { data.documents.outputSnapshots(doc).first() }
         val src = Bitmap.createBitmap(180, 60, Bitmap.Config.ARGB_8888)
         val target = Bitmap.createBitmap(320, 200, Bitmap.Config.ARGB_8888)
         try {
@@ -1365,21 +1367,25 @@ class CardLayoutFlowTest {
             Canvas(src).drawRect(0f, 0f, 20f, 60f, Paint().apply { color = Color.RED })
             val face = Face("landscape", 180, 60)
             val box = RectF(0f, 0f, 320f, 200f)
-            fun render(f: Face, preview: Boolean) {
-                target.eraseColor(Color.WHITE)
-                drawFace(Canvas(target), src, f, box, emptyList(), fitPreview = preview)
+            val preview = CardPreview(page, src)
+            val output = Bitmap.createBitmap(320, 200, Bitmap.Config.ARGB_8888)
+            try {
+                for (f in listOf(face, face.rotate())) {
+                    target.eraseColor(Color.WHITE)
+                    preview.draw(Canvas(target), f, box, emptyList())
+                    drawFace(Canvas(output), src, f, box, emptyList())
+                    assertTrue(target.sameAs(output))
+                    assertEquals(Color.RED, target.getPixel(0, 0))
+                    assertEquals(Color.BLUE, target.getPixel(319, 199))
+                    assertEquals(Color.RED, target.getPixel(5, 4))
+                    assertEquals(Color.BLUE, target.getPixel(313, 195))
+                    assertEquals(Color.BLUE, target.getPixel(160, 40))
+                    assertEquals(Color.BLUE, target.getPixel(120, 100))
+                }
+            } finally {
+                preview.release()
+                output.recycle()
             }
-            render(face, true)
-            assertEquals(Color.WHITE, target.getPixel(160, 40))
-            assertEquals(Color.RED, target.getPixel(5, 50))
-            assertEquals(Color.BLUE, target.getPixel(313, 150))
-            render(face.rotate(), true)
-            assertEquals(Color.WHITE, target.getPixel(120, 100))
-            assertEquals(Color.RED, target.getPixel(130, 4))
-            assertEquals(Color.BLUE, target.getPixel(190, 195))
-            render(face, false)
-            assertEquals(Color.RED, target.getPixel(5, 4))
-            assertEquals(Color.BLUE, target.getPixel(313, 195))
         } finally {
             src.recycle()
             target.recycle()

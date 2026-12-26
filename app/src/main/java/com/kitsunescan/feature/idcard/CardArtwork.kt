@@ -16,8 +16,7 @@ import java.util.zip.CRC32
 import kotlin.math.roundToInt
 
 /** Draw in the same local coordinate space for phone, PNG, PDF and print. */
-internal fun drawFace(canvas: Canvas, bitmap: Bitmap, face: Face, box: RectF, lines: List<String>,
-                      fitPreview: Boolean = false) {
+internal fun drawFace(canvas: Canvas, bitmap: Bitmap, face: Face, box: RectF, lines: List<String>) {
     val checkpoint = canvas.save()
     try {
         canvas.translate(box.centerX(), box.centerY())
@@ -25,11 +24,8 @@ internal fun drawFace(canvas: Canvas, bitmap: Bitmap, face: Face, box: RectF, li
         val h = box.height()
         if (w <= 0 || h <= 0) return
         val horizontal = face.turns % 2 == 0
-        // Only the on-screen frame letterboxes. Physical outputs still use the full slot.
-        val imageW = if (fitPreview) minOf(w, h * face.aspect.toFloat()) else w
-        val imageH = if (fitPreview) minOf(h, w / face.aspect.toFloat()) else h
-        val dx = (if (horizontal) imageW else imageH) / 2
-        val dy = (if (horizontal) imageH else imageW) / 2
+        val dx = (if (horizontal) w else h) / 2
+        val dy = (if (horizontal) h else w) / 2
         canvas.withRotation(90f * face.turns) {
             drawBitmap(bitmap, null, RectF(-dx, -dy, dx, dy),
                 Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG))
@@ -40,7 +36,7 @@ internal fun drawFace(canvas: Canvas, bitmap: Bitmap, face: Face, box: RectF, li
         val ink = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = Color.argb(128, 105, 105, 105)
             textAlign = Paint.Align.CENTER
-            textSize = minOf(imageW, imageH) * .0963f
+            textSize = minOf(w, h) * .0963f
         }
         canvas.rotate(-25f)
         val base = ink.textSize
@@ -49,8 +45,8 @@ internal fun drawFace(canvas: Canvas, bitmap: Bitmap, face: Face, box: RectF, li
         // Bounding box of an axis-aligned text block after rotation by 25 degrees.
         val cos = .9063078f
         val sin = .4226183f
-        val safeWidth = minOf((imageW * .9f - 2 * extentY * sin) / cos,
-            (imageH * .9f - 2 * extentY * cos) / sin, imageW * .8f).coerceAtLeast(0f)
+        val safeWidth = minOf((w * .9f - 2 * extentY * sin) / cos,
+            (h * .9f - 2 * extentY * cos) / sin, w * .8f).coerceAtLeast(0f)
         lines.forEachIndexed { i, line ->
             ink.textSize = base
             ink.textSize *= minOf(1f, safeWidth / ink.measureText(line).coerceAtLeast(.000001f))
