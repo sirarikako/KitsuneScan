@@ -472,6 +472,18 @@ class ExternalShareTest {
             press("retry-external-import")
             awaitTag("paper-mode")
             assertEquals(request.id, vm.selected.value)
+            // After recreation the sheet can enter the semantics tree before its
+            // window receives input. Send the single Back event only once it has focus.
+            var activityRoot: android.view.View? = null
+            opened.onActivity { activityRoot = it.window.decorView }
+            ui.waitUntil(30_000) {
+                ui.runOnUiThread {
+                    android.view.inspector.WindowInspector.getGlobalWindowViews().any {
+                        it !== activityRoot && it.hasWindowFocus() && it.isShown
+                    }
+                }
+            }
+            ui.waitForIdle()
             dismissEditorHandwriting()
             ui.waitUntil(30_000) { !vm.busy.value && vm.externalImports.waiting.value == 0 }
             opened.recreate()
