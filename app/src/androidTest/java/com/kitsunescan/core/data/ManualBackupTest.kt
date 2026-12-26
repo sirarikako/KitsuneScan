@@ -36,6 +36,8 @@ class ManualBackupTest {
 
     @Test fun settingsOnlyPreservesDocumentSizesAndRejectsTruncation() = fixture { context, root, db ->
         val ui = context.getSharedPreferences("scan_ui", 0)
+        val lighting = """{"STRENGTH":63}"""
+        ui.edit().putString("card_lighting_v1", lighting).commit()
         val output = context.getSharedPreferences("output_settings_v1", 0)
         ui.edit().putString("theme_mode", "DARK").putString("secret", "excluded").commit()
         output.edit().putString("size:local", "old").commit()
@@ -57,6 +59,7 @@ class ManualBackupTest {
         assertFalse(ui.contains("theme_mode"))
         pending.install()
         assertEquals("DARK", ui.getString("theme_mode", null))
+        assertEquals(lighting, ui.getString("card_lighting_v1", null))
         assertEquals("new", output.getString("size:local", null))
     }
 

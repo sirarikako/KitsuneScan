@@ -14,7 +14,7 @@ internal class BackupSettings(private val context: Context) {
 
     private fun portable(group: String, key: String, value: Any?): Boolean = when (group) {
         ui -> when (key) {
-            "theme_mode", "color_source", "canvas", "scanner", "mlkit_scanner_mode" -> value is String
+            "card_lighting_v1", "theme_mode", "color_source", "canvas", "scanner", "mlkit_scanner_mode" -> value is String
             "seed", "pdf_dpi", "frost_radius", "frost_opacity" -> value is Int
             "home_grid", "home_sort_by_name" -> value is Boolean
             else -> false
