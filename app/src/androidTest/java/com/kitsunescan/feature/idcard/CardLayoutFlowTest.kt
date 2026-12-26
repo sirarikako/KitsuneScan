@@ -127,6 +127,19 @@ class CardLayoutFlowTest {
         ui.onNodeWithTag("card-$side-label").assertTextEquals(app.getString(R.string.card_page, label, number))
     }
 
+    @Test fun lightingSettingsCanPreviewALocalDocument() {
+        seed(1)
+        click("settings-open")
+        click("settings-lighting")
+        click("lighting-documents")
+        await("card-doc-$doc")
+        ui.onNodeWithTag("card-doc-$doc").assertTextContains(app.getString(R.string.page_count, 1))
+        click("card-doc-$doc")
+        click("card-pick-" + ids.single())
+        await("lighting-preview")
+        click("lighting-done")
+    }
+
     @Test fun homeToolbarCanCombineDocumentsAndReopenEmpty() {
         seed(1)
         await("home-cards")
@@ -753,6 +766,15 @@ class CardLayoutFlowTest {
         await("card-save")
         checkPage(Side.FRONT, 2)
         checkPage(Side.BACK, 3)
+        for (side in Side.entries) {
+            val row = listOf("label", "lighting", "tune", "rotate", "remove").map {
+                ui.onNodeWithTag("card-$side-$it").fetchSemanticsNode().boundsInRoot
+            }
+            row.zipWithNext().forEach { (left, right) ->
+                assertEquals(left.center.y, right.center.y, 1f)
+                assertTrue(left.right <= right.left)
+            }
+        }
         click("card-FRONT-tune")
         ui.onNodeWithTag("lighting-preview").assertExists()
         click("lighting-done")

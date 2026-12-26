@@ -76,7 +76,8 @@ internal fun LightingDialog(data: ScanData?, original: Bitmap? = null, face: Fac
                         TextButton(onClick = { album.launch("image/*") }, enabled = !loading) {
                             Text(stringResource(R.string.photos))
                         }
-                        TextButton(onClick = { picking = true }, enabled = !loading && data != null) {
+                        TextButton(onClick = { picking = true }, enabled = !loading && data != null,
+                            modifier = Modifier.testTag("lighting-documents")) {
                             Text(stringResource(R.string.light_doc))
                         }
                     }

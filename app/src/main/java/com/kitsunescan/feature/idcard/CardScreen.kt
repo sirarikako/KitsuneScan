@@ -454,6 +454,32 @@ internal fun CardLayoutScreen(activity: Activity, data: ScanData, session: CardS
     }
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun LightingToggle(title: String, tag: String, checked: Boolean, enabled: Boolean,
+                           change: (Boolean) -> Unit) {
+    val colors = MaterialTheme.colorScheme
+    TooltipBox(
+        positionProvider = TooltipDefaults.rememberPlainTooltipPositionProvider(),
+        tooltip = { PlainTooltip { Text(stringResource(R.string.light_title)) } },
+        state = rememberTooltipState()
+    ) {
+        IconToggleButton(
+            checked = checked, onCheckedChange = change, enabled = enabled,
+            modifier = Modifier.size(ScanSpacing.touch).testTag("$tag-lighting"),
+            shape = androidx.compose.foundation.shape.CircleShape,
+            colors = IconButtonDefaults.iconToggleButtonColors(
+                contentColor = colors.onSurfaceVariant,
+                checkedContainerColor = colors.primaryContainer,
+                checkedContentColor = colors.onPrimaryContainer
+            )
+        ) {
+            Icon(painterResource(R.drawable.ic_card_sun),
+                stringResource(R.string.card_lighting_description, title))
+        }
+    }
+}
+
 @Composable
 private fun FaceSlot(spec: CardSpec, side: Side, face: Face?, preview: CardPreview?, lines: List<String>,
                      enabled: Boolean, swap: (() -> Unit)?, swapEnabled: Boolean,
@@ -467,7 +493,13 @@ private fun FaceSlot(spec: CardSpec, side: Side, face: Face?, preview: CardPrevi
     }
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
         Text(label, style = MaterialTheme.typography.titleMedium,
+            maxLines = 1, overflow = TextOverflow.Ellipsis,
             modifier = Modifier.weight(1f).testTag("$tag-label"))
+        if (face != null) {
+            LightingToggle(title, tag, face.lightingEnabled, enabled, lighting)
+            ScanIconButton(ScanIcon.SETTINGS, stringResource(R.string.light_title), tune,
+                Modifier.testTag("$tag-tune"), enabled)
+        }
         if (swap != null) IconButton(onClick = swap, enabled = enabled && swapEnabled,
             modifier = Modifier.testTag("card-swap")) {
             Icon(painterResource(R.drawable.ic_card_swap), stringResource(R.string.card_swap))
@@ -476,23 +508,6 @@ private fun FaceSlot(spec: CardSpec, side: Side, face: Face?, preview: CardPrevi
             Modifier.testTag("$tag-rotate"), enabled && face != null)
         ScanIconButton(ScanIcon.CLOSE, stringResource(R.string.card_remove, title), remove,
             Modifier.testTag("$tag-remove"), enabled && face != null)
-    }
-    if (face != null) {
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End,
-            verticalAlignment = Alignment.CenterVertically) {
-            val description = stringResource(R.string.card_lighting_description, title)
-            Row(Modifier.heightIn(min = 48.dp).testTag("$tag-lighting")
-                .semantics { contentDescription = description }
-                .toggleable(face.lightingEnabled, enabled, Role.Checkbox, onValueChange = lighting)
-                .padding(horizontal = 4.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                Checkbox(face.lightingEnabled, onCheckedChange = null, enabled = enabled)
-                Text(stringResource(R.string.card_lighting), style = MaterialTheme.typography.labelLarge)
-            }
-            ScanIconButton(ScanIcon.SETTINGS, stringResource(R.string.light_title), tune,
-                Modifier.testTag("$tag-tune"), enabled)
-        }
     }
     val aspect = spec.size.aspect
     BoxWithConstraints(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {

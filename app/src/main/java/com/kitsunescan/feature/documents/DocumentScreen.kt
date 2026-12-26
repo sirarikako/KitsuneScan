@@ -790,7 +790,9 @@ fun DocumentScreen(
                         onResultConfirmed = { acknowledgeResult(jobId) }
                     )
                 } else if (route == "settings") {
-                    SettingsScreen(activity, handleRootBack = false) { homeSettings = false }
+                    CompositionLocalProvider(LocalDocumentPreviews provides homePreviews) {
+                        SettingsScreen(activity, handleRootBack = false) { homeSettings = false }
+                    }
                 } else {
                     // Keep the outgoing entry intact until its last frame. A recreated
                     // Activity still owns the same session and must retain its images.
