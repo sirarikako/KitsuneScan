@@ -1,0 +1,22 @@
+<resources>
+    <string name="light_title">Smart lighting</string>
+    <string name="light_summary">Adjust shadows and dark detail</string>
+    <string name="light_strength">Strength</string>
+    <string name="light_lift">Maximum lift</string>
+    <string name="light_dim">Maximum dimming</string>
+    <string name="light_threshold">Shadow threshold (lower is more sensitive)</string>
+    <string name="light_grid">Grid density</string>
+    <string name="light_near">Local smoothing radius</string>
+    <string name="light_far">Broad smoothing radius</string>
+    <string name="light_weight">Local weight</string>
+    <string name="light_black">Dark detail protection</string>
+    <string name="light_target">Target brightness percentile</string>
+    <string name="light_advanced">Advanced</string>
+    <string name="light_reset">Reset</string>
+    <string name="light_all">Reset all</string>
+    <string name="light_close">Done</string>
+    <string name="light_doc">Documents</string>
+    <string name="light_hint">Hold to compare · Saved for all faces with lighting on</string>
+    <string name="light_pick">Choose a preview image. Changes save automatically.</string>
+    <string name="light_idle">No correction at these settings</string>
+</resources>

@@ -1,0 +1,22 @@
+<resources>
+    <string name="light_title">智能均光</string>
+    <string name="light_summary">调整阴影补偿和暗部保护</string>
+    <string name="light_strength">均光强度</string>
+    <string name="light_lift">最大提亮幅度</string>
+    <string name="light_dim">最大压暗幅度</string>
+    <string name="light_threshold">阴影检测阈值（越小越敏感）</string>
+    <string name="light_grid">分析网格密度</string>
+    <string name="light_near">小范围平滑半径</string>
+    <string name="light_far">大范围平滑半径</string>
+    <string name="light_weight">局部补偿权重</string>
+    <string name="light_black">暗部保护阈值</string>
+    <string name="light_target">目标亮度分位数</string>
+    <string name="light_advanced">高级参数</string>
+    <string name="light_reset">恢复默认</string>
+    <string name="light_all">全部重置</string>
+    <string name="light_close">完成</string>
+    <string name="light_doc">本地文档</string>
+    <string name="light_hint">按住预览查看原图 · 自动保存到所有启用均光的证件</string>
+    <string name="light_pick">选择图片试调，参数自动保存</string>
+    <string name="light_idle">当前参数下保持原图</string>
+</resources>

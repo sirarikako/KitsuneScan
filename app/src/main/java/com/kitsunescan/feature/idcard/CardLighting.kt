@@ -1,5 +1,6 @@
 package com.kitsunescan.feature.idcard
 
+import com.kitsunescan.feature.idcard.LightControl.*
 import android.graphics.Bitmap
 import android.graphics.Color
 import kotlinx.coroutines.currentCoroutineContext
@@ -10,14 +11,15 @@ import kotlin.math.roundToInt
 /** Small source-coordinate gain field shared by the preview and all output resolutions. */
 internal class CardLighting private constructor(
     private val columns: Int, private val rows: Int, private val target: Int,
-    private val gain: FloatArray
+    private val gain: FloatArray, private val black: Int
 ) {
     companion object {
-        suspend fun estimate(image: Bitmap): CardLighting? {
+        suspend fun estimate(image: Bitmap, options: LightingOptions = LightingOptions()): CardLighting? {
+            if (options[STRENGTH] == 0) return null
             val w = image.width
             val h = image.height
             if (minOf(w, h) < 48) return null
-            val scale = 36f / maxOf(w, h)
+            val scale = options[GRID].toFloat() / maxOf(w, h)
             val nx = (w * scale).roundToInt().coerceAtLeast(3)
             val ny = (h * scale).roundToInt().coerceAtLeast(3)
             val levels = IntArray(nx * ny)
@@ -57,8 +59,8 @@ internal class CardLighting private constructor(
             }
             val valid = levels.filter { it > 0 }.sorted()
             if (valid.size * 2 < levels.size) return null
-            val target = valid[valid.size * 4 / 5]
-            if (target < 135 || target - valid[valid.size / 10] < 10) return null
+            val target = valid[valid.size * options[TARGET] / 100]
+            if (target < 135 || target - valid[valid.size / 10] < options[THRESHOLD]) return null
 
             // Two spatial scales suppress isolated dark details while following broad shadows.
             fun smooth(x: Int, y: Int, radius: Int): Float {
@@ -75,13 +77,17 @@ internal class CardLighting private constructor(
                 }
                 return if (weights == 0) target.toFloat() else sum.toFloat() / weights
             }
+            val weight = options[WEIGHT] / 100f
+            val strength = options[STRENGTH] / 100f
+            val minimum = (100 - options[DIM]) / 100f
+            val maximum = (100 + options[LIFT]) / 100f
             val gains = FloatArray(levels.size) {
                 val x = it % nx
                 val y = it / nx
-                val local = .75f * smooth(x, y, 2) + .25f * smooth(x, y, 6)
-                (1f + .85f * (target / local - 1f)).coerceIn(.94f, 1.48f)
+                val local = weight * smooth(x, y, options[NEAR]) + (1f - weight) * smooth(x, y, options[FAR])
+                (1f + strength * (target / local - 1f)).coerceIn(minimum, maximum)
             }
-            return CardLighting(nx, ny, target, gains)
+            return CardLighting(nx, ny, target, gains, options[BLACK])
         }
     }
 
@@ -112,9 +118,9 @@ internal class CardLighting private constructor(
                     val g = Color.green(p)
                     val b = Color.blue(p)
                     val peak = maxOf(r, g, b)
-                    if (peak <= 40) continue
+                    if (peak <= black) continue
                     // Roll off near black and cap all channels together to avoid hue shifts.
-                    val amount = minOf(1f, (peak - 40) / 60f)
+                    val amount = minOf(1f, (peak - black) / 60f)
                     // The blurred field can straddle a shadow edge. Never lift its bright
                     // side past the estimated substrate level or clip a colour channel.
                     val ceiling = maxOf(1f, target.toFloat() / peak)

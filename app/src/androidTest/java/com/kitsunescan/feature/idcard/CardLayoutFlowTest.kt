@@ -753,6 +753,9 @@ class CardLayoutFlowTest {
         await("card-save")
         checkPage(Side.FRONT, 2)
         checkPage(Side.BACK, 3)
+        click("card-FRONT-tune")
+        ui.onNodeWithTag("lighting-preview").assertExists()
+        click("lighting-done")
         val frontLight = ui.onNodeWithTag("card-FRONT-lighting")
         val backLight = ui.onNodeWithTag("card-BACK-lighting")
         frontLight.assertIsOn().performClick().assertIsOff()
@@ -1808,6 +1811,16 @@ class CardLayoutFlowTest {
         }
     }
 
+    @Test fun lightingControlsClampAndReset() {
+        val defaults = LightingOptions()
+        for (key in LightControl.entries) {
+            assertEquals(key.range.first, defaults.change(key, -1)[key])
+            val high = defaults.change(key, 500)
+            assertEquals(key.range.last, high[key])
+            assertEquals(defaults, high.change(key, key.initial))
+        }
+    }
+
     @Test fun lightingReducesGradientsAndShadowsWithoutChangingSource() = runBlocking {
         val source = Bitmap.createBitmap(360, 200, Bitmap.Config.ARGB_8888)
         try {
@@ -1819,6 +1832,7 @@ class CardLayoutFlowTest {
                     source.setPixel(x, y, Color.rgb(v, v, v))
                 }
                 source.setPixel(150, 90, Color.BLACK)
+                assertNull(CardLighting.estimate(source, LightingOptions().change(LightControl.STRENGTH, 0)))
                 val field = checkNotNull(CardLighting.estimate(source))
                 val result = field.corrected(source)
                 try {

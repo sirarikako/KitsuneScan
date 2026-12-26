@@ -97,16 +97,27 @@ internal class CardPreview private constructor(
             target.initialTurns(photo.width, photo.height)))
 
     private var image: Bitmap? = bitmap
-    private var corrected: Bitmap? = null
+    private var corrected by mutableStateOf<Bitmap?>(null)
+    var applied by mutableStateOf<LightingOptions?>(null)
+        private set
+
+    fun original(): Bitmap {
+        submitted = true
+        return checkNotNull(image)
+    }
     var lighting: CardLighting? = null
         private set
     private var submitted = false
 
-    // Complete before publishing this preview to the session.
-    suspend fun prepareLighting() = withContext(Dispatchers.Default) {
-        val original = checkNotNull(image)
-        lighting = CardLighting.estimate(original)
-        corrected = lighting?.corrected(original)
+    suspend fun prepareLighting(options: LightingOptions = LightingOptions()) {
+        val source = checkNotNull(image)
+        val (field, result) = withContext(Dispatchers.Default) {
+            val next = CardLighting.estimate(source, options)
+            next to next?.corrected(source)
+        }
+        lighting = field
+        corrected = result
+        applied = options
     }
 
     fun draw(canvas: android.graphics.Canvas, face: Face, box: android.graphics.RectF, lines: List<String>) {
@@ -157,13 +168,36 @@ internal fun CardLayoutScreen(activity: Activity, data: ScanData, session: CardS
     LaunchedEffect(pdfSave.notice) {
         pdfSave.notice?.let { snackbar.showSnackbar(activity.getString(it), withDismissAction = true); pdfSave.notice = null }
     }
+    var tuning by remember { mutableStateOf<Face?>(null) }
+    var options by remember(session) { mutableStateOf(LightingOptions.read(activity)) }
+    var lightingError by remember { mutableStateOf<Int?>(null) }
+    val refreshing = session.images.values.any { it.applied != options }
+    LaunchedEffect(session.images, options, attempt) {
+        lightingError = null
+        try {
+            for (preview in session.images.values) {
+                if (preview.applied != options) {
+                    preview.original() // keep the bitmap alive across cancellation and session release
+                    preview.prepareLighting(options)
+                }
+            }
+        } catch (e: CancellationException) { throw e }
+        catch (_: OutOfMemoryError) { lightingError = R.string.card_memory }
+        catch (_: Exception) { lightingError = R.string.preview_failed }
+    }
+    tuning?.let { face ->
+        LightingDialog(data, session.images.getValue(face.id).original(), face, spec) {
+            tuning = null
+            options = LightingOptions.read(activity)
+        }
+    }
     val busy = work.busy
     val spec = session.spec
     val pending = session.pendingInitial.filterKeys { it == Side.FRONT || spec.doubleSided }
     val initialError = pending.keys.firstNotNullOfOrNull { initialErrors[it] }
-    val loadFailure = initialError ?: replacementError
-    val loading = session.request != null || replacing || pending.keys.any { it !in initialErrors }
-    val enabled = !busy && session.request == null && !replacing && pending.isEmpty()
+    val loadFailure = initialError ?: lightingError ?: replacementError
+    val loading = (refreshing && lightingError == null) || session.request != null || replacing || pending.keys.any { it !in initialErrors }
+    val enabled = !busy && (!refreshing || lightingError != null) && session.request == null && !replacing && pending.isEmpty()
     val faces = spec.active(session.faces)
     val scroll = rememberScrollState()
     val focus = LocalFocusManager.current
@@ -196,7 +230,7 @@ internal fun CardLayoutScreen(activity: Activity, data: ScanData, session: CardS
         activeSources.values.any { it.restoration?.actualBackend == "MOCK" } -> R.string.output_mock_error
         else -> null
     }
-    val canOutput = enabled && faces.occupied.isNotEmpty() && warning == null
+    val canOutput = enabled && !refreshing && faces.occupied.isNotEmpty() && warning == null
 
     suspend fun loadFace(id: String, side: Side, selectionSpec: CardSpec, ticket: Int?) {
         var owned: CardPreview? = null
@@ -207,7 +241,7 @@ internal fun CardLayoutScreen(activity: Activity, data: ScanData, session: CardS
                 bitmap.recycle(); throw failure
             }
             owned = preview
-            preview.prepareLighting()
+            preview.prepareLighting(options)
             currentCoroutineContext().ensureActive()
             if (ticket != null && ticket != generation) return
             if (ticket == null && session.pendingInitial[side] != id) return
@@ -323,7 +357,7 @@ internal fun CardLayoutScreen(activity: Activity, data: ScanData, session: CardS
                 .padding(horizontal = ScanSpacing.page).padding(bottom = 24.dp)) {
                 loadFailure?.let {
                     Text(stringResource(it), color = MaterialTheme.colorScheme.error)
-                    if (initialError != null) TextButton(onClick = { attempt++ }) {
+                    if (initialError != null || lightingError != null) TextButton(onClick = { attempt++ }) {
                         Text(stringResource(R.string.retry))
                     }
                 }
@@ -335,6 +369,7 @@ internal fun CardLayoutScreen(activity: Activity, data: ScanData, session: CardS
                         swap = if (side == Side.BACK) ({ session.replace(faces.swap()) }) else null,
                         swapEnabled = faces.occupied.isNotEmpty(),
                         pick = { picking = side },
+                        tune = { tuning = face },
                         lighting = { value ->
                             if (face != null) session.replace(session.faces.put(side, face.copy(lightingEnabled = value)))
                         },
@@ -368,7 +403,7 @@ internal fun CardLayoutScreen(activity: Activity, data: ScanData, session: CardS
                     val bitmap = withContext(Dispatchers.Default) { photo.decode(1024) }
                     val preview = CardPreview(photo, bitmap, spec)
                     try {
-                        preview.prepareLighting()
+                        preview.prepareLighting(options)
                         if (generation != ticket) return@launch
                         session.replace(session.faces.assign(side, preview.face, spec), listOf(preview))
                     } finally {
@@ -422,7 +457,7 @@ internal fun CardLayoutScreen(activity: Activity, data: ScanData, session: CardS
 @Composable
 private fun FaceSlot(spec: CardSpec, side: Side, face: Face?, preview: CardPreview?, lines: List<String>,
                      enabled: Boolean, swap: (() -> Unit)?, swapEnabled: Boolean,
-                     lighting: (Boolean) -> Unit, pick: () -> Unit, rotate: () -> Unit, remove: () -> Unit) {
+                     tune: () -> Unit, lighting: (Boolean) -> Unit, pick: () -> Unit, rotate: () -> Unit, remove: () -> Unit) {
     val tag = "card-" + side.name
     val title = stringResource(spec.name(side))
     val label = when {
@@ -433,7 +468,18 @@ private fun FaceSlot(spec: CardSpec, side: Side, face: Face?, preview: CardPrevi
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
         Text(label, style = MaterialTheme.typography.titleMedium,
             modifier = Modifier.weight(1f).testTag("$tag-label"))
-        if (face != null) {
+        if (swap != null) IconButton(onClick = swap, enabled = enabled && swapEnabled,
+            modifier = Modifier.testTag("card-swap")) {
+            Icon(painterResource(R.drawable.ic_card_swap), stringResource(R.string.card_swap))
+        }
+        ScanIconButton(ScanIcon.ROTATE, stringResource(R.string.card_rotate, title), rotate,
+            Modifier.testTag("$tag-rotate"), enabled && face != null)
+        ScanIconButton(ScanIcon.CLOSE, stringResource(R.string.card_remove, title), remove,
+            Modifier.testTag("$tag-remove"), enabled && face != null)
+    }
+    if (face != null) {
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End,
+            verticalAlignment = Alignment.CenterVertically) {
             val description = stringResource(R.string.card_lighting_description, title)
             Row(Modifier.heightIn(min = 48.dp).testTag("$tag-lighting")
                 .semantics { contentDescription = description }
@@ -444,15 +490,9 @@ private fun FaceSlot(spec: CardSpec, side: Side, face: Face?, preview: CardPrevi
                 Checkbox(face.lightingEnabled, onCheckedChange = null, enabled = enabled)
                 Text(stringResource(R.string.card_lighting), style = MaterialTheme.typography.labelLarge)
             }
+            ScanIconButton(ScanIcon.SETTINGS, stringResource(R.string.light_title), tune,
+                Modifier.testTag("$tag-tune"), enabled)
         }
-        if (swap != null) IconButton(onClick = swap, enabled = enabled && swapEnabled,
-            modifier = Modifier.testTag("card-swap")) {
-            Icon(painterResource(R.drawable.ic_card_swap), stringResource(R.string.card_swap))
-        }
-        ScanIconButton(ScanIcon.ROTATE, stringResource(R.string.card_rotate, title), rotate,
-            Modifier.testTag("$tag-rotate"), enabled && face != null)
-        ScanIconButton(ScanIcon.CLOSE, stringResource(R.string.card_remove, title), remove,
-            Modifier.testTag("$tag-remove"), enabled && face != null)
     }
     val aspect = spec.size.aspect
     BoxWithConstraints(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
@@ -558,8 +598,8 @@ internal fun resolveCardDetailTitle(
 }
 
 @Composable
-private fun CardPicker(data: ScanData, initialDocument: String?, faces: Faces,
-                       dismiss: () -> Unit, capture: (PhotoSource) -> Unit, choose: (PageRow) -> Unit) {
+internal fun CardPicker(data: ScanData, initialDocument: String?, faces: Faces,
+                       dismiss: () -> Unit, capture: ((PhotoSource) -> Unit)?, choose: (PageRow) -> Unit) {
     var selected by remember { mutableStateOf(initialDocument) }
     // Keep the list alive across drill-downs, including its scroll offset. Room's
     // initial null means "not loaded", never a zero-height list or grid.
@@ -625,7 +665,7 @@ private fun CardPicker(data: ScanData, initialDocument: String?, faces: Faces,
             requestSearchFocus = false
             focusManager.clearFocus()
             hideIme()
-            capture(source)
+            capture?.invoke(source)
         }
         val handleBack by rememberUpdatedState {
             val imeVisible = composeImeVisible ||
@@ -647,23 +687,25 @@ private fun CardPicker(data: ScanData, initialDocument: String?, faces: Faces,
                 onDispose { dispatcher?.unregisterOnBackInvokedCallback(callback) }
             }
         }
-        Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp),
-            horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            OutlinedButton(onClick = { startCapture(if (google) PhotoSource.SCANNER else PhotoSource.CAMERA) },
-                modifier = Modifier.weight(1f).testTag("card-capture")) {
-                ScanGlyph(if (google) ScanIcon.SCAN else ScanIcon.CAMERA)
-                Spacer(Modifier.width(6.dp))
-                Text(stringResource(if (google) R.string.scan else R.string.card_capture))
+        if (capture != null) {
+            Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedButton(onClick = { startCapture(if (google) PhotoSource.SCANNER else PhotoSource.CAMERA) },
+                    modifier = Modifier.weight(1f).testTag("card-capture")) {
+                    ScanGlyph(if (google) ScanIcon.SCAN else ScanIcon.CAMERA)
+                    Spacer(Modifier.width(6.dp))
+                    Text(stringResource(if (google) R.string.scan else R.string.card_capture))
+                }
+                OutlinedButton(onClick = { startCapture(PhotoSource.ALBUM) },
+                    modifier = Modifier.weight(1f).testTag("card-album")) {
+                    ScanGlyph(ScanIcon.IMAGES)
+                    Spacer(Modifier.width(6.dp))
+                    Text(stringResource(R.string.photos))
+                }
             }
-            OutlinedButton(onClick = { startCapture(PhotoSource.ALBUM) },
-                modifier = Modifier.weight(1f).testTag("card-album")) {
-                ScanGlyph(ScanIcon.IMAGES)
-                Spacer(Modifier.width(6.dp))
-                Text(stringResource(R.string.photos))
-            }
+            Text(stringResource(R.string.card_session_only), style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(horizontal = 16.dp))
         }
-        Text(stringResource(R.string.card_session_only), style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(horizontal = 16.dp))
         val detail = doc?.let { previews?.forDetail(data, it) }
         val pages = detail?.detail?.value?.pages
         // Stable sheet anchors: switching between a single page and a long

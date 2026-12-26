@@ -155,6 +155,10 @@ private fun SettingsDestination(
 ) {
     val prefs = LocalUiPreferences.current
     val settings = prefs.settings
+    var tuneLighting by remember { mutableStateOf(false) }
+    if (tuneLighting) {
+        com.kitsunescan.feature.idcard.LightingDialog(scanData) { tuneLighting = false }
+    }
     val modelPage = page == SettingsPage.MODELS || page == SettingsPage.MODEL_DETAIL
     Scaffold(
         containerColor = if (modelPage) MaterialTheme.colorScheme.background else MaterialTheme.colorScheme.surface,
@@ -221,6 +225,13 @@ private fun SettingsDestination(
                                 SettingsLink(stringResource(R.string.output_calibration),
                                     { navigate(SettingsPage.CALIBRATION) }, Modifier.testTag("output-calibration-entry"),
                                     stringResource(R.string.settings_print_summary), icon = ScanIcon.PRINT)
+                            }
+                        }
+                        SettingsSection(stringResource(R.string.card_layout_title)) {
+                            item {
+                                SettingsLink(stringResource(R.string.light_title),
+                                    { tuneLighting = true }, Modifier.testTag("settings-lighting"),
+                                    stringResource(R.string.light_summary), icon = ScanIcon.IMAGES)
                             }
                         }
                         SettingsSection(stringResource(R.string.settings_other)) {
