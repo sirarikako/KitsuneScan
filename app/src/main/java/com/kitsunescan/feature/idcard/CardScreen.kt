@@ -169,8 +169,7 @@ internal fun CardLayoutScreen(activity: Activity, data: ScanData, session: CardS
         pdfSave.notice?.let { snackbar.showSnackbar(activity.getString(it), withDismissAction = true); pdfSave.notice = null }
     }
     val spec = session.spec
-    var tuning by remember { mutableStateOf<Face?>(null) }
-    var options by remember(session) { mutableStateOf(LightingOptions.read(activity)) }
+    val options = remember(session) { LightingOptions.read(activity) }
     var lightingError by remember { mutableStateOf<Int?>(null) }
     val refreshing = session.images.values.any { it.applied != options }
     LaunchedEffect(session.images, options, attempt) {
@@ -185,12 +184,6 @@ internal fun CardLayoutScreen(activity: Activity, data: ScanData, session: CardS
         } catch (e: CancellationException) { throw e }
         catch (_: OutOfMemoryError) { lightingError = R.string.card_memory }
         catch (_: Exception) { lightingError = R.string.preview_failed }
-    }
-    tuning?.let { face ->
-        LightingDialog(data, session.images.getValue(face.id).original(), face, spec) {
-            tuning = null
-            options = LightingOptions.read(activity)
-        }
     }
     val busy = work.busy
     val pending = session.pendingInitial.filterKeys { it == Side.FRONT || spec.doubleSided }
@@ -369,7 +362,6 @@ internal fun CardLayoutScreen(activity: Activity, data: ScanData, session: CardS
                         swap = if (side == Side.BACK) ({ session.replace(faces.swap()) }) else null,
                         swapEnabled = faces.occupied.isNotEmpty(),
                         pick = { picking = side },
-                        tune = { tuning = face },
                         lighting = { value ->
                             if (face != null) session.replace(session.faces.put(side, face.copy(lightingEnabled = value)))
                         },
@@ -469,9 +461,10 @@ private fun LightingToggle(title: String, tag: String, checked: Boolean, enabled
             modifier = Modifier.size(ScanSpacing.touch).testTag("$tag-lighting"),
             shape = androidx.compose.foundation.shape.CircleShape,
             colors = IconButtonDefaults.iconToggleButtonColors(
+                containerColor = androidx.compose.ui.graphics.Color.Transparent,
+                checkedContainerColor = androidx.compose.ui.graphics.Color.Transparent,
                 contentColor = colors.onSurfaceVariant,
-                checkedContainerColor = colors.primaryContainer,
-                checkedContentColor = colors.onPrimaryContainer
+                checkedContentColor = colors.primary
             )
         ) {
             Icon(painterResource(R.drawable.ic_card_sun),
@@ -483,7 +476,7 @@ private fun LightingToggle(title: String, tag: String, checked: Boolean, enabled
 @Composable
 private fun FaceSlot(spec: CardSpec, side: Side, face: Face?, preview: CardPreview?, lines: List<String>,
                      enabled: Boolean, swap: (() -> Unit)?, swapEnabled: Boolean,
-                     tune: () -> Unit, lighting: (Boolean) -> Unit, pick: () -> Unit, rotate: () -> Unit, remove: () -> Unit) {
+                     lighting: (Boolean) -> Unit, pick: () -> Unit, rotate: () -> Unit, remove: () -> Unit) {
     val tag = "card-" + side.name
     val title = stringResource(spec.name(side))
     val label = when {
@@ -495,15 +488,11 @@ private fun FaceSlot(spec: CardSpec, side: Side, face: Face?, preview: CardPrevi
         Text(label, style = MaterialTheme.typography.titleMedium,
             maxLines = 1, overflow = TextOverflow.Ellipsis,
             modifier = Modifier.weight(1f).testTag("$tag-label"))
-        if (face != null) {
-            LightingToggle(title, tag, face.lightingEnabled, enabled, lighting)
-            ScanIconButton(ScanIcon.SETTINGS, stringResource(R.string.light_title), tune,
-                Modifier.testTag("$tag-tune"), enabled)
-        }
         if (swap != null) IconButton(onClick = swap, enabled = enabled && swapEnabled,
             modifier = Modifier.testTag("card-swap")) {
             Icon(painterResource(R.drawable.ic_card_swap), stringResource(R.string.card_swap))
         }
+        if (face != null) LightingToggle(title, tag, face.lightingEnabled, enabled, lighting)
         ScanIconButton(ScanIcon.ROTATE, stringResource(R.string.card_rotate, title), rotate,
             Modifier.testTag("$tag-rotate"), enabled && face != null)
         ScanIconButton(ScanIcon.CLOSE, stringResource(R.string.card_remove, title), remove,

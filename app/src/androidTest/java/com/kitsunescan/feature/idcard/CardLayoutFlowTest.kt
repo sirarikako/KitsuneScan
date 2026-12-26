@@ -767,26 +767,25 @@ class CardLayoutFlowTest {
         checkPage(Side.FRONT, 2)
         checkPage(Side.BACK, 3)
         for (side in Side.entries) {
-            val row = listOf("label", "lighting", "tune", "rotate", "remove").map {
-                ui.onNodeWithTag("card-$side-$it").fetchSemanticsNode().boundsInRoot
+            ui.onNodeWithTag("card-$side-tune").assertDoesNotExist()
+            val row = buildList {
+                add("card-$side-label")
+                if (side == Side.BACK) add("card-swap")
+                add("card-$side-lighting")
+                add("card-$side-rotate")
+                add("card-$side-remove")
+            }.map {
+                ui.onNodeWithTag(it).fetchSemanticsNode().boundsInRoot
             }
             row.zipWithNext().forEach { (left, right) ->
                 assertEquals(left.center.y, right.center.y, 1f)
                 assertTrue(left.right <= right.left)
             }
         }
-        click("card-FRONT-tune")
-        ui.onNodeWithTag("lighting-preview").assertExists()
-        click("lighting-done")
         val frontLight = ui.onNodeWithTag("card-FRONT-lighting")
         val backLight = ui.onNodeWithTag("card-BACK-lighting")
         frontLight.assertIsOn().performClick().assertIsOff()
         backLight.assertIsOn()
-        val swap = ui.onNodeWithTag("card-swap").fetchSemanticsNode().boundsInRoot
-        val rotate = ui.onNodeWithTag("card-BACK-rotate").fetchSemanticsNode().boundsInRoot
-        val remove = ui.onNodeWithTag("card-BACK-remove").fetchSemanticsNode().boundsInRoot
-        assertEquals(rotate.center.y, swap.center.y, 1f)
-        assertTrue(swap.right <= rotate.left && rotate.right <= remove.left)
         fun frameSize(side: Side) = ui.onNodeWithTag("card-$side").fetchSemanticsNode().size
         val originalSize = frameSize(Side.FRONT)
         assertEquals(originalSize.height * identityCard.aspect, originalSize.width.toDouble(), 1.0)
