@@ -11,6 +11,8 @@ import android.net.Uri
 import android.os.Bundle
 import android.os.ParcelFileDescriptor
 import android.view.KeyEvent
+import android.view.inspector.WindowInspector
+import androidx.activity.findViewTreeOnBackPressedDispatcherOwner
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.v2.createEmptyComposeRule
@@ -165,7 +167,24 @@ class ExternalShareTest {
     }
 
     private fun dismissEditorHandwriting() {
-        back()
+        // These tests exercise import handoff. Target the focused sheet directly, as
+        // in PostScanHandoffTest, so system overlays cannot consume our Back event.
+        var activityRoot: android.view.View? = null
+        checkNotNull(scenario).onActivity { activityRoot = it.window.decorView }
+        ui.waitUntil(30_000) {
+            ui.runOnUiThread {
+                WindowInspector.getGlobalWindowViews().any {
+                    it !== activityRoot && it.hasWindowFocus() && it.isShown
+                }
+            }
+        }
+        ui.runOnIdle {
+            val sheet = WindowInspector.getGlobalWindowViews().single {
+                it !== activityRoot && it.hasWindowFocus() && it.isShown
+            }
+            checkNotNull(sheet.findViewTreeOnBackPressedDispatcherOwner())
+                .onBackPressedDispatcher.onBackPressed()
+        }
         ui.waitUntil(30_000) {
             ui.onAllNodesWithTag("paper-mode").fetchSemanticsNodes().isEmpty()
         }
@@ -472,20 +491,6 @@ class ExternalShareTest {
             press("retry-external-import")
             awaitTag("paper-mode")
             assertEquals(request.id, vm.selected.value)
-            // After recreation the sheet can have focus before its entrance finishes.
-            // Wait for the visible control to settle before injecting the single Back key.
-            val paper = ui.onNodeWithTag("paper-mode")
-            var lastTop: Float? = null
-            var stableSince = 0L
-            ui.waitUntil(30_000) {
-                val top = if (paper.isDisplayed()) paper.fetchSemanticsNode().boundsInWindow.top else null
-                val now = android.os.SystemClock.uptimeMillis()
-                if (top == null || top != lastTop) {
-                    lastTop = top
-                    stableSince = now
-                }
-                top != null && now - stableSince >= 500L
-            }
             dismissEditorHandwriting()
             ui.waitUntil(30_000) { !vm.busy.value && vm.externalImports.waiting.value == 0 }
             opened.recreate()
