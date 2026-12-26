@@ -1,0 +1,23 @@
+<resources>
+    <string name="backup_title">Backup and restore</string>
+    <string name="backup_summary">Save settings alone or include documents</string>
+    <string name="backup_manual">Manual backup</string>
+    <string name="backup_settings">Settings only</string>
+    <string name="backup_settings_info">Appearance, language, scanning, AI and print settings</string>
+    <string name="backup_full">Settings and documents</string>
+    <string name="backup_full_info">Includes originals, PDFs, page sizes and edit history</string>
+    <string name="backup_open">Restore from a backup</string>
+    <string name="backup_open_info">Choose a ZIP file to verify before confirming</string>
+    <string name="backup_notice">Backups are unencrypted. Keep them private. Model files and caches are excluded. Allow about twice the backup size in free space for restore.</string>
+    <string name="backup_writing">Creating backup…</string>
+    <string name="backup_checking">Verifying backup…</string>
+    <string name="backup_installing">Restoring…</string>
+    <string name="backup_failed">Backup failed. Check storage and originals. Discard the incomplete file.</string>
+    <string name="backup_invalid">Cannot verify backup. Check the file and free space.</string>
+    <string name="backup_install_failed">Restore failed. Check available space.</string>
+    <string name="backup_saved">Backup saved</string>
+    <string name="backup_restored">Restore complete</string>
+    <string name="backup_confirm_full">Replace current settings and add %1$d document(s)? Existing documents will be kept. Repeating this creates duplicates.</string>
+    <string name="backup_confirm_settings">Replace current settings? Local documents and their sizes will stay unchanged.</string>
+    <string name="backup_restore">Restore</string>
+</resources>
