@@ -753,6 +753,10 @@ class CardLayoutFlowTest {
         await("card-save")
         checkPage(Side.FRONT, 2)
         checkPage(Side.BACK, 3)
+        val frontLight = ui.onNodeWithTag("card-FRONT-lighting")
+        val backLight = ui.onNodeWithTag("card-BACK-lighting")
+        frontLight.assertIsOn().performClick().assertIsOff()
+        backLight.assertIsOn()
         val swap = ui.onNodeWithTag("card-swap").fetchSemanticsNode().boundsInRoot
         val rotate = ui.onNodeWithTag("card-BACK-rotate").fetchSemanticsNode().boundsInRoot
         val remove = ui.onNodeWithTag("card-BACK-remove").fetchSemanticsNode().boundsInRoot
@@ -771,6 +775,8 @@ class CardLayoutFlowTest {
         click("card-swap")
         checkPage(Side.FRONT, 3)
         checkPage(Side.BACK, 2)
+        frontLight.assertIsOn()
+        backLight.assertIsOff()
         ui.onNodeWithTag("card-FRONT-hint").assertDoesNotExist()
         ui.onNodeWithTag("card-BACK-hint").assertExists()
         click("card-BACK-rotate")
@@ -1800,5 +1806,31 @@ class CardLayoutFlowTest {
             // Both charts, including portrait input 2, have the fiducial at top left.
             assertTrue(Color.red(bmp.getPixel(rasterPixels(64.2), rasterPixels(top + 2))) < 80)
         }
+    }
+
+    @Test fun lightingReducesGradientsAndShadowsWithoutChangingSource() = runBlocking {
+        val source = Bitmap.createBitmap(360, 200, Bitmap.Config.ARGB_8888)
+        try {
+            source.eraseColor(Color.LTGRAY)
+            assertNull(CardLighting.estimate(source))
+            for (shadow in listOf(false, true)) {
+                for (y in 0 until 200) for (x in 0 until 360) {
+                    val v = if (!shadow) 140 + x / 4 else if (x in 100..230) 145 else 225
+                    source.setPixel(x, y, Color.rgb(v, v, v))
+                }
+                source.setPixel(150, 90, Color.BLACK)
+                val field = checkNotNull(CardLighting.estimate(source))
+                val result = field.corrected(source)
+                try {
+                    val dark = if (shadow) 160 else 25
+                    fun gap(b: Bitmap) = kotlin.math.abs(Color.red(b.getPixel(330, 100)) -
+                        Color.red(b.getPixel(dark, 100)))
+                    assertTrue(gap(result) < gap(source) / 2)
+                    if (shadow) assertEquals(225, Color.red(result.getPixel(99, 100)))
+                    assertEquals(Color.BLACK, result.getPixel(150, 90))
+                    assertEquals(if (shadow) 145 else 146, Color.red(source.getPixel(dark, 100)))
+                } finally { result.recycle() }
+            }
+        } finally { source.recycle() }
     }
 }

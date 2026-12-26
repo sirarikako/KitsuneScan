@@ -93,11 +93,14 @@ internal class CardArtwork(private val renderer: PageRenderer, val plan: CardPla
             val image = photos[face.id]?.decode(plan.detailEdge(face))
                 ?: renderer.render(sources.getValue(face.id),
                 RenderSpec(maxEdge = plan.detailEdge(face)))
+            var corrected: Bitmap? = null
             try {
                 currentCoroutineContext().ensureActive()
-                drawFace(canvas, image, face, RectF(convert(mm.left), convert(mm.top),
+                if (face.lightingEnabled) corrected = plan.lighting[face.id]?.corrected(image)
+                drawFace(canvas, corrected ?: image, face, RectF(convert(mm.left), convert(mm.top),
                     convert(mm.right), convert(mm.bottom)), plan.lines, cornerFraction)
             } finally {
+                corrected?.recycle()
                 image.recycle()
             }
         }

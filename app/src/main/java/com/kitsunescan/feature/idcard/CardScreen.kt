@@ -97,16 +97,30 @@ internal class CardPreview private constructor(
             target.initialTurns(photo.width, photo.height)))
 
     private var image: Bitmap? = bitmap
+    private var corrected: Bitmap? = null
+    var lighting: CardLighting? = null
+        private set
     private var submitted = false
+
+    // Complete before publishing this preview to the session.
+    suspend fun prepareLighting() = withContext(Dispatchers.Default) {
+        val original = checkNotNull(image)
+        lighting = CardLighting.estimate(original)
+        corrected = lighting?.corrected(original)
+    }
 
     fun draw(canvas: android.graphics.Canvas, face: Face, box: android.graphics.RectF, lines: List<String>) {
         val picture = image ?: return
         submitted = true
-        drawFace(canvas, picture, face, box, lines)
+        drawFace(canvas, if (face.lightingEnabled) corrected ?: picture else picture, face, box, lines)
     }
 
     fun release() {
-        if (!submitted) image?.recycle()
+        if (!submitted) {
+            image?.recycle()
+            corrected?.recycle()
+        }
+        corrected = null
         image = null
     }
 }
@@ -193,6 +207,7 @@ internal fun CardLayoutScreen(activity: Activity, data: ScanData, session: CardS
                 bitmap.recycle(); throw failure
             }
             owned = preview
+            preview.prepareLighting()
             currentCoroutineContext().ensureActive()
             if (ticket != null && ticket != generation) return
             if (ticket == null && session.pendingInitial[side] != id) return
@@ -226,7 +241,8 @@ internal fun CardLayoutScreen(activity: Activity, data: ScanData, session: CardS
 
     fun deliver(action: CardAction, saveFile: Boolean = false) {
         if (work.busy || !canOutput) return
-        val actual = plan.copy(lines = mark.lines(LocalDate.now()))
+        val actual = plan.copy(lines = mark.lines(LocalDate.now()),
+            lighting = visible.mapNotNull { item -> item.lighting?.let { item.face.id to it } }.toMap())
         val selected = activeSources
         if (saveFile) {
             pdfSave.prepare(data, actual, selected, photos)
@@ -319,6 +335,9 @@ internal fun CardLayoutScreen(activity: Activity, data: ScanData, session: CardS
                         swap = if (side == Side.BACK) ({ session.replace(faces.swap()) }) else null,
                         swapEnabled = faces.occupied.isNotEmpty(),
                         pick = { picking = side },
+                        lighting = { value ->
+                            if (face != null) session.replace(session.faces.put(side, face.copy(lightingEnabled = value)))
+                        },
                         rotate = { if (face != null) session.replace(session.faces.put(side, face.rotate())) },
                         remove = { session.replace(session.faces.put(side, null)); replacementError = null })
                 }
@@ -348,9 +367,13 @@ internal fun CardLayoutScreen(activity: Activity, data: ScanData, session: CardS
                     }
                     val bitmap = withContext(Dispatchers.Default) { photo.decode(1024) }
                     val preview = CardPreview(photo, bitmap, spec)
-                    if (generation == ticket) {
+                    try {
+                        preview.prepareLighting()
+                        if (generation != ticket) return@launch
                         session.replace(session.faces.assign(side, preview.face, spec), listOf(preview))
-                    } else preview.release()
+                    } finally {
+                        if (session.images[photo.id] !== preview) preview.release()
+                    }
                 } catch (e: CancellationException) { throw e }
                 catch (_: OutOfMemoryError) { replacementError = R.string.card_memory }
                 catch (_: Exception) { replacementError = R.string.preview_failed }
@@ -399,7 +422,7 @@ internal fun CardLayoutScreen(activity: Activity, data: ScanData, session: CardS
 @Composable
 private fun FaceSlot(spec: CardSpec, side: Side, face: Face?, preview: CardPreview?, lines: List<String>,
                      enabled: Boolean, swap: (() -> Unit)?, swapEnabled: Boolean,
-                     pick: () -> Unit, rotate: () -> Unit, remove: () -> Unit) {
+                     lighting: (Boolean) -> Unit, pick: () -> Unit, rotate: () -> Unit, remove: () -> Unit) {
     val tag = "card-" + side.name
     val title = stringResource(spec.name(side))
     val label = when {
@@ -410,6 +433,18 @@ private fun FaceSlot(spec: CardSpec, side: Side, face: Face?, preview: CardPrevi
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
         Text(label, style = MaterialTheme.typography.titleMedium,
             modifier = Modifier.weight(1f).testTag("$tag-label"))
+        if (face != null) {
+            val description = stringResource(R.string.card_lighting_description, title)
+            Row(Modifier.heightIn(min = 48.dp).testTag("$tag-lighting")
+                .semantics { contentDescription = description }
+                .toggleable(face.lightingEnabled, enabled, Role.Checkbox, onValueChange = lighting)
+                .padding(horizontal = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                Checkbox(face.lightingEnabled, onCheckedChange = null, enabled = enabled)
+                Text(stringResource(R.string.card_lighting), style = MaterialTheme.typography.labelLarge)
+            }
+        }
         if (swap != null) IconButton(onClick = swap, enabled = enabled && swapEnabled,
             modifier = Modifier.testTag("card-swap")) {
             Icon(painterResource(R.drawable.ic_card_swap), stringResource(R.string.card_swap))

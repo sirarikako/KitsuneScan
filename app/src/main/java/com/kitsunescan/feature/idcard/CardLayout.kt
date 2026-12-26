@@ -11,7 +11,8 @@ internal fun rasterPixels(mm: Double) = (mm * CARD_DPI / 25.4).roundToInt()
 internal enum class Side { FRONT, BACK }
 
 internal data class Face(val id: String, val width: Int, val height: Int,
-                         val turns: Int = if (height > width) 1 else 0) {
+                         val turns: Int = if (height > width) 1 else 0,
+                         val lightingEnabled: Boolean = true) {
     init { require(width > 0 && height > 0 && turns in 0..3) }
 
     fun rotate() = copy(turns = (turns + 1) % 4)
@@ -51,7 +52,8 @@ internal data class Mark(val date: Boolean = false,
 
 /** One physical model for export and printer validation. Empty slots never collapse. */
 internal data class CardPlan(val faces: Faces, val paper: MmSize, val lines: List<String>,
-                            val spec: CardSpec = CardType.ID.resolve()) {
+                            val spec: CardSpec = CardType.ID.resolve(),
+                            val lighting: Map<String, CardLighting> = emptyMap()) {
     val activeFaces = spec.active(faces)
     private val slotSize = spec.size
     private val occupiedHeight = if (spec.doubleSided) slotSize.height * 2 + CARD_GAP_MM else slotSize.height
