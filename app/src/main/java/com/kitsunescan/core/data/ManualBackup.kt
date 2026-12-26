@@ -34,10 +34,13 @@ private fun InputStream.transferChecked(out: OutputStream, limit: Long): String 
 }
 
 /** Call on IO. No Room lock is held during provider access or large asset transfers. */
+internal enum class RestoreMode { APPEND, REPLACE }
+
 internal class ManualBackup(
     private val context: Context,
     private val db: ScanDatabase,
     private val root: File = File(context.filesDir, "scan-data"),
+    private val repository: DocumentRepository = DocumentRepository(db),
     private val progress: (Int, Int) -> Unit = { _, _ -> }
 ) {
     private val preferences = BackupSettings(context)
@@ -90,7 +93,7 @@ internal class ManualBackup(
     }
 
     /** A private copy binds confirmation to the exact bytes verified, even for a remote provider. */
-    fun prepare(input: InputStream): Pending {
+    suspend fun prepare(input: InputStream): Pending {
         val dir = workspace()
         try {
             val archive = File(dir, "incoming.zip")
@@ -127,7 +130,7 @@ internal class ManualBackup(
                     require(staged.length() == asset.size)
                     progress(index + 1, graph.assets.size)
                 }
-                Pending(dir, full, graph, settings)
+                Pending(dir, full, graph, settings, if (full) db.documents().savedForRestore() else emptyList())
             }
             check(archive.delete())
             return pending
@@ -141,15 +144,19 @@ internal class ManualBackup(
         private val dir: File,
         val full: Boolean,
         private val graph: BackupGraph,
-        private val settings: JSONObject
+        private val settings: JSONObject,
+        private val originals: List<DocumentRow>
     ) : Closeable {
+        val localCount get() = originals.size
         val count get() = graph.documents.size
         val language get() = settings.getString("language")
 
-        suspend fun install(): List<Pair<String, String>> = withContext(NonCancellable) {
+        suspend fun install(mode: RestoreMode = RestoreMode.APPEND): List<Pair<String, String>> = withContext(NonCancellable) {
+            var removedPages = emptySet<String>()
             val moved = mutableListOf<File>()
             var rollback: (() -> Unit)? = null
             try {
+                require(full || mode == RestoreMode.APPEND)
                 if (full) {
                     check(assets.isDirectory || assets.mkdirs())
                     graph.assets.keys.forEach { key ->
@@ -159,8 +166,17 @@ internal class ManualBackup(
                         moved.add(target)
                     }
                     db.withTransaction {
+                        val replaced: Set<String> = if (mode == RestoreMode.REPLACE) {
+                            if (db.documents().savedForRestore() != originals ||
+                                db.imports().pending().isNotEmpty() || db.jobs().activeJobs().isNotEmpty()
+                            ) throw EditConflictException()
+                            originals.mapTo(mutableSetOf()) { it.id }
+                        } else emptySet()
+                        if (replaced.isNotEmpty()) {
+                            removedPages = repository.deleteDocumentsInTransaction(replaced)
+                        }
                         graph.insert(db.openHelper.writableDatabase)
-                        rollback = preferences.install(settings, graph.ids)
+                        rollback = preferences.install(settings, graph.ids, replaced)
                     }
                 } else preferences.install(settings, emptyMap())
             } catch (e: Throwable) {
@@ -170,6 +186,7 @@ internal class ManualBackup(
             } finally {
                 close()
             }
+            runCatching { repository.notifyPagesDeleted(removedPages) }
             graph.heads
         }
 

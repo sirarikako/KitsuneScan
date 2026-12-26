@@ -72,7 +72,7 @@ internal class BackupSettings(private val context: Context) {
     }
 
     // Return compensation for a failed Room commit. Only touch keys managed by this import.
-    fun install(json: JSONObject, ids: Map<String, String>): () -> Unit {
+    fun install(json: JSONObject, ids: Map<String, String>, replaced: Set<String> = emptySet()): () -> Unit {
         val undo = mutableListOf<() -> Unit>()
         val rollback = { undo.asReversed().forEach { runCatching { it() } } }
         try {
@@ -80,7 +80,10 @@ internal class BackupSettings(private val context: Context) {
                 val store = prefs(group)
                 val before = store.all
                 val values = json.getJSONObject(group)
-                val keys = before.filter { portable(group, it.key, it.value) }.keys +
+                val keys = before.filter { (key, value) ->
+                    portable(group, key, value) ||
+                        (group == output && key.startsWith("size:") && key.removePrefix("size:") in replaced)
+                }.keys +
                     values.keys().asSequence().toSet()
                 val edit = store.edit()
                 val added = mutableListOf<String>()

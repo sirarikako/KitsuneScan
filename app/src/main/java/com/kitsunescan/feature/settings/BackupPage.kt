@@ -8,6 +8,12 @@ import android.os.LocaleList
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.semantics.Role
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
@@ -19,6 +25,8 @@ import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.ViewModelStoreOwner
 import androidx.lifecycle.viewModelScope
 import com.kitsunescan.R
+import com.kitsunescan.core.data.EditConflictException
+import com.kitsunescan.core.data.RestoreMode
 import com.kitsunescan.core.data.ManualBackup
 import com.kitsunescan.core.data.ScanData
 import com.kitsunescan.core.designsystem.*
@@ -42,6 +50,8 @@ internal class BackupWork : ViewModel() {
                 withContext(Dispatchers.IO) { action() }
             } catch (e: CancellationException) {
                 throw e
+            } catch (_: EditConflictException) {
+                result = R.string.backup_conflict
             } catch (_: Exception) {
                 result = failure
             } finally {
@@ -54,7 +64,7 @@ internal class BackupWork : ViewModel() {
         val save = full != null
         runJob(if (save) R.string.backup_writing else R.string.backup_checking,
             if (save) R.string.backup_failed else R.string.backup_invalid) {
-            val backup = ManualBackup(app, data.database) { done, total -> progress = done to total }
+            val backup = ManualBackup(app, data.database, repository = data.documents) { done, total -> progress = done to total }
             val resolver = app.contentResolver
             if (full == null) {
                 val checked = checkNotNull(resolver.openInputStream(uri)).use { backup.prepare(it) }
@@ -71,11 +81,11 @@ internal class BackupWork : ViewModel() {
         }
     }
 
-    fun confirm(data: ScanData) {
+    fun confirm(data: ScanData, mode: RestoreMode) {
         val checked = pending ?: return
         pending = null
         runJob(R.string.backup_installing, R.string.backup_install_failed) {
-            val heads = checked.install()
+            val heads = checked.install(mode)
             data.aiPreferences.reloadBackup()
             language = checked.language
             result = R.string.backup_restored
@@ -142,14 +152,9 @@ internal fun BackupPage(activity: Activity, data: ScanData, message: (String) ->
                 }
             })
     } else work.pending?.let { checked ->
-        AlertDialog(onDismissRequest = work::dismiss,
-            title = { Text(stringResource(if (checked.full) R.string.backup_full else R.string.backup_settings)) },
-            text = {
-                Text(if (checked.full) stringResource(R.string.backup_confirm_full, checked.count)
-                    else stringResource(R.string.backup_confirm_settings))
-            },
-            confirmButton = { TextButton({ work.confirm(data) }) { Text(stringResource(R.string.backup_restore)) } },
-            dismissButton = { TextButton(work::dismiss) { Text(stringResource(R.string.cancel)) } })
+        key(checked) {
+            RestoreDialog(checked.full, checked.count, checked.localCount, work::dismiss) { work.confirm(data, it) }
+        }
     }
     LaunchedEffect(work.result, busy) {
         if (busy == 0 && work.result != 0) {
@@ -163,4 +168,73 @@ internal fun BackupPage(activity: Activity, data: ScanData, message: (String) ->
             message(activity.getString(result))
         }
     }
+}
+
+@Composable
+internal fun RestoreDialog(
+    full: Boolean,
+    count: Int,
+    localCount: Int,
+    dismiss: () -> Unit,
+    confirm: (RestoreMode) -> Unit
+) {
+    var mode by remember { mutableStateOf(RestoreMode.APPEND) }
+    var warning by remember { mutableStateOf(false) }
+    fun cancel() {
+        if (warning) warning = false else dismiss()
+    }
+    AlertDialog(
+        onDismissRequest = ::cancel,
+        title = {
+            Text(stringResource(when {
+                warning -> R.string.backup_replace_confirm
+                full -> R.string.backup_full
+                else -> R.string.backup_settings
+            }))
+        },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState())) {
+                when {
+                    warning -> Text(stringResource(R.string.backup_replace_warning, localCount, count))
+                    !full -> Text(stringResource(R.string.backup_confirm_settings))
+                    else -> {
+                        Text(stringResource(R.string.backup_confirm_full, count))
+                        Column(Modifier.selectableGroup()) {
+                            RestoreMode.entries.forEach { choice ->
+                                val selected = choice == mode
+                                val append = choice == RestoreMode.APPEND
+                                Row(
+                                    Modifier.fillMaxWidth().heightIn(min = 48.dp)
+                                        .testTag(if (append) "restore-append" else "restore-replace")
+                                        .selectable(selected, role = Role.RadioButton) { mode = choice },
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    RadioButton(selected, onClick = null)
+                                    Spacer(Modifier.width(12.dp))
+                                    Text(stringResource(if (append) R.string.backup_append else R.string.backup_replace))
+                                }
+                            }
+                        }
+                        if (mode == RestoreMode.APPEND) Text(stringResource(R.string.backup_append_info))
+                        else Text(stringResource(R.string.backup_replace_info, localCount),
+                            color = MaterialTheme.colorScheme.error)
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(
+                onClick = {
+                    if (mode == RestoreMode.REPLACE && !warning) warning = true else confirm(mode)
+                },
+                modifier = Modifier.testTag("restore-confirm")
+            ) {
+                if (warning) Text(stringResource(R.string.backup_replace_confirm), color = MaterialTheme.colorScheme.error)
+                else Text(stringResource(R.string.backup_restore))
+            }
+        },
+        dismissButton = {
+            TextButton(::cancel, Modifier.testTag("restore-cancel")) { Text(stringResource(R.string.cancel)) }
+        }
+    )
 }

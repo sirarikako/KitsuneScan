@@ -89,4 +89,43 @@ class ManualBackupTest {
         assertTrue(asset.id in sources)
         sources.forEach { id -> store.openVerified(id).use { assertArrayEquals(bytes, it.readBytes()) } }
     }
+
+    @Test fun replaceRollsBackOnInsertFailureAndRejectsStaleConfirmation() = fixture { context, root, db ->
+        val store = AssetStore(db, root)
+        val repo = DocumentRepository(db)
+        val output = context.getSharedPreferences("output_settings_v1", 0)
+        val original = repo.createDocument("Saved")
+        val source = store.ingest("IMAGE") { byteArrayOf(1, 2).inputStream() }
+        val page = repo.appendPage(original.id, source.id, 40, 60)
+        repo.finishDocument(original.id)
+        val size = """{"w":90,"h":120}"""
+        output.edit().putString("size:${original.id}", size).commit()
+        val backup = ManualBackup(context, db, root, repo)
+        val bytes = ByteArrayOutputStream().also { backup.export(true, it) }.toByteArray()
+        val stale = backup.prepare(bytes.inputStream())
+        val extra = repo.createDocument("Not in backup")
+        repo.finishDocument(extra.id)
+        output.edit().putString("size:${extra.id}", size).commit()
+        assertTrue(runCatching { stale.install(RestoreMode.REPLACE) }.exceptionOrNull() is EditConflictException)
+
+        val sql = db.openHelper.writableDatabase
+        sql.execSQL("CREATE TRIGGER fail_restore BEFORE INSERT ON pages BEGIN SELECT RAISE(ABORT,'test'); END")
+        val failed = backup.prepare(bytes.inputStream())
+        assertTrue(runCatching { failed.install(RestoreMode.REPLACE) }.isFailure)
+        assertNotNull(db.documents().head(page.id))
+        assertNotNull(db.documents().document(extra.id))
+        assertTrue(output.contains("size:${extra.id}"))
+        sql.execSQL("DROP TRIGGER fail_restore")
+
+        val pending = backup.prepare(bytes.inputStream())
+        assertEquals(2, pending.localCount)
+        pending.install(RestoreMode.REPLACE)
+        val restored = db.documents().savedForRestore().single()
+        assertEquals("Saved", restored.name)
+        assertNull(db.documents().head(page.id))
+        assertFalse(output.contains("size:${original.id}"))
+        assertFalse(output.contains("size:${extra.id}"))
+        assertEquals(size, output.getString("size:${restored.id}", null))
+        assertNotNull(db.documents().head(db.documents().pages(restored.id).single().id))
+    }
 }

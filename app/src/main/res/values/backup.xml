@@ -17,7 +17,14 @@
     <string name="backup_install_failed">Restore failed. Check available space.</string>
     <string name="backup_saved">Backup saved</string>
     <string name="backup_restored">Restore complete</string>
-    <string name="backup_confirm_full">Replace current settings and add %1$d document(s)? Existing documents will be kept. Repeating this creates duplicates.</string>
+    <string name="backup_confirm_full">This backup contains %1$d document(s). Both options replace current settings.</string>
+    <string name="backup_append">Add documents</string>
+    <string name="backup_replace">Replace all documents</string>
+    <string name="backup_append_info">Keep existing documents. Restoring again creates duplicates.</string>
+    <string name="backup_replace_info">Replace all %1$d saved document(s), including those absent from the backup.</string>
+    <string name="backup_replace_confirm">Confirm replacement</string>
+    <string name="backup_replace_warning">Remove all %1$d saved document(s) and their edit history, restore %2$d document(s) from the backup and replace current settings? This cannot be undone.</string>
+    <string name="backup_conflict">Documents changed or tasks are still running. Select the backup again later.</string>
     <string name="backup_confirm_settings">Replace current settings? Local documents and their sizes will stay unchanged.</string>
     <string name="backup_restore">Restore</string>
 </resources>

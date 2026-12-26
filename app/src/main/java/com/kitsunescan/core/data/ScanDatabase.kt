@@ -99,6 +99,9 @@ internal data class PageHeadIdRow(
 
 @Dao
 internal interface DocumentDao {
+    @Query("SELECT * FROM documents WHERE draft = 0 ORDER BY id")
+    suspend fun savedForRestore(): List<DocumentRow>
+
     @Insert suspend fun insertDocument(row: DocumentRow)
     @Insert suspend fun insertPage(row: PageRow)
     @Insert suspend fun insertGeometry(row: GeometryRow)

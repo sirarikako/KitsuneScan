@@ -184,23 +184,30 @@ class DocumentRepository internal constructor(private val db: ScanDatabase, priv
     }
 
     suspend fun deleteDocuments(documentIds: Set<String>) {
-        val deletedPageIds = db.withTransaction {
-            require(documentIds.isNotEmpty())
-            val removed = mutableSetOf<String>()
-            for (documentId in documentIds) {
-                checkNotNull(dao.document(documentId))
-                if (db.jobs().activeJobsForDocument(documentId).isNotEmpty()) throw EditConflictException()
-                db.jobs().deleteInactiveJobsForDocument(documentId)
-                db.imports().deleteForDocument(documentId)
-                for (page in dao.pages(documentId)) {
-                    removed.add(page.id)
-                    removePageGraph(page.id)
-                }
-                check(dao.removeDocument(documentId) == 1)
+        val deletedPageIds = db.withTransaction { deleteDocumentsInTransaction(documentIds) }
+        notifyPagesDeleted(deletedPageIds)
+    }
+
+    internal fun notifyPagesDeleted(pageIds: Set<String>) {
+        if (pageIds.isNotEmpty()) thumbnailLifecycle?.onPagesDeleted(pageIds)
+    }
+
+    // Notify thumbnail listeners only after the outer transaction commits.
+    internal suspend fun deleteDocumentsInTransaction(documentIds: Set<String>): Set<String> {
+        require(documentIds.isNotEmpty())
+        val removed = mutableSetOf<String>()
+        for (documentId in documentIds) {
+            checkNotNull(dao.document(documentId))
+            if (db.jobs().activeJobsForDocument(documentId).isNotEmpty()) throw EditConflictException()
+            db.jobs().deleteInactiveJobsForDocument(documentId)
+            db.imports().deleteForDocument(documentId)
+            for (page in dao.pages(documentId)) {
+                removed.add(page.id)
+                removePageGraph(page.id)
             }
-            removed
+            check(dao.removeDocument(documentId) == 1)
         }
-        if (deletedPageIds.isNotEmpty()) thumbnailLifecycle?.onPagesDeleted(deletedPageIds)
+        return removed
     }
 
     private suspend fun removePageGraph(pageId: String) {
