@@ -16,13 +16,21 @@ import java.util.zip.CRC32
 import kotlin.math.roundToInt
 
 /** Draw in the same local coordinate space for phone, PNG, PDF and print. */
-internal fun drawFace(canvas: Canvas, bitmap: Bitmap, face: Face, box: RectF, lines: List<String>) {
+internal fun drawFace(canvas: Canvas, bitmap: Bitmap, face: Face, box: RectF, lines: List<String>,
+                      cornerFraction: Float = 0f) {
     val checkpoint = canvas.save()
     try {
         canvas.translate(box.centerX(), box.centerY())
         val w = box.width()
         val h = box.height()
         if (w <= 0 || h <= 0) return
+        // Clip the physical slot before rotating the source. Preview uses its Surface clip.
+        val radius = w * cornerFraction
+        if (radius > 0f) {
+            canvas.clipPath(Path().apply {
+                addRoundRect(-w / 2, -h / 2, w / 2, h / 2, radius, radius, Path.Direction.CW)
+            })
+        }
         val horizontal = face.turns % 2 == 0
         val dx = (if (horizontal) w else h) / 2
         val dy = (if (horizontal) h else w) / 2
@@ -77,7 +85,7 @@ internal class CardArtwork(private val renderer: PageRenderer, val plan: CardPla
     }
 
     // Render only the needed card detail, sequentially, never export a preview bitmap.
-    private suspend fun draw(canvas: Canvas, convert: (Double) -> Float) {
+    private suspend fun draw(canvas: Canvas, cornerFraction: Float, convert: (Double) -> Float) {
         canvas.drawColor(Color.WHITE)
         for ((side, mm) in plan.slots) {
             val face = plan.activeFaces[side] ?: continue
@@ -88,7 +96,7 @@ internal class CardArtwork(private val renderer: PageRenderer, val plan: CardPla
             try {
                 currentCoroutineContext().ensureActive()
                 drawFace(canvas, image, face, RectF(convert(mm.left), convert(mm.top),
-                    convert(mm.right), convert(mm.bottom)), plan.lines)
+                    convert(mm.right), convert(mm.bottom)), plan.lines, cornerFraction)
             } finally {
                 image.recycle()
             }
@@ -100,7 +108,7 @@ internal class CardArtwork(private val renderer: PageRenderer, val plan: CardPla
         val paper = plan.paper
         val bitmap = createBitmap(rasterPixels(paper.width), rasterPixels(paper.height))
         try {
-            draw(Canvas(bitmap)) { (it * CARD_DPI / 25.4).toFloat() }
+            draw(Canvas(bitmap), cornerFraction = 0f) { (it * CARD_DPI / 25.4).toFloat() }
             val encoded = DensityStream(out)
             check(bitmap.compress(Bitmap.CompressFormat.PNG, 100, encoded))
             check(encoded.tagged)
@@ -116,7 +124,7 @@ internal class CardArtwork(private val renderer: PageRenderer, val plan: CardPla
                 PrintLayout.points(paper.height).roundToInt(), 1).create()
             val page = pdf.startPage(info)
             try {
-                draw(page.canvas) { PrintLayout.points(it).toFloat() }
+                draw(page.canvas, plan.spec.type.cornerFraction) { PrintLayout.points(it).toFloat() }
             } finally { pdf.finishPage(page) }
             pdf.writeTo(out)
             currentCoroutineContext().ensureActive()
