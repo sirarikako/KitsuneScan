@@ -1681,6 +1681,12 @@ class CardLayoutFlowTest {
                                 (right - left + 1) / pxPerMm, (range.last - range.first + 1) / pxPerMm)
                             val expected = listOf(x,tops[i],w,h)
                             measured.zip(expected).forEach { (actual, want) -> assertEquals(key + "/" + format, want, actual, .30) }
+                            val rounded = format == "PDF" && key in listOf("id", "driver")
+                            for (cx in listOf(left + 2, right - 2)) {
+                                for (cy in listOf(range.first + 2, range.last - 2)) {
+                                    assertEquals("$key/$format corner ($cx,$cy)", !rounded, ink(cx, cy))
+                                }
+                            }
                             report.append(listOf(key, format, i + 1).joinToString(",") + "," +
                                 measured.joinToString(",") { it.cardNumber() } + "\n")
                         }
@@ -1751,7 +1757,7 @@ class CardLayoutFlowTest {
         try {
             assertEquals(2480, bmp.width)
             assertEquals(3508, bmp.height)
-            checkPositions(bmp)
+            checkPositions(bmp, rounded = false)
         } finally { bmp.recycle() }
         val header = file.inputStream().use { it.readNBytes(512) }
         val start = String(header, Charsets.ISO_8859_1).indexOf("pHYs")
@@ -1771,13 +1777,13 @@ class CardLayoutFlowTest {
                 val bmp = Bitmap.createBitmap(2480, 3508, Bitmap.Config.ARGB_8888)
                 try {
                     page.render(bmp, null, null, PdfRenderer.Page.RENDER_MODE_FOR_PRINT)
-                    checkPositions(bmp)
+                    checkPositions(bmp, rounded = true)
                 } finally { bmp.recycle() }
             }
         }
     }
 
-    private fun checkPositions(bmp: Bitmap) {
+    private fun checkPositions(bmp: Bitmap, rounded: Boolean) {
         fun marked(x: Double, y: Double) = bmp.getPixel(rasterPixels(x), rasterPixels(y)) != Color.WHITE
         for (top in listOf(79.52, 163.50)) {
             assertFalse(marked(61.7, top + 22))
@@ -1788,9 +1794,9 @@ class CardLayoutFlowTest {
             assertTrue(marked(105.0, top + .5))
             assertTrue(marked(105.0, top + 53.48))
             assertFalse(marked(105.0, top + 54.48))
-            // Physical PNG/PDF corners stay square: no screen frame, padding or clipping.
+            // PDF and print follow the ID preview. PNG keeps the complete rectangular image.
             for (x in listOf(62.7, 147.3)) for (y in listOf(top + .5, top + 53.48))
-                assertTrue(marked(x, y))
+                assertEquals(!rounded, marked(x, y))
             // Both charts, including portrait input 2, have the fiducial at top left.
             assertTrue(Color.red(bmp.getPixel(rasterPixels(64.2), rasterPixels(top + 2))) < 80)
         }
