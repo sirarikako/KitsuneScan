@@ -64,6 +64,7 @@ internal enum class SettingsPage(
     CLEANUP(R.string.settings_cleanup, "settings-cleanup", AiSettingsGroup.CLEANUP),
     MODELS(R.string.settings_models), MODEL_DETAIL(R.string.model_detail_title),
     CALIBRATION(R.string.output_calibration),
+    BACKUP(R.string.backup_title),
     ABOUT(R.string.settings_about_title), LICENSES(R.string.settings_licenses);
 
     companion object {
@@ -225,12 +226,19 @@ private fun SettingsDestination(
                         }
                         SettingsSection(stringResource(R.string.settings_other)) {
                             item {
+                                SettingsLink(stringResource(R.string.backup_title),
+                                    { navigate(SettingsPage.BACKUP) }, Modifier.testTag("settings-backup"),
+                                    stringResource(R.string.backup_summary), icon = ScanIcon.EXPORT)
+                            }
+                            item {
                                 SettingsLink(stringResource(R.string.settings_about),
                                     { navigate(SettingsPage.ABOUT) }, Modifier.testTag("settings-about"),
                                     stringResource(R.string.settings_about_summary), icon = ScanIcon.INFO)
                             }
                         }
                     }
+                    SettingsPage.BACKUP -> if (scanData != null) BackupPage(activity, scanData, message)
+                        else CircularProgressIndicator()
                     SettingsPage.APPEARANCE -> Appearance(prefs)
                     SettingsPage.SCANNER -> {
                         SettingsSection {

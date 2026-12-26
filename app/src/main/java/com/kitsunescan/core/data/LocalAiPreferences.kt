@@ -36,6 +36,11 @@ class LocalAiPreferences(context: Context) {
         }
     }
 
+    internal fun reloadBackup() {
+        _presets.value = readPresets()
+        _state.value = read()
+    }
+
     fun setChoice(choice: ProcessingChoice) = update { it.withChoice(choice) }
 
     fun setBinarizationEnabled(enabled: Boolean) = setChoice(current.choice.copy(mode = legacyMode(enabled)))
