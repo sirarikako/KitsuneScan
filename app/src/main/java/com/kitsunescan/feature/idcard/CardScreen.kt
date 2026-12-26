@@ -27,6 +27,7 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
@@ -764,7 +765,9 @@ private fun CardPicker(data: ScanData, initialDocument: String?, faces: Faces,
                                         },
                                         leadingContent = {
                                             Box(
-                                                Modifier.size(52.dp).testTag("card-cover-" + row.id),
+                                                Modifier.size(52.dp)
+                                                    .clip(RoundedCornerShape(6.dp))
+                                                    .testTag("card-cover-" + row.id),
                                                 contentAlignment = Alignment.Center
                                             ) {
                                                 if (cover == null) ScanGlyph(ScanIcon.IMAGES)
