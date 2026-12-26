@@ -905,7 +905,7 @@ fun DocumentScreen(
                                         )
                                         val title = stringResource(R.string.app_name)
                                         val localizedHome = title != stringResource(R.string.international_app_name)
-                                        HomeBrandTitle(
+                                        BrandTitle(
                                             title = title,
                                             localized = localizedHome,
                                             modifier = Modifier.testTag("home-brand-title")

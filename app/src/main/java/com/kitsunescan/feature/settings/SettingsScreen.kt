@@ -332,11 +332,11 @@ private fun SettingsDestination(
                             Spacer(Modifier.height(ScanSpacing.page))
                             val appName = stringResource(R.string.app_name)
                             val internationalName = stringResource(R.string.international_app_name)
-                            Text(
-                                appName,
-                                style = MaterialTheme.typography.headlineLarge,
-                                fontWeight = FontWeight.SemiBold,
-                                textAlign = TextAlign.Center
+                            BrandTitle(
+                                title = appName,
+                                localized = appName != internationalName,
+                                style = MaterialTheme.typography.headlineLarge.copy(textAlign = TextAlign.Center),
+                                maxLines = Int.MAX_VALUE
                             )
                             if (appName != internationalName) {
                                 Spacer(Modifier.height(4.dp))
