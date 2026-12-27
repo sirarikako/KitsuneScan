@@ -314,7 +314,9 @@ class PersistentThumbnailTest {
         assertTrue(thumbStore.exists(page2.id, batchRev.id))
         assertFalse(thumbStore.exists(page2.id, page2InitialHead.revisionId))
 
-        // 7. Restore historical revision (selectRevision) -> restores initialRev1 and prunes adjRev.
+        // 7. Emulate an older install with a retained revision for the legacy switch path.
+        val source = checkNotNull(repo.renderSnapshot(page1.id).sourceGeometry)
+        db.documents().insertRevision(EditRevisionRow(initialRev1, page1.id, source.id, createdAt = 1))
         val currentHead = repo.head(page1.id)
         repo.selectRevision(page1.id, initialRev1, currentHead.generation)
         coordinator.awaitIdle()
@@ -726,6 +728,8 @@ class PersistentThumbnailTest {
             raceCoord.loadThumbnail(pageEdit, headC)
             tempWritten.await()
 
+            val source = checkNotNull(repo.renderSnapshot(pageEdit.id).sourceGeometry)
+            db.documents().insertRevision(EditRevisionRow(headA.revisionId, pageEdit.id, source.id, createdAt = 1))
             repo.selectRevision(pageEdit.id, headA.revisionId, headC.generation)
             allowPublish.complete(Unit)
             raceCoord.awaitIdle()

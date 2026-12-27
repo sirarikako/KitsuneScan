@@ -92,8 +92,11 @@ class DataStorageTest {
         gc.drain()
         assertEquals("READY", db.assets().get(output.id)?.state)
         repo.commitDraft(page.id, draft.token, second.generation)
-        repo.selectRevision(page.id, initial.id, repo.head(page.id).generation)
-        repo.deleteHistoricalRevision(page.id, second.workingRevisionId)
+        assertEquals("READY", db.assets().get(output.id)?.state)
+        val reset = repo.beginDraft(page.id)
+        val clean = repo.saveDraft(page.id, reset.token, reset.generation, initial.geometryId)
+        repo.commitDraft(page.id, clean.token, clean.generation)
+        assertEquals(1, db.documents().revisions(page.id).size)
         gc.drain()
         assertNull(db.assets().get(output.id))
         assertNull(db.documents().restoration(row.id))
@@ -186,8 +189,44 @@ class DataStorageTest {
         assertEquals(geometry.id, committed.geometryId)
         assertEquals(committed, repo.current(page.id))
         assertNull(db.documents().draft(page.id))
-        repo.selectRevision(page.id, initial.id, repo.head(page.id).generation)
-        assertEquals(initial, repo.current(page.id))
+        assertEquals(listOf(committed), db.documents().revisions(page.id))
+        assertEquals(initial.geometryId, repo.renderSnapshot(page.id).sourceGeometry?.id)
+    }
+
+    @Test fun saveAfterUndoKeepsEditableLayersAndDiscardOnlyDropsSessionWrites() = runBlocking {
+        val page = page()
+        val original = repo.current(page.id)
+        val dao = db.documents()
+        val draft = repo.beginDraft(page.id)
+        val first = repo.saveEditorChange(draft, null, AdjustmentRow("a", page.id, com.kitsunescan.engine.renderer.Adjustment(brightness = 30, contrast = 15).json()))
+        val second = repo.saveEditorChange(first, null, AdjustmentRow("b", page.id, com.kitsunescan.engine.renderer.Adjustment(brightness = 50).json()))
+        val undone = repo.selectDraftRevision(second, first.workingRevisionId)
+        assertEquals(3, dao.revisions(page.id).size)
+        val reopened = DocumentRepository(db)
+        assertEquals(undone, reopened.beginDraft(page.id))
+        val saved = reopened.commitDraft(page.id, undone.token, undone.generation)
+        assertEquals(listOf(saved), dao.revisions(page.id))
+        assertNull(dao.adjustment("b"))
+        assertEquals(original.geometryId, repo.renderSnapshot(page.id).sourceGeometry?.id)
+        val value = com.kitsunescan.engine.renderer.Adjustment.parse(repo.renderSnapshot(page.id).adjustment?.parametersJson)
+        assertEquals(30, value.brightness)
+        assertEquals(15, value.contrast)
+        // Simulate a retained version from before the upgrade.
+        dao.insertRevision(original)
+        val reset = repo.saveEditorChange(repo.beginDraft(page.id), null,
+            AdjustmentRow("c", page.id, value.copy(brightness = 0).json()))
+        val back = repo.selectDraftRevision(reset, saved.id)
+        reopened.discardDraft(page.id, back.token, back.generation)
+        assertEquals(setOf(original, saved), dao.revisions(page.id).toSet())
+        assertNull(dao.adjustment("c"))
+        assertEquals(saved, repo.current(page.id))
+        val adjusted = repo.saveEditorChange(repo.beginDraft(page.id), null,
+            AdjustmentRow("d", page.id, value.copy(brightness = 0).json()))
+        repo.commitDraft(page.id, adjusted.token, adjusted.generation)
+        assertEquals(1, dao.revisions(page.id).size)
+        assertNull(dao.adjustment("a"))
+        assertEquals(value.copy(brightness = 0), com.kitsunescan.engine.renderer.Adjustment.parse(
+            repo.renderSnapshot(page.id).adjustment?.parametersJson))
     }
 
     @Test fun staleAutosaveCannotOverwriteNewDraft() = runBlocking {

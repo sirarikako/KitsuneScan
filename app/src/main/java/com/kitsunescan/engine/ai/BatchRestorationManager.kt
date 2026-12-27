@@ -513,13 +513,7 @@ class BatchRestorationManager internal constructor(
                     try {
                         val now = System.currentTimeMillis()
                         db.withTransaction {
-                            documents.commitBatchRestoration(
-                                pageId = item.pageId,
-                                expectedHeadRevisionId = item.expectedHeadRevisionId,
-                                expectedHeadGeneration = item.expectedHeadGeneration,
-                                row = restorationRow
-                            )
-                            completedCount++
+                            // Release this item's input pin before compaction. Both writes roll back together.
                             dao.updateItem(
                                 itemId = item.id,
                                 status = BatchItemStatus.COMPLETED,
@@ -528,6 +522,13 @@ class BatchRestorationManager internal constructor(
                                 errorMessage = null,
                                 updatedAt = now
                             )
+                            documents.commitBatchRestoration(
+                                pageId = item.pageId,
+                                expectedHeadRevisionId = item.expectedHeadRevisionId,
+                                expectedHeadGeneration = item.expectedHeadGeneration,
+                                row = restorationRow
+                            )
+                            completedCount++
                             dao.updateJob(jobId, BatchJobStatus.RUNNING, completedCount, failedCount, now, null)
                         }
                     } catch (_: EditConflictException) {

@@ -396,7 +396,7 @@ class LocalRestorationIntegrationTest {
                     assertEquals(original.getPixel(x, y), rendered.getPixel(x, y))
                 } finally { original.recycle(); rendered.recycle() }
 
-                // Commit an RGB restoration, edit L4, then return to the retained earlier version.
+                // Commit an RGB restoration, edit L4, then reset L4 without rerunning inference.
                 val first = repo.commitDraft(page.id, applied.token, applied.generation)
                 val nextDraft = repo.beginDraft(page.id)
                 val adjusted = repo.saveEditorChange(nextDraft, null, com.kitsunescan.core.data.AdjustmentRow(
@@ -417,9 +417,12 @@ class LocalRestorationIntegrationTest {
                         assertEquals(1, reader.pageCount)
                     }
                 }
-                repo.selectRevision(page.id, first.id, repo.head(page.id).generation)
+                val reset = repo.saveEditorChange(repo.beginDraft(page.id), null,
+                    com.kitsunescan.core.data.AdjustmentRow(UUID.randomUUID().toString(), page.id,
+                        com.kitsunescan.engine.renderer.Adjustment().json()))
+                repo.commitDraft(page.id, reset.token, reset.generation)
                 val historical = repo.renderSnapshot(page.id)
-                assertEquals(first.id, historical.revision.id)
+                assertTrue(first.id != historical.revision.id)
                 assertEquals(mask, historical.mask)
                 assertEquals(candidate.row.id, historical.restoration?.id)
                 assertNull(historical.restoration?.binaryReferenceAssetId)

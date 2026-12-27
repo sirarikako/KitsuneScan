@@ -344,6 +344,7 @@ class DocumentRepository internal constructor(private val db: ScanDatabase, priv
             updated
         }
         notifyPagesCommitted(committed)
+        if (committed.isNotEmpty()) requestAssetCleanup()
     }
 
     /** Physical metadata changes preserve pixel geometry, restoration and mask; new immutable IDs. */
@@ -394,6 +395,7 @@ class DocumentRepository internal constructor(private val db: ScanDatabase, priv
         val applied = applyRestorationCandidate(draft, expectedRevisionId, row, mask)
         commitDraftInTx(applied.pageId, applied.token, applied.generation)
     }.also { revision ->
+        requestAssetCleanup()
         thumbnailLifecycle?.onPageCommitted(draft.pageId, revision.id)
     }
 
@@ -476,9 +478,11 @@ class DocumentRepository internal constructor(private val db: ScanDatabase, priv
         if (dao.advanceHead(pageId, expectedHeadGeneration, revision.id) != 1) {
             throw EditConflictException()
         }
+        compactPage(pageId, revision.id)
         dao.touch(checkNotNull(dao.page(pageId)).documentId, now())
         revision
     }.also { revision ->
+        requestAssetCleanup()
         thumbnailLifecycle?.onPageCommitted(pageId, revision.id)
     }
 
@@ -552,6 +556,11 @@ class DocumentRepository internal constructor(private val db: ScanDatabase, priv
         return row
     }
 
+    // Keep UUID-compatible keys. After process death a discard can still identify only
+    // this session's writes, without touching older saved history or relying on wall time.
+    private fun draftRevisionId(token: String, generation: Long) =
+        UUID.nameUUIDFromBytes("edit/$token/$generation".toByteArray()).toString()
+
     /** Call after debouncing UI edits; generation and token prevent delayed writes. */
     suspend fun saveDraft(
         pageId: String, token: String, expectedGeneration: Long,
@@ -561,7 +570,7 @@ class DocumentRepository internal constructor(private val db: ScanDatabase, priv
         val draft = requireDraft(pageId, token, expectedGeneration)
         val head = checkNotNull(dao.head(pageId))
         if (head.generation != draft.baseGeneration) throw EditConflictException()
-        val revision = EditRevisionRow(id(), pageId, geometryId, restorationId, maskId, adjustmentId, now())
+        val revision = EditRevisionRow(draftRevisionId(token, expectedGeneration), pageId, geometryId, restorationId, maskId, adjustmentId, now())
         validate(revision)
         dao.insertRevision(revision)
         if (dao.advanceDraft(pageId, token, expectedGeneration, revision.id, now()) != 1)
@@ -573,6 +582,7 @@ class DocumentRepository internal constructor(private val db: ScanDatabase, priv
         db.withTransaction {
             commitDraftInTx(pageId, token, expectedGeneration)
         }.also { revision ->
+            requestAssetCleanup()
             thumbnailLifecycle?.onPageCommitted(pageId, revision.id)
         }
 
@@ -585,15 +595,53 @@ class DocumentRepository internal constructor(private val db: ScanDatabase, priv
         validate(revision)
         if (dao.advanceHead(pageId, draft.baseGeneration, revision.id) != 1) throw EditConflictException()
         check(dao.deleteDraft(pageId, token, expectedGeneration) == 1)
+        compactPage(pageId, revision.id)
         dao.touch(checkNotNull(dao.page(pageId)).documentId, now())
         return revision
     }
 
     suspend fun discardDraft(pageId: String, token: String, expectedGeneration: Long) =
         db.withTransaction {
-            requireDraft(pageId, token, expectedGeneration)
+            val draft = requireDraft(pageId, token, expectedGeneration)
             check(dao.deleteDraft(pageId, token, expectedGeneration) == 1)
+            if (draft.generation > 0) {
+                compactPage(pageId, checkNotNull(dao.headRevisionId(pageId)), draft)
+            }
+        }.also { if (expectedGeneration > 0) requestAssetCleanup() }
+
+    // Called inside the head/draft transaction. Never flatten the surviving layer graph.
+    private suspend fun compactPage(pageId: String, keep: String, discarded: EditDraftRow? = null) {
+        check(dao.draft(pageId) == null && dao.headRevisionId(pageId) == keep)
+        val candidates = dao.revisions(pageId).filter { it.id != keep }
+        if (candidates.isEmpty()) return
+        val owned = discarded?.let { draft ->
+            val ids = candidates.mapTo(mutableSetOf()) { it.id }
+            val matches = mutableSetOf<String>()
+            for (generation in 0L until draft.generation) {
+                val id = draftRevisionId(draft.token, generation)
+                if (id in ids) matches += id
+                if (matches.size == ids.size) break
+            }
+            matches
         }
+        val results = mutableSetOf<String>()
+        for (candidate in candidates) {
+            if (owned != null && candidate.id !in owned) continue
+            if (db.jobs().countActiveItemsReferencingRevision(candidate.id) != 0) continue
+            check(dao.removeRevision(candidate.id) == 1)
+            candidate.restorationId?.let { results.add(it) }
+        }
+        val removed = mutableListOf<String>()
+        for (id in results) {
+            val row = dao.restoration(id) ?: continue
+            if (assets.pruneUnusedRestorations(id) == 1) removed.addAll(row.assetIds())
+        }
+        dao.pruneMasks(pageId)
+        dao.pruneAdjustments(pageId)
+        // Restore original uses this geometry even when no revision points to it.
+        dao.initialGeometry(pageId)?.let { dao.pruneGeometry(pageId, it.id) }
+        markRemoved(removed)
+    }
 
     /** Restore a retained snapshot without mutating it; reject a stale caller or active draft. */
     suspend fun selectRevision(pageId: String, revisionId: String, expectedHeadGeneration: Long) =

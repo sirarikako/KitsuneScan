@@ -130,7 +130,7 @@ class RestorationCoordinatorTest {
             assertEquals(mask, saved.mask)
             assertNull(saved.adjustment)
             assertEquals(head.generation + 1, repo.head(page.id).generation)
-            assertEquals(revisions.size + 1, rows.revisions(page.id).size)
+            assertEquals(listOf(saved.revision), rows.revisions(page.id))
             assertNull(rows.draft(page.id))
             assertFalse(repo.hasActiveDraft(page.id))
             assertTrue(repo.observeRecoverableDrafts().first().isEmpty())
