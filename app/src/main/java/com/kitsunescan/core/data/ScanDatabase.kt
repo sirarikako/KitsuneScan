@@ -49,7 +49,6 @@ internal interface AssetDao {
     """)
     suspend fun pruneUnusedRestorations(target: String?): Int
 
-
     @Query("""
         SELECT id FROM assets WHERE kind IN ('BINARY_REFERENCE','RGB_REFERENCE') AND NOT EXISTS (
             SELECT 1 FROM restorations WHERE binaryReferenceAssetId = assets.id OR rgbReferenceAssetId = assets.id

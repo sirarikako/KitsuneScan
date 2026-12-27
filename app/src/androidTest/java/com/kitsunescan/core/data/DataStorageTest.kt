@@ -100,6 +100,32 @@ class DataStorageTest {
         assertEquals("READY", db.assets().get(page.sourceAssetId)?.state)
     }
 
+    @Test fun legacyUnusedResultIsReclaimedOnlyAfterInterruptedJobIsGone() = runBlocking {
+        val page = page()
+        val initial = repo.current(page.id)
+        val output = store.ingest("RESTORATION") { bytes.inputStream() }
+        val reference = store.ingest("BINARY_REFERENCE") { bytes.inputStream() }
+        val row = RestorationRow("legacy", initial.geometryId, page.sourceAssetId, output.id,
+            "mock", "1", "hash", "{}", "mock", 100, 200, true, binaryReferenceAssetId = reference.id)
+        repo.addRestoration(row)
+        db.jobs().insertJob(ProcessingJobRow("j", page.documentId, "doc", "m", "model", "1",
+            "hash", "mock", "{}", BatchJobStatus.PAUSED_INTERRUPTED, 2, 1, 0, 1, 1))
+        db.jobs().insertItems(listOf(ProcessingJobItemRow("i", "j", page.id, 0, 1, initial.id,
+            0, initial.geometryId, BatchItemStatus.COMPLETED, outputRestorationId = row.id, updatedAt = 1)))
+        val gc = collector()
+        gc.markAtStartup()
+        gc.drain()
+        assertNotNull(db.documents().restoration(row.id))
+        assertEquals("READY", db.assets().get(output.id)?.state)
+        db.jobs().deleteJob("j")
+        gc.markAtStartup()
+        gc.drain()
+        assertNull(db.documents().restoration(row.id))
+        assertNull(db.assets().get(output.id))
+        assertNull(db.assets().get(reference.id))
+        assertEquals("READY", db.assets().get(page.sourceAssetId)?.state)
+    }
+
     private suspend fun page(): PageRow {
         val document = repo.createDocument("Test")
         return repo.appendPage(document.id, image().id, 100, 200)

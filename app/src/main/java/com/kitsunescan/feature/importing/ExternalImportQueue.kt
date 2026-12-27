@@ -353,9 +353,14 @@ internal class ExternalImportQueue(
         private fun journalRoot(filesDir: File) = File(filesDir, "external-imports")
 
         /** Legacy requests without a live journal still use Room startup recovery. */
-        internal fun managedDocumentIds(filesDir: File): Set<String> =
-            journalRoot(filesDir).listFiles().orEmpty().filter { it.extension == "ready" }
+        internal fun managedDocumentIds(filesDir: File, requireListing: Boolean = false): Set<String> {
+            val root = journalRoot(filesDir)
+            val entries = root.listFiles()
+            // Cleanup must defer if a live replay journal cannot be enumerated.
+            if (requireListing && entries == null) check(java.nio.file.Files.notExists(root.toPath()))
+            return entries.orEmpty().filter { it.extension == "ready" }
                 .map { it.nameWithoutExtension.substringAfter('_') }.toSet()
+        }
 
         private const val MAX_RESOURCE_BYTES = 512L * 1024 * 1024
         private const val MAX_STAGED_BYTES = 1024L * 1024 * 1024

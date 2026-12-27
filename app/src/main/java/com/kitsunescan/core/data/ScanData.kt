@@ -101,7 +101,7 @@ class ScanData private constructor(
                 )
                 batchManager.recoverInterruptedJobs()
                 val garbage = AssetGarbageCollector(db, store) {
-                    ExternalImportQueue.managedDocumentIds(appContext.filesDir)
+                    ExternalImportQueue.managedDocumentIds(appContext.filesDir, requireListing = true)
                         .flatMap { importer.externalAssetIds(it) }.toSet()
                 }
                 garbage.markAtStartup()

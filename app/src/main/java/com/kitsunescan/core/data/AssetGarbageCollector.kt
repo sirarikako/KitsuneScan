@@ -1,11 +1,13 @@
 package com.kitsunescan.core.data
 
+import android.database.sqlite.SQLiteException
 import androidx.room.withTransaction
 import com.kitsunescan.core.storage.AssetStore
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -21,15 +23,21 @@ internal class AssetGarbageCollector(
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     suspend fun markAtStartup() {
-        db.withTransaction {
-            db.assets().pruneUnusedRestorations(null)
-            db.assets().markLegacyOrphans()
+        try {
+            db.withTransaction {
+                db.assets().pruneUnusedRestorations(null)
+                db.assets().markLegacyOrphans()
+            }
+        } catch (_: SQLiteException) {
+            // A failed sweep (e.g. disk full) rolls back. Retry only at the next cold start.
         }
     }
 
-    fun schedule() {
+    // One process-wide worker. Keep at most one follow-up pass while a backup blocks unlink.
+    private val requests by lazy {
+        val queue = Channel<Unit>(Channel.CONFLATED)
         scope.launch {
-            try {
+            for (request in queue) try {
                 drain()
             } catch (cancelled: CancellationException) {
                 throw cancelled
@@ -37,15 +45,20 @@ internal class AssetGarbageCollector(
                 // Defer to the next deletion or startup. Never fail an already committed edit.
             }
         }
+        queue
+    }
+
+    fun schedule() {
+        requests.trySend(Unit)
     }
 
     suspend fun drain() {
         val pending = db.assets().pendingGarbage()
         if (pending.isEmpty()) return
         // A live share journal uses deterministic asset IDs to suppress replay of deleted pages.
-        val protected = protectedImports()
+        val protectedIds = protectedImports()
         for (id in pending) {
-            if (id in protected) continue
+            if (id in protectedIds) continue
             try {
                 assetExportLock.withLock { store.collectGarbage(id) }
             } catch (cancelled: CancellationException) {
