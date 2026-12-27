@@ -18,6 +18,7 @@ import java.io.File
 
 /** Process-wide data owner: startup recovery precedes exposing repositories. */
 class ScanData private constructor(
+    internal val database: ScanDatabase,
     val assets: AssetStore,
     val documents: DocumentRepository,
     val importer: ImportCoordinator,
@@ -44,6 +45,7 @@ class ScanData private constructor(
             var localEngine: LocalRestorationAdapter? = null
             try {
                 val root = File(appContext.filesDir, "scan-data")
+                withContext(Dispatchers.IO) { File(root, "backup-work").deleteRecursively() }
                 val store = AssetStore(db, root)
                 store.recover()
                 val outputPreferences = OutputPreferences(appContext)
@@ -99,6 +101,7 @@ class ScanData private constructor(
                 )
                 batchManager.recoverInterruptedJobs()
                 ScanData(
+                    database = db,
                     assets = store,
                     documents = repository,
                     importer = importer,
