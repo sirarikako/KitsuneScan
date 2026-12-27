@@ -770,10 +770,11 @@ class VersionHistoryAndLifecycleTest {
             d.batch.dismissJob(job.id)
             val snap = d.documents.renderSnapshot(pageId)
             assertEquals("CPU", snap.restoration?.actualBackend)
+            assertEquals(listOf(snap.revision), d.database.documents().revisions(pageId))
             snap.revision.id
         }
 
-        // Open Editor, rotate to 128x96 (Revision 3, different geometry), confirm AI-invalidation dialog, and commit.
+        // Open Editor, rotate to 128x96 (Revision 3, different geometry), confirm AI invalidation, then switch within the session.
         click("document-$docId")
         click("page-$pageId")
         click("editor-tab-0")

@@ -400,8 +400,9 @@
     <string name="batch_view_or_retry">View / Retry</string>
     <string name="batch_dismiss">Dismiss</string>
     <string name="batch_fgs_start_failed">Could not start background service. Unfinished pages were paused for recovery.</string>
-    <string name="history_title">Version history</string>
-    <string name="history_empty_notice">Only the current version exists. Future edits and AI restorations will be recorded here.</string>
+    <string name="history_title">Edit history</string>
+    <string name="history_retention_notice">Saving changes keeps only the final state and removes other versions. The original scan is preserved.</string>
+    <string name="history_empty_notice">Only one version exists. You can switch versions while editing. Saving changes keeps only the final state.</string>
     <string name="history_current_badge">Current version</string>
     <string name="history_official_badge">Committed version</string>
     <string name="history_incompatible_geometry">Different geometry (crop or rotation differs from current version)</string>
@@ -490,7 +491,7 @@
     <string name="quality_remove_desc">Stronger removal; review fine details afterwards.</string>
     <string name="quality_this_task">Advanced settings (this task)</string>
     <string name="quality_this_task_desc">Overrides apply only to this task.</string>
-    <string name="quality_future_only">Changes affect future tasks only, not historical versions.</string>
+    <string name="quality_future_only">Changes affect future tasks only, not existing results.</string>
     <string name="quality_preprocess_section">Preprocessing and inference</string>
     <string name="quality_window">Gaussian window (odd)</string>
     <string name="quality_offset">Gaussian offset</string>

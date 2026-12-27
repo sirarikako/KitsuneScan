@@ -570,7 +570,10 @@ class DocumentRepository internal constructor(private val db: ScanDatabase, priv
         val draft = requireDraft(pageId, token, expectedGeneration)
         val head = checkNotNull(dao.head(pageId))
         if (head.generation != draft.baseGeneration) throw EditConflictException()
-        val revision = EditRevisionRow(draftRevisionId(token, expectedGeneration), pageId, geometryId, restorationId, maskId, adjustmentId, now())
+        val revision = EditRevisionRow(
+            draftRevisionId(token, expectedGeneration), pageId, geometryId,
+            restorationId, maskId, adjustmentId, now()
+        )
         validate(revision)
         dao.insertRevision(revision)
         if (dao.advanceDraft(pageId, token, expectedGeneration, revision.id, now()) != 1)
@@ -617,7 +620,11 @@ class DocumentRepository internal constructor(private val db: ScanDatabase, priv
         val owned = discarded?.let { draft ->
             val ids = candidates.mapTo(mutableSetOf()) { it.id }
             val matches = mutableSetOf<String>()
-            for (generation in 0L until draft.generation) {
+            // Imported generation counters are untrusted. Bound work on malformed
+            // drafts and leave any unrecognised rows for the next successful save.
+            val end = draft.generation
+            val start = (end - maxOf(10_000L, ids.size.toLong())).coerceAtLeast(0L)
+            for (generation in start until end) {
                 val id = draftRevisionId(draft.token, generation)
                 if (id in ids) matches += id
                 if (matches.size == ids.size) break

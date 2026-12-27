@@ -4,6 +4,7 @@ import androidx.room.Room
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import com.kitsunescan.core.storage.AssetStore
+import com.kitsunescan.engine.renderer.Adjustment
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.*
@@ -198,8 +199,8 @@ class DataStorageTest {
         val original = repo.current(page.id)
         val dao = db.documents()
         val draft = repo.beginDraft(page.id)
-        val first = repo.saveEditorChange(draft, null, AdjustmentRow("a", page.id, com.kitsunescan.engine.renderer.Adjustment(brightness = 30, contrast = 15).json()))
-        val second = repo.saveEditorChange(first, null, AdjustmentRow("b", page.id, com.kitsunescan.engine.renderer.Adjustment(brightness = 50).json()))
+        val first = repo.saveEditorChange(draft, null, AdjustmentRow("a", page.id, Adjustment(brightness = 30, contrast = 15).json()))
+        val second = repo.saveEditorChange(first, null, AdjustmentRow("b", page.id, Adjustment(brightness = 50).json()))
         val undone = repo.selectDraftRevision(second, first.workingRevisionId)
         assertEquals(3, dao.revisions(page.id).size)
         val reopened = DocumentRepository(db)
@@ -208,7 +209,7 @@ class DataStorageTest {
         assertEquals(listOf(saved), dao.revisions(page.id))
         assertNull(dao.adjustment("b"))
         assertEquals(original.geometryId, repo.renderSnapshot(page.id).sourceGeometry?.id)
-        val value = com.kitsunescan.engine.renderer.Adjustment.parse(repo.renderSnapshot(page.id).adjustment?.parametersJson)
+        val value = Adjustment.parse(repo.renderSnapshot(page.id).adjustment?.parametersJson)
         assertEquals(30, value.brightness)
         assertEquals(15, value.contrast)
         // Simulate a retained version from before the upgrade.
@@ -225,8 +226,34 @@ class DataStorageTest {
         repo.commitDraft(page.id, adjusted.token, adjusted.generation)
         assertEquals(1, dao.revisions(page.id).size)
         assertNull(dao.adjustment("a"))
-        assertEquals(value.copy(brightness = 0), com.kitsunescan.engine.renderer.Adjustment.parse(
+        assertEquals(value.copy(brightness = 0), Adjustment.parse(
             repo.renderSnapshot(page.id).adjustment?.parametersJson))
+    }
+
+    @Test fun failedCompactionRollsBackHeadDraftAndLayerCleanup() = runBlocking {
+        val page = page()
+        val orig = repo.current(page.id)
+        val edited = repo.saveEditorChange(repo.beginDraft(page.id), null,
+            AdjustmentRow("edit", page.id, Adjustment(brightness = 20).json()))
+        val finalDraft = repo.saveEditorChange(edited, null,
+            AdjustmentRow("latest", page.id, Adjustment(brightness = 40).json()))
+        val sql = db.openHelper.writableDatabase
+        sql.execSQL("""CREATE TRIGGER fail_cleanup BEFORE DELETE ON adjustments
+            BEGIN SELECT RAISE(ABORT, 'injected cleanup failure'); END""")
+        try {
+            assertTrue(runCatching {
+                repo.commitDraft(page.id, finalDraft.token, finalDraft.generation)
+            }.isFailure)
+            assertEquals(orig, repo.current(page.id))
+            assertEquals(finalDraft, db.documents().draft(page.id))
+            assertEquals(3, db.documents().revisions(page.id).size)
+            assertNotNull(db.documents().adjustment("edit"))
+        } finally {
+            sql.execSQL("DROP TRIGGER fail_cleanup")
+        }
+        repo.commitDraft(page.id, finalDraft.token, finalDraft.generation)
+        assertEquals("latest", repo.current(page.id).adjustmentId)
+        assertNull(db.documents().adjustment("edit"))
     }
 
     @Test fun staleAutosaveCannotOverwriteNewDraft() = runBlocking {
