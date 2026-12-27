@@ -364,7 +364,7 @@ class ImportCoordinatorTest {
         assertEquals(other.id, repo.observeDocuments().first().single().id)
         assertEquals(1, repo.observePages(other.id).first().size)
         assertNull(db.imports().get(asset.id))
-        assertEquals("READY", db.assets().get(asset.id)?.state)
+        assertEquals("GC_PENDING", db.assets().get(asset.id)?.state)
     }
 
     @Test fun failedSourceReadImmediatelyMarksPendingImportBroken() = runBlocking {

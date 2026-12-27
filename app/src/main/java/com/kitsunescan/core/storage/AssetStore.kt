@@ -238,6 +238,20 @@ class AssetStore internal constructor(private val db: ScanDatabase, private val 
         }
     }
 
+    // GC_PENDING was committed before unlink. A crash or rollback leaves a retryable
+    // marker, never a READY row pointing to a file removed by an aborted user edit.
+    internal suspend fun collectGarbage(id: String) = withContext(Dispatchers.IO) {
+        lock.withLock {
+            db.withTransaction {
+                if (dao.removeGarbage(id) == 1) {
+                    val file = finalFile(id)
+                    check(!file.isDirectory)
+                    Files.deleteIfExists(file.toPath())
+                }
+            }
+        }
+    }
+
     /** Internal readers only: immutable private file, verified before decoding. */
     internal suspend fun verifiedFile(id: String): File = withContext(Dispatchers.IO) {
         lock.withLock {

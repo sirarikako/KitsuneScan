@@ -18,6 +18,15 @@ class DocumentRepository internal constructor(private val db: ScanDatabase, priv
 
     @Volatile internal var thumbnailLifecycle: ThumbnailLifecycleListener? = null
 
+    internal var requestAssetCleanup: () -> Unit = {}
+
+    private fun RestorationRow.assetIds() =
+        listOfNotNull(inputAssetId, outputAssetId, binaryReferenceAssetId, rgbReferenceAssetId)
+
+    private suspend fun markRemoved(ids: List<String>) {
+        for (batch in ids.distinct().chunked(500)) assets.markOrphans(batch)
+    }
+
     private val dao = db.documents()
     private val assets = db.assets()
     private fun id() = UUID.randomUUID().toString()
@@ -180,7 +189,7 @@ class DocumentRepository internal constructor(private val db: ScanDatabase, priv
         }
         dao.touch(documentId, timestamp)
     }.also {
-        thumbnailLifecycle?.onPagesDeleted(pageIds)
+        notifyPagesDeleted(pageIds)
     }
 
     suspend fun deleteDocuments(documentIds: Set<String>) {
@@ -189,6 +198,7 @@ class DocumentRepository internal constructor(private val db: ScanDatabase, priv
     }
 
     internal fun notifyPagesDeleted(pageIds: Set<String>) {
+        requestAssetCleanup()
         if (pageIds.isNotEmpty()) thumbnailLifecycle?.onPagesDeleted(pageIds)
     }
 
@@ -200,7 +210,9 @@ class DocumentRepository internal constructor(private val db: ScanDatabase, priv
             checkNotNull(dao.document(documentId))
             if (db.jobs().activeJobsForDocument(documentId).isNotEmpty()) throw EditConflictException()
             db.jobs().deleteInactiveJobsForDocument(documentId)
+            val imports = assets.importIds(documentId)
             db.imports().deleteForDocument(documentId)
+            markRemoved(imports)
             for (page in dao.pages(documentId)) {
                 removed.add(page.id)
                 removePageGraph(page.id)
@@ -211,6 +223,8 @@ class DocumentRepository internal constructor(private val db: ScanDatabase, priv
     }
 
     private suspend fun removePageGraph(pageId: String) {
+        val ids = listOf(checkNotNull(dao.page(pageId)).sourceAssetId) +
+            assets.pageRestorations(pageId).flatMap { it.assetIds() }
         dao.removeDraft(pageId)
         dao.removeHead(pageId)
         dao.removeRevisions(pageId)
@@ -219,6 +233,7 @@ class DocumentRepository internal constructor(private val db: ScanDatabase, priv
         dao.removeAdjustments(pageId)
         dao.removeGeometry(pageId)
         check(dao.removePage(pageId) == 1)
+        markRemoved(ids)
     }
 
     suspend fun finishDocument(documentId: String) {
@@ -663,7 +678,12 @@ class DocumentRepository internal constructor(private val db: ScanDatabase, priv
         }
         require(dao.revisions(pageId).size > 1) { "Cannot delete the only version" }
         check(dao.removeRevision(revisionId) == 1)
-    }
+        rev.restorationId?.let { id ->
+            val row = checkNotNull(dao.restoration(id))
+            if (assets.pruneUnusedRestorations(id) == 1) markRemoved(row.assetIds())
+        }
+        Unit
+    }.also { requestAssetCleanup() }
 
     private suspend fun requireDraft(page: String, token: String, generation: Long): EditDraftRow {
         val draft = dao.draft(page) ?: throw EditConflictException()

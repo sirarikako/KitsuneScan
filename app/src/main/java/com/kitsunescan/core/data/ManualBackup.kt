@@ -3,6 +3,7 @@ package com.kitsunescan.core.data
 import android.content.Context
 import androidx.room.withTransaction
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
 import java.io.*
@@ -53,6 +54,11 @@ internal class ManualBackup(
     }
 
     suspend fun export(full: Boolean, target: OutputStream) {
+        if (full) assetExportLock.withLock { writeArchive(true, target) }
+        else writeArchive(false, target)
+    }
+
+    private suspend fun writeArchive(full: Boolean, target: OutputStream) {
         val dir = workspace()
         try {
             val metadata = File(dir, GRAPH)

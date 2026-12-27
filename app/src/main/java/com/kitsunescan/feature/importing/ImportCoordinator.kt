@@ -184,7 +184,7 @@ class ImportCoordinator internal constructor(
         return ordered.firstOrNull { it.first > index }?.second
     }
 
-    private fun externalAssetIds(documentId: String) = (0 until MAX_EXTERNAL_IMAGES).map { index ->
+    internal fun externalAssetIds(documentId: String) = (0 until MAX_EXTERNAL_IMAGES).map { index ->
         UUID.nameUUIDFromBytes("$documentId:$index".toByteArray()).toString()
     }
 

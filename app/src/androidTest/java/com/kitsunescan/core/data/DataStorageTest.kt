@@ -34,6 +34,72 @@ class DataStorageTest {
     @After fun cleanup() { db.close(); root.deleteRecursively() }
 
     private suspend fun image() = store.ingest("IMAGE") { ByteArrayInputStream(bytes) }
+    private fun collector(protectedIds: Set<String> = emptySet()) =
+        AssetGarbageCollector(db, store) { protectedIds }
+
+    @Test fun sharedPdfSurvivesUntilLastPageAndUnpublishedOutputIsUntouched() = runBlocking {
+        val doc = repo.createDocument("shared")
+        val pdf = store.ingest("PDF") { bytes.inputStream() }
+        val first = repo.appendPage(doc.id, pdf.id, 100, 200, 0)
+        repo.appendPage(doc.id, pdf.id, 100, 200, 1)
+        val candidate = store.ingest("RESTORATION") { bytes.inputStream() }
+        repo.deletePages(doc.id, setOf(first.id))
+        collector().drain()
+        assertArrayEquals(bytes, store.openVerified(pdf.id).use { it.readBytes() })
+        repo.deleteDocuments(setOf(doc.id))
+        assertEquals("GC_PENDING", db.assets().get(pdf.id)?.state)
+        collector(setOf(pdf.id)).drain()
+        assertTrue(File(root, "assets/" + pdf.id).isFile)
+        collector().drain()
+        assertNull(db.assets().get(pdf.id))
+        assertFalse(File(root, "assets/" + pdf.id).exists())
+        assertEquals("READY", db.assets().get(candidate.id)?.state)
+    }
+
+    @Test fun legacySweepProtectsPendingImportsAndRetriesFailedUnlink() = runBlocking {
+        val orphan = image()
+        val doc = repo.createDocument("pending")
+        val pending = store.ingestForDocument("IMAGE", doc.id, 300) { bytes.inputStream() }
+        val unknown = File(root, "assets/" + UUID.randomUUID()).apply { writeBytes(bytes) }
+        val gc = collector()
+        gc.markAtStartup()
+        val blocked = File(root, "assets/" + orphan.id)
+        assertTrue(blocked.delete())
+        assertTrue(blocked.mkdir())
+        gc.drain()
+        assertEquals("GC_PENDING", db.assets().get(orphan.id)?.state)
+        assertTrue(blocked.delete())
+        gc.drain()
+        gc.drain()
+        assertNull(db.assets().get(orphan.id))
+        assertTrue(unknown.isFile)
+        assertEquals("READY", db.assets().get(pending.id)?.state)
+    }
+
+    @Test fun sharedRestorationSurvivesDraftAndHistoryUntilFinalRevisionIsDeleted() = runBlocking {
+        val page = page()
+        val initial = repo.current(page.id)
+        val output = store.ingest("RESTORATION") { bytes.inputStream() }
+        val row = RestorationRow("result", initial.geometryId, page.sourceAssetId, output.id,
+            "mock", "1", "hash", "{}", "mock", 100, 200, true)
+        repo.addRestoration(row)
+        val draft = repo.beginDraft(page.id)
+        val first = repo.saveDraft(page.id, draft.token, draft.generation, initial.geometryId, row.id)
+        val second = repo.saveDraft(page.id, draft.token, first.generation, initial.geometryId, row.id)
+        val gc = collector()
+        gc.markAtStartup()
+        repo.deleteHistoricalRevision(page.id, first.workingRevisionId)
+        gc.drain()
+        assertEquals("READY", db.assets().get(output.id)?.state)
+        repo.commitDraft(page.id, draft.token, second.generation)
+        repo.selectRevision(page.id, initial.id, repo.head(page.id).generation)
+        repo.deleteHistoricalRevision(page.id, second.workingRevisionId)
+        gc.drain()
+        assertNull(db.assets().get(output.id))
+        assertNull(db.documents().restoration(row.id))
+        assertEquals("READY", db.assets().get(page.sourceAssetId)?.state)
+    }
+
     private suspend fun page(): PageRow {
         val document = repo.createDocument("Test")
         return repo.appendPage(document.id, image().id, 100, 200)

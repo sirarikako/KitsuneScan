@@ -11,8 +11,45 @@ import androidx.room.migration.Migration
 import androidx.sqlite.db.SupportSQLiteDatabase
 import kotlinx.coroutines.flow.Flow
 
+private const val UNREFERENCED = """
+    kind IN ('IMAGE','PDF','RESTORATION','BINARY_REFERENCE','RGB_REFERENCE')
+    AND NOT EXISTS (SELECT 1 FROM pages WHERE sourceAssetId = assets.id)
+    AND NOT EXISTS (SELECT 1 FROM pending_imports WHERE assetId = assets.id)
+    AND NOT EXISTS (SELECT 1 FROM restorations WHERE inputAssetId = assets.id
+        OR outputAssetId = assets.id OR binaryReferenceAssetId = assets.id OR rgbReferenceAssetId = assets.id)
+"""
+
 @Dao
 internal interface AssetDao {
+    // Only run the unrestricted pass at cold start, before any unpublished candidates exist.
+    @Query("UPDATE assets SET state='GC_PENDING' WHERE state='READY' AND " + UNREFERENCED)
+    suspend fun markLegacyOrphans()
+
+    @Query("UPDATE assets SET state='GC_PENDING' WHERE id IN (:ids) AND state='READY' AND " + UNREFERENCED)
+    suspend fun markOrphans(ids: List<String>)
+
+    @Query("SELECT id FROM assets WHERE state='GC_PENDING'")
+    suspend fun pendingGarbage(): List<String>
+
+    @Query("DELETE FROM assets WHERE id=:id AND state='GC_PENDING' AND " + UNREFERENCED)
+    suspend fun removeGarbage(id: String): Int
+
+    @Query("SELECT assetId FROM pending_imports WHERE documentId=:documentId")
+    suspend fun importIds(documentId: String): List<String>
+
+    @Query("SELECT * FROM restorations WHERE geometryId IN (SELECT id FROM geometry WHERE pageId=:pageId)")
+    suspend fun pageRestorations(pageId: String): List<RestorationRow>
+
+    @Query("""
+        DELETE FROM restorations WHERE (:target IS NULL OR id=:target)
+        AND NOT EXISTS (SELECT 1 FROM edit_revisions WHERE restorationId=restorations.id)
+        AND id NOT IN (SELECT i.outputRestorationId FROM processing_job_items i
+            JOIN processing_jobs j ON i.jobId=j.id WHERE i.outputRestorationId IS NOT NULL
+            AND j.status IN ('QUEUED','RUNNING','PAUSED_INTERRUPTED','PARTIAL_FAILED','FAILED'))
+    """)
+    suspend fun pruneUnusedRestorations(target: String?): Int
+
+
     @Query("""
         SELECT id FROM assets WHERE kind IN ('BINARY_REFERENCE','RGB_REFERENCE') AND NOT EXISTS (
             SELECT 1 FROM restorations WHERE binaryReferenceAssetId = assets.id OR rgbReferenceAssetId = assets.id
