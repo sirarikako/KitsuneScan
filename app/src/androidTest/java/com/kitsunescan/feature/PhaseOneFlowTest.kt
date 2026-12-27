@@ -466,7 +466,7 @@ class PhaseOneFlowTest {
             val adjusted = repo.saveEditorChange(masked, null, AdjustmentRow(UUID.randomUUID().toString(), page,
                 Adjustment(brightness = 20, filter = PageFilter.GRAYSCALE).json()))
             repo.commitDraft(page, adjusted.token, adjusted.generation)
-            repo.deleteHistoricalRevision(page, baseline.revision.id)
+            assertNull(source.database.documents().revision(baseline.revision.id))
             repo.renderSnapshot(page)
         }
         fun restore() {
@@ -507,10 +507,13 @@ class PhaseOneFlowTest {
         assertEquals(baseline.geometry, saved.geometry)
         assertNull(saved.restoration); assertNull(saved.mask); assertNull(saved.adjustment)
         runBlocking {
-            assertEquals(edited, repo.renderSnapshot(page, edited.revision.id))
-            listOf(saved.page.sourceAssetId, checkNotNull(edited.restoration).outputAssetId).forEach {
-                source.assets.openVerified(it).use { input -> assertTrue(input.read() >= 0) }
-            }
+            val dao = source.database.documents()
+            assertEquals(listOf(saved.revision), dao.revisions(page))
+            assertNull(dao.restoration(checkNotNull(edited.restoration).id))
+            assertNull(dao.mask(checkNotNull(edited.mask).id))
+            assertNull(dao.adjustment(checkNotNull(edited.adjustment).id))
+            assertNull(dao.geometry(edited.geometry.id))
+            source.assets.openVerified(saved.page.sourceAssetId).use { input -> assertTrue(input.read() >= 0) }
         }
     }
 

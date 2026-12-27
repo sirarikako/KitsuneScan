@@ -146,7 +146,10 @@ class BatchRestorationIntegrationTest {
         assertEquals("CPU", data.documents.renderSnapshot(pages[1]).restoration?.actualBackend)
         assertNull(data.documents.renderSnapshot(pages[1]).adjustment)
         for ((pageId, old) in previous) {
-            assertNotNull(data.documents.renderSnapshot(pageId, old.id).adjustment)
+            val dao = data.database.documents()
+            assertNull(dao.revision(old.id))
+            assertNull(dao.adjustment(checkNotNull(old.adjustmentId)))
+            assertEquals(listOf(data.documents.current(pageId)), dao.revisions(pageId))
         }
     }
 

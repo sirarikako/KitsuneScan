@@ -1121,7 +1121,10 @@ class VersionHistoryAndLifecycleTest {
         ui.waitUntil(30_000) { !editor.state.value.busy && editor.state.value.snapshot?.page?.id == next }
         assertEquals(saved.workingRevisionId, runBlocking { source.documents.current(page).id })
         assertFalse(runBlocking { source.documents.hasActiveDraft(page) })
-        assertEquals(written, revisions())
+        assertEquals(listOf(saved.workingRevisionId), revisions())
+        assertEquals(25, runBlocking {
+            Adjustment.parse(source.documents.renderSnapshot(page).adjustment?.parametersJson).brightness
+        })
     }
 
     @Test
