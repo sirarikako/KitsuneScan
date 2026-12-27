@@ -100,6 +100,13 @@ class ScanData private constructor(
                     engine = engine
                 )
                 batchManager.recoverInterruptedJobs()
+                val garbage = AssetGarbageCollector(db, store) {
+                    ExternalImportQueue.managedDocumentIds(appContext.filesDir, requireListing = true)
+                        .flatMap { importer.externalAssetIds(it) }.toSet()
+                }
+                garbage.markAtStartup()
+                repository.requestAssetCleanup = garbage::schedule
+                garbage.schedule()
                 ScanData(
                     database = db,
                     assets = store,

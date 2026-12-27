@@ -119,11 +119,19 @@ class ManualBackupTest {
         assertNotNull(db.documents().document(extra.id))
         assertTrue(output.contains("size:${extra.id}"))
         sql.execSQL("DROP TRIGGER fail_restore")
+        val gc = AssetGarbageCollector(db, store) { emptySet() }
+        gc.drain()
+        assertEquals("READY", db.assets().get(source.id)?.state)
 
         val pending = backup.prepare(bytes.inputStream())
         assertEquals(2, pending.localCount)
         pending.install(RestoreMode.REPLACE)
+        gc.drain()
+        assertNull(db.assets().get(source.id))
+        assertFalse(File(root, "assets/" + source.id).exists())
         val restored = db.documents().savedForRestore().single()
+        val replacement = db.documents().pages(restored.id).single().sourceAssetId
+        assertArrayEquals(byteArrayOf(1, 2), store.openVerified(replacement).use { it.readBytes() })
         assertEquals("Saved", restored.name)
         assertNull(db.documents().head(page.id))
         assertFalse(output.contains("size:${original.id}"))
