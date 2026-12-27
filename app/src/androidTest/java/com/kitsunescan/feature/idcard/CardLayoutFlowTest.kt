@@ -127,6 +127,34 @@ class CardLayoutFlowTest {
         ui.onNodeWithTag("card-$side-label").assertTextEquals(app.getString(R.string.card_page, label, number))
     }
 
+    @Test fun lightingSettingsCanPreviewALocalDocument() {
+        seed(1)
+        click("settings-open")
+        click("settings-lighting")
+        await("lighting-page")
+        ui.onNodeWithTag("lighting-done").assertDoesNotExist()
+        ui.onNodeWithTag("lighting-reset-all").assertExists()
+        click("lighting-documents")
+        await("card-doc-$doc")
+        ui.onNodeWithTag("card-doc-$doc").assertTextContains(app.getString(R.string.page_count, 1))
+        click("card-doc-$doc")
+        click("card-pick-" + ids.single())
+        await("lighting-preview")
+        ui.waitForIdle()
+        val preview = ui.onNodeWithTag("lighting-preview")
+        val bounds = preview.fetchSemanticsNode().boundsInRoot
+        click("lighting-advanced")
+        ui.onNodeWithTag("lighting-TARGET").performScrollTo().assertIsDisplayed()
+        assertEquals(bounds, preview.fetchSemanticsNode().boundsInRoot)
+        click("settings-back")
+        await("settings-lighting")
+        click("settings-lighting")
+        await("lighting-page")
+        ui.waitForIdle()
+        instrumentation.sendKeyDownUpSync(android.view.KeyEvent.KEYCODE_BACK)
+        await("settings-lighting")
+    }
+
     @Test fun homeToolbarCanCombineDocumentsAndReopenEmpty() {
         seed(1)
         await("home-cards")
@@ -753,11 +781,26 @@ class CardLayoutFlowTest {
         await("card-save")
         checkPage(Side.FRONT, 2)
         checkPage(Side.BACK, 3)
-        val swap = ui.onNodeWithTag("card-swap").fetchSemanticsNode().boundsInRoot
-        val rotate = ui.onNodeWithTag("card-BACK-rotate").fetchSemanticsNode().boundsInRoot
-        val remove = ui.onNodeWithTag("card-BACK-remove").fetchSemanticsNode().boundsInRoot
-        assertEquals(rotate.center.y, swap.center.y, 1f)
-        assertTrue(swap.right <= rotate.left && rotate.right <= remove.left)
+        for (side in Side.entries) {
+            ui.onNodeWithTag("card-$side-tune").assertDoesNotExist()
+            val row = buildList {
+                add("card-$side-label")
+                if (side == Side.BACK) add("card-swap")
+                add("card-$side-lighting")
+                add("card-$side-rotate")
+                add("card-$side-remove")
+            }.map {
+                ui.onNodeWithTag(it).fetchSemanticsNode().boundsInRoot
+            }
+            row.zipWithNext().forEach { (left, right) ->
+                assertEquals(left.center.y, right.center.y, 1f)
+                assertTrue(left.right <= right.left)
+            }
+        }
+        val frontLight = ui.onNodeWithTag("card-FRONT-lighting")
+        val backLight = ui.onNodeWithTag("card-BACK-lighting")
+        frontLight.assertIsOn().performClick().assertIsOff()
+        backLight.assertIsOn()
         fun frameSize(side: Side) = ui.onNodeWithTag("card-$side").fetchSemanticsNode().size
         val originalSize = frameSize(Side.FRONT)
         assertEquals(originalSize.height * identityCard.aspect, originalSize.width.toDouble(), 1.0)
@@ -771,6 +814,8 @@ class CardLayoutFlowTest {
         click("card-swap")
         checkPage(Side.FRONT, 3)
         checkPage(Side.BACK, 2)
+        frontLight.assertIsOn()
+        backLight.assertIsOff()
         ui.onNodeWithTag("card-FRONT-hint").assertDoesNotExist()
         ui.onNodeWithTag("card-BACK-hint").assertExists()
         click("card-BACK-rotate")
@@ -1800,5 +1845,42 @@ class CardLayoutFlowTest {
             // Both charts, including portrait input 2, have the fiducial at top left.
             assertTrue(Color.red(bmp.getPixel(rasterPixels(64.2), rasterPixels(top + 2))) < 80)
         }
+    }
+
+    @Test fun lightingControlsClampAndReset() {
+        val defaults = LightingOptions()
+        for (key in LightControl.entries) {
+            assertEquals(key.range.first, defaults.change(key, -1)[key])
+            val high = defaults.change(key, 500)
+            assertEquals(key.range.last, high[key])
+            assertEquals(defaults, high.change(key, key.initial))
+        }
+    }
+
+    @Test fun lightingReducesGradientsAndShadowsWithoutChangingSource() = runBlocking {
+        val source = Bitmap.createBitmap(360, 200, Bitmap.Config.ARGB_8888)
+        try {
+            source.eraseColor(Color.LTGRAY)
+            assertNull(CardLighting.estimate(source))
+            for (shadow in listOf(false, true)) {
+                for (y in 0 until 200) for (x in 0 until 360) {
+                    val v = if (!shadow) 140 + x / 4 else if (x in 100..230) 145 else 225
+                    source.setPixel(x, y, Color.rgb(v, v, v))
+                }
+                source.setPixel(150, 90, Color.BLACK)
+                assertNull(CardLighting.estimate(source, LightingOptions().change(LightControl.STRENGTH, 0)))
+                val field = checkNotNull(CardLighting.estimate(source))
+                val result = field.corrected(source)
+                try {
+                    val dark = if (shadow) 160 else 25
+                    fun gap(b: Bitmap) = kotlin.math.abs(Color.red(b.getPixel(330, 100)) -
+                        Color.red(b.getPixel(dark, 100)))
+                    assertTrue(gap(result) < gap(source) / 2)
+                    if (shadow) assertEquals(225, Color.red(result.getPixel(99, 100)))
+                    assertEquals(Color.BLACK, result.getPixel(150, 90))
+                    assertEquals(if (shadow) 145 else 146, Color.red(source.getPixel(dark, 100)))
+                } finally { result.recycle() }
+            }
+        } finally { source.recycle() }
     }
 }
