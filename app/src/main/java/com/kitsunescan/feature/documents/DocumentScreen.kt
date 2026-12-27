@@ -790,7 +790,9 @@ fun DocumentScreen(
                         onResultConfirmed = { acknowledgeResult(jobId) }
                     )
                 } else if (route == "settings") {
-                    SettingsScreen(activity, handleRootBack = false) { homeSettings = false }
+                    CompositionLocalProvider(LocalDocumentPreviews provides homePreviews) {
+                        SettingsScreen(activity, handleRootBack = false) { homeSettings = false }
+                    }
                 } else {
                     // Keep the outgoing entry intact until its last frame. A recreated
                     // Activity still owns the same session and must retain its images.
@@ -905,7 +907,7 @@ fun DocumentScreen(
                                         )
                                         val title = stringResource(R.string.app_name)
                                         val localizedHome = title != stringResource(R.string.international_app_name)
-                                        HomeBrandTitle(
+                                        BrandTitle(
                                             title = title,
                                             localized = localizedHome,
                                             modifier = Modifier.testTag("home-brand-title")

@@ -57,4 +57,6 @@
     <string name="card_temporary">临时图片</string>
     <string name="card_session_only">新拍摄或从相册选择的图片仅用于本次排版。</string>
     <string name="card_search_no_results">未找到匹配的文档</string>
+    <string name="card_lighting">均光</string>
+    <string name="card_lighting_description">%1$s智能均光</string>
 </resources>

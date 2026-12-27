@@ -11,6 +11,8 @@ import android.net.Uri
 import android.os.Bundle
 import android.os.ParcelFileDescriptor
 import android.view.KeyEvent
+import android.view.inspector.WindowInspector
+import androidx.activity.findViewTreeOnBackPressedDispatcherOwner
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.v2.createEmptyComposeRule
@@ -165,7 +167,24 @@ class ExternalShareTest {
     }
 
     private fun dismissEditorHandwriting() {
-        back()
+        // These tests exercise import handoff. Target the focused sheet directly, as
+        // in PostScanHandoffTest, so system overlays cannot consume our Back event.
+        var activityRoot: android.view.View? = null
+        checkNotNull(scenario).onActivity { activityRoot = it.window.decorView }
+        ui.waitUntil(30_000) {
+            ui.runOnUiThread {
+                WindowInspector.getGlobalWindowViews().any {
+                    it !== activityRoot && it.hasWindowFocus() && it.isShown
+                }
+            }
+        }
+        ui.runOnIdle {
+            val sheet = WindowInspector.getGlobalWindowViews().single {
+                it !== activityRoot && it.hasWindowFocus() && it.isShown
+            }
+            checkNotNull(sheet.findViewTreeOnBackPressedDispatcherOwner())
+                .onBackPressedDispatcher.onBackPressed()
+        }
         ui.waitUntil(30_000) {
             ui.onAllNodesWithTag("paper-mode").fetchSemanticsNodes().isEmpty()
         }

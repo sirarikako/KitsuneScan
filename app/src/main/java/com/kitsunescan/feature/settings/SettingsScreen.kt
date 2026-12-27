@@ -31,6 +31,8 @@ import com.kitsunescan.R
 import com.kitsunescan.core.data.ScanData
 import com.kitsunescan.core.designsystem.*
 import com.kitsunescan.feature.quality.*
+import com.kitsunescan.feature.idcard.LightingOptions
+import com.kitsunescan.feature.idcard.LightingPage
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.kitsunescan.core.data.LocalAiPreferences
 import com.kitsunescan.core.data.AiSettingsGroup
@@ -63,6 +65,7 @@ internal enum class SettingsPage(
     RECOGNITION(R.string.settings_recognition, "settings-recognition", AiSettingsGroup.RECOGNITION),
     CLEANUP(R.string.settings_cleanup, "settings-cleanup", AiSettingsGroup.CLEANUP),
     MODELS(R.string.settings_models), MODEL_DETAIL(R.string.model_detail_title),
+    LIGHTING(R.string.light_title),
     CALIBRATION(R.string.output_calibration),
     BACKUP(R.string.backup_title),
     ABOUT(R.string.settings_about_title), LICENSES(R.string.settings_licenses);
@@ -156,6 +159,15 @@ private fun SettingsDestination(
 ) {
     val prefs = LocalUiPreferences.current
     val settings = prefs.settings
+    var lighting by remember(page) {
+        mutableStateOf(if (page == SettingsPage.LIGHTING) LightingOptions.read(activity) else null)
+    }
+    fun updateLighting(next: LightingOptions) {
+        if (next != lighting) {
+            lighting = next
+            next.save(activity)
+        }
+    }
     val modelPage = page == SettingsPage.MODELS || page == SettingsPage.MODEL_DETAIL
     Scaffold(
         containerColor = if (modelPage) MaterialTheme.colorScheme.background else MaterialTheme.colorScheme.surface,
@@ -169,6 +181,15 @@ private fun SettingsDestination(
                         back,
                         Modifier.testTag("settings-back")
                     )
+                },
+                actions = {
+                    if (page == SettingsPage.LIGHTING) {
+                        TextButton(onClick = { updateLighting(LightingOptions()) },
+                            enabled = lighting != LightingOptions(),
+                            modifier = Modifier.testTag("lighting-reset-all")) {
+                            Text(stringResource(R.string.light_all))
+                        }
+                    }
                 }
             )
         }
@@ -177,9 +198,11 @@ private fun SettingsDestination(
             val viewport = if (page == SettingsPage.CALIBRATION) {
                 Modifier.outputInsets(padding, WindowInsets.ime)
             } else Modifier.padding(padding)
-            Column(Modifier.fillMaxSize().then(viewport).verticalScroll(rememberScrollState())
+            // Lighting keeps the sample pinned and scrolls only the controls.
+            val scroll = if (page == SettingsPage.LIGHTING) Modifier else Modifier.verticalScroll(rememberScrollState())
+            Column(Modifier.fillMaxSize().then(viewport).then(scroll)
                 .padding(horizontal = if (modelPage) 0.dp else ScanSpacing.page)) {
-                if (loadFailed && page !in setOf(SettingsPage.HOME, SettingsPage.APPEARANCE,
+                if (loadFailed && page !in setOf(SettingsPage.HOME, SettingsPage.APPEARANCE, SettingsPage.LIGHTING,
                         SettingsPage.SCANNER, SettingsPage.MLKIT_MODE, SettingsPage.ABOUT, SettingsPage.LICENSES)) {
                     Hint(R.string.settings_load_failed)
                     return@Column
@@ -224,6 +247,13 @@ private fun SettingsDestination(
                                     stringResource(R.string.settings_print_summary), icon = ScanIcon.PRINT)
                             }
                         }
+                        SettingsSection(stringResource(R.string.card_layout_title)) {
+                            item {
+                                SettingsLink(stringResource(R.string.light_title),
+                                    { navigate(SettingsPage.LIGHTING) }, Modifier.testTag("settings-lighting"),
+                                    stringResource(R.string.light_summary), icon = ScanIcon.IMAGES)
+                            }
+                        }
                         SettingsSection(stringResource(R.string.settings_other)) {
                             item {
                                 SettingsLink(stringResource(R.string.backup_title),
@@ -239,6 +269,7 @@ private fun SettingsDestination(
                     }
                     SettingsPage.BACKUP -> if (scanData != null) BackupPage(activity, scanData, message)
                         else CircularProgressIndicator()
+                    SettingsPage.LIGHTING -> LightingPage(scanData, checkNotNull(lighting), ::updateLighting)
                     SettingsPage.APPEARANCE -> Appearance(prefs)
                     SettingsPage.SCANNER -> {
                         SettingsSection {
@@ -340,11 +371,11 @@ private fun SettingsDestination(
                             Spacer(Modifier.height(ScanSpacing.page))
                             val appName = stringResource(R.string.app_name)
                             val internationalName = stringResource(R.string.international_app_name)
-                            Text(
-                                appName,
-                                style = MaterialTheme.typography.headlineLarge,
-                                fontWeight = FontWeight.SemiBold,
-                                textAlign = TextAlign.Center
+                            BrandTitle(
+                                title = appName,
+                                localized = appName != internationalName,
+                                style = MaterialTheme.typography.headlineLarge.copy(textAlign = TextAlign.Center),
+                                maxLines = Int.MAX_VALUE
                             )
                             if (appName != internationalName) {
                                 Spacer(Modifier.height(4.dp))
