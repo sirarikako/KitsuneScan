@@ -295,7 +295,7 @@ S10 示意常用布局和指定尺寸状态，预览高度随可用空间调整�
 - 顶栏返回/文件夹管理；ListItem 列出文件夹与文档数量，更多重命名/删除；右下新建 FAB。移动文档用选择弹层；删除文件夹与删除文档明确区分。收藏/标签相关入口随实现开放。
 
 ### S27 关于及许可（01）
-- 顶栏显示“关于”，设置首页入口显示“关于冬狐扫描”（英文为 About KitsuneScan）。内容统一滚动，顶部留白 24dp，依次居中显示与 S01 同源的透明品牌图（144dp，单独从 assets/1797827709588.png 导出 535×576 的 xxxhdpi 无损 WebP）、应用名（headlineLarge 半粗体）和实际版本（bodyMedium、onSurfaceVariant），间距分别为 16dp、8dp。中文环境在“冬狐扫描”下方间隔 4dp 增加 KitsuneScan 副标题（titleMedium、Medium、onSurfaceVariant），副标题与版本间隔 8dp。英文环境仅显示一次 KitsuneScan。大字体允许换行。
+- 顶栏显示“关于”，设置首页入口显示“关于冬狐扫描”（英文为 About KitsuneScan）。内容统一滚动，顶部留白 24dp，依次居中显示与 S01 同源的透明品牌图（144dp，单独从 assets/1797827709588.png 导出 535×576 的 xxxhdpi 无损 WebP）、应用名（保留 headlineLarge 字号和居中换行，沿用 S01 的霞鹜漫黑、字重、字间距、双色文字和前缀圆角荧光色带）和实际版本（bodyMedium、onSurfaceVariant），间距分别为 16dp、8dp。中文环境在“冬狐扫描”下方间隔 4dp 增加 KitsuneScan 副标题（titleMedium、Medium、onSurfaceVariant），副标题与版本间隔 8dp。英文环境仅显示一次 KitsuneScan。大字体允许换行。
 - 版本下方 32dp 开始分段列表。GitHub 项目主页使用代码和外链图标，由系统打开项目链接。设计系统许可使用文档和前进图标，进入许可列表。保留第三方依赖、模型许可说明的许可边界，不展示未取得的模型授权。
 
 ### S28 原件尺寸（02）
