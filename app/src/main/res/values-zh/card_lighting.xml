@@ -14,7 +14,6 @@
     <string name="light_advanced">高级参数</string>
     <string name="light_reset">恢复默认</string>
     <string name="light_all">全部重置</string>
-    <string name="light_close">完成</string>
     <string name="light_doc">本地文档</string>
     <string name="light_hint">按住预览查看原图 · 自动保存到所有启用均光的证件</string>
     <string name="light_pick">选择图片试调，参数自动保存</string>

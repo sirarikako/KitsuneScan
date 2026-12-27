@@ -14,7 +14,6 @@
     <string name="light_advanced">Advanced</string>
     <string name="light_reset">Reset</string>
     <string name="light_all">Reset all</string>
-    <string name="light_close">Done</string>
     <string name="light_doc">Documents</string>
     <string name="light_hint">Hold to compare · Saved for all faces with lighting on</string>
     <string name="light_pick">Choose a preview image. Changes save automatically.</string>
