@@ -85,7 +85,7 @@ internal fun StorageDocuments(
     data: ScanData, usage: StorageUsage, state: StorageState, open: (String) -> Unit, message: (String) -> Unit
 ) {
     val scope = rememberCoroutineScope()
-    val context = LocalContext.current
+    val failureMessage = stringResource(R.string.operation_failed)
     val focus = LocalFocusManager.current
     var ascending by rememberSaveable { mutableStateOf(false) }
     var query by rememberSaveable { mutableStateOf("") }
@@ -161,7 +161,7 @@ internal fun StorageDocuments(
                         } catch (cancelled: CancellationException) {
                             throw cancelled
                         } catch (_: Exception) {
-                            message(context.getString(R.string.operation_failed))
+                            message(failureMessage)
                         } finally {
                             state.busy = false
                         }
