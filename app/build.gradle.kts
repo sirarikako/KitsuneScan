@@ -6,8 +6,8 @@ plugins {
 }
 val arm64Only = providers.gradleProperty("arm64Only").orNull == "true"
 val includeX86_64Release = providers.gradleProperty("includeX86_64Release").orNull == "true"
-val qnnHtpArchsRaw = providers.gradleProperty("qnnHtpArchs").orElse("V79").get().trim()
 val knownQnnHtpArchs = listOf("V68", "V69", "V73", "V75", "V79")
+val qnnHtpArchsRaw = providers.gradleProperty("qnnHtpArchs").orElse(knownQnnHtpArchs.joinToString(",")).get().trim()
 val selectedQnnHtpArchs: Set<String>? = if (qnnHtpArchsRaw.equals("all", ignoreCase = true)) {
     null
 } else {
@@ -92,7 +92,7 @@ androidComponents {
         }
     }
     // QNN requires physical backend libraries under nativeLibraryDir; standard keeps uncompressed 16 KiB ZIP alignment.
-    // Prune unused QNN GPU/legacy DSP libraries and non-target Hexagon HTP generations (defaults to V79 for S25).
+    // Prune unused QNN GPU/legacy DSP libraries and non-target Hexagon HTP generations.
     onVariants(selector().withFlavor("runtime" to "qnn")) { variant ->
         variant.packaging.jniLibs.useLegacyPackaging.set(true)
         if (selectedQnnHtpArchs != null) {
