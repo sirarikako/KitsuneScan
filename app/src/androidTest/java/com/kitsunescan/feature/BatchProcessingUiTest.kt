@@ -14,6 +14,7 @@ import com.kitsunescan.core.data.BatchJobStatus
 import com.kitsunescan.core.data.LocalAiPreferences
 import com.kitsunescan.core.data.ScanData
 import com.kitsunescan.engine.ai.BatchStage
+import com.kitsunescan.engine.output.MmSize
 import com.kitsunescan.feature.batch.prepareTrackedBatch
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -405,6 +406,31 @@ class BatchProcessingUiTest {
         tracked = "other-result"
         assertTrue(!prepareTrackedBatch(attempt.id, jobs::prepareRetryFailed) { tracked = it })
         assertEquals("other-result", tracked)
+    }
+
+    @Test fun recoveryLabelsFollowTheVisibleDocument() = runBlocking {
+        importSyntheticModel()
+        val (draftDoc, pages) = seedDocument(1)
+        val source = data()
+        try {
+            val (jobDoc, _) = seedDocument(1)
+            source.documents.savePhysicalSize(source.documents.beginDraft(pages.single()), MmSize(80.0, 80.0))
+            source.batch.createJob(jobDoc)
+            source.batch.recoverInterruptedJobs()
+
+            fun awaitLabel(tag: String, label: Int, count: Int) {
+                val match = hasTestTag(tag) and hasText(ui.activity.getString(label, count))
+                ui.waitUntil(15_000) { ui.onAllNodes(match).fetchSemanticsNodes().isNotEmpty() }
+            }
+            awaitLabel("recover-drafts", R.string.recover_center_count, 2)
+            click("document-$jobDoc")
+            awaitLabel("detail-recover", R.string.recover_center_count, 1)
+            click("document-back")
+            click("document-$draftDoc")
+            awaitLabel("detail-recover", R.string.recover_drafts_count, 1)
+        } finally {
+            source.documents.deleteDocuments(setOf(draftDoc))
+        }
     }
 
     @Test fun resumeFromProgressRetainsImmediateConflictFailure() = runBlocking {

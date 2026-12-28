@@ -733,7 +733,8 @@ fun DocumentScreen(
                 .associate { it.page.id to it.revision.id }
             ScanDialog(onDismissRequest = { sizeOpen = false }, title = { Text(stringResource(R.string.output_original_size)) },
                 text = { Column {
-                    Text(stringResource(R.string.output_batch_notice))
+                    Text(stringResource(if (onlyUnknown) R.string.document_size_unknown else R.string.document_size_all))
+                    Text(stringResource(R.string.document_size_conflict))
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Checkbox(onlyUnknown, { onlyUnknown = it })
                         Text(stringResource(R.string.output_unknown_only))
@@ -1056,7 +1057,7 @@ fun DocumentScreen(
                         onOpen = { activeBatchJobId = bannerJob.id },
                         onDismiss = { acknowledgeResult(bannerJob.id) }, enabled = !selecting)
                 }
-                val totalRecoverableCount = recoverable.size + actionableBatchJobs.size
+                val totalRecoverableCount = recoverableScope.size + recoverableJobsScope.size
                 if (document == null && totalRecoverableCount > 0) {
                     FilledTonalButton(onClick = { showRecovery = true }, enabled = !blocked && !selecting,
                         modifier = Modifier.fillMaxWidth().testTag("recover-drafts")) {
@@ -1116,8 +1117,11 @@ fun DocumentScreen(
                                 modifier = Modifier.testTag("detail-recover")
                             ) {
                                 Text(
-                                    if (recoverableJobsScope.isNotEmpty()) stringResource(R.string.recover_center_count, totalRecoverableCount)
-                                    else stringResource(R.string.import_draft)
+                                    when {
+                                        recoverableJobsScope.isNotEmpty() -> stringResource(R.string.recover_center_count, totalRecoverableCount)
+                                        recoverableScope.isNotEmpty() -> stringResource(R.string.recover_drafts_count, recoverableScope.size)
+                                        else -> stringResource(R.string.import_draft)
+                                    }
                                 )
                             }
                         }
