@@ -138,6 +138,15 @@ internal interface DocumentDao {
     @Query("SELECT * FROM documents WHERE draft = 0 ORDER BY id")
     suspend fun savedForRestore(): List<DocumentRow>
 
+    @Query("SELECT * FROM pages ORDER BY documentId, position")
+    suspend fun storagePages(): List<PageRow>
+
+    @Query("""
+        SELECT g.pageId, r.inputAssetId, r.outputAssetId, r.binaryReferenceAssetId, r.rgbReferenceAssetId
+        FROM restorations r JOIN geometry g ON g.id = r.geometryId
+    """)
+    suspend fun storageReferences(): List<StorageReference>
+
     @Insert suspend fun insertDocument(row: DocumentRow)
     @Insert suspend fun insertPage(row: PageRow)
     @Insert suspend fun insertGeometry(row: GeometryRow)

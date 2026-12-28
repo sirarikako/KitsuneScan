@@ -29,6 +29,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.kitsunescan.R
 import com.kitsunescan.core.data.ScanData
+import com.kitsunescan.core.data.storageUsage
 import com.kitsunescan.core.designsystem.*
 import com.kitsunescan.feature.quality.*
 import com.kitsunescan.feature.idcard.LightingOptions
@@ -67,6 +68,7 @@ internal enum class SettingsPage(
     MODELS(R.string.settings_models), MODEL_DETAIL(R.string.model_detail_title),
     LIGHTING(R.string.light_title),
     CALIBRATION(R.string.output_calibration),
+    STORAGE(R.string.storage_title), STORAGE_DOCS(R.string.storage_docs),
     BACKUP(R.string.backup_title),
     ABOUT(R.string.settings_about_title), LICENSES(R.string.settings_licenses);
 
@@ -82,7 +84,9 @@ internal enum class SettingsPage(
 }
 
 @Composable
-fun SettingsScreen(activity: Activity, start: SettingsStart = SettingsStart.HOME, handleRootBack: Boolean = true, close: () -> Unit) {
+internal fun SettingsScreen(activity: Activity, start: SettingsStart = SettingsStart.HOME, handleRootBack: Boolean = true,
+    storage: StorageState = remember { StorageState() },
+    openDocument: (String) -> Unit = {}, close: () -> Unit) {
     val scope = rememberCoroutineScope()
     val snackbarHostState = remember { SnackbarHostState() }
     val initialPage = when (start) {
@@ -93,7 +97,7 @@ fun SettingsScreen(activity: Activity, start: SettingsStart = SettingsStart.HOME
     // A fresh list for each change keeps both sides of a transition immutable.
     var stack by rememberSaveable(start) { mutableStateOf(arrayListOf(initialPage.name)) }
     var selectedModelId by rememberSaveable(start) { mutableStateOf<String?>(null) }
-    var scanData by remember { mutableStateOf<ScanData?>(null) }
+    var scanData by remember { mutableStateOf(ScanData.peek()) }
     var loadFailed by remember { mutableStateOf(false) }
     // Keep this alive until the outgoing calibration entry finishes its transition.
     val calibrationWork = rememberCalibrationWork()
@@ -103,8 +107,32 @@ fun SettingsScreen(activity: Activity, start: SettingsStart = SettingsStart.HOME
         loadFailed = scanData == null
     }
 
+    val top = stack.last()
+    LaunchedEffect(top, scanData, storage.retry, storage.refresh) {
+        val data = scanData ?: return@LaunchedEffect
+        if (top == SettingsPage.STORAGE.name ||
+            (top == SettingsPage.STORAGE_DOCS.name && (storage.snapshot == null || storage.refresh))) {
+            storage.failed = false
+            try {
+                storage.snapshot = data.storageUsage(activity.applicationContext)
+                storage.refresh = false
+            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                storage.failed = true
+            }
+        } else if (top == SettingsPage.HOME.name) {
+            storage.snapshot = null
+        }
+    }
+
     fun message(text: String) { scope.launch { snackbarHostState.showSnackbar(text, withDismissAction = true) } }
     fun back() {
+        if (storage.busy) return
+        if (stack.last() == SettingsPage.STORAGE_DOCS.name && storage.selected.isNotEmpty()) {
+            storage.selected = emptySet()
+            return
+        }
         // Read live state even when export and back occur in the same frame.
         if (stack.last() == SettingsPage.CALIBRATION.name && calibrationWork.busy) return
         if (stack.size == 1) close() else stack = ArrayList(stack.dropLast(1))
@@ -120,6 +148,7 @@ fun SettingsScreen(activity: Activity, start: SettingsStart = SettingsStart.HOME
                     val page = SettingsPage.restore(name, initialPage)
                     SettingsDestination(
                         activity, start, page, scanData, loadFailed, calibrationWork, selectedModelId,
+                        storage = storage, openDocument = openDocument,
                         navigate = { target ->
                             if (stack.last() == name && target.name !in stack) {
                                 stack = ArrayList(stack + target.name)
@@ -139,6 +168,8 @@ fun SettingsScreen(activity: Activity, start: SettingsStart = SettingsStart.HOME
         )
         SnackbarHost(snackbarHostState, Modifier.align(Alignment.BottomCenter).safeDrawingPadding())
     }
+    BackHandler(enabled = top == SettingsPage.STORAGE_DOCS.name &&
+        (storage.busy || storage.selected.isNotEmpty())) { back() }
     // Consume before NavDisplay starts an interactive pop while the picker is open.
     BackHandler(enabled = stack.last() == SettingsPage.CALIBRATION.name && calibrationWork.busy) {}
 }
@@ -152,6 +183,8 @@ private fun SettingsDestination(
     loadFailed: Boolean,
     calibrationWork: CalibrationWork,
     selectedModelId: String?,
+    storage: StorageState,
+    openDocument: (String) -> Unit,
     navigate: (SettingsPage) -> Unit,
     openDetail: (String) -> Unit,
     back: () -> Unit,
@@ -199,7 +232,7 @@ private fun SettingsDestination(
                 Modifier.outputInsets(padding, WindowInsets.ime)
             } else Modifier.padding(padding)
             // Lighting keeps the sample pinned and scrolls only the controls.
-            val scroll = if (page == SettingsPage.LIGHTING) Modifier else Modifier.verticalScroll(rememberScrollState())
+            val scroll = if (page == SettingsPage.LIGHTING || page == SettingsPage.STORAGE_DOCS) Modifier else Modifier.verticalScroll(rememberScrollState())
             Column(Modifier.fillMaxSize().then(viewport).then(scroll)
                 .padding(horizontal = if (modelPage) 0.dp else ScanSpacing.page)) {
                 if (loadFailed && page !in setOf(SettingsPage.HOME, SettingsPage.APPEARANCE, SettingsPage.LIGHTING,
@@ -254,16 +287,37 @@ private fun SettingsDestination(
                                     stringResource(R.string.light_summary), icon = ScanIcon.IMAGES)
                             }
                         }
-                        SettingsSection(stringResource(R.string.settings_other)) {
+                        SettingsSection(stringResource(R.string.storage_group)) {
+                            item {
+                                SettingsLink(stringResource(R.string.storage_title),
+                                    { navigate(SettingsPage.STORAGE) }, Modifier.testTag("settings-storage"),
+                                    stringResource(R.string.storage_summary), icon = ScanIcon.IMAGES)
+                            }
                             item {
                                 SettingsLink(stringResource(R.string.backup_title),
                                     { navigate(SettingsPage.BACKUP) }, Modifier.testTag("settings-backup"),
                                     stringResource(R.string.backup_summary), icon = ScanIcon.EXPORT)
                             }
+                        }
+                        SettingsSection(stringResource(R.string.settings_about_title)) {
                             item {
                                 SettingsLink(stringResource(R.string.settings_about),
                                     { navigate(SettingsPage.ABOUT) }, Modifier.testTag("settings-about"),
                                     stringResource(R.string.settings_about_summary), icon = ScanIcon.INFO)
+                            }
+                        }
+                    }
+                    SettingsPage.STORAGE, SettingsPage.STORAGE_DOCS -> {
+                        val snapshot = storage.snapshot
+                        when {
+                            storage.failed -> {
+                                Hint(R.string.storage_failed)
+                                TextButton({ storage.retry++ }) { Text(stringResource(R.string.storage_retry)) }
+                            }
+                            snapshot == null || scanData == null -> LinearProgressIndicator(Modifier.fillMaxWidth())
+                            page == SettingsPage.STORAGE -> StorageOverview(snapshot, navigate)
+                            else -> {
+                                StorageDocuments(scanData, snapshot, storage, openDocument, message)
                             }
                         }
                     }

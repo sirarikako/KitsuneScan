@@ -77,6 +77,40 @@ class DocumentHomeDetailTest {
         if (ids.isNotEmpty()) data().documents.deleteDocuments(ids.toSet())
     }
 
+    @Test fun storageSearchSelectionAndOpen() {
+        val (id, pages) = seed("S24 target", 1)
+        val (other, _) = seed("S24 other", 1)
+        await("document-$id")
+        click("settings-open")
+        await("settings-storage")
+        ui.onNodeWithTag("settings-storage").performScrollTo().performClick()
+        await("storage-total")
+        click("storage-documents")
+        click("storage-sort")
+        ui.onNodeWithTag("storage-search").performTextInput("S24 target")
+        await("storage-row-$id")
+        ui.onNodeWithTag("storage-row-$other").assertDoesNotExist()
+        ui.onNodeWithTag("storage-row-$id").performSemanticsAction(SemanticsActions.OnLongClick)
+        await("storage-delete")
+        ui.onNodeWithTag("storage-row-$id").assertIsSelected()
+        click("storage-all")
+        ui.onNodeWithTag("storage-delete").assertDoesNotExist()
+        click("storage-row-$id")
+        await("page-" + pages.single())
+        click("document-back")
+        await("storage-row-$id")
+        ui.onNodeWithTag("storage-search").assertTextContains("S24 target")
+        ui.onNodeWithTag("storage-row-$other").assertDoesNotExist()
+        ui.onNodeWithTag("storage-sort").assertTextEquals(ui.activity.getString(R.string.storage_ascending))
+        click("storage-row-$id")
+        await("document-back")
+        previewOutputBack("document-back", "storage-search", BackEventCompat.EDGE_LEFT, true)
+        previewOutputBack("document-back", "storage-search", BackEventCompat.EDGE_RIGHT, false)
+        ui.onNodeWithTag("storage-row-$id").assertIsDisplayed()
+        click("settings-back")
+        await("storage-total")
+    }
+
     @Test fun physicalSizeUpdatesOnlySelectedKnownAndUnknownPages() {
         val (doc, pages) = seed("Page sizes", 3)
         val repo = data().documents

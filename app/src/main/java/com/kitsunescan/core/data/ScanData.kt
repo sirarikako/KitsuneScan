@@ -45,7 +45,13 @@ class ScanData private constructor(
             var localEngine: LocalRestorationAdapter? = null
             try {
                 val root = File(appContext.filesDir, "scan-data")
-                withContext(Dispatchers.IO) { File(root, "backup-work").deleteRecursively() }
+                withContext(Dispatchers.IO) {
+                    File(root, "backup-work").deleteRecursively()
+                    val now = System.currentTimeMillis()
+                    val age = android.os.SystemClock.elapsedRealtime() - android.os.Process.getStartElapsedRealtime()
+                    runCatching { recoverStorageTemps(appContext.cacheDir, now - age, now) }
+                    Unit
+                }
                 val store = AssetStore(db, root)
                 store.recover()
                 val outputPreferences = OutputPreferences(appContext)
