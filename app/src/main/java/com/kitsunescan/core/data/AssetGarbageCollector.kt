@@ -25,6 +25,7 @@ internal class AssetGarbageCollector(
     suspend fun markAtStartup() {
         try {
             db.withTransaction {
+                db.assets().abandonInterruptedRestores()
                 db.assets().pruneUnusedRestorations(null)
                 db.assets().markLegacyOrphans()
             }

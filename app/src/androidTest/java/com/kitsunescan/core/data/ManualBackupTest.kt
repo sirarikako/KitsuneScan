@@ -34,6 +34,68 @@ class ManualBackupTest {
         }
     }
 
+    @Test fun interruptedRestoreReopensRoomAndReclaimsOnlyReservedFiles() = runBlocking {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val name = "restore-" + UUID.randomUUID()
+        val root = File(context.cacheDir, name)
+        val ids = List(3) { UUID.randomUUID().toString() }
+        val moved = File(root, "assets/" + ids[0])
+        val blocked = File(root, "assets/" + ids[1])
+        val unknown = File(root, "assets/" + UUID.randomUUID())
+        fun open() = Room.databaseBuilder(context, ScanDatabase::class.java, name).build()
+        try {
+            val first = open()
+            try {
+                val backup = ManualBackup(context, first, root)
+                backup.reserveDestinations(ids)
+                moved.writeBytes(byteArrayOf(1))
+                check(blocked.mkdir())
+                // Third file was never moved. An unrelated unregistered file must survive.
+                unknown.writeBytes(byteArrayOf(2))
+                val gc = AssetGarbageCollector(first, AssetStore(first, root)) { emptySet() }
+                gc.drain()
+                assertTrue(moved.isFile)
+                assertEquals("RESTORE_PENDING", first.assets().get(ids[0])?.state)
+            } finally {
+                first.close()
+            }
+            val db = open()
+            try {
+                val gc = AssetGarbageCollector(db, AssetStore(db, root)) { emptySet() }
+                gc.markAtStartup()
+                gc.drain()
+                assertFalse(moved.exists())
+                assertNull(db.assets().get(ids[0]))
+                assertNull(db.assets().get(ids[2]))
+                assertEquals("GC_PENDING", db.assets().get(ids[1])?.state)
+                check(blocked.delete())
+                gc.markAtStartup()
+                gc.drain()
+                assertNull(db.assets().get(ids[1]))
+                assertArrayEquals(byteArrayOf(2), unknown.readBytes())
+            } finally {
+                db.close()
+            }
+        } finally {
+            context.deleteDatabase(name)
+            root.deleteRecursively()
+        }
+        Unit
+    }
+
+    @Test fun restoreReservationRejectsExistingFilesAndRollsBackAcrossChunks() = fixture { context, root, db ->
+        val backup = ManualBackup(context, db, root)
+        val unknown = File(root, "assets/" + UUID.randomUUID())
+        check(unknown.parentFile!!.mkdirs())
+        unknown.writeBytes(byteArrayOf(3))
+        assertTrue(runCatching { backup.reserveDestinations(listOf(unknown.name)) }.isFailure)
+        val ids = List(500) { UUID.randomUUID().toString() }
+        assertTrue(runCatching { backup.reserveDestinations(ids + ids.first()) }.isFailure)
+        assertNull(db.assets().get(ids.first()))
+        assertNull(db.assets().get(unknown.name))
+        assertArrayEquals(byteArrayOf(3), unknown.readBytes())
+    }
+
     @Test fun settingsOnlyPreservesDocumentSizesAndRejectsTruncation() = fixture { context, root, db ->
         val ui = context.getSharedPreferences("scan_ui", 0)
         val lighting = """{"STRENGTH":63}"""
@@ -98,6 +160,9 @@ class ManualBackupTest {
             assertEquals(1, pending.count)
             assertEquals(2, pending.install().size)
         }
+        val gc = AssetGarbageCollector(db, store) { emptySet() }
+        gc.markAtStartup()
+        gc.drain()
         val documents = repo.observeDocuments().first()
         assertEquals(3, documents.size)
         val sources = documents.map { document ->
@@ -139,11 +204,13 @@ class ManualBackupTest {
         sql.execSQL("DROP TRIGGER fail_restore")
         val gc = AssetGarbageCollector(db, store) { emptySet() }
         gc.drain()
+        assertEquals(listOf(source.id), File(root, "assets").list()?.toList())
         assertEquals("READY", db.assets().get(source.id)?.state)
 
         val pending = backup.prepare(bytes.inputStream())
         assertEquals(2, pending.localCount)
         pending.install(RestoreMode.REPLACE)
+        gc.markAtStartup()
         gc.drain()
         assertNull(db.assets().get(source.id))
         assertFalse(File(root, "assets/" + source.id).exists())
