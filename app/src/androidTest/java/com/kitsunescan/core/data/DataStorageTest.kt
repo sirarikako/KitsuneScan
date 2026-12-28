@@ -241,6 +241,27 @@ class DataStorageTest {
         assertEquals("BROKEN", db.assets().get(asset.id)?.state)
     }
 
+    @Test fun coldStartUnlocksOnlyUnchangedDraftsOnTheirOriginalHead() = runBlocking {
+        val clean = page()
+        val original = repo.beginDraft(clean.id)
+        val dirty = page()
+        val active = repo.beginDraft(dirty.id)
+        val saved = repo.saveEditorChange(active, null,
+            AdjustmentRow("edited", dirty.id, Adjustment(brightness = 30).json()))
+        val stale = repo.beginDraft(page().id)
+        val dao = db.documents()
+        assertEquals(1, dao.advanceHead(stale.pageId, stale.baseGeneration, stale.baseRevisionId))
+        assertEquals(1, dao.releaseUnchangedDrafts())
+        assertEquals(0, dao.releaseUnchangedDrafts())
+        assertFalse(repo.hasActiveDraft(clean.id))
+        assertEquals(original.baseRevisionId, repo.current(clean.id).id)
+        assertEquals(saved, dao.draft(dirty.id))
+        assertEquals(stale, dao.draft(stale.pageId))
+        repo.setPhysicalSizes(clean.documentId, mapOf(clean.id to original.baseRevisionId),
+            com.kitsunescan.engine.output.MmSize(100.0, 200.0), false)
+        assertEquals(100.0, checkNotNull(repo.renderSnapshot(clean.id).geometry.physicalWidthMm), 0.0)
+    }
+
     @Test fun draftPersistsWithoutChangingHeadAndCommitsAtomically() = runBlocking {
         val page = page()
         val initial = repo.current(page.id)

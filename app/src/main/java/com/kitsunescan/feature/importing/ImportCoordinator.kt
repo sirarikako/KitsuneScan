@@ -36,9 +36,20 @@ class ImportCoordinator internal constructor(
         mutex.withLock {
             require(kind == "IMAGE" || kind == "PDF")
             require(dpi in setOf(150, 200, 300, 600))
-            val asset = store.ingestForDocument(kind, documentId, dpi, open = open)
-            val pending = checkNotNull(db.imports().get(asset.id))
-            link(pending)
+            val id = UUID.randomUUID().toString()
+            try {
+                store.ingestForDocument(kind, documentId, dpi, id, open = open)
+                link(checkNotNull(db.imports().get(id)))
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (failure: Exception) {
+                try {
+                    store.retireFailedImport(id, documentId)
+                } catch (cleanup: Exception) {
+                    failure.addSuppressed(cleanup)
+                }
+                throw failure
+            }
         }
 
     internal suspend fun importExternal(
@@ -124,6 +135,19 @@ class ImportCoordinator internal constructor(
                 } catch (_: Exception) {
                     if (isExternal) pauseExternal = true
                 }
+            }
+        }
+    }
+
+    internal suspend fun retireOldFailures(managedExternal: Set<String>) {
+        for (row in db.imports().failed()) {
+            if (row.documentId in managedExternal) continue
+            try {
+                store.retireFailedImport(row.assetId, row.documentId)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                // A protected or inaccessible file must not block unrelated imports.
             }
         }
     }

@@ -199,6 +199,23 @@ class AssetStore internal constructor(private val db: ScanDatabase, private val 
             }
         }
 
+    /** Terminal local imports and old failures whose external replay journal has retired. */
+    internal suspend fun retireFailedImport(id: String, documentId: String) = withContext(Dispatchers.IO) {
+        lock.withLock {
+            db.withTransaction {
+                val pending = db.imports().get(id) ?: return@withTransaction
+                if (pending.documentId != documentId || pending.error == null) return@withTransaction
+                check(db.imports().complete(id) == 1)
+                // Roll back the reservation too if references remain or unlink fails.
+                check(dao.removeFailedSource(id) == 1)
+                for (file in listOf(stage(id), finalFile(id))) {
+                    check(!file.isDirectory)
+                    Files.deleteIfExists(file.toPath())
+                }
+            }
+        }
+    }
+
     /** Preserve the failure record while removing only its unpublished bytes. */
     internal suspend fun discardFailedImportBytes(id: String, documentId: String) = withContext(Dispatchers.IO) {
         lock.withLock {

@@ -333,7 +333,50 @@ class ImportCoordinatorTest {
             fail("expected invalid image")
         } catch (_: Exception) { }
         assertEquals(1, repo.observePages(doc.id).first().size)
-        assertEquals(1, importer.observeImports().first().count { it.error != null })
+        assertTrue(importer.observeImports().first().isEmpty())
+        assertEquals(listOf(repo.pages(doc.id).single().sourceAssetId), File(root, "assets").list()?.toList())
+    }
+
+    @Test fun oldFailuresRespectExternalJournalReferencesAndUnfinishedImports() = runBlocking {
+        val doc = repo.createDocument("old")
+        val external = repo.createDocument("external")
+        suspend fun failed(owner: String): String {
+            val row = store.ingestForDocument("PDF", owner, 300) { byteArrayOf(1, 2).inputStream() }
+            db.imports().fail(row.id, "invalid")
+            return row.id
+        }
+        val bad = failed(doc.id)
+        val live = failed(external.id)
+        val shared = failed(doc.id)
+        repo.appendPage(doc.id, shared, 100, 200, 0)
+        val valid = store.ingestForDocument("IMAGE", doc.id, 300) { imageBytes().inputStream() }
+        repeat(2) { importer.retireOldFailures(setOf(external.id)) }
+        assertNull(db.assets().get(bad))
+        assertNull(db.imports().get(bad))
+        assertFalse(File(root, "assets/$bad").exists())
+        for (id in listOf(live, shared, valid.id)) {
+            assertNotNull(db.imports().get(id))
+            assertTrue(File(root, "assets/$id").isFile)
+        }
+        importer.retireOldFailures(emptySet())
+        assertNull(db.assets().get(live))
+        assertNotNull(db.assets().get(shared))
+        assertEquals(valid.id, db.imports().pending().single().assetId)
+    }
+
+    @Test fun failedUnlinkKeepsReservationForNextStartup() = runBlocking {
+        val doc = repo.createDocument("retry")
+        val row = store.ingestForDocument("IMAGE", doc.id, 300) { imageBytes().inputStream() }
+        db.imports().fail(row.id, "terminal")
+        val file = File(root, "assets/" + row.id)
+        check(file.delete() && file.mkdir())
+        importer.retireOldFailures(emptySet())
+        assertNotNull(db.imports().get(row.id))
+        assertNotNull(db.assets().get(row.id))
+        check(file.delete())
+        importer.retireOldFailures(emptySet())
+        assertNull(db.imports().get(row.id))
+        assertNull(db.assets().get(row.id))
     }
 
     @Test fun deletePdfPageRetainsSharedAssetAndCompactsOrder() = runBlocking {
@@ -368,17 +411,19 @@ class ImportCoordinatorTest {
         assertEquals("GC_PENDING", db.assets().get(asset.id)?.state)
     }
 
-    @Test fun failedSourceReadImmediatelyMarksPendingImportBroken() = runBlocking {
+    @Test fun failedSourceReadRetiresBrokenReservation() = runBlocking {
         val doc = repo.createDocument("failed-read")
         try {
             importer.import(doc.id, "IMAGE") { throw java.io.IOException("test source unavailable") }
             fail("expected I/O failure")
         } catch (_: java.io.IOException) { }
-        val pending = importer.observeImports().first().single()
-        assertNotNull(pending.error)
-        assertEquals("BROKEN", db.assets().get(pending.assetId)?.state)
+        assertTrue(importer.observeImports().first().isEmpty())
         assertTrue(repo.observePages(doc.id).first().isEmpty())
-        assertFalse(File(root,"staging/"+pending.assetId).exists())
+        assertTrue(File(root, "staging").list().orEmpty().isEmpty())
+        db.openHelper.readableDatabase.query("SELECT COUNT(*) FROM assets").use {
+            assertTrue(it.moveToFirst())
+            assertEquals(0, it.getInt(0))
+        }
     }
 
     @Test fun reorderMaintainsUniquePositions() = runBlocking {

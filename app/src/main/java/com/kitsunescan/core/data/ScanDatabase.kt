@@ -28,6 +28,10 @@ internal interface AssetDao {
     @Query("UPDATE assets SET state='GC_PENDING' WHERE id IN (:ids) AND state='READY' AND " + UNREFERENCED)
     suspend fun markOrphans(ids: List<String>)
 
+    // Called only after removing the failed reservation in the same transaction.
+    @Query("DELETE FROM assets WHERE id=:id AND kind IN ('IMAGE','PDF') AND state IN ('READY','BROKEN') AND " + UNREFERENCED)
+    suspend fun removeFailedSource(id: String): Int
+
     @Query("SELECT id FROM assets WHERE state='GC_PENDING'")
     suspend fun pendingGarbage(): List<String>
 
@@ -92,6 +96,8 @@ internal interface AssetDao {
 @Dao
 internal interface ImportDao {
     @Insert suspend fun insert(row: PendingImportRow)
+    @Query("SELECT * FROM pending_imports WHERE error IS NOT NULL")
+    suspend fun failed(): List<PendingImportRow>
     @Query("SELECT * FROM pending_imports WHERE error IS NULL ORDER BY createdAt, assetId")
     suspend fun pending(): List<PendingImportRow>
     @Query("SELECT * FROM pending_imports WHERE assetId = :id")
@@ -231,6 +237,12 @@ internal interface DocumentDao {
         WHERE rev.id = :revisionId AND rev.pageId = :pageId
     """)
     suspend fun thumbnailMetadata(pageId: String, revisionId: String): ThumbnailMetadataRow?
+    // Cold start only. Never unlock an editor while it can still publish changes.
+    @Query("""DELETE FROM edit_drafts WHERE workingRevisionId = baseRevisionId
+        AND EXISTS (SELECT 1 FROM page_heads h WHERE h.pageId = edit_drafts.pageId
+            AND h.revisionId = edit_drafts.baseRevisionId AND h.generation = edit_drafts.baseGeneration)""")
+    suspend fun releaseUnchangedDrafts(): Int
+
     @Query("SELECT * FROM edit_drafts WHERE pageId = :id") suspend fun draft(id: String): EditDraftRow?
     @Query("SELECT * FROM edit_drafts ORDER BY updatedAt DESC") fun observeDrafts(): Flow<List<EditDraftRow>>
     @Query("""SELECT d.pageId, p.documentId, doc.name, p.position, d.updatedAt

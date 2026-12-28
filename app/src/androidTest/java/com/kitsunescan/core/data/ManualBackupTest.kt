@@ -63,6 +63,24 @@ class ManualBackupTest {
         assertEquals("new", output.getString("size:local", null))
     }
 
+    @Test fun restoreDropsEmptyEditorLocksAndPreservesChangedDrafts() = fixture { context, root, db ->
+        val repo = DocumentRepository(db)
+        val doc = repo.createDocument("drafts")
+        val asset = AssetStore(db, root).ingest("PDF") { byteArrayOf(1, 2).inputStream() }
+        val clean = repo.beginDraft(repo.appendPage(doc.id, asset.id, 100, 200, 0).id)
+        val dirty = repo.beginDraft(repo.appendPage(doc.id, asset.id, 100, 200, 1).id)
+        repo.savePhysicalSize(dirty, com.kitsunescan.engine.output.MmSize(80.0, 160.0))
+        repo.finishDocument(doc.id)
+        val backup = ManualBackup(context, db, root)
+        val bytes = ByteArrayOutputStream().also { backup.export(true, it) }.toByteArray()
+        backup.prepare(bytes.inputStream()).install()
+        val restored = repo.observeDocuments().first().single { it.id != doc.id }
+        val pages = repo.pages(restored.id)
+        assertFalse(repo.hasActiveDraft(pages.first().id))
+        assertTrue(repo.hasActiveDraft(pages.last().id))
+        assertEquals(clean, db.documents().draft(clean.pageId))
+    }
+
     @Test fun fullRestoreCopiesSharedPdfAndKeepsOriginal() = fixture { context, root, db ->
         val store = AssetStore(db, root)
         val repo = DocumentRepository(db)
