@@ -107,6 +107,7 @@ class ScanData private constructor(
                 garbage.markAtStartup()
                 repository.requestAssetCleanup = garbage::schedule
                 garbage.schedule()
+                garbage.scheduleLegacyCompaction(repository, File(root, "legacy-revisions-v1.done"))
                 ScanData(
                     database = db,
                     assets = store,

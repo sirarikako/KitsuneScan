@@ -612,6 +612,42 @@ class DocumentRepository internal constructor(private val db: ScanDatabase, priv
             }
         }.also { if (expectedGeneration > 0) requestAssetCleanup() }
 
+    // Run once on the IO worker. Never carry a stale decision across transactions.
+    internal suspend fun compactLegacyHistory(marker: java.io.File) {
+        if (marker.exists()) return
+        var complete = true
+        for (head in dao.headsWithHistory()) {
+            try {
+                db.withTransaction {
+                    val page = head.pageId
+                    if (dao.head(page) != head || dao.draft(page) != null ||
+                        dao.hasUnfinishedJob(page)) return@withTransaction
+                    val current = dao.revision(head.revisionId) ?: return@withTransaction
+                    if (current.pageId != page) return@withTransaction
+                    if (dao.initialGeometry(page) == null) return@withTransaction
+                    try {
+                        validate(current)
+                    } catch (cancelled: CancellationException) {
+                        throw cancelled
+                    } catch (_: IllegalStateException) {
+                        // Missing or broken current assets. Preserve recovery options.
+                        return@withTransaction
+                    } catch (_: IllegalArgumentException) {
+                        return@withTransaction
+                    }
+                    compactPage(page, current.id)
+                }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                // Roll back this page and retry unfinished work on the next cold start.
+                complete = false
+            }
+        }
+        requestAssetCleanup()
+        if (complete) marker.createNewFile()
+    }
+
     // Called inside the head/draft transaction. Never flatten the surviving layer graph.
     private suspend fun compactPage(pageId: String, keep: String, discarded: EditDraftRow? = null) {
         check(dao.draft(pageId) == null && dao.headRevisionId(pageId) == keep)
