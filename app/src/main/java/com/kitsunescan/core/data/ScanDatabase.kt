@@ -164,6 +164,16 @@ internal interface DocumentDao {
     @Query("SELECT * FROM documents WHERE id = :id") suspend fun document(id: String): DocumentRow?
     @Query("SELECT * FROM pages WHERE id = :id") suspend fun page(id: String): PageRow?
     @Query("SELECT id FROM pages") suspend fun allPageIds(): List<String>
+    @Query("""SELECT h.* FROM page_heads h WHERE EXISTS
+        (SELECT 1 FROM edit_revisions r WHERE r.pageId=h.pageId AND r.id!=h.revisionId)""")
+    suspend fun headsWithHistory(): List<PageHeadRow>
+
+    @Query("""SELECT EXISTS(SELECT 1 FROM processing_job_items i
+        JOIN processing_jobs j ON i.jobId=j.id WHERE i.pageId=:pageId AND
+        (i.status IN ('PENDING','RUNNING') OR
+         j.status IN ('QUEUED','RUNNING','PAUSED_INTERRUPTED','PARTIAL_FAILED','FAILED')))""")
+    suspend fun hasUnfinishedJob(pageId: String): Boolean
+
     @Query("SELECT pageId, revisionId FROM page_heads") suspend fun allPageHeadRevisions(): List<PageHeadIdRow>
     @Query("SELECT COALESCE(MAX(position), -1) + 1 FROM pages WHERE documentId = :documentId")
     suspend fun nextPosition(documentId: String): Int

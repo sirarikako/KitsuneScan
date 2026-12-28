@@ -48,6 +48,18 @@ internal class AssetGarbageCollector(
         queue
     }
 
+    fun scheduleLegacyCompaction(repository: DocumentRepository, marker: java.io.File) {
+        scope.launch {
+            try {
+                repository.compactLegacyHistory(marker)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                // A failed query or marker write leaves the pass eligible for retry.
+            }
+        }
+    }
+
     fun schedule() {
         requests.trySend(Unit)
     }

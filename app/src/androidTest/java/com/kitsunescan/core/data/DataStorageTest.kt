@@ -104,6 +104,70 @@ class DataStorageTest {
         assertEquals("READY", db.assets().get(page.sourceAssetId)?.state)
     }
 
+    @Test fun upgradeCompactsOnceAndSkipsDraftsAndResumableJobs() = runBlocking {
+        val dao = db.documents()
+        val marker = File(root, "done")
+        val normal = page()
+        val old = repo.current(normal.id)
+        val change = repo.saveEditorChange(repo.beginDraft(normal.id), null,
+            AdjustmentRow("brightness", normal.id, Adjustment(brightness = 30).json()))
+        val saved = repo.commitDraft(normal.id, change.token, change.generation)
+        val output = store.ingest("RESTORATION") { bytes.inputStream() }
+        repo.addRestoration(RestorationRow("old", old.geometryId, normal.sourceAssetId, output.id,
+            "mock", "1", "hash", "{}", "mock", 100, 200, true))
+        dao.insertRevision(old.copy(restorationId = "old"))
+        val editing = page()
+        val draft = repo.beginDraft(editing.id)
+        dao.insertRevision(repo.current(editing.id).copy(id = "retained"))
+        val batch = page()
+        val head = repo.current(batch.id)
+        dao.insertRevision(head.copy(id = "previous"))
+        db.jobs().insertJob(ProcessingJobRow("job", batch.documentId, "doc", "m", "model", "1",
+            "hash", "mock", "{}", BatchJobStatus.PAUSED_INTERRUPTED, 2, 1, 0, 1, 1))
+        db.jobs().insertItems(listOf(ProcessingJobItemRow("item", "job", batch.id, 0, 1, head.id,
+            0, head.geometryId, BatchItemStatus.COMPLETED, updatedAt = 1)))
+
+        repo.compactLegacyHistory(marker)
+        assertTrue(marker.isFile)
+        assertEquals(listOf(saved), dao.revisions(normal.id))
+        assertEquals(30, Adjustment.parse(repo.renderSnapshot(normal.id).adjustment?.parametersJson).brightness)
+        assertEquals("GC_PENDING", db.assets().get(output.id)?.state)
+        collector().drain()
+        assertNull(db.assets().get(output.id))
+        assertEquals("READY", db.assets().get(normal.sourceAssetId)?.state)
+        assertEquals(draft, dao.draft(editing.id))
+        assertEquals(2, dao.revisions(editing.id).size)
+        assertEquals(2, dao.revisions(batch.id).size)
+        db.jobs().deleteJob("job")
+        DocumentRepository(db).compactLegacyHistory(marker)
+        assertEquals(2, dao.revisions(batch.id).size)
+        // Simulate process death between the last commit and marker creation.
+        assertTrue(marker.delete())
+        repo.compactLegacyHistory(marker)
+        assertEquals(listOf(head), dao.revisions(batch.id))
+        assertEquals(listOf(saved), dao.revisions(normal.id))
+    }
+
+    @Test fun failedLegacyPageRollsBackAndRetriesWithoutBlockingOtherPages() = runBlocking {
+        val marker = File(root, "done")
+        val failed = page()
+        val other = page()
+        val dao = db.documents()
+        dao.insertRevision(repo.current(failed.id).copy(id = "locked"))
+        dao.insertRevision(repo.current(other.id).copy(id = "extra"))
+        val sql = db.openHelper.writableDatabase
+        sql.execSQL("""CREATE TRIGGER reject_delete AFTER DELETE ON edit_revisions
+            WHEN OLD.id='locked' BEGIN SELECT RAISE(ABORT, 'test failure'); END""")
+        repo.compactLegacyHistory(marker)
+        assertFalse(marker.exists())
+        assertNotNull(dao.revision("locked"))
+        assertNull(dao.revision("extra"))
+        sql.execSQL("DROP TRIGGER reject_delete")
+        repo.compactLegacyHistory(marker)
+        assertTrue(marker.isFile)
+        assertNull(dao.revision("locked"))
+    }
+
     @Test fun legacyUnusedResultIsReclaimedOnlyAfterInterruptedJobIsGone() = runBlocking {
         val page = page()
         val initial = repo.current(page.id)
