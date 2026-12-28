@@ -791,7 +791,12 @@ fun DocumentScreen(
                     )
                 } else if (route == "settings") {
                     CompositionLocalProvider(LocalDocumentPreviews provides homePreviews) {
-                        SettingsScreen(activity, handleRootBack = false) { homeSettings = false }
+                        SettingsScreen(activity, handleRootBack = false, openDocument = { id ->
+                            if (!blocked && documents.any { it.id == id }) {
+                                vm.select(id)
+                                homeSettings = false
+                            }
+                        }) { homeSettings = false }
                     }
                 } else {
                     // Keep the outgoing entry intact until its last frame. A recreated
@@ -1542,4 +1547,3 @@ private fun HomeToolbar(
         }
     }
 }
-

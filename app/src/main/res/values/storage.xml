@@ -1,0 +1,14 @@
+<resources>
+    <string name="storage_title">Storage</string>
+    <string name="storage_summary">View space used by documents, models and other data</string>
+    <string name="storage_docs">Document storage</string>
+    <string name="storage_total">Total storage used</string>
+    <string name="storage_count">Documents (%1$d)</string>
+    <string name="storage_models">AI models</string>
+    <string name="storage_other">Other data</string>
+    <string name="storage_selection">%1$d selected · %2$s</string>
+    <string name="storage_descending">Size ↓</string>
+    <string name="storage_ascending">Size ↑</string>
+    <string name="storage_confirm">Permanently delete %1$d document(s) and all their pages? This cannot be undone.</string>
+    <string name="storage_retry">Retry</string>
+</resources>
