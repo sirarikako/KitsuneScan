@@ -8,6 +8,7 @@ import kotlinx.coroutines.withContext
 import org.json.JSONObject
 import java.io.*
 import java.nio.file.Files
+import java.nio.file.LinkOption
 import java.security.MessageDigest
 import java.util.zip.ZipEntry
 import java.util.zip.ZipFile
@@ -146,6 +147,23 @@ internal class ManualBackup(
         }
     }
 
+    // The IDs are freshly generated locally by BackupGraph, never archive paths.
+    // Commit the entire journal before the first move, outside the graph transaction.
+    internal suspend fun reserveDestinations(ids: List<String>) {
+        check(assets.isDirectory || assets.mkdirs())
+        check(!Files.isSymbolicLink(assets.toPath()))
+        for (id in ids) {
+            require(java.util.UUID.fromString(id).toString() == id)
+            check(Files.notExists(File(assets, id).toPath(), LinkOption.NOFOLLOW_LINKS))
+        }
+        val now = System.currentTimeMillis()
+        db.withTransaction {
+            for (batch in ids.chunked(500)) {
+                db.assets().reserveRestore(batch.map { AssetRow(it, "RESTORE", "RESTORE_PENDING", createdAt = now) })
+            }
+        }
+    }
+
     inner class Pending(
         private val dir: File,
         val full: Boolean,
@@ -159,17 +177,16 @@ internal class ManualBackup(
 
         suspend fun install(mode: RestoreMode = RestoreMode.APPEND): List<Pair<String, String>> = withContext(NonCancellable) {
             var removedPages = emptySet<String>()
-            val moved = mutableListOf<File>()
+            var reserved = emptyList<String>()
             var rollback: (() -> Unit)? = null
             try {
                 require(full || mode == RestoreMode.APPEND)
                 if (full) {
-                    check(assets.isDirectory || assets.mkdirs())
-                    graph.assets.keys.forEach { key ->
-                        val id = graph.ids.getValue(key)
-                        val target = File(assets, id)
-                        Files.move(File(dir, id).toPath(), target.toPath())
-                        moved.add(target)
+                    val ids = graph.assets.keys.map { graph.ids.getValue(it) }
+                    reserveDestinations(ids)
+                    reserved = ids
+                    for (id in ids) {
+                        Files.move(File(dir, id).toPath(), File(assets, id).toPath())
                     }
                     db.withTransaction {
                         val replaced: Set<String> = if (mode == RestoreMode.REPLACE) {
@@ -181,13 +198,23 @@ internal class ManualBackup(
                         if (replaced.isNotEmpty()) {
                             removedPages = repository.deleteDocumentsInTransaction(replaced)
                         }
+                        // Restore READY rows and retire their reservations atomically.
+                        for (batch in ids.chunked(500)) {
+                            check(db.assets().consumeRestoreReservations(batch) == batch.size)
+                        }
                         graph.insert(db.openHelper.writableDatabase)
                         rollback = preferences.install(settings, graph.ids, replaced)
                     }
                 } else preferences.install(settings, emptyMap())
             } catch (e: Throwable) {
                 rollback?.invoke()
-                moved.forEach { it.delete() }
+                if (reserved.isNotEmpty()) try {
+                    for (batch in reserved.chunked(500)) db.assets().abandonRestore(batch)
+                    repository.requestAssetCleanup()
+                } catch (cleanup: Exception) {
+                    // Remaining reservations are retried at cold start.
+                    e.addSuppressed(cleanup)
+                }
                 throw e
             } finally {
                 close()

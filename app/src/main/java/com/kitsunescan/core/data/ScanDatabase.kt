@@ -11,16 +11,30 @@ import androidx.room.migration.Migration
 import androidx.sqlite.db.SupportSQLiteDatabase
 import kotlinx.coroutines.flow.Flow
 
-private const val UNREFERENCED = """
-    kind IN ('IMAGE','PDF','RESTORATION','BINARY_REFERENCE','RGB_REFERENCE')
-    AND NOT EXISTS (SELECT 1 FROM pages WHERE sourceAssetId = assets.id)
+private const val NO_ASSET_REFERENCES = """
+    NOT EXISTS (SELECT 1 FROM pages WHERE sourceAssetId = assets.id)
     AND NOT EXISTS (SELECT 1 FROM pending_imports WHERE assetId = assets.id)
     AND NOT EXISTS (SELECT 1 FROM restorations WHERE inputAssetId = assets.id
         OR outputAssetId = assets.id OR binaryReferenceAssetId = assets.id OR rgbReferenceAssetId = assets.id)
 """
 
+private const val SOURCE_KINDS = "kind IN ('IMAGE','PDF','RESTORATION','BINARY_REFERENCE','RGB_REFERENCE')"
+private const val UNREFERENCED = SOURCE_KINDS + " AND " + NO_ASSET_REFERENCES
+
 @Dao
 internal interface AssetDao {
+    @Insert suspend fun reserveRestore(rows: List<AssetRow>)
+
+    @Query("DELETE FROM assets WHERE kind='RESTORE' AND state='RESTORE_PENDING' AND id IN (:ids)")
+    suspend fun consumeRestoreReservations(ids: List<String>): Int
+
+    @Query("UPDATE assets SET state='GC_PENDING' WHERE kind='RESTORE' AND state='RESTORE_PENDING' AND id IN (:ids)")
+    suspend fun abandonRestore(ids: List<String>)
+
+    // Only before exposing ScanData. A running restore must never be swept by ordinary GC.
+    @Query("UPDATE assets SET state='GC_PENDING' WHERE kind='RESTORE' AND state='RESTORE_PENDING'")
+    suspend fun abandonInterruptedRestores()
+
     // Only run the unrestricted pass at cold start, before any unpublished candidates exist.
     @Query("UPDATE assets SET state='GC_PENDING' WHERE state='READY' AND " + UNREFERENCED)
     suspend fun markLegacyOrphans()
@@ -35,7 +49,8 @@ internal interface AssetDao {
     @Query("SELECT id FROM assets WHERE state='GC_PENDING'")
     suspend fun pendingGarbage(): List<String>
 
-    @Query("DELETE FROM assets WHERE id=:id AND state='GC_PENDING' AND " + UNREFERENCED)
+    @Query("DELETE FROM assets WHERE id=:id AND state='GC_PENDING' AND " +
+        "(" + SOURCE_KINDS + " OR kind='RESTORE') AND " + NO_ASSET_REFERENCES)
     suspend fun removeGarbage(id: String): Int
 
     @Query("SELECT assetId FROM pending_imports WHERE documentId=:documentId")
