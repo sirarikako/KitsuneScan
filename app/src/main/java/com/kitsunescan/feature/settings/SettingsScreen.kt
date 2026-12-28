@@ -84,7 +84,8 @@ internal enum class SettingsPage(
 }
 
 @Composable
-fun SettingsScreen(activity: Activity, start: SettingsStart = SettingsStart.HOME, handleRootBack: Boolean = true,
+internal fun SettingsScreen(activity: Activity, start: SettingsStart = SettingsStart.HOME, handleRootBack: Boolean = true,
+    storage: StorageState = remember { StorageState() },
     openDocument: (String) -> Unit = {}, close: () -> Unit) {
     val scope = rememberCoroutineScope()
     val snackbarHostState = remember { SnackbarHostState() }
@@ -96,7 +97,7 @@ fun SettingsScreen(activity: Activity, start: SettingsStart = SettingsStart.HOME
     // A fresh list for each change keeps both sides of a transition immutable.
     var stack by rememberSaveable(start) { mutableStateOf(arrayListOf(initialPage.name)) }
     var selectedModelId by rememberSaveable(start) { mutableStateOf<String?>(null) }
-    var scanData by remember { mutableStateOf<ScanData?>(null) }
+    var scanData by remember { mutableStateOf(ScanData.peek()) }
     var loadFailed by remember { mutableStateOf(false) }
     // Keep this alive until the outgoing calibration entry finishes its transition.
     val calibrationWork = rememberCalibrationWork()
@@ -106,15 +107,15 @@ fun SettingsScreen(activity: Activity, start: SettingsStart = SettingsStart.HOME
         loadFailed = scanData == null
     }
 
-    val storage = remember { StorageState() }
     val top = stack.last()
-    LaunchedEffect(top, scanData, storage.retry) {
+    LaunchedEffect(top, scanData, storage.retry, storage.refresh) {
         val data = scanData ?: return@LaunchedEffect
         if (top == SettingsPage.STORAGE.name ||
-            (top == SettingsPage.STORAGE_DOCS.name && storage.snapshot == null)) {
+            (top == SettingsPage.STORAGE_DOCS.name && (storage.snapshot == null || storage.refresh))) {
             storage.failed = false
             try {
                 storage.snapshot = data.storageUsage(activity.applicationContext)
+                storage.refresh = false
             } catch (cancelled: kotlinx.coroutines.CancellationException) {
                 throw cancelled
             } catch (_: Exception) {
@@ -286,7 +287,7 @@ private fun SettingsDestination(
                                     stringResource(R.string.light_summary), icon = ScanIcon.IMAGES)
                             }
                         }
-                        SettingsSection(stringResource(R.string.settings_other)) {
+                        SettingsSection(stringResource(R.string.storage_group)) {
                             item {
                                 SettingsLink(stringResource(R.string.storage_title),
                                     { navigate(SettingsPage.STORAGE) }, Modifier.testTag("settings-storage"),
@@ -297,6 +298,8 @@ private fun SettingsDestination(
                                     { navigate(SettingsPage.BACKUP) }, Modifier.testTag("settings-backup"),
                                     stringResource(R.string.backup_summary), icon = ScanIcon.EXPORT)
                             }
+                        }
+                        SettingsSection(stringResource(R.string.settings_about_title)) {
                             item {
                                 SettingsLink(stringResource(R.string.settings_about),
                                     { navigate(SettingsPage.ABOUT) }, Modifier.testTag("settings-about"),

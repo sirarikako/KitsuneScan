@@ -1,6 +1,7 @@
 <resources>
+    <string name="storage_group">数据管理</string>
     <string name="storage_title">存储管理</string>
-    <string name="storage_summary">查看文档、模型及其他数据的空间占用</string>
+    <string name="storage_summary">查看文档、模型等数据的空间占用</string>
     <string name="storage_docs">文档空间管理</string>
     <string name="storage_total">总占用空间</string>
     <string name="storage_count">文档（%1$d 组）</string>

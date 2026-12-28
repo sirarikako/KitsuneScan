@@ -1,6 +1,7 @@
 <resources>
+    <string name="storage_group">Data management</string>
     <string name="storage_title">Storage</string>
-    <string name="storage_summary">View space used by documents, models and other data</string>
+    <string name="storage_summary">View space used by documents, models and more</string>
     <string name="storage_docs">Document storage</string>
     <string name="storage_total">Total storage used</string>
     <string name="storage_count">Documents (%1$d)</string>

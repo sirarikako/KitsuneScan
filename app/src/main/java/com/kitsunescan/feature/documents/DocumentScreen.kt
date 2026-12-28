@@ -83,6 +83,7 @@ import com.kitsunescan.feature.batch.BatchProgressScreen
 import com.kitsunescan.feature.batch.prepareTrackedBatch
 import com.kitsunescan.feature.batch.RecoveryCenterDialog
 import com.kitsunescan.feature.settings.SettingsScreen
+import com.kitsunescan.feature.settings.StorageState
 import com.kitsunescan.feature.editor.EditorEntryPreview
 import com.kitsunescan.feature.editor.PageThumbnailRaster
 import com.kitsunescan.feature.editor.EditorImageMotion
@@ -134,7 +135,8 @@ fun DocumentScreen(
     val prefs = LocalUiPreferences.current
     val scope = rememberCoroutineScope()
     val focusManager = LocalFocusManager.current
-    var homeSettings by rememberSaveable { mutableStateOf(false) }
+    var settingsInStack by rememberSaveable { mutableStateOf(false) }
+    val storageState = remember(settingsInStack) { StorageState() }
     var requestTarget by rememberSaveable { mutableStateOf<String?>(null) }
     var cameraPath by rememberSaveable { mutableStateOf<String?>(null) }
     var pdfDpi by rememberSaveable { mutableIntStateOf(prefs.settings.pdfDpi) }
@@ -305,6 +307,11 @@ fun DocumentScreen(
     }.collectAsStateWithLifecycle(null)
     val documents = loadedDocuments.orEmpty()
     val document = documents.firstOrNull { it.id == selected }
+    val homeSettings = settingsInStack && document == null
+    LaunchedEffect(homeSettings) {
+        // A committed return may follow edits. Keep the previous rows for the gesture.
+        if (homeSettings && storageState.snapshot != null) storageState.refresh = true
+    }
     val pending by remember(source) { source.importer.observeImports() }.collectAsStateWithLifecycle(emptyList())
     val failedCount = pending.count { it.error != null }
     var detailViewport by rememberSaveable { mutableStateOf<DetailGridViewport?>(null) }
@@ -752,6 +759,7 @@ fun DocumentScreen(
         }
         DocumentScaffold(
             document = document,
+            settingsUnderDetail = settingsInStack && document != null,
             homePreviews = homePreviews,
             detailPreviews = detailPreviews,
             child = when {
@@ -765,7 +773,7 @@ fun DocumentScreen(
                 if (output != null) output.back()
                 else if (activeBatchJobId != null) activeBatchJobId = null
                 else if (cardSession != null) cardWork.back { closeCards(cardSession) }
-                else if (homeSettings) homeSettings = false
+                else if (homeSettings) settingsInStack = false
                 else documentBack()
             },
             childContent = { route ->
@@ -791,12 +799,11 @@ fun DocumentScreen(
                     )
                 } else if (route == "settings") {
                     CompositionLocalProvider(LocalDocumentPreviews provides homePreviews) {
-                        SettingsScreen(activity, handleRootBack = false, openDocument = { id ->
+                        SettingsScreen(activity, handleRootBack = false, storage = storageState, openDocument = { id ->
                             if (!blocked && documents.any { it.id == id }) {
                                 vm.select(id)
-                                homeSettings = false
                             }
-                        }) { homeSettings = false }
+                        }) { settingsInStack = false }
                     }
                 } else {
                     // Keep the outgoing entry intact until its last frame. A recreated
@@ -932,7 +939,7 @@ fun DocumentScreen(
                                 else {
                                     ScanIconButton(ScanIcon.SEARCH, stringResource(R.string.search), { searchOpen = true }, searchAnchor.testTag("search-open"), !blocked)
                                     layoutToggle()
-                                    ScanIconButton(ScanIcon.SETTINGS, stringResource(R.string.settings), { homeSettings = true }, Modifier.testTag("settings-open"), !blocked)
+                                    ScanIconButton(ScanIcon.SETTINGS, stringResource(R.string.settings), { settingsInStack = true }, Modifier.testTag("settings-open"), !blocked)
                                 }
                             })
                     }
@@ -1248,6 +1255,7 @@ fun DocumentScreen(
 @Composable
 private fun DocumentScaffold(
     document: DocumentRow?,
+    settingsUnderDetail: Boolean,
     homePreviews: DocumentPreviews,
     detailPreviews: DocumentPreviews?,
     child: String?,
@@ -1271,7 +1279,9 @@ private fun DocumentScaffold(
     // switching its outgoing frame to another document on pop.
     val detailRow = key(document?.id) { rememberUpdatedState(document) }
     val detailKey = document?.let { "detail:" + it.id }
-    val pages = listOfNotNull("home", detailKey, child)
+    // Keep the original settings NavEntry (including search and list position) under a
+    // document opened from storage. Predictive back can then reveal the actual source.
+    val pages = listOfNotNull("home", "settings".takeIf { settingsUnderDetail }, detailKey, child)
     Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surface)) {
         ScanPageDisplay(pages, onBack) { key ->
             NavEntry(key) {
@@ -1499,12 +1509,13 @@ internal fun PageThumbnail(data: ScanData, page: PageRow, modifier: Modifier) =
 @Composable
 internal fun PageThumbnail(
     thumbnail: PageThumbnailState, modifier: Modifier,
-    background: Color = MaterialTheme.colorScheme.surfaceContainerHigh
+    background: Color = MaterialTheme.colorScheme.surfaceContainerHigh,
+    imagePadding: Dp = 6.dp
 ) {
     Box(modifier.background(background), contentAlignment = Alignment.Center) {
         val image = thumbnail.raster
         if (image != null) Image(image.bitmap.asImageBitmap(), contentDescription = stringResource(R.string.preview),
-            modifier = Modifier.fillMaxSize().padding(6.dp).drawWithContent {
+            modifier = Modifier.fillMaxSize().padding(imagePadding).drawWithContent {
                 drawContent()
                 if (size.width > 0f && size.height > 0f) image.drawn = true
             }, contentScale = ContentScale.Fit)

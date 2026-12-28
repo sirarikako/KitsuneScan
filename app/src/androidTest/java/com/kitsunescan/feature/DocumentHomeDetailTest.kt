@@ -97,6 +97,18 @@ class DocumentHomeDetailTest {
         ui.onNodeWithTag("storage-delete").assertDoesNotExist()
         click("storage-row-$id")
         await("page-" + pages.single())
+        click("document-back")
+        await("storage-row-$id")
+        ui.onNodeWithTag("storage-search").assertTextContains("S24 target")
+        ui.onNodeWithTag("storage-row-$other").assertDoesNotExist()
+        ui.onNodeWithTag("storage-sort").assertTextEquals(ui.activity.getString(R.string.storage_ascending))
+        click("storage-row-$id")
+        await("document-back")
+        previewOutputBack("document-back", "storage-search", BackEventCompat.EDGE_LEFT, true)
+        previewOutputBack("document-back", "storage-search", BackEventCompat.EDGE_RIGHT, false)
+        ui.onNodeWithTag("storage-row-$id").assertIsDisplayed()
+        click("settings-back")
+        await("storage-total")
     }
 
     @Test fun physicalSizeUpdatesOnlySelectedKnownAndUnknownPages() {

@@ -29,6 +29,7 @@ import com.kitsunescan.R
 import com.kitsunescan.core.data.*
 import com.kitsunescan.core.designsystem.*
 import com.kitsunescan.feature.documents.PageThumbnail
+import com.kitsunescan.feature.documents.rememberPageThumbnail
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 import java.text.DateFormat
@@ -40,6 +41,7 @@ internal class StorageState {
     var busy by mutableStateOf(false)
     var selected by mutableStateOf(emptySet<String>())
     var retry by mutableIntStateOf(0)
+    var refresh by mutableStateOf(false)
 }
 
 @Composable
@@ -54,9 +56,11 @@ internal fun StorageOverview(usage: StorageUsage, navigate: (SettingsPage) -> Un
     Text(stringResource(R.string.storage_total), style = MaterialTheme.typography.titleSmall)
     Text(sizeLabel(usage.total), style = MaterialTheme.typography.displaySmall,
         modifier = Modifier.testTag("storage-total"))
-    Row(Modifier.fillMaxWidth().padding(vertical = 20.dp), horizontalArrangement = Arrangement.spacedBy(3.dp)) {
-        parts.filter { it.first > 0 }.forEach { (bytes, color) ->
-            Box(Modifier.weight(bytes.toFloat()).height(16.dp).background(color, CircleShape))
+    // Clip the whole bar once. Adjacent categories share a straight edge.
+    Row(Modifier.fillMaxWidth().padding(vertical = 20.dp).height(24.dp)
+        .clip(CircleShape).background(colors.surfaceContainerHigh).testTag("storage-bar")) {
+        parts.forEach { (bytes, color) ->
+            if (bytes > 0) Box(Modifier.weight(bytes.toFloat()).fillMaxHeight().background(color))
         }
     }
     Card(Modifier.fillMaxWidth(), shape = MaterialTheme.shapes.large) {
@@ -182,8 +186,10 @@ internal fun StorageDocumentRow(
         .semantics { if (selecting) selected = checked }
         .combinedClickable(enabled = enabled, onClick = click, onLongClick = longClick)
         .padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
-        val cover = Modifier.size(48.dp, 60.dp).clip(RoundedCornerShape(6.dp))
-        if (row.cover == null) Spacer(cover) else PageThumbnail(data, row.cover, cover)
+        val cover = Modifier.size(56.dp, 72.dp).clip(RoundedCornerShape(5.dp))
+        if (row.cover == null) Spacer(cover) else PageThumbnail(
+            rememberPageThumbnail(data, row.cover), cover, background = Color.Transparent, imagePadding = 0.dp
+        )
         Column(Modifier.weight(1f).padding(horizontal = 10.dp)) {
             Text(row.document.name, maxLines = 2, overflow = TextOverflow.Ellipsis)
             val date = DateFormat.getDateInstance(DateFormat.SHORT).format(Date(row.document.modifiedAt))
