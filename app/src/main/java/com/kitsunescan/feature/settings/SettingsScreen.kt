@@ -167,6 +167,8 @@ fun SettingsScreen(activity: Activity, start: SettingsStart = SettingsStart.HOME
         )
         SnackbarHost(snackbarHostState, Modifier.align(Alignment.BottomCenter).safeDrawingPadding())
     }
+    BackHandler(enabled = top == SettingsPage.STORAGE_DOCS.name &&
+        (storage.busy || storage.selected.isNotEmpty())) { back() }
     // Consume before NavDisplay starts an interactive pop while the picker is open.
     BackHandler(enabled = stack.last() == SettingsPage.CALIBRATION.name && calibrationWork.busy) {}
 }
@@ -312,7 +314,6 @@ private fun SettingsDestination(
                             snapshot == null || scanData == null -> LinearProgressIndicator(Modifier.fillMaxWidth())
                             page == SettingsPage.STORAGE -> StorageOverview(snapshot, navigate)
                             else -> {
-                                BackHandler(storage.busy || storage.selected.isNotEmpty()) { back() }
                                 StorageDocuments(scanData, snapshot, storage, openDocument, message)
                             }
                         }

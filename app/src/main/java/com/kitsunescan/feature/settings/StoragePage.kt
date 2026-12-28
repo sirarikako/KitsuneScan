@@ -17,6 +17,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
@@ -59,17 +60,17 @@ internal fun StorageOverview(usage: StorageUsage, navigate: (SettingsPage) -> Un
         }
     }
     Card(Modifier.fillMaxWidth(), shape = MaterialTheme.shapes.large) {
-        UsageLine(stringResource(R.string.storage_count, usage.rows.size), parts[0]) {
+        UsageLine(stringResource(R.string.storage_count, usage.rows.size), parts[0], "storage-documents") {
             navigate(SettingsPage.STORAGE_DOCS)
         }
-        UsageLine(stringResource(R.string.storage_models), parts[1]) { navigate(SettingsPage.MODELS) }
-        UsageLine(stringResource(R.string.storage_other), parts[2])
+        UsageLine(stringResource(R.string.storage_models), parts[1], "storage-models") { navigate(SettingsPage.MODELS) }
+        UsageLine(stringResource(R.string.storage_other), parts[2], "storage-other")
     }
 }
 
 @Composable
-private fun UsageLine(label: String, part: Pair<Long, Color>, action: (() -> Unit)? = null) {
-    Row(Modifier.fillMaxWidth().then(if (action != null) Modifier.clickable(onClick = action) else Modifier)
+private fun UsageLine(label: String, part: Pair<Long, Color>, tag: String, action: (() -> Unit)? = null) {
+    Row(Modifier.fillMaxWidth().testTag(tag).then(if (action != null) Modifier.clickable(onClick = action) else Modifier)
         .padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
         Box(Modifier.size(10.dp).background(part.second, CircleShape))
         Text(label, Modifier.weight(1f).padding(horizontal = 12.dp))
@@ -85,6 +86,7 @@ internal fun StorageDocuments(
 ) {
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
+    val focus = LocalFocusManager.current
     var ascending by rememberSaveable { mutableStateOf(false) }
     var query by rememberSaveable { mutableStateOf("") }
     var confirmation by remember { mutableStateOf<Set<String>?>(null) }
@@ -99,6 +101,7 @@ internal fun StorageDocuments(
         usage.bytesFor(rows.filter { it.document.id in selection })
     }
     fun toggle(id: String) {
+        focus.clearFocus()
         state.selected = if (id in selection) selection - id else selection + id
     }
     OutlinedTextField(query, {
@@ -174,7 +177,7 @@ internal fun StorageDocumentRow(
     click: () -> Unit, longClick: () -> Unit
 ) {
     val colors = MaterialTheme.colorScheme
-    Row(Modifier.fillMaxWidth().clip(MaterialTheme.shapes.medium)
+    Row(Modifier.fillMaxWidth().testTag("storage-row-" + row.document.id).clip(MaterialTheme.shapes.medium)
         .background(if (checked) colors.secondaryContainer else colors.surfaceContainer)
         .semantics { if (selecting) selected = checked }
         .combinedClickable(enabled = enabled, onClick = click, onLongClick = longClick)
