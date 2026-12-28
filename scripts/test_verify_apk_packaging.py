@@ -18,8 +18,11 @@ DEFAULT_QNN_LIBS = {
     "lib/arm64-v8a/libQnnHtp.so": b"\x7fELFhtp",
     "lib/arm64-v8a/libQnnHtpPrepare.so": b"\x7fELFprep",
     "lib/arm64-v8a/libQnnSystem.so": b"\x7fELFsys",
-    "lib/arm64-v8a/libQnnHtpV79Skel.so": b"\x7fELFskel79",
-    "lib/arm64-v8a/libQnnHtpV79Stub.so": b"\x7fELFstub79",
+    **{
+        f"lib/arm64-v8a/libQnnHtp{arch}{part}.so": b"\x7fELFhtp"
+        for arch in ("V68", "V69", "V73", "V75", "V79")
+        for part in ("Skel", "Stub")
+    },
 }
 
 
@@ -76,6 +79,13 @@ class VerifyApkPackagingTest(unittest.TestCase):
             **DEFAULT_QNN_LIBS,
         }
 
+    def _v73_v79_entries(self) -> dict[str, bytes]:
+        entries = self._qnn_entries()
+        for arch in ("V68", "V69", "V75"):
+            for part in ("Skel", "Stub"):
+                del entries[f"lib/arm64-v8a/libQnnHtp{arch}{part}.so"]
+        return entries
+
     def test_standard_suite_passes_via_cli(self) -> None:
         debug = write_apk(self.root / "debug.apk", self._standard_debug_entries())
         release = write_apk(self.root / "release.apk", self._standard_release_entries())
@@ -90,21 +100,19 @@ class VerifyApkPackagingTest(unittest.TestCase):
         self.assertEqual(res.returncode, 0, msg=res.stderr)
         self.assertIn("Verified Standard APK native packaging", res.stdout)
 
-    def test_qnn_suite_default_v79_and_custom_archs_pass(self) -> None:
+    def test_qnn_suite_default_five_archs_and_custom_archs_pass(self) -> None:
         debug = write_apk(self.root / "qnn-debug.apk", self._qnn_entries())
         release = write_apk(self.root / "qnn-release.apk", self._qnn_entries())
         res = run_cli("verify-qnn", "--debug-apk", str(debug), "--release-apk", str(release))
         self.assertEqual(res.returncode, 0, msg=res.stderr)
 
-        custom_entries = dict(self._qnn_entries())
-        custom_entries["lib/arm64-v8a/libQnnHtpV73Skel.so"] = b"\x7fELFskel73"
-        custom_entries["lib/arm64-v8a/libQnnHtpV73Stub.so"] = b"\x7fELFstub73"
+        custom_entries = self._v73_v79_entries()
         custom_apk = write_apk(self.root / "qnn-v73-v79.apk", custom_entries)
         self.assertEqual(
             verifier.verify_apk(custom_apk, "qnn-release", qnn_htp_archs="V73,V79"),
             [],
         )
-        # Same custom APK must fail under default V79-only rule.
+        # Same custom APK must fail under explicit V79-only rule.
         errs = verifier.verify_apk(custom_apk, "qnn-release", qnn_htp_archs="V79")
         self.assertTrue(any("libQnnHtpV73Skel.so" in e for e in errs))
         self.assertTrue(any("libQnnHtpV73Stub.so" in e for e in errs))
@@ -140,10 +148,6 @@ class VerifyApkPackagingTest(unittest.TestCase):
             "lib/arm64-v8a/libQnnDsp.so",
             "lib/arm64-v8a/libQnnDspV66Skel.so",
             "lib/arm64-v8a/libQnnDspV66Stub.so",
-            "lib/arm64-v8a/libQnnHtpV68Skel.so",
-            "lib/arm64-v8a/libQnnHtpV69Stub.so",
-            "lib/arm64-v8a/libQnnHtpV73Skel.so",
-            "lib/arm64-v8a/libQnnHtpV75Stub.so",
             "lib/arm64-v8a/libQnnUnknownFuture.so",
         ]
         for idx, bad_lib in enumerate(forbidden):
@@ -165,7 +169,7 @@ class VerifyApkPackagingTest(unittest.TestCase):
         self.assertNotEqual(res.returncode, 0)
         self.assertIn("lib/arm64-v8a/librestoration_blend.so", res.stderr)
 
-        # Missing each required QNN V79 library one by one
+        # Missing each required QNN library one by one
         for req_lib in DEFAULT_QNN_LIBS:
             with self.subTest(missing=req_lib):
                 entries = dict(self._qnn_entries())
@@ -308,9 +312,7 @@ class VerifyApkPackagingTest(unittest.TestCase):
         self.assertTrue(any("empty native library entry" in e for e in errs))
 
         # Mixed-case qnnHtpArchs ('v73, V79' and 'ALL')
-        custom_entries = dict(self._qnn_entries())
-        custom_entries["lib/arm64-v8a/libQnnHtpV73Skel.so"] = b"\x7fELFskel73"
-        custom_entries["lib/arm64-v8a/libQnnHtpV73Stub.so"] = b"\x7fELFstub73"
+        custom_entries = self._v73_v79_entries()
         custom_apk = write_apk(self.root / "qnn-mixed.apk", custom_entries)
         self.assertEqual(verifier.verify_apk(custom_apk, "qnn-release", qnn_htp_archs="v73, V79"), [])
         self.assertEqual(verifier.verify_apk(custom_apk, "qnn-release", qnn_htp_archs="ALL"), [])

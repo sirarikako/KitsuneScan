@@ -659,7 +659,7 @@ jobs:
           python3 scripts/verify_apk_packaging.py verify-qnn \
             --debug-apk "$debug_apk" \
             --release-apk "$release_apk" \
-            --qnn-htp-archs V79
+            --qnn-htp-archs V68,V69,V73,V75,V79
           python3 external/engine/scripts/verify_native.py --experimental-qnn-dsp "$debug_apk" "$release_apk"
           python3 scripts/archive_mapping.py validate --mapping "$release_mapping"
           ls -lh "$debug_apk" "$release_apk" "$release_mapping"

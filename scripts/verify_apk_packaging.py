@@ -11,6 +11,7 @@ from pathlib import Path
 from typing import Sequence
 
 KNOWN_QNN_HTP_ARCHS = ("V68", "V69", "V73", "V75", "V79")
+DEFAULT_QNN_HTP_ARCHS = ",".join(KNOWN_QNN_HTP_ARCHS)
 REQUIRED_CORE_LIB = "librestoration_blend.so"
 QNN_BASE_LIBS = (
     "libQnnHtp.so",
@@ -103,7 +104,7 @@ def _open_and_check_zip(path: Path) -> tuple[zipfile.ZipFile | None, list[str]]:
     return archive, []
 
 
-def verify_apk(path: Path, profile: str, *, qnn_htp_archs: str = "V79") -> list[str]:
+def verify_apk(path: Path, profile: str, *, qnn_htp_archs: str = DEFAULT_QNN_HTP_ARCHS) -> list[str]:
     """Verify native library ABIs, required libraries, and QNN isolation/allowlist for a single APK."""
     if profile not in PROFILES:
         return [f"{path}: unknown profile {profile!r}; expected one of {sorted(PROFILES)}"]
@@ -242,7 +243,7 @@ def verify_standard_suite(debug_apk: Path, release_apk: Path, release_emulator_a
     return errors
 
 
-def verify_qnn_suite(debug_apk: Path, release_apk: Path, *, qnn_htp_archs: str = "V79") -> list[str]:
+def verify_qnn_suite(debug_apk: Path, release_apk: Path, *, qnn_htp_archs: str = DEFAULT_QNN_HTP_ARCHS) -> list[str]:
     """Verify QNN Debug and Release APKs against ABI and QNN HTP allowlist rules."""
     errors: list[str] = []
     errors.extend(verify_apk(debug_apk, "qnn-debug", qnn_htp_archs=qnn_htp_archs))
@@ -260,7 +261,7 @@ def main(argv: Sequence[str] | None = None) -> int:
 
     p_single = sub.add_parser("verify-apk", help="Verify a single APK against a packaging profile")
     p_single.add_argument("--profile", required=True, choices=sorted(PROFILES))
-    p_single.add_argument("--qnn-htp-archs", default="V79")
+    p_single.add_argument("--qnn-htp-archs", default=DEFAULT_QNN_HTP_ARCHS)
     p_single.add_argument("apk", type=Path)
 
     p_std = sub.add_parser("verify-standard", help="Verify Standard Debug, Release, Emulator Release, and DEX parity")
@@ -271,7 +272,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     p_qnn = sub.add_parser("verify-qnn", help="Verify QNN Debug and Release APKs")
     p_qnn.add_argument("--debug-apk", type=Path, required=True)
     p_qnn.add_argument("--release-apk", type=Path, required=True)
-    p_qnn.add_argument("--qnn-htp-archs", default="V79")
+    p_qnn.add_argument("--qnn-htp-archs", default=DEFAULT_QNN_HTP_ARCHS)
 
     p_dex = sub.add_parser("compare-dex", help="Verify identical DEX files between two APKs")
     p_dex.add_argument("apk_a", type=Path)
