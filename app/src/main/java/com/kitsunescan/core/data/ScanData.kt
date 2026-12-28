@@ -62,6 +62,17 @@ class ScanData private constructor(
                     ExternalImportQueue.managedDocumentIds(appContext.filesDir)
                 }
                 importer.recoverPending(managedExternal)
+                try {
+                    db.documents().releaseUnchangedDrafts()
+                    val managedJournals = withContext(Dispatchers.IO) {
+                        ExternalImportQueue.managedDocumentIds(appContext.filesDir, requireListing = true)
+                    }
+                    importer.retireOldFailures(managedJournals)
+                } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                    throw cancelled
+                } catch (_: Exception) {
+                    // Retry at the next cold start, including when journals cannot be listed.
+                }
                 val renderer = PageRenderer(store)
                 val thumbnailStore = ThumbnailStore(File(root, "thumbnails"))
                 val thumbnails = ThumbnailCoordinator(

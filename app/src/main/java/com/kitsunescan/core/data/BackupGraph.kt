@@ -143,7 +143,11 @@ internal class BackupGraph(private val file: File) {
                     row.getAsString(key)?.let { row.put(key, ids.getValue(it)) }
                 }
             }
-            if (table == "edit_drafts") row.put("token", UUID.randomUUID().toString())
+            if (table == "edit_drafts") {
+                // A restored backup has no live editor to release an unchanged draft.
+                if (row.getAsString("workingRevisionId") == row.getAsString("baseRevisionId")) return@rows
+                row.put("token", UUID.randomUUID().toString())
+            }
             check(db.insert(table, SQLiteDatabase.CONFLICT_ABORT, row) != -1L)
         }
     }
