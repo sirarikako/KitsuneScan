@@ -178,6 +178,22 @@ internal interface DocumentDao {
     suspend fun revisions(pageId: String): List<EditRevisionRow>
     @Query("SELECT * FROM edit_revisions WHERE pageId = :pageId ORDER BY createdAt DESC, id DESC")
     fun observeRevisions(pageId: String): Flow<List<EditRevisionRow>>
+    @Query("""DELETE FROM masks WHERE geometryId IN (SELECT id FROM geometry WHERE pageId=:pageId)
+        AND NOT EXISTS (SELECT 1 FROM edit_revisions WHERE maskId=masks.id)""")
+    suspend fun pruneMasks(pageId: String)
+
+    @Query("""DELETE FROM adjustments WHERE pageId=:pageId
+        AND NOT EXISTS (SELECT 1 FROM edit_revisions WHERE adjustmentId=adjustments.id)""")
+    suspend fun pruneAdjustments(pageId: String)
+
+    @Query("""DELETE FROM geometry WHERE pageId=:pageId AND id!=:sourceId
+        AND NOT EXISTS (SELECT 1 FROM edit_revisions WHERE geometryId=geometry.id)
+        AND NOT EXISTS (SELECT 1 FROM restorations WHERE geometryId=geometry.id)
+        AND NOT EXISTS (SELECT 1 FROM masks WHERE geometryId=geometry.id)
+        AND NOT EXISTS (SELECT 1 FROM processing_job_items WHERE expectedGeometryId=geometry.id
+            AND status IN ('PENDING','RUNNING'))""")
+    suspend fun pruneGeometry(pageId: String, sourceId: String)
+
     @Query("DELETE FROM edit_revisions WHERE id = :revisionId")
     suspend fun removeRevision(revisionId: String): Int
     @Query("SELECT * FROM page_heads WHERE pageId = :id") suspend fun head(id: String): PageHeadRow?

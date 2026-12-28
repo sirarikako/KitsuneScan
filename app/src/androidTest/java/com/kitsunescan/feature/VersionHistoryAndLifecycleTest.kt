@@ -756,7 +756,7 @@ class VersionHistoryAndLifecycleTest {
     }
 
     @Test
-    fun historyMarksIncompatibleGeometrySwitchesCompleteSnapshotAndSafelyDeletesUnusedRevision() {
+    fun historySwitchesCompleteSnapshotWithinDraftThenDropsIntermediateVersions() {
         clearModels()
         importModel("generated/strnet2-256.onnx", "strnet2-256.onnx")
         val (docId, pageId) = seedPage(width = 96, height = 128)
@@ -770,10 +770,11 @@ class VersionHistoryAndLifecycleTest {
             d.batch.dismissJob(job.id)
             val snap = d.documents.renderSnapshot(pageId)
             assertEquals("CPU", snap.restoration?.actualBackend)
+            assertEquals(listOf(snap.revision), d.database.documents().revisions(pageId))
             snap.revision.id
         }
 
-        // Open Editor, rotate to 128x96 (Revision 3, different geometry), confirm AI-invalidation dialog, and commit.
+        // Open Editor, rotate to 128x96 (Revision 3, different geometry), confirm AI invalidation, then switch within the session.
         click("document-$docId")
         click("page-$pageId")
         click("editor-tab-0")
@@ -782,12 +783,7 @@ class VersionHistoryAndLifecycleTest {
         click("geometry-back")
         click("geometry-confirm-invalidate")
         awaitEnabled("editor-undo")
-        click("editor-done")
-        awaitEnabled("page-$pageId")
-        assertEquals(128, runBlocking { data().documents.renderSnapshot(pageId).geometry.width })
-
-        // Re-open Editor -> S14 Version history: rev2 has incompatible geometry; switch back to rev2 complete snapshot.
-        click("page-$pageId")
+        // Switch before closing the session. The superseded rotation must not survive exit.
         click("editor-page-count")
         click("editor-history")
         awaitTag("history-incompatible-$rev2Id", useUnmergedTree = true)
@@ -803,13 +799,12 @@ class VersionHistoryAndLifecycleTest {
         assertEquals(96, restoredSnap.geometry.width)
         assertEquals("CPU", restoredSnap.restoration?.actualBackend)
 
-        // Re-open S14 and safely delete unused Revision 1; committed rev2 and source scan stay intact.
         click("page-$pageId")
         click("editor-page-count")
         click("editor-history")
-        click("history-delete-$rev1Id")
-        click("history-delete-confirm")
-        awaitHistoryDeletion(rev1Id, rev2Id)
+        awaitTag("history-empty-notice")
+        ui.onNodeWithTag("history-item-$rev1Id").assertDoesNotExist()
+        ui.onNodeWithTag("history-item-$rev2Id").assertExists()
         val rendered = runBlocking { data().renderer.render(restoredSnap, RenderSpec(maxEdge = 256)) }
         try {
             assertEquals(96, rendered.width)
@@ -856,12 +851,22 @@ class VersionHistoryAndLifecycleTest {
         assertFalse(runBlocking { data().localEngine.hasCachedSession() })
     }
 
+    // Old builds advanced the head and removed the draft without pruning. Use this
+    // fixture only for compatibility tests of unavailable legacy snapshots.
+    private suspend fun commitLegacyFixture(draft: com.kitsunescan.core.data.EditDraftRow): com.kitsunescan.core.data.EditRevisionRow {
+        val dao = data().database.documents()
+        check(dao.advanceHead(draft.pageId, draft.baseGeneration, draft.workingRevisionId) == 1)
+        check(dao.deleteDraft(draft.pageId, draft.token, draft.generation) == 1)
+        return checkNotNull(dao.revision(draft.workingRevisionId))
+    }
+
     @Test
     fun corruptedSnapshotAndPhysicalSizeOnlyChangeWorkCorrectlyInHistory() {
         clearModels()
         importModel("generated/strnet2-256.onnx", "strnet2-256.onnx")
         val (docId, pageId) = seedPage(width = 96, height = 128)
-        val rev1Id = runBlocking { data().documents.renderSnapshot(pageId).revision.id }
+        val original = runBlocking { data().documents.renderSnapshot(pageId).revision }
+        val rev1Id = original.id
 
         // Create Revision 2 via real local AI batch, then Revision 3 changing ONLY physical print size from rev1.
         val (rev2Id, rev3Id) = runBlocking {
@@ -873,9 +878,11 @@ class VersionHistoryAndLifecycleTest {
             val brokenAssetId = checkNotNull(rev2Snap.restoration?.outputAssetId)
 
             val draft = d.documents.beginDraft(pageId)
+            // Reproduce a pre-upgrade history including a now superseded batch output.
+            d.database.documents().insertRevision(original)
             val atRev1 = d.documents.selectDraftRevision(draft, rev1Id)
             val sized = d.documents.savePhysicalSize(atRev1, MmSize(210.0, 297.0))
-            val committed = d.documents.commitDraft(pageId, sized.token, sized.generation)
+            val committed = commitLegacyFixture(sized)
 
             // Simulate missing/corrupted restoration file for unused Revision 2 and run AssetStore recovery.
             val assetFile = File(File(context.filesDir, "scan-data/assets"), brokenAssetId)
@@ -1114,7 +1121,10 @@ class VersionHistoryAndLifecycleTest {
         ui.waitUntil(30_000) { !editor.state.value.busy && editor.state.value.snapshot?.page?.id == next }
         assertEquals(saved.workingRevisionId, runBlocking { source.documents.current(page).id })
         assertFalse(runBlocking { source.documents.hasActiveDraft(page) })
-        assertEquals(written, revisions())
+        assertEquals(listOf(saved.workingRevisionId), revisions())
+        assertEquals(25, runBlocking {
+            Adjustment.parse(source.documents.renderSnapshot(page).adjustment?.parametersJson).brightness
+        })
     }
 
     @Test
@@ -1147,7 +1157,8 @@ class VersionHistoryAndLifecycleTest {
         clearModels()
         importModel("generated/strnet2-256.onnx", "strnet2-256.onnx")
         val (docId, pageId) = seedPage(width = 96, height = 128)
-        val rev1Id = runBlocking { data().documents.renderSnapshot(pageId).revision.id }
+        val original = runBlocking { data().documents.renderSnapshot(pageId).revision }
+        val rev1Id = original.id
 
         // Create Revision 2 via real local AI batch, then commit Revision 3 from rev1 (without recovery on broken asset).
         val rev2Id = runBlocking {
@@ -1159,9 +1170,11 @@ class VersionHistoryAndLifecycleTest {
             val assetId = checkNotNull(rev2Snap.restoration?.outputAssetId)
 
             val draft = d.documents.beginDraft(pageId)
+            // Reproduce a pre-upgrade history including a now superseded batch output.
+            d.database.documents().insertRevision(original)
             val atRev1 = d.documents.selectDraftRevision(draft, rev1Id)
             val sized = d.documents.savePhysicalSize(atRev1, MmSize(210.0, 297.0))
-            d.documents.commitDraft(pageId, sized.token, sized.generation)
+            commitLegacyFixture(sized)
 
             // Delete the file on disk WITHOUT running AssetStore.recover(), so DB still reports READY when S14 opens.
             val assetFile = File(File(context.filesDir, "scan-data/assets"), assetId)

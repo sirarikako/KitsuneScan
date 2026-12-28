@@ -91,8 +91,9 @@ class ImportCoordinatorTest {
         assertEquals(current, repo.current(existing))
         assertEquals(Adjustment(brightness = 20, filter = PageFilter.BLACK_WHITE),
             Adjustment.parse(repo.renderSnapshot(existing).adjustment?.parametersJson))
-        assertEquals(Adjustment(brightness = 20, filter = PageFilter.GRAYSCALE),
-            Adjustment.parse(repo.renderSnapshot(existing, history.id).adjustment?.parametersJson))
+        assertNull(db.documents().revision(history.id))
+        assertNull(db.documents().adjustment(checkNotNull(history.adjustmentId)))
+        assertEquals(listOf(current), db.documents().revisions(existing))
     }
 
     @Test fun imageIsLinkedAndDocumentFinished() = runBlocking {

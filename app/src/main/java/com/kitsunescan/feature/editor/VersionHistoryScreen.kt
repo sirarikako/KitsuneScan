@@ -304,6 +304,14 @@ internal fun VersionHistoryScreen(
                         )
                     }
                 }
+            } else {
+                item(key = "retention-notice") {
+                    Text(
+                        stringResource(R.string.history_retention_notice),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
             }
             items(loaded, key = { it.revision.id }) { entry ->
                 val revId = entry.revision.id

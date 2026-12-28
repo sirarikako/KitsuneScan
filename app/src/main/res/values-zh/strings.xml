@@ -264,7 +264,7 @@
     <string name="ai_backend_cpu_desc">ONNX Runtime FP32 CPU 推理。</string>
     <string name="ai_profile_section">推荐处理配置</string>
     <string name="ai_profile_default_title">STRnet2 L2 默认配置（1.0×）</string>
-    <string name="ai_profile_default_summary">强制还原至 L1 原始输出网格；修改设置仅影响后续新任务，不改变历史版本。</string>
+    <string name="ai_profile_default_summary">强制还原至 L1 原始输出网格；修改设置仅影响后续新任务，不改变已有结果。</string>
     <string name="ai_advanced_section">高级配置</string>
     <string name="ai_advanced_toggle">展开高级选项</string>
     <string name="ai_threads">CPU 线程数</string>
@@ -391,8 +391,9 @@
     <string name="batch_view_or_retry">查看 / 重试</string>
     <string name="batch_dismiss">清除记录</string>
     <string name="batch_fgs_start_failed">后台服务启动失败，未完成页面已暂停并保留，可稍后继续。</string>
-    <string name="history_title">历史版本</string>
-    <string name="history_empty_notice">当前仅有一个版本。后续编辑与 AI 去手写会自动在此记录历史版本。</string>
+    <string name="history_title">编辑记录</string>
+    <string name="history_retention_notice">保存更改后只保留最终状态，其他版本将被清理。原图始终保留。</string>
+    <string name="history_empty_notice">当前只有一个版本。编辑时可在这里切换版本，保存更改后只保留最终状态。</string>
     <string name="history_current_badge">当前版本</string>
     <string name="history_official_badge">已提交版本</string>
     <string name="history_incompatible_geometry">几何版本不兼容（裁剪或旋转与当前不同）</string>
@@ -476,7 +477,7 @@
     <string name="quality_remove_desc">加强去手写，处理后请检查细节。</string>
     <string name="quality_this_task">高级设置（本次调整）</string>
     <string name="quality_this_task_desc">仅影响本次处理，不修改预设默认值。</string>
-    <string name="quality_future_only">修改仅影响后续任务，不改动历史版本。</string>
+    <string name="quality_future_only">修改仅影响后续任务，不改动已有结果。</string>
     <string name="quality_preprocess_section">预处理与推理</string>
     <string name="quality_window">高斯窗口（奇数）</string>
     <string name="quality_offset">高斯偏移</string>
