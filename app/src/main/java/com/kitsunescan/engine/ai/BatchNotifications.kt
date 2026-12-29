@@ -4,6 +4,10 @@ import android.app.NotificationManager
 import android.content.Context
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
@@ -11,8 +15,13 @@ import kotlinx.coroutines.launch
 /** Each page starts immediately. Only the newest fraction survives until the next tick. */
 internal class BatchNotificationTicker(
     private val scope: CoroutineScope,
-    private val publish: (BatchLiveProgress) -> Unit
-) : AutoCloseable {
+    publish: (BatchLiveProgress) -> Unit
+) {
+    // Never call Binder under the sampling lock or on the producer's page-transition path.
+    private val updates = Channel<BatchLiveProgress>(Channel.CONFLATED)
+    private val publisher = scope.launch {
+        for (update in updates) publish(update)
+    }
     private var latest: BatchLiveProgress? = null
     private var lastValue = -1
     private var timer: Job? = null
@@ -39,15 +48,19 @@ internal class BatchNotificationTicker(
         val progress = latest ?: return
         val value = progress.notificationValue
         if (value != lastValue) {
-            publish(progress)
+            updates.trySend(progress)
             lastValue = value
         }
     }
 
-    @Synchronized
-    override fun close() {
-        timer?.cancel()
-        latest = null
+    suspend fun close() {
+        synchronized(this) {
+            timer?.cancel()
+            latest = null
+            updates.cancel()
+        }
+        // No stale progress may be posted after stopForeground or the next job.
+        withContext(NonCancellable) { publisher.cancelAndJoin() }
     }
 }
 

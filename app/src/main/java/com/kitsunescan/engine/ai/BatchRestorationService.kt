@@ -12,6 +12,8 @@ import android.app.Service
 import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.os.IBinder
+import android.os.PowerManager
+import android.os.SystemClock
 import androidx.core.app.NotificationCompat
 import com.kitsunescan.MainActivity
 import com.kitsunescan.R
@@ -22,6 +24,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.plus
 import java.util.concurrent.ConcurrentLinkedQueue
 import java.util.concurrent.atomic.AtomicBoolean
 
@@ -37,6 +40,31 @@ class BatchRestorationService : Service() {
     private val draining = AtomicBoolean(false)
     @Volatile private var currentJobId: String? = null
     @Volatile private var activeBatchManager: BatchRestorationManager? = null
+
+    // Keep a running page alive through screen-off without keeping the display on.
+    // Only real progress renews the lease. A stuck worker cannot hold it indefinitely.
+    private var wakeLock: PowerManager.WakeLock? = null
+    private var renewAfter = 0L
+    private var stopping = false
+
+    @Synchronized
+    private fun keepCpuAwake() {
+        val now = SystemClock.elapsedRealtime()
+        if (stopping || now < renewAfter) return
+        val lock = wakeLock ?: getSystemService(PowerManager::class.java)
+            .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "KitsuneScan:BatchRestoration")
+            .apply { setReferenceCounted(false) }.also { wakeLock = it }
+        lock.acquire(5 * 60_000L)
+        renewAfter = now + 4 * 60_000L
+    }
+
+    @Synchronized
+    private fun releaseCpu(stoppingService: Boolean = false) {
+        if (stoppingService) stopping = true
+        wakeLock?.let { if (it.isHeld) it.release() }
+        wakeLock = null
+        renewAfter = 0L
+    }
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -68,12 +96,14 @@ class BatchRestorationService : Service() {
     }
 
     override fun onTimeout(startId: Int, fgsType: Int) {
+        releaseCpu(stoppingService = true)
         activeBatchManager?.interruptJobForTimeout(currentJobId)
         stopForeground(STOP_FOREGROUND_REMOVE)
         stopSelf(startId)
     }
 
     override fun onDestroy() {
+        releaseCpu(stoppingService = true)
         serviceScope.cancel()
         super.onDestroy()
     }
@@ -94,8 +124,16 @@ class BatchRestorationService : Service() {
                             initial.status != BatchJobStatus.PAUSED_INTERRUPTED) continue
                         BatchResults.clear(this@BatchRestorationService, nextJobId)
                         BatchResults.gate.begin(nextJobId)
-                        BatchNotificationTicker(this, ::updateNotification).use { ticker ->
-                            data.batch.runJob(nextJobId, ticker::offer)
+                        keepCpuAwake()
+                        val ticker = BatchNotificationTicker(serviceScope + Dispatchers.IO, ::updateNotification)
+                        try {
+                            data.batch.runJob(nextJobId) { progress ->
+                                keepCpuAwake()
+                                ticker.offer(progress)
+                            }
+                        } finally {
+                            releaseCpu()
+                            ticker.close()
                         }
                         result = data.batch.getJob(nextJobId)
                     } catch (_: CancellationException) {

@@ -28,6 +28,7 @@ class BatchNotificationsTest {
         assertEquals(2, sent.size)
         ticker.offer(tick(1, 9))
         ticker.offer(tick(2, 0))
+        runCurrent()
         assertEquals(listOf(0, 2500, 5000), sent)
         ticker.offer(tick(2, 2))
         advanceTimeBy(499)
@@ -40,6 +41,17 @@ class BatchNotificationsTest {
         ticker.close()
         advanceTimeBy(1000)
         assertEquals(4, sent.size)
+    }
+
+    @Test fun delayedPublisherCannotBlockPageChangesOrReplayObsoletePages() = runTest {
+        val sent = mutableListOf<Int>()
+        val ticker = BatchNotificationTicker(this) { sent.add(it.currentIndex) }
+        ticker.offer(tick(1, 0))
+        ticker.offer(tick(2, 0))
+        assertEquals(emptyList<Int>(), sent)
+        runCurrent()
+        assertEquals(listOf(2), sent)
+        ticker.close()
     }
 
     @Test fun visibleResultsAndEarlyAcknowledgementSuppressOnlyTheirOwnAttempt() {

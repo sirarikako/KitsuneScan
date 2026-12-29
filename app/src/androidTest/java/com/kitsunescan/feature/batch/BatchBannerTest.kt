@@ -94,6 +94,7 @@ class BatchBannerTest {
         spinner.assertDoesNotExist()
         val icon = ui.onNode(SemanticsMatcher.keyIsDefined(SemanticsProperties.ContentDescription),
             useUnmergedTree = true)
+        icon.assertWidthIsEqualTo(24.dp)
         fun layout(node: SemanticsNodeInteraction): TextLayoutResult {
             val results = mutableListOf<TextLayoutResult>()
             node.performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(results) }
@@ -135,6 +136,7 @@ class BatchBannerTest {
         }
         verify("1/7$unit")
         spinner.assertIsDisplayed()
+        icon.assertWidthIsEqualTo(18.dp)
         ui.runOnIdle {
             current.value = job.copy(documentName = "扫描文档".repeat(20),
                 totalItems = 20, completedItems = 9, failedItems = 3)

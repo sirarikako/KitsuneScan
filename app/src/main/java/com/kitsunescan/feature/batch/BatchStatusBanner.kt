@@ -92,7 +92,10 @@ internal fun BatchStatusBanner(
                 horizontalArrangement = Arrangement.spacedBy(ScanSpacing.small)
             ) {
                 Box(Modifier.size(24.dp), contentAlignment = Alignment.Center) {
-                    ScanGlyph(ScanIcon.AI, stringResource(R.string.editor_tool_ai))
+                    val glyphSize = if (job.status == BatchJobStatus.RUNNING) 18.dp else 24.dp
+                    Box(Modifier.size(glyphSize)) {
+                        ScanGlyph(ScanIcon.AI, stringResource(R.string.editor_tool_ai))
+                    }
                     if (job.status == BatchJobStatus.RUNNING) {
                         CircularProgressIndicator(
                             modifier = Modifier.requiredSize(28.dp).testTag("batch-banner-spinner"),

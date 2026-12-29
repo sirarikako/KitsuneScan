@@ -1,5 +1,7 @@
 package com.kitsunescan.feature
 
+import android.app.NotificationManager
+import androidx.lifecycle.Lifecycle
 import android.graphics.Bitmap
 import android.graphics.Color
 import androidx.activity.BackEventCompat
@@ -18,6 +20,8 @@ import com.kitsunescan.engine.output.MmSize
 import com.kitsunescan.feature.batch.prepareTrackedBatch
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
@@ -139,6 +143,40 @@ class BatchProcessingUiTest {
             data.models.deleteModel(model.id)
         }
         data.aiPreferences.resetDefaults()
+    }
+
+    @Test fun directHomeFromDetailsCommitsPagesAndClearsResultOnlyOnReturn() {
+        importSyntheticModel()
+        val (doc, pages) = seedDocument(8)
+        val source = data()
+        val job = runBlocking { source.batch.createJob(doc) }
+        jobIds.add(job.id)
+        click("batch-status-banner")
+        awaitTag("batch-background")
+        val scenario = ui.activityRule.scenario
+        val manager = context.getSystemService(NotificationManager::class.java)
+        fun resultVisible() = manager.activeNotifications.any { it.tag == job.id }
+        scenario.onActivity { source.batch.startInForeground(it, job.id) }
+        try {
+            // Leave S12 mounted, without clicking its background button. No Compose polling
+            // or foreground resume is allowed to drive the service to completion.
+            scenario.moveToState(Lifecycle.State.CREATED)
+            runBlocking {
+                withTimeout(60_000) {
+                    val finished = source.batch.observeJob(job.id).first {
+                        it != null && it.status != BatchJobStatus.QUEUED && it.status != BatchJobStatus.RUNNING
+                    }
+                    assertEquals(BatchJobStatus.COMPLETED, finished?.status)
+                    assertEquals(pages.size, finished?.completedItems)
+                    for (page in pages) assertNotNull(source.documents.renderSnapshot(page).restoration)
+                    withTimeout(10_000) { while (!resultVisible()) delay(100) }
+                }
+            }
+        } finally {
+            scenario.moveToState(Lifecycle.State.RESUMED)
+        }
+        awaitEnabled("batch-close")
+        ui.waitUntil(10_000) { !resultVisible() }
     }
 
     @Test
