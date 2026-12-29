@@ -358,7 +358,7 @@
     <string name="batch_notification_title">Removing handwriting…</string>
     <string name="batch_notification_title_doc">Removing handwriting · %1$s</string>
     <string name="batch_notification_page">Page %1$d / %2$d</string>
-    <string name="batch_notification_page_tile">Page %1$d / %2$d · Tiles %3$d / %4$d</string>
+    <string name="batch_notification_result">Handwriting removal · %1$s</string>
     <string name="batch_scope_all">Scope: All %1$d page(s)</string>
     <string name="batch_scope_selected">Scope: %1$d selected page(s)</string>
     <string name="batch_draft_warning">%1$d page(s) in this scope have uncommitted edit drafts and will be skipped to protect unsaved edits.</string>

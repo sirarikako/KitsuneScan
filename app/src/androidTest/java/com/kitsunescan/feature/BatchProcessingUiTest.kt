@@ -49,6 +49,11 @@ class BatchProcessingUiTest {
     private var documentId: String? = null
     private val jobIds = mutableListOf<String>()
 
+    @org.junit.Before
+    fun allowBatchNotifications() {
+        inst.uiAutomation.grantRuntimePermission(context.packageName, android.Manifest.permission.POST_NOTIFICATIONS)
+    }
+
     private fun data() = runBlocking { ScanData.get(context) }
 
     private fun seedDocument(pageCount: Int): Pair<String, List<String>> = runBlocking {

@@ -18,6 +18,7 @@ import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.kitsunescan.R
@@ -90,7 +91,16 @@ internal fun BatchStatusBanner(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(ScanSpacing.small)
             ) {
-                ScanGlyph(ScanIcon.AI, stringResource(R.string.editor_tool_ai))
+                Box(Modifier.size(24.dp), contentAlignment = Alignment.Center) {
+                    ScanGlyph(ScanIcon.AI, stringResource(R.string.editor_tool_ai))
+                    if (job.status == BatchJobStatus.RUNNING) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.requiredSize(28.dp).testTag("batch-banner-spinner"),
+                            strokeWidth = 2.dp,
+                            color = colors.primary
+                        )
+                    }
+                }
                 // The icon stays centered independently of the text's font metrics.
                 BoxWithConstraints(Modifier.weight(1f)) {
                     val measurer = rememberTextMeasurer()
