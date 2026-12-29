@@ -177,6 +177,11 @@ class BatchProcessingUiTest {
         }
         awaitEnabled("batch-close")
         ui.waitUntil(10_000) { !resultVisible() }
+        val trace = checkNotNull(com.kitsunescan.engine.ai.BatchTrace.report())
+        assertTrue(trace.contains(" p8 "))
+        assertTrue(trace.contains(" end "))
+        assertTrue(!trace.contains(job.id) && !trace.contains(job.documentName))
+        assertTrue(pages.none { trace.contains(it) })
     }
 
     @Test

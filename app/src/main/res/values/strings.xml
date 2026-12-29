@@ -284,6 +284,7 @@
     <string name="ai_reuse_session">Reuse verified session</string>
     <string name="ai_reuse_session_desc">Keep session cached across pages; automatically released after 120s idle.</string>
     <string name="ai_reset_defaults">Reset defaults</string>
+    <string name="batch_copy_trace">Copy latest batch diagnostics</string>
     <string name="ai_diagnostics_section">Engine diagnostics</string>
     <string name="ai_engine_identity">Engine</string>
     <string name="ai_pipeline_variant">Pipeline</string>

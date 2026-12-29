@@ -276,6 +276,7 @@
     <string name="ai_reuse_session">复用已验证 Session</string>
     <string name="ai_reuse_session_desc">跨页复用模型会话，空闲 120 秒自动安全释放。</string>
     <string name="ai_reset_defaults">恢复默认</string>
+    <string name="batch_copy_trace">复制最近一次批量处理诊断</string>
     <string name="ai_diagnostics_section">引擎诊断</string>
     <string name="ai_engine_identity">引擎标识与版本</string>
     <string name="ai_pipeline_variant">算法规范 / 变体</string>
