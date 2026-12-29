@@ -123,7 +123,7 @@ class BatchRestorationService : Service() {
                         val initial = data.batch.getJob(nextJobId) ?: continue
                         if (initial.status != BatchJobStatus.QUEUED && initial.status != BatchJobStatus.RUNNING &&
                             initial.status != BatchJobStatus.PAUSED_INTERRUPTED) continue
-                        val currentTrace = BatchTrace.start(initial.backend)
+                        val currentTrace = BatchTrace.start(this@BatchRestorationService, initial.backend)
                         trace = currentTrace
                         BatchResults.clear(this@BatchRestorationService, nextJobId)
                         BatchResults.gate.begin(nextJobId)

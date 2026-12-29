@@ -1,10 +1,25 @@
 package com.kitsunescan.engine.ai
 
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class BatchSamplesTest {
+    @Test fun limiterUsesAnonymousRssPlusSwapOnly() {
+        assertEquals("rss=8192 anonSwap=2304", batchMemory(sequenceOf(
+            "Name: private", "VmRSS:    8192 kB", "RssAnon:\t2048 kB", "VmSwap: 256 kB"
+        )))
+        assertEquals("rss=? anonSwap=0", batchMemory(sequenceOf("VmSwap: 0 kB", "RssAnon: 0 kB")))
+    }
+
+    @Test fun unavailableCountersAreNeverReportedAsZeroOrRawText() {
+        assertEquals("rss=128 anonSwap=?", batchMemory(sequenceOf("VmRSS: 128 kB", "RssAnon: 40 kB")))
+        assertEquals("rss=? anonSwap=?", batchMemory(sequenceOf(
+            "VmRSS: private", "RssAnon: -1 kB", "VmSwap: 2 kB"
+        )))
+    }
+
     @Test fun aLongPauseRetainsTimingEvenAfterRecentSamplesRollOver() {
         val samples = BatchSamples()
         samples.add(0, 0, 0, "start", "FG")

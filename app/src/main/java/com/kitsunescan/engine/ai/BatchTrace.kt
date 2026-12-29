@@ -1,8 +1,12 @@
 package com.kitsunescan.engine.ai
 
+import android.app.ActivityManager
+import android.content.Context
+import android.os.PowerManager
 import android.os.Process
 import android.os.SystemClock
 import com.kitsunescan.KitsuneScanApplication
+import java.io.File
 import java.util.Timer
 import kotlin.concurrent.schedule
 
@@ -29,10 +33,50 @@ internal class BatchSamples {
     }
 
     fun report() = buildString {
-        appendLine("Batch v1 | elapsed uptime processCPU (ms) event state")
+        appendLine("Batch v2 | elapsed uptime processCPU (ms) event state | memory in KiB")
         events.filterNot { it in recent }.forEach { appendLine(it) }
         recent.forEach { appendLine(it) }
     }
+}
+
+// Read only numeric counters. Never copy raw proc lines into the report.
+internal fun batchMemory(lines: Sequence<String>): String {
+    var rss: Long? = null
+    var anon: Long? = null
+    var swap: Long? = null
+    fun kb(line: String) = line.substringAfter(':').trim().removeSuffix(" kB").toLongOrNull()
+        ?.takeIf { it >= 0 }
+    for (line in lines) {
+        when {
+            line.startsWith("VmRSS:") -> rss = kb(line)
+            line.startsWith("RssAnon:") -> anon = kb(line)
+            line.startsWith("VmSwap:") -> swap = kb(line)
+        }
+    }
+    val total = if (anon != null && swap != null) anon + swap else null
+    return "rss=${rss ?: "?"} anonSwap=${total ?: "?"}"
+}
+
+private inline fun <T> probe(read: () -> T): T? = try {
+    read()
+} catch (_: Exception) {
+    null
+}
+
+// Only called by the sampler, outside the lock shared with lifecycle callbacks.
+private fun processState(app: Context): String {
+    val importance = probe {
+        val info = ActivityManager.RunningAppProcessInfo()
+        ActivityManager.getMyMemoryState(info)
+        info.importance.takeIf { it > 0 }
+    }
+    val memory = probe { File("/proc/self/status").useLines { batchMemory(it) } }
+    val restricted = probe { app.getSystemService(ActivityManager::class.java)?.isBackgroundRestricted }
+    val exempt = probe {
+        app.getSystemService(PowerManager::class.java)?.isIgnoringBatteryOptimizations(app.packageName)
+    }
+    return "imp=${importance ?: "?"} ${memory ?: "rss=? anonSwap=?"} " +
+        "bgRestricted=${restricted ?: "?"} batteryExempt=${exempt ?: "?"}"
 }
 
 /** One independent thread so stalled coroutine dispatchers still leave evidence. */
@@ -59,11 +103,11 @@ internal class BatchTrace private constructor(private val backend: String) {
     fun notified(value: BatchLiveProgress) { posted = "${value.currentIndex}:${value.notificationValue}" }
 
     @Synchronized
-    fun record(event: String) {
+    fun record(event: String, diagnostics: String = "") {
         if (closed) return
         val visibility = if (KitsuneScanApplication.isInBackground) "BG" else "FG"
         samples.add(SystemClock.elapsedRealtime() - start, SystemClock.uptimeMillis() - up,
-            Process.getElapsedCpuTime() - cpu, event, "$visibility p$page $step worker=$engine notify=$posted")
+            Process.getElapsedCpuTime() - cpu, event, "$visibility p$page $step worker=$engine notify=$posted$diagnostics")
     }
 
     @Synchronized
@@ -82,13 +126,18 @@ internal class BatchTrace private constructor(private val backend: String) {
         @Volatile private var latest: BatchTrace? = null
         fun available(): Boolean = latest != null
         fun report(): String? = latest?.snapshot()
-        fun start(backend: String): BatchTrace {
+        fun start(context: Context, backend: String): BatchTrace {
+            val app = context.applicationContext
             val label = backend.uppercase().takeIf { it in setOf("CPU", "NPU", "AUTO") } ?: "other"
             val trace = BatchTrace(label)
             active = trace
             latest = trace
             trace.record("start")
-            trace.timer.schedule(1000L, 1000L) { trace.record("tick") }
+            trace.timer.schedule(0L, 1000L) {
+                val before = SystemClock.elapsedRealtime()
+                val state = processState(app)
+                trace.record("tick", " $state probeMs=${SystemClock.elapsedRealtime() - before}")
+            }
             return trace
         }
     }
