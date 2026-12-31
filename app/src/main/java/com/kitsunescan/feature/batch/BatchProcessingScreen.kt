@@ -18,6 +18,8 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.kitsunescan.R
 import com.kitsunescan.core.data.*
@@ -201,9 +203,10 @@ internal fun BatchProgressScreen(
     val scope = rememberCoroutineScope()
     val snackbarHostState = remember { SnackbarHostState() }
     val fgsStartFailedText = stringResource(R.string.batch_fgs_start_failed)
-    val job by remember(source, jobId) { source.batch.observeJob(jobId) }.collectAsStateWithLifecycle(null)
-    val items by remember(source, jobId) { source.batch.observeItems(jobId) }.collectAsStateWithLifecycle(emptyList())
-    val liveProgress by remember(source) { source.batch.liveProgress }.collectAsStateWithLifecycle(null)
+    val lifecycleState by LocalLifecycleOwner.current.lifecycle.currentStateFlow.collectAsState()
+    val job by remember(source, jobId) { source.batch.observeJob(jobId) }.collectAsStateWithLifecycle(null, minActiveState = Lifecycle.State.RESUMED)
+    val items by remember(source, jobId) { source.batch.observeItems(jobId) }.collectAsStateWithLifecycle(emptyList(), minActiveState = Lifecycle.State.RESUMED)
+    val liveProgress by remember(source) { source.batch.liveProgress }.collectAsStateWithLifecycle(null, minActiveState = Lifecycle.State.RESUMED)
     var askCancel by remember(jobId) { mutableStateOf(false) }
     var actionBusy by remember(jobId) { mutableStateOf(false) }
 
@@ -370,7 +373,7 @@ internal fun BatchProgressScreen(
             val listState = key(currentJob.id, items.isNotEmpty()) {
                 rememberLazyListState(initialFirstVisibleItemIndex = target?.index ?: 0)
             }
-            val follow = if (running) key(currentJob.id) {
+            val follow = if (running && lifecycleState == Lifecycle.State.RESUMED) key(currentJob.id) {
                 Modifier.batchListFollow(listState, target)
             } else Modifier
             LazyColumn(

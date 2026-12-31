@@ -90,8 +90,11 @@ class BatchBannerTest {
         val value = ui.onNodeWithTag("batch-banner-value", useUnmergedTree = true)
         val right = value.fetchSemanticsNode().boundsInRoot.right
         banner.assertHeightIsEqualTo(48.dp)
+        val spinner = ui.onNodeWithTag("batch-banner-spinner", useUnmergedTree = true)
+        spinner.assertDoesNotExist()
         val icon = ui.onNode(SemanticsMatcher.keyIsDefined(SemanticsProperties.ContentDescription),
             useUnmergedTree = true)
+        icon.assertWidthIsEqualTo(24.dp)
         fun layout(node: SemanticsNodeInteraction): TextLayoutResult {
             val results = mutableListOf<TextLayoutResult>()
             node.performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(results) }
@@ -132,6 +135,8 @@ class BatchBannerTest {
             live.value = tick(1)
         }
         verify("1/7$unit")
+        spinner.assertIsDisplayed()
+        icon.assertWidthIsEqualTo(18.dp)
         ui.runOnIdle {
             current.value = job.copy(documentName = "扫描文档".repeat(20),
                 totalItems = 20, completedItems = 9, failedItems = 3)
@@ -149,6 +154,7 @@ class BatchBannerTest {
         // Retry of item 2, not item 1000. Ignore the old tick while queued and unrelated jobs.
         ui.runOnIdle { current.value = current.value.copy(status = BatchJobStatus.QUEUED) }
         verify("0/1000$unit")
+        spinner.assertDoesNotExist()
         ui.runOnIdle {
             live.value = tick(5).copy(jobId = "other")
             current.value = current.value.copy(status = BatchJobStatus.RUNNING)

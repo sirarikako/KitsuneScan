@@ -1,6 +1,10 @@
 package com.kitsunescan.engine.ai
 
+import android.Manifest
 import android.app.Notification
+import android.content.pm.PackageManager
+import com.kitsunescan.core.data.BatchJobStatus
+import com.kitsunescan.core.data.ProcessingJobRow
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
@@ -8,6 +12,8 @@ import android.app.Service
 import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.os.IBinder
+import android.os.PowerManager
+import android.os.SystemClock
 import androidx.core.app.NotificationCompat
 import com.kitsunescan.MainActivity
 import com.kitsunescan.R
@@ -18,13 +24,14 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.plus
 import java.util.concurrent.ConcurrentLinkedQueue
 import java.util.concurrent.atomic.AtomicBoolean
 
 /**
  * User-initiated Android mediaProcessing foreground service for multi-page local AI restoration.
  *
- * Publishes live page/tile progress notifications, supports notification cancel/re-entry, and handles
+ * Publishes sampled overall progress notifications, supports notification cancel/re-entry, and handles
  * Android 15+ mediaProcessing timeout callbacks by pausing unfinished pages cleanly for S34 recovery.
  */
 class BatchRestorationService : Service() {
@@ -33,6 +40,31 @@ class BatchRestorationService : Service() {
     private val draining = AtomicBoolean(false)
     @Volatile private var currentJobId: String? = null
     @Volatile private var activeBatchManager: BatchRestorationManager? = null
+
+    // Keep a running page alive through screen-off without keeping the display on.
+    // Only real progress renews the lease. A stuck worker cannot hold it indefinitely.
+    private var wakeLock: PowerManager.WakeLock? = null
+    private var renewAfter = 0L
+    private var stopping = false
+
+    @Synchronized
+    private fun keepCpuAwake() {
+        val now = SystemClock.elapsedRealtime()
+        if (stopping || now < renewAfter) return
+        val lock = wakeLock ?: getSystemService(PowerManager::class.java)
+            .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "KitsuneScan:BatchRestoration")
+            .apply { setReferenceCounted(false) }.also { wakeLock = it }
+        lock.acquire(5 * 60_000L)
+        renewAfter = now + 4 * 60_000L
+    }
+
+    @Synchronized
+    private fun releaseCpu(stoppingService: Boolean = false) {
+        if (stoppingService) stopping = true
+        wakeLock?.let { if (it.isHeld) it.release() }
+        wakeLock = null
+        renewAfter = 0L
+    }
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -64,12 +96,14 @@ class BatchRestorationService : Service() {
     }
 
     override fun onTimeout(startId: Int, fgsType: Int) {
+        releaseCpu(stoppingService = true)
         activeBatchManager?.interruptJobForTimeout(currentJobId)
         stopForeground(STOP_FOREGROUND_REMOVE)
         stopSelf(startId)
     }
 
     override fun onDestroy() {
+        releaseCpu(stoppingService = true)
         serviceScope.cancel()
         super.onDestroy()
     }
@@ -83,10 +117,25 @@ class BatchRestorationService : Service() {
                 while (true) {
                     val nextJobId = queue.poll() ?: break
                     currentJobId = nextJobId
+                    var result: ProcessingJobRow? = null
                     try {
-                        data.batch.runJob(nextJobId) { progress ->
-                            updateNotification(progress)
+                        val initial = data.batch.getJob(nextJobId) ?: continue
+                        if (initial.status != BatchJobStatus.QUEUED && initial.status != BatchJobStatus.RUNNING &&
+                            initial.status != BatchJobStatus.PAUSED_INTERRUPTED) continue
+                        BatchResults.clear(this@BatchRestorationService, nextJobId)
+                        BatchResults.gate.begin(nextJobId)
+                        keepCpuAwake()
+                        val ticker = BatchNotificationTicker(serviceScope + Dispatchers.IO, ::updateNotification)
+                        try {
+                            data.batch.runJob(nextJobId) { progress ->
+                                keepCpuAwake()
+                                ticker.offer(progress)
+                            }
+                        } finally {
+                            releaseCpu()
+                            ticker.close()
                         }
+                        result = data.batch.getJob(nextJobId)
                     } catch (_: CancellationException) {
                         // Job was cancelled or paused via timeout/onDestroy; ensure DB does not stay active.
                         runCatching { data.batch.ensureJobNotStuckActive(nextJobId) }
@@ -98,6 +147,7 @@ class BatchRestorationService : Service() {
                             )
                         }
                     } finally {
+                        BatchResults.gate.finish(nextJobId) { result?.let(::postResult) }
                         currentJobId = null
                     }
                 }
@@ -139,7 +189,13 @@ class BatchRestorationService : Service() {
 
     private fun updateNotification(progress: BatchLiveProgress) {
         val manager = getSystemService(NotificationManager::class.java)
-        manager.notify(NOTIFICATION_ID, buildProgressNotification(progress))
+        if (checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED) {
+            try {
+                manager.notify(NOTIFICATION_ID, buildProgressNotification(progress))
+            } catch (_: SecurityException) {
+                // A permission change must never cancel inference.
+            }
+        }
     }
 
     private fun buildStartingNotification(jobId: String): Notification {
@@ -147,6 +203,7 @@ class BatchRestorationService : Service() {
             .setSmallIcon(R.drawable.ic_scan_ai)
             .setContentTitle(getString(R.string.batch_notification_title))
             .setContentText(getString(R.string.ai_progress_preparing))
+            .setSilent(true)
             .setOngoing(true)
             .setOnlyAlertOnce(true)
             .setProgress(0, 0, true)
@@ -156,32 +213,47 @@ class BatchRestorationService : Service() {
     }
 
     private fun buildProgressNotification(progress: BatchLiveProgress): Notification {
-        val text = if (progress.stage == BatchStage.INFERRING && progress.tileTotal > 0) {
-            getString(
-                R.string.batch_notification_page_tile,
-                progress.currentIndex,
-                progress.totalItems,
-                progress.tileCompleted,
-                progress.tileTotal
-            )
-        } else {
-            getString(R.string.batch_notification_page, progress.currentIndex, progress.totalItems)
-        }
+        val text = getString(R.string.batch_notification_page, progress.currentIndex, progress.totalItems)
         return NotificationCompat.Builder(this, NOTIFICATION_CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_scan_ai)
             .setContentTitle(getString(R.string.batch_notification_title_doc, progress.documentName))
             .setContentText(text)
+            .setSilent(true)
             .setOngoing(true)
             .setOnlyAlertOnce(true)
-            .setProgress(10_000, (progress.overallFraction * 10_000).toInt(), false)
+            .setProgress(10_000, progress.notificationValue, false)
             .setContentIntent(openJobPendingIntent(progress.jobId))
             .addAction(0, getString(R.string.cancel), cancelJobPendingIntent(progress.jobId))
             .build()
     }
 
+    private fun postResult(job: ProcessingJobRow) {
+        val status = when (job.status) {
+            BatchJobStatus.COMPLETED -> R.string.batch_status_completed
+            BatchJobStatus.PARTIAL_FAILED -> R.string.batch_status_partial_failed
+            BatchJobStatus.FAILED -> R.string.batch_status_failed
+            else -> return
+        }
+        if (checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) return
+        val notification = NotificationCompat.Builder(this, NOTIFICATION_CHANNEL_ID)
+            .setSmallIcon(R.drawable.ic_scan_ai)
+            .setContentTitle(getString(R.string.batch_notification_result, getString(status)))
+            .setContentText(job.documentName)
+            .setAutoCancel(true)
+            .setSilent(true)
+            .setContentIntent(openJobPendingIntent(job.id))
+            .build()
+        try {
+            getSystemService(NotificationManager::class.java).notify(job.id, BatchResults.NOTIFICATION_ID, notification)
+        } catch (_: SecurityException) {
+            // Permission may have changed after the final page.
+        }
+    }
+
     private fun openJobPendingIntent(jobId: String): PendingIntent {
         val intent = Intent(this, MainActivity::class.java).apply {
             flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+            identifier = jobId
             putExtra(EXTRA_OPEN_JOB_ID, jobId)
         }
         return PendingIntent.getActivity(
@@ -194,6 +266,7 @@ class BatchRestorationService : Service() {
 
     private fun cancelJobPendingIntent(jobId: String): PendingIntent {
         val intent = Intent(this, BatchRestorationService::class.java).apply {
+            identifier = jobId
             action = ACTION_CANCEL_JOB
             putExtra(EXTRA_JOB_ID, jobId)
         }

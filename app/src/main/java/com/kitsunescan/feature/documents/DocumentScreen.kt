@@ -1,6 +1,11 @@
 package com.kitsunescan.feature.documents
 
 import com.kitsunescan.engine.ai.ProcessingChoice
+import android.Manifest
+import android.content.Context
+import android.content.pm.PackageManager
+import androidx.lifecycle.compose.LifecycleResumeEffect
+import com.kitsunescan.engine.ai.BatchResults
 import android.app.Activity
 import android.graphics.BitmapFactory
 import android.net.Uri
@@ -357,6 +362,32 @@ fun DocumentScreen(
             it.status == BatchJobStatus.RUNNING || it.status == BatchJobStatus.QUEUED
         }
     }
+    // Permission is optional. Start processing independently of the system dialog.
+    val notificationPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {}
+    LaunchedEffect(runningBatchJob?.id, runningBatchJob?.status, lifecycleState) {
+        if (runningBatchJob?.status == BatchJobStatus.RUNNING && lifecycleState == Lifecycle.State.RESUMED) {
+            val prefs = activity.getSharedPreferences("batch_notifications", Context.MODE_PRIVATE)
+            if (!prefs.getBoolean("requested", false)) {
+                prefs.edit().putBoolean("requested", true).apply()
+                if (activity.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
+                    notificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
+                }
+            }
+        }
+    }
+    // Outgoing navigation entries can remain composed during the transition.
+    activeBatchJobId?.let { id ->
+        LifecycleResumeEffect(id) {
+            BatchResults.gate.enter(id)
+            onPauseOrDispose { BatchResults.gate.leave(id) }
+        }
+        val status = batchJobs.firstOrNull { it.id == id }?.status
+        LaunchedEffect(id, status, lifecycleState) {
+            if (lifecycleState == Lifecycle.State.RESUMED &&
+                (status == BatchJobStatus.COMPLETED || status == BatchJobStatus.PARTIAL_FAILED ||
+                    status == BatchJobStatus.FAILED)) BatchResults.clear(activity, id)
+        }
+    }
     // A new attempt takes precedence. Never fall back to arbitrary historical jobs.
     val bannerJob = runningBatchJob ?: batchJobs.firstOrNull {
         it.id == bannerJobId && it.status != BatchJobStatus.PAUSED_INTERRUPTED
@@ -365,6 +396,7 @@ fun DocumentScreen(
         if (runningBatchJob != null) bannerJobId = runningBatchJob.id
     }
     fun acknowledgeResult(id: String) {
+        BatchResults.clear(activity, id)
         if (bannerJobId == id) bannerJobId = null
     }
     val actionableBatchJobs = remember(batchJobs) {
@@ -401,7 +433,11 @@ fun DocumentScreen(
         renameId == null && deleteIds.isEmpty() && !sizeOpen && sizeRequest == null && !sortOpen &&
         menuId == null && postScanHandoff == null && message == null
     val nextExternal = externalRequests.firstOrNull()
-    LaunchedEffect(canNavigate(), pendingJobId, nextExternal) {
+    LaunchedEffect(canNavigate(), pendingJobId, nextExternal, activeBatchJobId) {
+        if (pendingJobId != null && pendingJobId == activeBatchJobId) {
+            onPendingJobConsumed()
+            return@LaunchedEffect
+        }
         if (canNavigate()) {
             // A completed import's handoff takes precedence. At the next safe point,
             // an explicit notification tap wins over the next queued share.
@@ -520,6 +556,7 @@ fun DocumentScreen(
                 onDismissJob = { job ->
                     scope.launch {
                         source.batch.dismissJob(job.id)
+                        BatchResults.clear(activity, job.id)
                     }
                 }
             )
