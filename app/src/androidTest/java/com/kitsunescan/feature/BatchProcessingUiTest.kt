@@ -58,22 +58,6 @@ class BatchProcessingUiTest {
         inst.uiAutomation.grantRuntimePermission(context.packageName, android.Manifest.permission.POST_NOTIFICATIONS)
     }
 
-    @Test
-    fun independentHeartbeatReportsProcessState() {
-        val trace = com.kitsunescan.engine.ai.BatchTrace.start(context, "CPU")
-        try {
-            ui.waitUntil(5_000) {
-                com.kitsunescan.engine.ai.BatchTrace.report()?.contains(" tick ") == true
-            }
-            val tick = checkNotNull(com.kitsunescan.engine.ai.BatchTrace.report())
-                .lineSequence().first { " tick " in it }
-            assertTrue(tick, Regex("imp=[0-9]+ rss=[0-9?]+ anonSwap=[0-9?]+ " +
-                "bgRestricted=(true|false) batteryExempt=(true|false) probeMs=[0-9]+").containsMatchIn(tick))
-        } finally {
-            trace.finish()
-        }
-    }
-
     private fun data() = runBlocking { ScanData.get(context) }
 
     private fun seedDocument(pageCount: Int): Pair<String, List<String>> = runBlocking {
@@ -193,11 +177,6 @@ class BatchProcessingUiTest {
         }
         awaitEnabled("batch-close")
         ui.waitUntil(10_000) { !resultVisible() }
-        val trace = checkNotNull(com.kitsunescan.engine.ai.BatchTrace.report())
-        assertTrue(trace.contains(" p8 "))
-        assertTrue(trace.contains(" end "))
-        assertTrue(!trace.contains(job.id) && !trace.contains(job.documentName))
-        assertTrue(pages.none { trace.contains(it) })
     }
 
     @Test

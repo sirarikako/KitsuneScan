@@ -453,11 +453,8 @@ class LocalRestorationAdapter(
                     withContext(workerDispatcher) {
                         val workerJob = coroutineContext.job
                         val cancelled = { isCancelled() || !workerJob.isActive }
-                        val trace = BatchTrace.active
-                        trace?.worker("restore")
                         val progress: (Int, Int) -> Unit = { done, total ->
                             if (!isCancelled() && workerJob.isActive) {
-                                trace?.worker("$done/$total")
                                 trySend(RestorationEvent.Progress(done, total))
                             }
                         }
@@ -492,7 +489,6 @@ class LocalRestorationAdapter(
                             }
                             throw CancellationException("Restoration cancelled before publishing output")
                         }
-                        trace?.worker("returned")
                         outputRef.set(produced)
                     }
                     if (isCancelled() || !currentCoroutineContext().isActive) {

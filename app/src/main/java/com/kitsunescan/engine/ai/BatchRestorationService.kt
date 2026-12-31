@@ -118,13 +118,10 @@ class BatchRestorationService : Service() {
                     val nextJobId = queue.poll() ?: break
                     currentJobId = nextJobId
                     var result: ProcessingJobRow? = null
-                    var trace: BatchTrace? = null
                     try {
                         val initial = data.batch.getJob(nextJobId) ?: continue
                         if (initial.status != BatchJobStatus.QUEUED && initial.status != BatchJobStatus.RUNNING &&
                             initial.status != BatchJobStatus.PAUSED_INTERRUPTED) continue
-                        val currentTrace = BatchTrace.start(this@BatchRestorationService, initial.backend)
-                        trace = currentTrace
                         BatchResults.clear(this@BatchRestorationService, nextJobId)
                         BatchResults.gate.begin(nextJobId)
                         keepCpuAwake()
@@ -132,7 +129,6 @@ class BatchRestorationService : Service() {
                         try {
                             data.batch.runJob(nextJobId) { progress ->
                                 keepCpuAwake()
-                                currentTrace.progress(progress)
                                 ticker.offer(progress)
                             }
                         } finally {
@@ -151,7 +147,6 @@ class BatchRestorationService : Service() {
                             )
                         }
                     } finally {
-                        trace?.finish()
                         BatchResults.gate.finish(nextJobId) { result?.let(::postResult) }
                         currentJobId = null
                     }
@@ -197,7 +192,6 @@ class BatchRestorationService : Service() {
         if (checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED) {
             try {
                 manager.notify(NOTIFICATION_ID, buildProgressNotification(progress))
-                BatchTrace.active?.notified(progress)
             } catch (_: SecurityException) {
                 // A permission change must never cancel inference.
             }

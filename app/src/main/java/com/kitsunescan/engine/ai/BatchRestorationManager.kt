@@ -402,7 +402,6 @@ class BatchRestorationManager internal constructor(
                     onProgress?.invoke(live)
                 }
 
-                BatchTrace.active?.stage("db-next")
                 dao.updateItem(item.id, BatchItemStatus.RUNNING, null, null, null, System.currentTimeMillis())
                 publishProgress(BatchStage.PREPARING)
 
@@ -492,7 +491,6 @@ class BatchRestorationManager internal constructor(
                     }
 
                     val actualBackend = output.execution?.actualBackend ?: config.backend
-                    BatchTrace.active?.stage("db-commit")
                     val persistedConfigJson = output.execution?.configJson ?: config.serializedParameters
                     val restorationRow = RestorationRow(
                         id = UUID.randomUUID().toString(),
@@ -563,7 +561,6 @@ class BatchRestorationManager internal constructor(
                         }
                     }
                 } finally {
-                    BatchTrace.active?.stage("cleanup")
                     // On cancellation or conflict dispose only assets still unbound in Room.
                     if (engine is LocalRestorationAdapter) result?.let {
                         engine.discardCandidateAssets(it.outputAssetId, it.binaryReferenceAssetId ?: it.rgbReferenceAssetId)

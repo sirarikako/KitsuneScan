@@ -1,10 +1,6 @@
 package com.kitsunescan.feature.settings
 
 import android.app.Activity
-import android.content.ClipData
-import android.content.ClipboardManager
-import androidx.compose.ui.platform.LocalContext
-import com.kitsunescan.engine.ai.BatchTrace
 import android.net.Uri
 import android.provider.OpenableColumns
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -202,18 +198,6 @@ private fun EngineDiagnostics(data: ScanData, onMessage: (String) -> Unit) {
     }, modifier = Modifier.padding(horizontal = ScanSpacing.small).heightIn(min = ScanSpacing.touch)
         .testTag("ai-release-session")) {
         Text(stringResource(R.string.ai_release_session))
-    }
-    val context = LocalContext.current
-    val label = stringResource(R.string.batch_copy_trace)
-    if (BatchTrace.available()) {
-        TextButton(onClick = {
-            BatchTrace.report()?.let { report ->
-                context.getSystemService(ClipboardManager::class.java)
-                    .setPrimaryClip(ClipData.newPlainText(label, report))
-            }
-        }, modifier = Modifier.padding(horizontal = ScanSpacing.small).testTag("batch-copy-trace")) {
-            Text(label)
-        }
     }
 }
 

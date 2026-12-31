@@ -1,7 +1,6 @@
 package com.kitsunescan
 
 import android.app.Activity
-import com.kitsunescan.engine.ai.BatchTrace
 import android.app.Application
 import android.content.ComponentCallbacks2
 import android.os.Bundle
@@ -35,9 +34,7 @@ class KitsuneScanApplication : Application() {
             override fun onActivityCreated(activity: Activity, savedInstanceState: Bundle?) = Unit
             override fun onActivityStarted(activity: Activity) {
                 startedActivities.incrementAndGet()
-                val returning = isInBackground
                 isInBackground = false
-                if (returning) BatchTrace.active?.record("resume")
                 ScanData.peek()?.localEngine?.clearPendingBackgroundIdle()
             }
 
@@ -47,7 +44,6 @@ class KitsuneScanApplication : Application() {
                 val remaining = startedActivities.decrementAndGet().coerceAtLeast(0)
                 if (remaining == 0 && !activity.isChangingConfigurations) {
                     isInBackground = true
-                    BatchTrace.active?.record("home")
                     dispatchEngineLifecycle(EngineLifecycleEvent.BACKGROUND_IDLE)
                 }
             }
